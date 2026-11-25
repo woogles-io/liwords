@@ -151,61 +151,167 @@ From Jaeger, 2026-11-24 00:00–06:00 UTC:
 - vertical openings, firsts, turns with blank, triple-triples, exchanges, low
   game.
 
-### Keep, drop, add
+### Stats catalog
 
-Every stat becomes either a column or a query over the new tables. Nothing
-is a stored aggregate.
+Every stat is a query over `player_games` and `turns` for whatever filter is
+chosen: last N games, a period, lexicon, time control, one opponent, humans
+only. Nothing is a stored aggregate. "With game link" means the query also
+returns the game's id, so the page can link to it.
 
-**Keep**, as columns of `player_games`/`turns`:
-- games, W/L/D, score, turns, bingos, high game, low game, high turn (with its
-  word), tiles played, blanks played, exchanges, passes;
-- went first;
-- phonies played, phonies challenged off, valid plays challenged, challenges
-  won and lost;
-- time used (computed correctly);
-- triple-triples and vertical opening: free from turn position and direction.
+**New** marks a stat the old module didn't have. The new stats chosen on
+2026-11-24 are marked **New (chosen)**; the rest of the new ones were already
+part of this plan.
 
-**Drop:**
+#### Results
+
+| Stat | Computed from |
+|---|---|
+| Games, wins, losses, draws, win % | `result` |
+| Win % going first vs. second (New) | `went_first` |
+| Win % against humans vs. bots (New) | `opponent_is_bot` |
+| **Close games** (New (chosen)): record in games decided by 10 points or less | `score`, `opp_score` |
+| Longest and current win streak (New) | `result`, in `ended_at` order |
+| Losses on time, resignations (New) | `end_reason` |
+
+#### Comebacks and leads
+
+`max_lead` and `max_deficit` are the largest gap either way after any event
+of the game, from each event's `Cumulative` score.
+
+| Stat | Computed from |
+|---|---|
+| **Biggest comeback** (New (chosen)): the largest deficit turned into a win, with game link | `max_deficit` where won |
+| Comebacks (New): wins after trailing by 100 or more | `max_deficit >= 100` where won |
+| **Blown leads** (New (chosen)): losses after leading by 100 or more, with game links | `max_lead >= 100` where lost |
+
+#### Scoring
+
+| Stat | Computed from |
+|---|---|
+| Average score, average against, average spread (New: against, spread) | `score`, `opp_score` |
+| High game, low game, with game links | `score` |
+| Points per turn, counting only plays (New) | `turns` where `kind = 'play'` |
+| High turn, with its word and game link | `turns` |
+| **Best non-bingo play** (New (chosen)): the highest-scoring play that wasn't a bingo | `turns` where `kind = 'play'` and not `is_bingo` |
+| **Share of points from bingos** (New (chosen)) | sum of bingo scores ÷ sum of play scores |
+| Triple-triples | `turns`, computed in `pkg/gamestats` |
+
+#### Bingos
+
+| Stat | Computed from |
+|---|---|
+| Bingos, bingos per game, average bingo score (New: per game, average) | `turns.is_bingo` |
+| **Bingo lengths** (New (chosen)): 7s, 8s, 9s and longer | `turns.word_len` |
+| Most-played bingos (New) | `turns.word` |
+| **Rarest bingo** (New (chosen)), per length, with game link | `turns.combinations` |
+
+**Rarest bingo, in detail:**
+- `combinations` is the number of ways to draw the bingo's alphagram from a
+  full bag, blanks included. It's the Zyzzyva calculation that
+  word_db_server already has (`LexiconInfo.Combinations` in
+  `dbmaker/lexicon_info.go`).
+- It depends only on the letter distribution, not the lexicon. So it works
+  for every alphabet, digraph tiles included, and never changes when a lexicon
+  is updated.
+- **Compare within one length.** Raw combinations aren't comparable across
+  lengths: a typical 8 has *more* combinations than a typical 7, because it
+  has one more letter to multiply in. So show the rarest 7, the rarest 8 and
+  so on, or divide by the number of possible racks of that length (C(100, 7),
+  C(100, 8), from the distribution's size) to get a probability.
+- The word is the main word, so a through-bingo's alphagram includes the
+  board tile. That's the word's probability as players know it.
+- **The code:** move `Combinations` into word-golib's `tilemapping`, so
+  word_db_server and liwords share one copy, or copy its ~80 lines into
+  `pkg/gamestats`.
+- A probability *rank* ("#1,234 of the CSW24 eights") needs the lexicon's
+  ranked list from word_db_server. That's possible later; it isn't needed for
+  "rarest".
+
+#### Words
+
+| Stat | Computed from |
+|---|---|
+| **Words you know** (New (chosen)): distinct valid words played | `turns.words_formed` minus `phony_words` |
+| New words: valid words played for the first time in the period (New (chosen)) | the first time each word appears |
+| Most-played words (New) | `turns.words_formed` |
+
+#### Opening turn
+
+For the player who went first, their first turn (`turn_idx = 0`).
+
+| Stat | Computed from |
+|---|---|
+| **Average opening score** (New (chosen)) | `turns.score` |
+| **First-turn bingo rate** (New (chosen)) | `turns.is_bingo` |
+| Vertical openings (kept) | `turns.vertical` |
+
+#### Phonies and challenges
+
+| Stat | Computed from |
+|---|---|
+| Phonies played, and per 100 plays (New: per 100) | `turns.phony` |
+| Phonies that stuck vs. challenged off (New: the split) | `turns.phony`, `kind = 'phony_returned'` |
+| Valid plays challenged | `turns.challenged` and not `phony` |
+| Challenges made, won and lost; challenge accuracy (New: accuracy) | `challenges_made`, `challenges_won` |
+
+#### Tiles and endgame
+
+| Stat | Computed from |
+|---|---|
+| Tiles played, blanks played | `tiles_played`, `blanks_played` |
+| Exchanges, passes | `exchanges`, `passes` |
+| Went out (New): share of games ended by playing out where you went out | `went_out`, `end_reason` |
+| Rack points gained and given (New) | `end_rack_points`, both rows of the game |
+
+#### Time
+
+Realtime games only; correspondence games are left out.
+
+| Stat | Computed from |
+|---|---|
+| Time used, seconds per move (fixed: the old stat double-counted) | `time_used_ms`, `turns.ms_used` |
+| **Time trouble** (New (chosen)): share of games that ended with under 30 s on your clock or in overtime | `clock_left_ms` |
+| **Speedy player** (New (chosen)): share of moves made in under 5 s | `turns.ms_used < 5000` |
+| Overtime (New): how often you went into it | `clock_left_ms < 0` |
+
+#### Opponents
+
+| Stat | Computed from |
+|---|---|
+| **Head-to-head against anyone** (New (chosen)): record, spread, average scores, the games | `opponent_id` |
+| **Nemesis** (New (chosen)): worst record against one opponent, at least 10 games | grouped by `opponent_id` |
+| **Favorite opponent** (New (chosen)): best record against one opponent, at least 10 games | grouped by `opponent_id` |
+| **Upsets** (New (chosen)): wins against opponents rated 200 or more above you | `rating_before`, `opp_rating_before` |
+| **Best win** (New (chosen)): the highest-rated opponent beaten, with game link | `opp_rating_before` where won |
+| Average opponent rating (New) | `opp_rating_before` |
+
+`rating_before` and `opp_rating_before` are the ratings shown at the time of
+the game. Where they come from is up to the ratings work (see "Rating
+history").
+
+#### Habits
+
+| Stat | Computed from |
+|---|---|
+| **Tilt check** (New (chosen)): win % in the game right after a loss vs. right after a win, counting only games started within 15 minutes of the previous one's end | `started_at`, plus the previous row's `ended_at` and `result` |
+
+#### Ratings and analysis
+
+| Stat | Computed from |
+|---|---|
+| Rating over time, peak rating (New: peak) | the ratings history (see "Rating history") |
+| Performance rating per period (New) | results and opponents' ratings |
+| Mistake index over time (New) | `game_analysis` |
+
+### Dropped
+
 - Mistakes and Comments (always 0);
 - Games with no Bingos (it is `bingos = 0`);
 - Turns With Blank (derivable from `rack` if ever wanted);
 - per-letter tile subitems;
 - Games subitems (they are dimensions now);
-- all 11 notables as stored data. Each is a one-line query, so a "notable
-  games" feed can come later if wanted.
-
-**Add** (cheap once turns are rows):
-- **Scoring:**
-  - spread and average spread;
-  - points against (opponent average);
-  - points per turn, counting only plays.
-- **Bingos:**
-  - bingos per game;
-  - average bingo score;
-  - the player's most-played bingos.
-- **Wins:**
-  - win % going first vs. second;
-  - win % against humans vs. bots;
-  - record in close games (|spread| ≤ 10);
-  - longest and current win streak.
-- **Time:**
-  - seconds per move;
-  - how often the player goes into overtime;
-  - losses on time and resignations (end reason is already a dimension).
-- **Phonies and challenges:**
-  - phonies per 100 plays and how many stuck;
-  - challenge accuracy.
-- **Endgame:** how often the player goes out, and the rack points they gain
-  and give.
-- **Ratings:**
-  - rating over time and peak rating (from `rating_history`, for the
-    rating system being shown);
-  - average opponent rating;
-  - a performance rating per period.
-- **Analysis:** mistake index over time, once analysis results are rows (see
-  below).
-- **Comebacks:** wins after trailing by 100 or more, from the per-turn
-  cumulative score.
+- all 11 notables as stored data. Each is a one-line query over `turns`, so a
+  "notable games" feed can come later if wanted.
 
 ## Target design
 
@@ -261,6 +367,12 @@ CREATE TABLE player_games (
     phonies_played UInt8, phonies_challenged_off UInt8,
     challenges_made UInt8, challenges_won UInt8,
     time_used_ms UInt32, went_out Bool, end_rack_points Int16,
+    started_at         DateTime,               -- game creation; tilt check
+    max_lead           Int16,                  -- largest lead after any event
+    max_deficit        Int16,                  -- largest deficit, as a positive
+    clock_left_ms      Int32,                  -- at game end; < 0 in overtime
+    rating_before      Nullable(Float32),      -- ratings shown at the time,
+    opp_rating_before  Nullable(Float32),      --   from the ratings work
     stats_version UInt16                       -- bump to recompute
 ) ENGINE = ReplacingMergeTree(stats_version)
 PARTITION BY toYear(ended_at)
@@ -279,6 +391,9 @@ CREATE TABLE turns (
     is_bingo Bool, blanks UInt8, phony Nullable(Bool), challenged Bool,
     phony_words Array(String),  -- which of words_formed were invalid
                                 -- (liststats stored only words_formed[0])
+    word_len UInt8,             -- main word, in tiles (a digraph counts once)
+    combinations UInt64,        -- bingos only, else 0: ways to draw the
+                                -- main word's alphagram, blanks included
     row UInt8, col UInt8, vertical Bool, rack String, ms_used UInt32,
     stats_version UInt16
 ) ENGINE = ReplacingMergeTree(stats_version)
@@ -381,6 +496,14 @@ first watermark, run as `cmd/backfill-stats`:
 
 ### Rating history
 
+**Status (2026-11-24): provisional, coordinate with the ratings work.** The
+ratings work will probably start with an append-only rating history table in
+Postgres and move it to ClickHouse when it's time, done first or in parallel
+with this plan. What follows is the eventual ClickHouse shape, not a
+commitment. Nothing in this plan's other tables depends on it, except the
+two rating columns of `player_games`, which take the rating shown at the time
+from wherever the ratings work keeps it.
+
 Ratings are **derived data, not facts**. The games are the source of truth,
 and a rating system is a function of them. `system_version` lets several
 systems sit side by side in `rating_history`, so changing the rules adds
@@ -436,9 +559,11 @@ Replace the `stats_json` string with typed protos on a new connect service:
 
 | RPC | Returns |
 |---|---|
-| `GetPlayerSummary(user, filter)` | W/L/D, win %, average score and against, spread, points per play, bingos per game, high game, best play and word, phonies, challenge accuracy, time per move |
+| `GetPlayerSummary(user, filter)` | the numbers of the stats catalog above, for the filter |
+| `GetPlayerHighlights(user, filter)` | the single-game entries, each with its game: biggest comeback, blown leads, high and low game, high turn, best non-bingo play, rarest bingo per length, best win |
 | `GetPlayerSeries(user, filter, bucket = week\|month)` | the same numbers per bucket, for "am I improving" charts |
 | `GetHeadToHead(a, b, filter, last_n)` | record, spread, average scores, the list of games |
+| `GetOpponents(user, filter, min_games)` | record against each opponent, for nemesis and favorite opponent |
 | `GetRatingHistory(user, rating_key, range, system_version?, overlay?)` | points for the graph (default: newest live system), the overlay system's points if asked, `live_from` markers, peak |
 | `GetTournamentStats(tournament_id, division?)` | per player: average score, against, spread, bingos, high game, high play; per division and overall: high game, high play, most bingos, biggest win |
 
