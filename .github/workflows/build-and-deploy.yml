@@ -144,6 +144,19 @@ jobs:
       - name: Build API
         run: cd cmd/liwords-api && go build
 
+      # The puzzle tests make their puzzles with Macondo's engine, built
+      # from the Macondo version go.mod requires. Exactly the Zig its
+      # zigcore/build.zig.zon names.
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Build Macondo's engine
+        run: |
+          ./deploy/build-macondo-engine.sh "$RUNNER_TEMP/engine"
+          echo "MACONDO_ZIG_ENGINE=$RUNNER_TEMP/engine/macondo-zig" >> "$GITHUB_ENV"
+
       # The tests read the analyzer's word graphs through data/lexica/gaddag,
       # and git does not keep them. The cache gives back the files as last
       # kept, under this list of them (liwords-ui/wasm-files.json) or an
@@ -220,6 +233,13 @@ jobs:
           # ">=1.22" took whatever older Go the runner had cached.
           go-version: stable
           check-latest: true
+
+      # build-and-tag.sh builds Macondo's engine for the puzzle generator's
+      # image: exactly the Zig Macondo's zigcore/build.zig.zon names.
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
 
       - name: Build and Tag Docker Image
         run: ./deploy/build-and-tag.sh

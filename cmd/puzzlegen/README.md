@@ -1,3 +1,11 @@
+The generator lists each turn's moves, and plays its bot-vs-bot games, with
+Macondo's engine (macondo-zig): `MACONDO_ZIG_ENGINE`, or `macondo-zig` beside
+the program (as in the image). Build it with
+`deploy/build-macondo-engine.sh <folder>` (it needs Zig, the version Macondo's
+`zigcore/build.zig.zon` names). It reads the word graphs and leaves under
+`MACONDO_DATA_PATH` (`lexica/gaddag/[<MACONDO_KWG_PATH_PREFIX>/]<lexicon>.kwg`
+and `.klv2`) and downloads nothing.
+
 To run this script with Docker, cd up to the main `liwords` directory and run:
 
 ```
