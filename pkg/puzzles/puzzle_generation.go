@@ -12,11 +12,8 @@ import (
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
 
-	"github.com/domino14/macondo/cross_set"
 	macondogame "github.com/domino14/macondo/game"
 	macondopuzzles "github.com/domino14/macondo/puzzles"
-	"github.com/domino14/word-golib/kwg"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/woogles-io/liwords/pkg/common"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -27,7 +24,9 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 
 	"github.com/domino14/macondo/automatic"
+	macondoconfig "github.com/domino14/macondo/config"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	"github.com/domino14/macondo/siuengine"
 )
 
 var mockBotGameReq *ipc.GameRequest
@@ -55,6 +54,26 @@ func Generate(ctx context.Context, cfg *config.Config, gs gameplay.GameStore, ps
 	}
 	fulfilled, err := processJob(ctx, cfg, req, genId, gs, ps)
 	return genId, ps.UpdateGenerationLogStatus(ctx, genId, fulfilled, err)
+}
+
+// StartEngine starts Macondo's engine (macondo-zig), which lists each
+// turn's moves and plays the bot-vs-bot games: MACONDO_ZIG_ENGINE, or
+// macondo-zig beside this program. Close it after.
+func StartEngine(cfg *config.Config) (*siuengine.Engine, error) {
+	mc := cfg.MacondoConfig()
+	path := mc.ZigEnginePath()
+	if path == "" {
+		return nil, errors.New("no engine (macondo-zig): set MACONDO_ZIG_ENGINE, or put it beside this program")
+	}
+	e, err := siuengine.Start(path, siuengine.Options{
+		DataPath:      mc.GetString(macondoconfig.ConfigDataPath),
+		KWGPathPrefix: mc.GetString(macondoconfig.ConfigKWGPathPrefix),
+		Threads:       1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("starting the engine (%s): %w", path, err)
+	}
+	return e, nil
 }
 
 func GetJobInfoString(ctx context.Context, ps *puzzlesstore.DBStore, genId int) (string, error) {
@@ -85,7 +104,7 @@ func GetJobInfoString(ctx context.Context, ps *puzzlesstore.DBStore, genId int) 
 	return report.String(), nil
 }
 
-func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore, genId int) (bool, error) {
+func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore, genId int, list macondopuzzles.MoveLister) (bool, error) {
 	numProcessedGames := 0
 	if req.DaysPerChunk < 1 {
 		return false, errors.New("must have more than 1 day per chunk")
@@ -94,19 +113,6 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 	if err != nil {
 		return false, err
 	}
-
-	// For non-bot-v-bot games we need to "hydrate" the game we get back
-	// from the database with the right data structures in order for it
-	// to generate moves properly.
-	gd, err := kwg.GetKWG(cfg.WGLConfig(), req.Lexicon)
-	if err != nil {
-		return false, err
-	}
-	dist, err := tilemapping.GetDistribution(cfg.WGLConfig(), req.LetterDistribution)
-	if err != nil {
-		return false, err
-	}
-	csgen := &cross_set.GaddagCrossSetGenerator{Dist: dist, Gaddag: gd}
 
 	minimumStartTime, err := time.Parse("2006-01-02", "2021-01-01")
 	if err != nil {
@@ -138,8 +144,7 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 			if err != nil {
 				return false, err
 			}
-			mcg.SetCrossSetGen(csgen)
-			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE)
+			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
 			if err != nil {
 				return false, err
 			}
@@ -168,19 +173,27 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	if err != nil {
 		return false, err
 	}
+	e, err := StartEngine(cfg)
+	if err != nil {
+		return false, err
+	}
+	defer e.Close()
 	if !req.BotVsBot {
-		return processWithRealGames(ctx, cfg, req, ps, gs, genId)
+		return processWithRealGames(ctx, cfg, req, ps, gs, genId, e.ListMoves)
 	} else {
+		// HastyBot against itself, played by the engine (a second one,
+		// the runner's own, started once for all the games).
+		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
+		defer r.Close()
 		gamesCreated := 0
 		for i := 0; i < int(req.GameConsiderationLimit); i++ {
-			r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
 			err := r.CompVsCompStatic(true)
 			if err != nil {
 				return false, err
 			}
 			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
 			// equity loss total limit is some big number for this, don't worry about it.
-			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT)
+			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
 			if err != nil {
 				return false, err
 			}
@@ -199,9 +212,9 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, mcg *macondogame.Game, authorId string, gameType ipc.GameType) (bool, bool, error) {
+	g *entity.Game, mcg *macondogame.Game, authorId string, gameType ipc.GameType, list macondopuzzles.MoveLister) (bool, bool, error) {
 
-	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, mcg, "", gameType, false)
+	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, mcg, "", gameType, false, list)
 	if err != nil {
 		return false, false, err
 	}

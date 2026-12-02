@@ -14,7 +14,6 @@ import (
 	"testing"
 
 	macondoboard "github.com/domino14/macondo/board"
-	"github.com/domino14/macondo/cross_set"
 	macondomove "github.com/domino14/macondo/move"
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/matryer/is"
@@ -62,7 +61,7 @@ func (f *parityFixture) setTile(row, col int, ml tilemapping.MachineLetter) {
 // syncCrossScores refreshes macondo's cached cross-scores. Ours needs no
 // equivalent, which is the whole point.
 func (f *parityFixture) syncCrossScores() {
-	cross_set.GenAllCrossScores(f.mboard, f.ld)
+	f.mboard.GenAllCrossScores(f.ld)
 }
 
 // macondoScore replicates macondo's scoring path exactly as

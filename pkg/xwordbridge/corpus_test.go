@@ -150,7 +150,7 @@ func rulesForHistory(t *testing.T, hist *macondopb.GameHistory) (*xwordgame.Rule
 	// the xwordgame side goes through the helper production uses, so the corpus
 	// is evidence about the real load path rather than about the test.
 	mrules, err := macondogame.NewBasicGameRules(cfg, spec.Lexicon, spec.BoardLayout,
-		spec.LetterDistribution, macondogame.CrossScoreOnly,
+		spec.LetterDistribution,
 		macondogame.Variant(spec.Variant))
 	if err != nil {
 		return nil, nil, err

@@ -15,6 +15,7 @@ import (
 	"github.com/domino14/macondo/puzzles"
 
 	"github.com/woogles-io/liwords/pkg/config"
+	lwpuzzles "github.com/woogles-io/liwords/pkg/puzzles"
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	puzzlestore "github.com/woogles-io/liwords/pkg/stores/puzzles"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -22,7 +23,7 @@ import (
 
 // Migrate puzzles from old to new lexicon.
 
-func migrate(cfg *config.Config, pool *pgxpool.Pool, oldLex, newLex string) error {
+func migrate(cfg *config.Config, pool *pgxpool.Pool, oldLex, newLex string, list puzzles.MoveLister) error {
 	ctx := context.Background()
 
 	query := `
@@ -77,7 +78,7 @@ func migrate(cfg *config.Config, pool *pgxpool.Pool, oldLex, newLex string) erro
 			return err
 		}
 		rules, err := game.NewBasicGameRules(cfg.MacondoConfig(), oldLex, greq.Rules.BoardLayoutName,
-			greq.Rules.LetterDistributionName, game.CrossScoreOnly, game.Variant(greq.Rules.VariantName))
+			greq.Rules.LetterDistributionName, game.Variant(greq.Rules.VariantName))
 		if err != nil {
 			return err
 		}
@@ -88,7 +89,7 @@ func migrate(cfg *config.Config, pool *pgxpool.Pool, oldLex, newLex string) erro
 			// for some corrupted German games (see https://github.com/woogles-io/liwords/issues/1475)
 			continue
 		}
-		valid, err := puzzles.IsEquityPuzzleStillValid(cfg.MacondoConfig(), mcg, turn, gevt, newLex)
+		valid, err := puzzles.IsEquityPuzzleStillValid(cfg.MacondoConfig(), mcg, turn, gevt, newLex, list)
 		if err != nil {
 			log.Err(err).Msg("trying-to-check-puzzle-validity")
 			return err
@@ -127,7 +128,13 @@ func main() {
 		panic(err)
 	}
 
-	err = migrate(cfg, pool, os.Args[1], os.Args[2])
+	engine, err := lwpuzzles.StartEngine(cfg)
+	if err != nil {
+		panic(err)
+	}
+	defer engine.Close()
+
+	err = migrate(cfg, pool, os.Args[1], os.Args[2], engine.ListMoves)
 	if err != nil {
 		panic(err)
 	}

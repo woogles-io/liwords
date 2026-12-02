@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/domino14/macondo/gcgio"
 	pb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/domino14/macondo/move"
+	"github.com/domino14/macondo/siuengine"
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -945,6 +947,16 @@ func TestUniqueSingleTileKey(t *testing.T) {
 		uniqueSingleTileKey(&pb.GameEvent{Row: 8, Column: 10, PlayedTiles: "Q.", Direction: pb.GameEvent_VERTICAL}, ld))
 }
 
+// testEngine is the engine the tests' puzzles come from (StartEngine:
+// MACONDO_ZIG_ENGINE), started once.
+var testEngine = sync.OnceValue(func() *siuengine.Engine {
+	e, err := StartEngine(DefaultConfig)
+	if err != nil {
+		panic(fmt.Sprintf("the puzzle tests need Macondo's engine (build it with zig in macondo's zigcore/ and set MACONDO_ZIG_ENGINE): %v", err))
+	}
+	return e
+})
+
 func RecreateDB() (*DBController, int, int) {
 	cfg := DefaultConfig
 	cfg.DBConnUri = commondb.TestingPostgresConnUri(pkg)
@@ -1019,7 +1031,7 @@ func RecreateDB() (*DBController, int, int) {
 		panic(err)
 	}
 
-	rules, err := game.NewBasicGameRules(DefaultConfig.MacondoConfig(), common.DefaultLexicon, board.CrosswordGameLayout, "english", game.CrossScoreAndSet, game.VarClassic)
+	rules, err := game.NewBasicGameRules(DefaultConfig.MacondoConfig(), common.DefaultLexicon, board.CrosswordGameLayout, "english", game.VarClassic)
 	if err != nil {
 		panic(err)
 	}
@@ -1049,7 +1061,7 @@ func RecreateDB() (*DBController, int, int) {
 			gameReq.Lexicon = OtherLexicon
 		}
 		entGame := entity.NewGame(game.History(), nil, gameReq)
-		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, game, pcUUID, ipc.GameType_ANNOTATED, true)
+		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, game, pcUUID, ipc.GameType_ANNOTATED, true, testEngine().ListMoves)
 		if err != nil {
 			panic(err)
 		}

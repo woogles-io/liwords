@@ -116,7 +116,7 @@ func main() {
 
 				rules, err := macondogame.NewBasicGameRules(
 					cfg.MacondoConfig(), lexicon, boardLayout,
-					letterDist, macondogame.CrossScoreOnly,
+					letterDist,
 					macondogame.Variant(variant))
 				if err != nil {
 					mu.Lock()

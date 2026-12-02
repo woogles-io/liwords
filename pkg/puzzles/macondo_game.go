@@ -25,7 +25,7 @@ func macondoGame(mcfg *macondoconfig.Config, g *entity.Game) (*macondogame.Game,
 		boardLayoutName, letterDistributionName, variantName = r.BoardLayoutName, r.LetterDistributionName, r.VariantName
 	}
 	rules, err := macondogame.NewBasicGameRules(mcfg, lexicon, boardLayoutName,
-		letterDistributionName, macondogame.CrossScoreOnly, macondogame.Variant(variantName))
+		letterDistributionName, macondogame.Variant(variantName))
 	if err != nil {
 		return nil, err
 	}
