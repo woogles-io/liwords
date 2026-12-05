@@ -243,6 +243,13 @@ message SimmedPlayInfo {
   bool is_played_move = 10;
   int32 iterations = 11;
   bool is_ignored = 12;
+  // Rollouts whose bag emptied and whose endgame a search then scored, and
+  // the play's win probability (0-1) over those rollouts alone.
+  int32 endgame_rollouts = 13;
+  double endgame_win_prob = 14;
+  // The time its rollouts took, in milliseconds, added up over the sim's
+  // threads (rollout_ms / iterations is the time a rollout took).
+  double rollout_ms = 15;
 }
 
 // PlyStats holds per-ply score and bingo statistics for a simmed play
@@ -251,6 +258,9 @@ message PlyStats {
   double score_mean = 2;
   double score_stdev = 3;
   double bingo_pct = 4;
+  // The rollouts that reached this ply: fewer at later plies once rollouts
+  // stop at endgame searches.
+  int32 rollouts = 5;
 }
 
 // PEGPlayInfo holds per-play statistics from the pre-endgame solver
@@ -351,6 +361,14 @@ message TurnAnalysis {
 
   // Known opponent rack (from challenged phony)
   string known_opp_rack = 27;  // e.g., "JAM" - tiles revealed by challenged phony
+
+  // The sim (sim phases): every rollout of every play, its wall time in
+  // milliseconds, the threads it ran on, and how deep the endgame searches
+  // of rollouts whose bag emptied went (0: none were searched).
+  int64 sim_rollouts = 28;
+  int64 sim_ms = 29;
+  int32 sim_threads = 30;
+  int32 sim_endgame_plies = 31;
 }
 
 enum GamePhase {

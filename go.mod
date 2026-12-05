@@ -18,7 +18,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sesv2 v1.62.4
 	github.com/aws/smithy-go v1.27.7
 	github.com/cespare/xxhash/v2 v2.3.0
-	github.com/domino14/macondo v0.13.5
+	github.com/domino14/macondo v0.13.6-0.20261205233922-d80a75a1e555 // v0.13.5 + analysis proto fields only: macondo branch liwords/v0.13.5-analysis-fields
 	github.com/domino14/word-golib v0.3.0
 	github.com/exaring/otelpgx v0.11.1
 	github.com/gdamore/tcell/v2 v2.13.10

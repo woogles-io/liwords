@@ -15,7 +15,6 @@ import {
   MistakeSize,
   PEGOutcomeType,
   PEGPlayInfo,
-  PlyStats,
   SimmedPlayInfo,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import {
@@ -478,21 +477,53 @@ const pegOutcomeColor = (outcome: PEGOutcomeType): string => {
   }
 };
 
+// A duration in milliseconds, e.g. "812 ms", "8.9 s".
+const formatMs = (ms: number): string =>
+  ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
+
+// The time one rollout took, e.g. "0.75 ms", "180 µs".
+const formatPerRollout = (ms: number): string =>
+  ms >= 1 ? `${ms.toFixed(2)} ms` : `${Math.round(ms * 1000)} µs`;
+
+const plural = (n: number, word: string): string =>
+  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
 const PlyDetailsRow: React.FC<{
-  plyStats: PlyStats[];
+  play: SimmedPlayInfo;
   colSpan: number;
-  iterations: number;
-}> = ({ plyStats, colSpan, iterations }) => {
-  // Skip plies where the simulation didn't run (mean and stdev both 0)
+  endgamePlies: number;
+}> = ({ play, colSpan, endgamePlies }) => {
+  const { plyStats, iterations, endgameRollouts, endgameWinProb, rolloutMs } =
+    play;
+  // Skip plies no rollout reached (older results have no counts: there, mean
+  // and stdev both 0)
   const activePlies = plyStats.filter(
-    (ps) => ps.scoreMean !== 0 || ps.scoreStdev !== 0,
+    (ps) => ps.rollouts > 0 || ps.scoreMean !== 0 || ps.scoreStdev !== 0,
   );
+  const hasPlyCounts = plyStats.some((ps) => ps.rollouts > 0);
   return (
     <tr>
       <td colSpan={colSpan} className="ca-ply-details">
         <div className="ca-ply-iters">
-          {iterations.toLocaleString()} iterations
+          {plural(iterations, "rollout")}
+          {rolloutMs > 0 && iterations > 0
+            ? `, ${formatPerRollout(rolloutMs / iterations)} each`
+            : ""}
         </div>
+        {endgameRollouts > 0 && (
+          <div className="ca-ply-iters">
+            The bag emptied in {endgameRollouts.toLocaleString()} of these (
+            {((endgameRollouts / Math.max(iterations, 1)) * 100).toFixed(0)}
+            %). Those endgames were solved
+            {endgamePlies > 0
+              ? ` (${endgamePlies}-ply search, then greedy playout)`
+              : ""}
+            : won {(endgameWinProb * 100).toFixed(1)}%.
+            {endgameRollouts < iterations
+              ? " The others played on with static moves."
+              : ""}
+          </div>
+        )}
         <table className="ca-ply-table">
           <tbody>
             {activePlies.map((ps) => (
@@ -504,6 +535,7 @@ const PlyDetailsRow: React.FC<{
                   Avg {ps.scoreMean.toFixed(1)}, σ {ps.scoreStdev.toFixed(1)}
                 </td>
                 <td>Bingo {(ps.bingoPct * 100).toFixed(1)}%</td>
+                {hasPlyCounts && <td>{plural(ps.rollouts, "rollout")}</td>}
               </tr>
             ))}
           </tbody>
@@ -513,11 +545,24 @@ const PlyDetailsRow: React.FC<{
   );
 };
 
-const SimPlaysTable: React.FC<{
+export const SimPlaysTable: React.FC<{
   plays: SimmedPlayInfo[];
   boardCtx: BoardContext;
   onClickPlay: (move: AnalyzerMove) => void;
-}> = ({ plays, boardCtx, onClickPlay }) => {
+  // The sim as a whole (0 in results from before the analyzer reported it).
+  simRollouts: number;
+  simMs: number;
+  simThreads: number;
+  simEndgamePlies: number;
+}> = ({
+  plays,
+  boardCtx,
+  onClickPlay,
+  simRollouts,
+  simMs,
+  simThreads,
+  simEndgamePlies,
+}) => {
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(
     new Set(),
   );
@@ -540,8 +585,9 @@ const SimPlaysTable: React.FC<{
     [plays],
   );
 
-  // Calculate total iterations from the played move's iteration count
-  const iterations = useMemo(() => {
+  // Older results have no total: there the header shows the played move's
+  // rollouts, as before.
+  const playedIterations = useMemo(() => {
     const playedMove = plays.find((p) => p.isPlayedMove);
     return playedMove?.iterations || 0;
   }, [plays]);
@@ -565,7 +611,9 @@ const SimPlaysTable: React.FC<{
     <div className="ca-enriched-section ca-sim-table">
       <div className="ca-enriched-header">
         Simulation
-        {iterations > 0 ? ` (${iterations.toLocaleString()} iters)` : ""}
+        {simRollouts === 0 && playedIterations > 0
+          ? ` (${playedIterations.toLocaleString()} iters)`
+          : ""}
       </div>
       <table className="ca-clickable-table">
         <thead>
@@ -583,7 +631,10 @@ const SimPlaysTable: React.FC<{
           {sortedPlays.map((p, i) => {
             const parsed = parsedPlays[i];
             const expanded = expandedIndices.has(i);
-            const hasPlies = p.plyStats.length > 0;
+            // A play whose rollouts all went straight to an endgame search
+            // has no plies, but still its counts.
+            const hasPlies =
+              p.plyStats.length > 0 || p.endgameRollouts > 0 || p.rolloutMs > 0;
             return (
               <React.Fragment key={i}>
                 <tr
@@ -626,9 +677,9 @@ const SimPlaysTable: React.FC<{
                 </tr>
                 {expanded && hasPlies && (
                   <PlyDetailsRow
-                    plyStats={p.plyStats}
+                    play={p}
                     colSpan={7}
-                    iterations={p.iterations}
+                    endgamePlies={simEndgamePlies}
                   />
                 )}
               </React.Fragment>
@@ -639,6 +690,10 @@ const SimPlaysTable: React.FC<{
       <div className="ca-sim-note">
         ≥5-ply simulation; stops early when the best play is identified with 99%
         confidence.
+        {simRollouts > 0 &&
+          ` ${plural(simRollouts, "rollout")} in all${simMs > 0 ? `, ${formatMs(simMs)}` : ""}${simThreads > 0 ? ` on ${plural(simThreads, "thread")}` : ""}.`}
+        {simEndgamePlies > 0 &&
+          ` Rollouts that emptied the bag had their endgame solved (${simEndgamePlies}-ply search, then greedy playout).`}
       </div>
     </div>
   );
@@ -1211,6 +1266,10 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               plays={turn.topSimPlays}
               boardCtx={ctx}
               onClickPlay={placeMove}
+              simRollouts={Number(turn.simRollouts)}
+              simMs={Number(turn.simMs)}
+              simThreads={turn.simThreads}
+              simEndgamePlies={turn.simEndgamePlies}
             />
           )}
           {isV2 && turn.topPegPlays.length > 0 && (
