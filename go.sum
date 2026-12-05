@@ -138,6 +138,8 @@ github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
 github.com/domino14/macondo v0.13.5 h1:ffhLWWnkS26aE+KuWOGwJiC00wWrr8llXiWl2hPbS1w=
 github.com/domino14/macondo v0.13.5/go.mod h1:m1JsFlYgKx1UpTyoteLVh5QKpISjcWwHf9dMjtdaMoc=
+github.com/domino14/macondo v0.13.6-0.20261205233922-d80a75a1e555 h1:RIswjFg3vwOCD6AHHfQZiwq4rcVmRJhPG/70e4cg+1w=
+github.com/domino14/macondo v0.13.6-0.20261205233922-d80a75a1e555/go.mod h1:m1JsFlYgKx1UpTyoteLVh5QKpISjcWwHf9dMjtdaMoc=
 github.com/domino14/word-golib v0.3.0 h1:SN/kO141U8/jnSxFUTQgrZuQJ9CXgO2uO2cbxeZ6Dgg=
 github.com/domino14/word-golib v0.3.0/go.mod h1:38YHBSjV/RSonvbKmtCuLRXTmr03nJZUwnArYvFZCc4=
 github.com/dustin/go-humanize v1.0.0/go.mod h1:HtrtbFcZ19U5GC7JDqmcUSB87Iq5E25KnS6fMYU6eOk=

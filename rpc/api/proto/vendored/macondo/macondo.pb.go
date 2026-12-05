@@ -1596,8 +1596,15 @@ type SimmedPlayInfo struct {
 	IsPlayedMove    bool                   `protobuf:"varint,10,opt,name=is_played_move,json=isPlayedMove,proto3" json:"is_played_move,omitempty"`
 	Iterations      int32                  `protobuf:"varint,11,opt,name=iterations,proto3" json:"iterations,omitempty"`
 	IsIgnored       bool                   `protobuf:"varint,12,opt,name=is_ignored,json=isIgnored,proto3" json:"is_ignored,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Rollouts whose bag emptied and whose endgame a search then scored, and
+	// the play's win probability (0-1) over those rollouts alone.
+	EndgameRollouts int32   `protobuf:"varint,13,opt,name=endgame_rollouts,json=endgameRollouts,proto3" json:"endgame_rollouts,omitempty"`
+	EndgameWinProb  float64 `protobuf:"fixed64,14,opt,name=endgame_win_prob,json=endgameWinProb,proto3" json:"endgame_win_prob,omitempty"`
+	// The time its rollouts took, in milliseconds, added up over the sim's
+	// threads (rollout_ms / iterations is the time a rollout took).
+	RolloutMs     float64 `protobuf:"fixed64,15,opt,name=rollout_ms,json=rolloutMs,proto3" json:"rollout_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SimmedPlayInfo) Reset() {
@@ -1714,13 +1721,37 @@ func (x *SimmedPlayInfo) GetIsIgnored() bool {
 	return false
 }
 
+func (x *SimmedPlayInfo) GetEndgameRollouts() int32 {
+	if x != nil {
+		return x.EndgameRollouts
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetEndgameWinProb() float64 {
+	if x != nil {
+		return x.EndgameWinProb
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetRolloutMs() float64 {
+	if x != nil {
+		return x.RolloutMs
+	}
+	return 0
+}
+
 // PlyStats holds per-ply score and bingo statistics for a simmed play
 type PlyStats struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ply           int32                  `protobuf:"varint,1,opt,name=ply,proto3" json:"ply,omitempty"`
-	ScoreMean     float64                `protobuf:"fixed64,2,opt,name=score_mean,json=scoreMean,proto3" json:"score_mean,omitempty"`
-	ScoreStdev    float64                `protobuf:"fixed64,3,opt,name=score_stdev,json=scoreStdev,proto3" json:"score_stdev,omitempty"`
-	BingoPct      float64                `protobuf:"fixed64,4,opt,name=bingo_pct,json=bingoPct,proto3" json:"bingo_pct,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Ply        int32                  `protobuf:"varint,1,opt,name=ply,proto3" json:"ply,omitempty"`
+	ScoreMean  float64                `protobuf:"fixed64,2,opt,name=score_mean,json=scoreMean,proto3" json:"score_mean,omitempty"`
+	ScoreStdev float64                `protobuf:"fixed64,3,opt,name=score_stdev,json=scoreStdev,proto3" json:"score_stdev,omitempty"`
+	BingoPct   float64                `protobuf:"fixed64,4,opt,name=bingo_pct,json=bingoPct,proto3" json:"bingo_pct,omitempty"`
+	// The rollouts that reached this ply: fewer at later plies once rollouts
+	// stop at endgame searches.
+	Rollouts      int32 `protobuf:"varint,5,opt,name=rollouts,proto3" json:"rollouts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1779,6 +1810,13 @@ func (x *PlyStats) GetScoreStdev() float64 {
 func (x *PlyStats) GetBingoPct() float64 {
 	if x != nil {
 		return x.BingoPct
+	}
+	return 0
+}
+
+func (x *PlyStats) GetRollouts() int32 {
+	if x != nil {
+		return x.Rollouts
 	}
 	return 0
 }
@@ -2193,9 +2231,16 @@ type TurnAnalysis struct {
 	PrincipalVariation *EndgameVariation   `protobuf:"bytes,24,opt,name=principal_variation,json=principalVariation,proto3" json:"principal_variation,omitempty"`
 	OtherVariations    []*EndgameVariation `protobuf:"bytes,25,rep,name=other_variations,json=otherVariations,proto3" json:"other_variations,omitempty"`
 	// Known opponent rack (from challenged phony)
-	KnownOppRack  string `protobuf:"bytes,27,opt,name=known_opp_rack,json=knownOppRack,proto3" json:"known_opp_rack,omitempty"` // e.g., "JAM" - tiles revealed by challenged phony
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	KnownOppRack string `protobuf:"bytes,27,opt,name=known_opp_rack,json=knownOppRack,proto3" json:"known_opp_rack,omitempty"` // e.g., "JAM" - tiles revealed by challenged phony
+	// The sim (sim phases): every rollout of every play, its wall time in
+	// milliseconds, the threads it ran on, and how deep the endgame searches
+	// of rollouts whose bag emptied went (0: none were searched).
+	SimRollouts     int64 `protobuf:"varint,28,opt,name=sim_rollouts,json=simRollouts,proto3" json:"sim_rollouts,omitempty"`
+	SimMs           int64 `protobuf:"varint,29,opt,name=sim_ms,json=simMs,proto3" json:"sim_ms,omitempty"`
+	SimThreads      int32 `protobuf:"varint,30,opt,name=sim_threads,json=simThreads,proto3" json:"sim_threads,omitempty"`
+	SimEndgamePlies int32 `protobuf:"varint,31,opt,name=sim_endgame_plies,json=simEndgamePlies,proto3" json:"sim_endgame_plies,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TurnAnalysis) Reset() {
@@ -2408,6 +2453,34 @@ func (x *TurnAnalysis) GetKnownOppRack() string {
 		return x.KnownOppRack
 	}
 	return ""
+}
+
+func (x *TurnAnalysis) GetSimRollouts() int64 {
+	if x != nil {
+		return x.SimRollouts
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetSimMs() int64 {
+	if x != nil {
+		return x.SimMs
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetSimThreads() int32 {
+	if x != nil {
+		return x.SimThreads
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetSimEndgamePlies() int32 {
+	if x != nil {
+		return x.SimEndgamePlies
+	}
+	return 0
 }
 
 // PlayerSummary contains aggregate statistics for one player
@@ -2674,7 +2747,7 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\bincludes\x18\x03 \x03(\x0e2\x12.macondo.PuzzleTagR\bincludes\x12.\n" +
 	"\bexcludes\x18\x04 \x03(\x0e2\x12.macondo.PuzzleTagR\bexcludes\"J\n" +
 	"\x17PuzzleGenerationRequest\x12/\n" +
-	"\abuckets\x18\x01 \x03(\v2\x15.macondo.PuzzleBucketR\abuckets\"\x97\x03\n" +
+	"\abuckets\x18\x01 \x03(\v2\x15.macondo.PuzzleBucketR\abuckets\"\x8b\x04\n" +
 	"\x0eSimmedPlayInfo\x12)\n" +
 	"\x10move_description\x18\x01 \x01(\tR\x0fmoveDescription\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n" +
@@ -2691,14 +2764,19 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"iterations\x18\v \x01(\x05R\n" +
 	"iterations\x12\x1d\n" +
 	"\n" +
-	"is_ignored\x18\f \x01(\bR\tisIgnored\"y\n" +
+	"is_ignored\x18\f \x01(\bR\tisIgnored\x12)\n" +
+	"\x10endgame_rollouts\x18\r \x01(\x05R\x0fendgameRollouts\x12(\n" +
+	"\x10endgame_win_prob\x18\x0e \x01(\x01R\x0eendgameWinProb\x12\x1d\n" +
+	"\n" +
+	"rollout_ms\x18\x0f \x01(\x01R\trolloutMs\"\x95\x01\n" +
 	"\bPlyStats\x12\x10\n" +
 	"\x03ply\x18\x01 \x01(\x05R\x03ply\x12\x1d\n" +
 	"\n" +
 	"score_mean\x18\x02 \x01(\x01R\tscoreMean\x12\x1f\n" +
 	"\vscore_stdev\x18\x03 \x01(\x01R\n" +
 	"scoreStdev\x12\x1b\n" +
-	"\tbingo_pct\x18\x04 \x01(\x01R\bbingoPct\"\xd2\x02\n" +
+	"\tbingo_pct\x18\x04 \x01(\x01R\bbingoPct\x12\x1a\n" +
+	"\brollouts\x18\x05 \x01(\x05R\brollouts\"\xd2\x02\n" +
 	"\vPEGPlayInfo\x12)\n" +
 	"\x10move_description\x18\x01 \x01(\tR\x0fmoveDescription\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n" +
@@ -2731,7 +2809,7 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x05turns\x18\x01 \x03(\v2\x15.macondo.TurnAnalysisR\x05turns\x12A\n" +
 	"\x10player_summaries\x18\x02 \x03(\v2\x16.macondo.PlayerSummaryR\x0fplayerSummaries\x12)\n" +
 	"\x10analysis_version\x18\x03 \x01(\x05R\x0fanalysisVersion\x12)\n" +
-	"\x10analyzer_version\x18\x04 \x01(\tR\x0fanalyzerVersion\"\xb8\b\n" +
+	"\x10analyzer_version\x18\x04 \x01(\tR\x0fanalyzerVersion\"\xbf\t\n" +
 	"\fTurnAnalysis\x12\x1f\n" +
 	"\vturn_number\x18\x01 \x01(\x05R\n" +
 	"turnNumber\x12!\n" +
@@ -2765,7 +2843,12 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\rtop_peg_plays\x18\x17 \x03(\v2\x14.macondo.PEGPlayInfoR\vtopPegPlays\x12J\n" +
 	"\x13principal_variation\x18\x18 \x01(\v2\x19.macondo.EndgameVariationR\x12principalVariation\x12D\n" +
 	"\x10other_variations\x18\x19 \x03(\v2\x19.macondo.EndgameVariationR\x0fotherVariations\x12$\n" +
-	"\x0eknown_opp_rack\x18\x1b \x01(\tR\fknownOppRack\"\xb4\x03\n" +
+	"\x0eknown_opp_rack\x18\x1b \x01(\tR\fknownOppRack\x12!\n" +
+	"\fsim_rollouts\x18\x1c \x01(\x03R\vsimRollouts\x12\x15\n" +
+	"\x06sim_ms\x18\x1d \x01(\x03R\x05simMs\x12\x1f\n" +
+	"\vsim_threads\x18\x1e \x01(\x05R\n" +
+	"simThreads\x12*\n" +
+	"\x11sim_endgame_plies\x18\x1f \x01(\x05R\x0fsimEndgamePlies\"\xb4\x03\n" +
 	"\rPlayerSummary\x12\x1f\n" +
 	"\vplayer_name\x18\x01 \x01(\tR\n" +
 	"playerName\x12!\n" +
