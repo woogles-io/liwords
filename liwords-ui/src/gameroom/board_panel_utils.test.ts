@@ -251,8 +251,8 @@ describe("recalledRack", () => {
     );
   });
 
-  it("keeps a blank's letter with nothing on the board", () => {
-    expect(recalledRack([T, 0x85], new Set(), [0, T])).toEqual([0x85, T]);
+  it("takes a blank's letter off with nothing on the board", () => {
+    expect(recalledRack([T, 0x85], new Set(), [0, T])).toEqual([0, T]);
   });
 
   it("puts the leave first, as arranged, then the word as it reads", () => {
