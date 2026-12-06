@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { TopBar } from "../navigation/topbar";
+import { PettableDog } from "../shared/pettable_dog";
 import "./about.scss";
 import { Col, Dropdown, Row } from "antd";
 import andy from "../assets/bio/bio_andy.jpg";
@@ -279,7 +280,7 @@ export const Team = () => {
         <Row>
           <Col span={24} className="bio">
             <div className="container">
-              <img src={macondo} alt="Macondo" />
+              <PettableDog src={macondo} alt="Macondo" />
               <div className="team-info">
                 <h3>Macondo</h3>
                 <p>
@@ -298,7 +299,10 @@ export const Team = () => {
         <Row>
           <Col span={24} className="bio">
             <div className="container">
-              <img src={woogles} alt="Woogles the Greek Dog of Word Games" />
+              <PettableDog
+                src={woogles}
+                alt="Woogles the Greek Dog of Word Games"
+              />
               <div className="team-info">
                 <h3>Woogles</h3>
                 <p>

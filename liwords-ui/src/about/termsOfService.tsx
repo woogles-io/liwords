@@ -1,6 +1,7 @@
 import React from "react";
 import { TopBar } from "../navigation/topbar";
 import "./staticContent.scss";
+import { PettableDog } from "../shared/pettable_dog";
 import woogles from "../assets/woogles.png";
 
 export const TermsOfService = () => {
@@ -8,7 +9,7 @@ export const TermsOfService = () => {
     <>
       <TopBar />
       <div className="static-content">
-        <img src={woogles} className="woogles" alt="Woogles" />
+        <PettableDog src={woogles} className="woogles" alt="Woogles" />
         <main>
           <h3>Woogles.io Terms of Service</h3>
           <h4>Welcome to Woogles.io!</h4>

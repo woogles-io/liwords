@@ -19,6 +19,7 @@ import {
 } from "antd";
 import { Rule } from "antd/lib/form";
 import "./accountForms.scss";
+import { PettableDog } from "../shared/pettable_dog";
 import woogles from "../assets/woogles.png";
 import { useLoginStateStoreContext } from "../store/store";
 import { LoginModal } from "./login";
@@ -446,7 +447,7 @@ export const Register = () => {
     <>
       <TopBar />
       <div className="account">
-        <img src={woogles} className="woogles" alt="Woogles" />
+        <PettableDog src={woogles} className="woogles" alt="Woogles" />
         <div className="account-form register">
           <h3>Welcome to Woogles!</h3>
           <p>
