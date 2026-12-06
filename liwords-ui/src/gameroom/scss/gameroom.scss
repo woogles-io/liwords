@@ -1915,6 +1915,8 @@ p.streak-loss {
 // while it is stepped (rack.tsx): clear of the finger pressing it.
 .rack [data-rack-slot] {
   position: relative;
+  // a long press steps a blank, so it opens no callout
+  -webkit-touch-callout: none;
 }
 
 .blank-bubble {
