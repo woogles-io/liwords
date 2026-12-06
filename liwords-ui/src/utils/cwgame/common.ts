@@ -19,6 +19,29 @@ export const EmptySpace = " ";
 export const EmptyBoardSpaceMachineLetter: MachineLetter = 0;
 export const BlankMachineLetter: MachineLetter = 0;
 export const Blank = "?";
+
+// On the rack, a blank may show a letter the player gave it while trying
+// words (0x80 | letter, as a blank on the board shows its letter). It is
+// only a reminder: the tile is still a blank, and is played, exchanged and
+// counted as one. The rack's gap is 0x80 itself, with no letter.
+export const isRackBlank = (ml: MachineLetter): boolean =>
+  ml === BlankMachineLetter || ml > EmptyRackSpaceMachineLetter;
+
+export const plainRackTile = (ml: MachineLetter): MachineLetter =>
+  ml > EmptyRackSpaceMachineLetter ? BlankMachineLetter : ml;
+
+// The blank's letter one step on (delta 1) or back (delta -1), in the
+// alphabet's order, numLetters counting the blank: no letter, then each
+// letter, then no letter again.
+export const stepBlankLabel = (
+  ml: MachineLetter,
+  delta: number,
+  numLetters: number,
+): MachineLetter => {
+  const at = ml > EmptyRackSpaceMachineLetter ? ml & 0x7f : 0;
+  const next = (((at + delta) % numLetters) + numLetters) % numLetters;
+  return next === 0 ? BlankMachineLetter : 0x80 | next;
+};
 // PlayedTiles is made for quick indexing of a recently placed tile.
 export type PlayedTiles = { [tilecoords: string]: boolean };
 

@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDragDropManager, useDrop, XYCoord } from "react-dnd";
 import Tile, { TILE_TYPE } from "./tile";
-import { MachineLetter, MachineWord } from "../utils/cwgame/common";
+import {
+  MachineLetter,
+  MachineWord,
+  isRackBlank,
+} from "../utils/cwgame/common";
 import { Alphabet, scoreFor } from "../constants/alphabets";
 import {
   RackDragState,
@@ -37,6 +41,9 @@ type Props = {
   grabbable: boolean;
   alphabet: Alphabet;
   onTileClick?: (idx: number) => void;
+  // Set while a blank may be given a letter to try: a click (a tap) steps
+  // it on, a right-click back.
+  onBlankStep?: (idx: number, delta: number) => void;
   selected?: Set<number>;
   rearrangeRack?: (newRack: Array<MachineLetter>) => void;
   returnToRack?: (
@@ -260,7 +267,18 @@ export const Rack = React.memo((props: Props) => {
               if (props.onTileClick) {
                 props.onTileClick(n);
               }
+              if (props.onBlankStep && isRackBlank(letter)) {
+                props.onBlankStep(n, 1);
+              }
             }}
+            onContextMenu={
+              props.onBlankStep && isRackBlank(letter)
+                ? (evt) => {
+                    evt.preventDefault();
+                    props.onBlankStep?.(n, -1);
+                  }
+                : undefined
+            }
           />
         </div>,
       );
