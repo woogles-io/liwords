@@ -4087,6 +4087,13 @@ p.rune {
 
 // Its box is as tall as the Check beside it, a button as the site's buttons
 // are (base.scss, @mixin button).
+// What is typed shows in capitals, as words on the board do; only the showing
+// changes, the word asked is still what was typed.
 .word-check .ant-input {
   height: 36px;
+  text-transform: uppercase;
+
+  &::placeholder {
+    text-transform: none;
+  }
 }
