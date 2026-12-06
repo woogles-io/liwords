@@ -94,11 +94,8 @@ export const handleTileDeletion = (
       // Remove this tile.
       newPlacedTiles.delete(t);
       // can't exit early but w/e, this is fast
-      let { letter } = t;
-      if (isDesignatedBlankMachineLetter(letter)) {
-        // unassign the blank
-        letter = BlankMachineLetter;
-      }
+      // a blank goes back showing the letter it had (see isRackBlank)
+      const { letter } = t;
       const emptyIndex = newUnplacedTiles.indexOf(EmptyRackSpaceMachineLetter);
       if (emptyIndex >= 0) {
         // There's an empty slot, so this tile came from the rack - return it
@@ -410,10 +407,8 @@ export const returnTileToRack = (
   const newPlacedTiles = new Set(currentlyPlacedTiles);
   let letter;
   if (tileIndex > -1) {
+    // a blank goes back showing the letter it had (see isRackBlank)
     letter = ephTileMap[tileIndex] ? ephTileMap[tileIndex].letter : undefined;
-    if (letter != null && isDesignatedBlankMachineLetter(letter)) {
-      letter = BlankMachineLetter;
-    }
     newPlacedTiles.delete(ephTileMap[tileIndex]);
   } else {
     return null;
@@ -459,11 +454,8 @@ export const handleDroppedTile = (
     if (targetSquare) {
       newUnplacedTiles = unplacedTiles
         .slice(0, rackIndex)
-        .concat(
-          isDesignatedBlankMachineLetter(targetSquare.letter)
-            ? BlankMachineLetter
-            : targetSquare.letter,
-        )
+        // a blank goes back showing the letter it had (see isRackBlank)
+        .concat(targetSquare.letter)
         .concat(unplacedTiles.slice(rackIndex + 1));
     } else {
       newUnplacedTiles = unplacedTiles
