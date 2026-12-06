@@ -13,7 +13,13 @@ type Checked = {
   error?: string;
 };
 
-type WordCheckProps = { gameID: string; disabled?: boolean };
+type WordCheckProps = {
+  gameID: string;
+  disabled?: boolean;
+  // the player's rack, as its tiles show (a blank as ?, or as the letter
+  // it shows) in the player's order, to read while the box covers the rack
+  rack?: string;
+};
 
 // In a VOID game, where Challenge would be: a word typed here is checked
 // against the game's lexicon, which the terms allow while playing. The server
@@ -85,6 +91,11 @@ const GameWordCheck = (props: WordCheckProps) => {
 
   const content = (
     <div className="word-check" onKeyDown={keepKeys} onKeyPress={keepKeys}>
+      {props.rack ? (
+        <div className="word-check-rack">
+          Rack: <Text strong>{props.rack}</Text>
+        </div>
+      ) : null}
       {/* Enter asks, and so does the Check beside the box, for a phone's
           keyboard that may have no Enter */}
       <Input.Search

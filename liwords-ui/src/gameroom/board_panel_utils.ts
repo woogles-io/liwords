@@ -41,6 +41,28 @@ export const recalledRack = (
   return tally(rack) === tally(currentRack) ? rack : inOrder;
 };
 
+// The rack as the word check shows it: as Recall would leave it, except
+// that with nothing on the board the rack stays as arranged, gaps closed up,
+// rather than going back to its own order.
+export const checkedRack = (
+  displayedRack: Array<MachineLetter>,
+  placedTiles: Set<EphemeralTile>,
+  currentRack: Array<MachineLetter>,
+): Array<MachineLetter> => {
+  if (placedTiles.size > 0) {
+    return recalledRack(displayedRack, placedTiles, currentRack);
+  }
+  const rack = displayedRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter);
+  const tally = (r: Array<MachineLetter>) =>
+    r
+      .map(plainRackTile)
+      .sort((x, y) => x - y)
+      .join();
+  return tally(rack) === tally(currentRack)
+    ? rack
+    : keepBlankLabels(displayedRack, currentRack);
+};
+
 // The rack after a play, kept tiles first: the tiles left on the rack as it
 // was shown, in that order, then the tiles drawn, in the new rack's order.
 // A tile of the new rack counts as kept while the old rack still has one
