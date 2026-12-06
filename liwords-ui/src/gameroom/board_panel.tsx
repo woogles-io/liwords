@@ -23,6 +23,7 @@ import {
   EmptyBoardSpaceMachineLetter,
   BlankMachineLetter,
   isRackBlank,
+  keepBlankLabels,
   plainRackTile,
   stepBlankLabel,
 } from "../utils/cwgame/common";
@@ -482,6 +483,7 @@ export const BoardPanel = React.memo((props: Props) => {
   const lastLettersRef = useRef<Array<MachineLetter>>(undefined);
   const lastNumEventsRef = useRef<number>(undefined);
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
+  const lastGameIDRef = useRef<string>(undefined);
   const lastIsExaminingRef = useRef<boolean>(undefined);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
@@ -582,6 +584,10 @@ export const BoardPanel = React.memo((props: Props) => {
         if (!restored && sharedEnableAutoShuffle) {
           rack = shuffleLetters(rack);
         }
+        if (!restored && !isExamining && lastGameIDRef.current === gameID) {
+          // a blank kept from the rack shown keeps the letter it showed
+          rack = keepBlankLabels(dep.displayedRack, rack);
+        }
         setDisplayedRack(rack);
         setPlacedTiles(new Set<EphemeralTile>());
         setPlacedTilesTempScore(0);
@@ -596,6 +602,7 @@ export const BoardPanel = React.memo((props: Props) => {
     lastLettersRef.current = props.board.letters;
     lastNumEventsRef.current = props.events.length;
     lastRackRef.current = props.currentRack;
+    lastGameIDRef.current = gameID;
   }, [
     isExamining,
     gameID,
