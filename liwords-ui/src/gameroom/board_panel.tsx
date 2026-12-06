@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -87,7 +88,7 @@ import { GameMetadataService } from "../gen/api/proto/game_service/game_service_
 
 import { RackEditor } from "./rack_editor";
 import { ANALYZER_LAB_KEY, ANALYZER_LAB_WHAT_IF_KEY } from "./analyzer_lab";
-import { CONFIRM_PLAY_KEY } from "./play_prefs";
+import { BLANK_LETTERS_KEY, CONFIRM_PLAY_KEY } from "./play_prefs";
 import { whatIfRack, whatIfRackRefusal, whatIfSideOf } from "./what_if";
 import { useExamineStoreContext } from "../store/store";
 import {
@@ -1116,6 +1117,16 @@ export const BoardPanel = React.memo((props: Props) => {
     [displayedRack, props.alphabet.letters.length, setDisplayedRack],
   );
 
+  const [blankLetters] = useLocalStorageBool(BLANK_LETTERS_KEY);
+  // turned off, here or in another tab, the blanks on the rack show no
+  // letter again, before the rack is drawn
+  useLayoutEffect(() => {
+    if (blankLetters) return;
+    if (displayedRack.some((ml) => ml > EmptyRackSpaceMachineLetter)) {
+      setDisplayedRack(displayedRack.map(plainRackTile));
+    }
+  }, [blankLetters, displayedRack, setDisplayedRack]);
+
   const clickToBoard = useCallback(
     (rackIndex: number) => {
       if (
@@ -1732,7 +1743,9 @@ export const BoardPanel = React.memo((props: Props) => {
               grabbable
               returnToRack={returnToRack}
               onTileClick={clickToBoard}
-              onBlankStep={arrowProperties.show ? undefined : stepBlank}
+              onBlankStep={
+                blankLetters && !arrowProperties.show ? stepBlank : undefined
+              }
               rearrangeRack={rearrangeRack}
               alphabet={props.alphabet}
             />
