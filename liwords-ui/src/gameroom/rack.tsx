@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDragDropManager, useDrop, XYCoord } from "react-dnd";
 import Tile, { TILE_TYPE } from "./tile";
+import { useBlankStepper } from "./blank_stepper";
 import {
   MachineLetter,
   MachineWord,
@@ -41,8 +42,8 @@ type Props = {
   grabbable: boolean;
   alphabet: Alphabet;
   onTileClick?: (idx: number) => void;
-  // Set while a blank may be given a letter to try: a click (a tap) steps
-  // it on, a right-click back.
+  // Set while a blank may be given a letter to try, stepped through by
+  // pressing it (blank_stepper.ts).
   onBlankStep?: (idx: number, delta: number) => void;
   selected?: Set<number>;
   rearrangeRack?: (newRack: Array<MachineLetter>) => void;
@@ -161,6 +162,8 @@ export const Rack = React.memo((props: Props) => {
     props.grabbable,
   );
 
+  const blankStepper = useBlankStepper(props.onBlankStep);
+
   const lettersRef = useRef(props.letters);
   lettersRef.current = props.letters;
   const rearrangeRef = useRef(props.rearrangeRack);
@@ -241,6 +244,11 @@ export const Rack = React.memo((props: Props) => {
         <div
           key={`tile_${n}`}
           data-rack-slot={n}
+          onPointerDown={
+            props.onBlankStep && isRackBlank(letter)
+              ? (e) => blankStepper.onPointerDown(n, e)
+              : undefined
+          }
           style={
             dragState
               ? {
@@ -267,16 +275,10 @@ export const Rack = React.memo((props: Props) => {
               if (props.onTileClick) {
                 props.onTileClick(n);
               }
-              if (props.onBlankStep && isRackBlank(letter)) {
-                props.onBlankStep(n, 1);
-              }
             }}
             onContextMenu={
               props.onBlankStep && isRackBlank(letter)
-                ? (evt) => {
-                    evt.preventDefault();
-                    props.onBlankStep?.(n, -1);
-                  }
+                ? blankStepper.onContextMenu
                 : undefined
             }
           />
