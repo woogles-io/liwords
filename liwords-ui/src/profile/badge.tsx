@@ -2,8 +2,28 @@ import React, { useEffect, useState } from "react";
 import { useBriefProfile } from "../utils/brief_profiles";
 import { ConfigProvider, Tooltip } from "antd";
 import { BADGE_DESCRIPTIONS } from "../gen/badges";
+import { useSquish } from "../shared/pettable_dog";
 
 const imageCache: Record<string, string> = {}; // Local cache
+
+// The badges whose picture is a dog, which can be petted.
+const dogBadges = new Set([
+  "Afghan",
+  "Basset Hound",
+  "Beagle",
+  "Chihuahua",
+  "Collie",
+  "Corgi",
+  "Dachshund",
+  "Dalmatian",
+  "Golden Retriever",
+  "Greyhound",
+  "Most Social",
+  "OG Team",
+  "Pug",
+  "Shar-Pei",
+  "Woogles",
+]);
 
 const getImage = async (badgeCode: string): Promise<string | null> => {
   try {
@@ -35,6 +55,7 @@ interface BadgeProps {
 
 export const Badge: React.FC<BadgeProps> = ({ name, width }) => {
   const [imgSrc, setImgSrc] = useState<string | null>(null);
+  const squish = useSquish();
 
   useEffect(() => {
     getImage(name).then(setImgSrc);
@@ -42,7 +63,16 @@ export const Badge: React.FC<BadgeProps> = ({ name, width }) => {
 
   if (!imgSrc) return <span>Loading...</span>;
 
-  return <img src={imgSrc} alt={name} width={width} />;
+  const dog = dogBadges.has(name);
+  return (
+    <img
+      src={imgSrc}
+      alt={name}
+      width={width}
+      className={dog ? squish.className : undefined}
+      {...(dog && { ...squish.handlers, draggable: false })}
+    />
+  );
 };
 
 interface DisplayUserBadgeProps {
