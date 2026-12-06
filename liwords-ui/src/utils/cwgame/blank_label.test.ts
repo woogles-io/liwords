@@ -1,7 +1,12 @@
 import { someTileLayout } from "./scoring.test";
 import { handleKeyPress } from "./tile_placement";
 import { Board } from "./board";
-import { isRackBlank, plainRackTile, stepBlankLabel } from "./common";
+import {
+  isRackBlank,
+  keepBlankLabels,
+  plainRackTile,
+  stepBlankLabel,
+} from "./common";
 import { StandardEnglishAlphabet } from "../../constants/alphabets";
 
 // English: the blank and A to Z
@@ -44,4 +49,14 @@ it("plays a blank showing a letter as the blank it is", () => {
   expect(resp?.newDisplayedRack).toStrictEqual([
     0x80, 0x80, 15, 0x80, 20, 21, 22,
   ]);
+});
+
+it("keeps the letters the blanks on the rack show, from the left", () => {
+  // shown: a gap, a blank showing E, A, a blank showing S; the rack has
+  // its blanks first
+  expect(
+    keepBlankLabels([0x80, 0x80 | 5, 1, 0x80 | 19], [0, 0, 1, 12]),
+  ).toStrictEqual([0x80 | 5, 0x80 | 19, 1, 12]);
+  // a blank that was played comes back as a blank
+  expect(keepBlankLabels([0x80, 1], [0, 1])).toStrictEqual([0, 1]);
 });

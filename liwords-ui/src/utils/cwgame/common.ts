@@ -30,6 +30,19 @@ export const isRackBlank = (ml: MachineLetter): boolean =>
 export const plainRackTile = (ml: MachineLetter): MachineLetter =>
   ml > EmptyRackSpaceMachineLetter ? BlankMachineLetter : ml;
 
+// The rack given, with the letters shown on the blanks of the rack shown
+// (see isRackBlank) put on its blanks, in order from the left.
+export const keepBlankLabels = (
+  shown: Array<MachineLetter>,
+  rack: Array<MachineLetter>,
+): Array<MachineLetter> => {
+  const labels = shown.filter((ml) => ml > EmptyRackSpaceMachineLetter);
+  let next = 0;
+  return rack.map((ml) =>
+    ml === BlankMachineLetter && next < labels.length ? labels[next++] : ml,
+  );
+};
+
 // The blank's letter one step on (delta 1) or back (delta -1), in the
 // alphabet's order, numLetters counting the blank: no letter, then each
 // letter, then no letter again.
