@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { DndProvider } from "react-dnd";
 import { TouchBackend } from "react-dnd-touch-backend";
-import { Rack } from "./rack";
+import { BUBBLE_MS, Rack } from "./rack";
 import { HOLD_MS, REPEAT_MS } from "./blank_stepper";
 import { StandardEnglishAlphabet } from "../constants/alphabets";
 
@@ -109,4 +109,16 @@ it("leaves other tiles, and a blank that may not be stepped, alone", () => {
   expect(fireEvent.contextMenu(slot(still, 1).querySelector(".tile")!)).toBe(
     true,
   );
+});
+
+it("shows the blank's letter above it while stepped, then not", () => {
+  const { container } = renderRack(() => {});
+  expect(container.querySelector(".blank-bubble")).toBeNull();
+  down(slot(container, 1));
+  up();
+  expect(
+    slot(container, 1).querySelector(".blank-bubble .tile"),
+  ).not.toBeNull();
+  wait(BUBBLE_MS);
+  expect(container.querySelector(".blank-bubble")).toBeNull();
 });

@@ -55,6 +55,9 @@ type Props = {
 
 const RACK_DROP_RESULT = { rack: true };
 
+// how long the blank's bubble stays after its last step
+export const BUBBLE_MS = 600;
+
 export const prefersReducedMotion = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -162,7 +165,19 @@ export const Rack = React.memo((props: Props) => {
     props.grabbable,
   );
 
-  const blankStepper = useBlankStepper(props.onBlankStep);
+  // While a blank is stepped, a copy of it shows above, where the finger
+  // pressing it does not cover it, until a moment after the last step.
+  const [bubbleAt, setBubbleAt] = useState<number | null>(null);
+  const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const showBubble = useCallback((idx: number) => {
+    setBubbleAt(idx);
+    clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = setTimeout(() => setBubbleAt(null), BUBBLE_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(bubbleTimerRef.current), []);
+  const blankStepper = useBlankStepper(props.onBlankStep, showBubble);
 
   const lettersRef = useRef(props.letters);
   lettersRef.current = props.letters;
@@ -282,6 +297,18 @@ export const Rack = React.memo((props: Props) => {
                 : undefined
             }
           />
+          {bubbleAt === n && isRackBlank(letter) && (
+            <div className="blank-bubble">
+              <Tile
+                letter={letter}
+                alphabet={props.alphabet}
+                value={0}
+                lastPlayed={false}
+                playerOfTile={props.tileColorId}
+                grabbable={false}
+              />
+            </div>
+          )}
         </div>,
       );
     }
