@@ -30,6 +30,7 @@ export const BotTypesEnumProperties = {
       "Our DeepBlueDog, BestBot is the best word-game AI out there",
     botCode: (lexicon: string) => BotRequest_BotCode.SIMMING_BOT,
     image: bestbot,
+    dog: true,
     voidonly: false,
   },
   [BotTypesEnum.MASTER]: {
@@ -40,6 +41,7 @@ export const BotTypesEnumProperties = {
       "Knows all the words; always makes the best play before simulation",
     botCode: (lexicon: string) => BotRequest_BotCode.HASTY_BOT,
     image: hastybot,
+    dog: true,
     voidonly: false,
   },
   [BotTypesEnum.EXPERT]: {
@@ -50,6 +52,7 @@ export const BotTypesEnumProperties = {
       "Knows all the words, but will make some strategic mistakes",
     botCode: (lexicon: string) => BotRequest_BotCode.LEVEL4_PROBABILISTIC,
     image: steebot,
+    dog: false,
     voidonly: false,
   },
   [BotTypesEnum.INTERMEDIATE]: {
@@ -65,6 +68,7 @@ export const BotTypesEnumProperties = {
         ? BotRequest_BotCode.LEVEL4_COMMON_WORD_BOT
         : BotRequest_BotCode.LEVEL3_PROBABILISTIC,
     image: betterbot,
+    dog: false,
     voidonly: false,
   },
   [BotTypesEnum.EASY]: {
@@ -82,6 +86,7 @@ export const BotTypesEnumProperties = {
         ? BotRequest_BotCode.LEVEL2_COMMON_WORD_BOT
         : BotRequest_BotCode.LEVEL2_PROBABILISTIC,
     image: basicbot,
+    dog: false,
     voidonly: false,
   },
   [BotTypesEnum.BEGINNER]: {
@@ -97,6 +102,7 @@ export const BotTypesEnumProperties = {
         ? BotRequest_BotCode.LEVEL1_COMMON_WORD_BOT
         : BotRequest_BotCode.LEVEL1_PROBABILISTIC,
     image: beginnerbot,
+    dog: true,
     voidonly: true,
   },
 };

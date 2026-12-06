@@ -5,6 +5,7 @@ import ExternalLink from "../assets/external-link.svg?react";
 import { Link } from "react-router";
 import { Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { LoginWithPatreonLink } from "../settings/integrations";
+import { useSquish } from "../shared/pettable_dog";
 import PatreonLogo from "../assets/patreon.svg?react";
 import { GetSubscriptionCriteriaResponse } from "../gen/api/proto/user_service/user_service_pb";
 
@@ -45,6 +46,39 @@ const nextChargeDate = (lastChargeDate: Date) => {
     day: "numeric",
     year: "numeric",
   });
+};
+
+interface BotImageProps {
+  src: string;
+  alt: string;
+  dog: boolean;
+}
+
+// A bot's picture. A dog's squishes when pressed, and the press does not pick
+// the bot, nor open or close the picker (which toggles on mousedown and picks
+// on click), and keeps the focus where it is.
+const BotImage = (props: BotImageProps) => {
+  const squish = useSquish();
+  return (
+    <img
+      className={
+        props.dog
+          ? `bot-selector-image ${squish.className}`
+          : "bot-selector-image"
+      }
+      src={props.src}
+      alt={props.alt}
+      {...(props.dog && {
+        ...squish.handlers,
+        draggable: false,
+        onClick: (e: React.MouseEvent) => e.stopPropagation(),
+        onMouseDown: (e: React.MouseEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+        },
+      })}
+    />
+  );
 };
 
 const BotSelector: React.FC<BotSelectorProps> = ({
@@ -94,10 +128,10 @@ const BotSelector: React.FC<BotSelectorProps> = ({
             className={`bot-selector-item ${displayPtCallout ? "bot-selector-item-disabled" : ""}`}
           >
             <div className="bot-selector-item-layout">
-              <img
-                className="bot-selector-image"
+              <BotImage
                 src={BotTypesEnumProperties[k].image}
                 alt={BotTypesEnumProperties[k].userVisible}
+                dog={!!BotTypesEnumProperties[k].dog}
               />
               <div className="bot-selector-info">
                 <div className="bot-selector-name-and-short-desc">
