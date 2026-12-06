@@ -1,5 +1,13 @@
-import { FullResetInputs, needsFullReset } from "./board_panel_utils";
-import { EphemeralTile, MachineLetter } from "../utils/cwgame/common";
+import {
+  FullResetInputs,
+  keptThenDrawn,
+  needsFullReset,
+} from "./board_panel_utils";
+import {
+  EmptyRackSpaceMachineLetter,
+  EphemeralTile,
+  MachineLetter,
+} from "../utils/cwgame/common";
 
 const dim = 15;
 
@@ -174,5 +182,34 @@ describe("reinstating a premove the opponent's phony displaced", () => {
         numEventsChanged: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("keptThenDrawn", () => {
+  const gap = EmptyRackSpaceMachineLetter;
+
+  it("keeps the leave as arranged and puts the drawn tiles after it", () => {
+    // shown --I--SN (I S N as 9 19 14) after playing RATE; the new rack,
+    // in order, is A E F I N R S (1 5 6 9 14 18 19)
+    expect(
+      keptThenDrawn([gap, gap, 9, gap, gap, 19, 14], [1, 5, 6, 9, 14, 18, 19]),
+    ).toEqual({ kept: [9, 19, 14], drawn: [1, 5, 6, 18] });
+  });
+
+  it("counts a drawn tile like a kept one as drawn", () => {
+    // kept one S, drew another S
+    expect(keptThenDrawn([gap, 19, gap], [19, 19, 1])).toEqual({
+      kept: [19],
+      drawn: [19, 1],
+    });
+  });
+
+  it("keeps a blank, and the letter it shows", () => {
+    expect(keptThenDrawn([0, gap], [0, 1])).toEqual({ kept: [0], drawn: [1] });
+    // a blank showing E (0x80 | 5) is kept, still showing it
+    expect(keptThenDrawn([0x85, gap], [0, 1])).toEqual({
+      kept: [0x85],
+      drawn: [1],
+    });
   });
 });

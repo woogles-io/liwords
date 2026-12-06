@@ -88,13 +88,18 @@ import { GameMetadataService } from "../gen/api/proto/game_service/game_service_
 
 import { RackEditor } from "./rack_editor";
 import { ANALYZER_LAB_KEY, ANALYZER_LAB_WHAT_IF_KEY } from "./analyzer_lab";
-import { BLANK_LETTERS_KEY, CONFIRM_PLAY_KEY } from "./play_prefs";
+import {
+  BLANK_LETTERS_KEY,
+  CONFIRM_PLAY_KEY,
+  DRAWN_APART_KEY,
+} from "./play_prefs";
 import { whatIfRack, whatIfRackRefusal, whatIfSideOf } from "./what_if";
 import { useExamineStoreContext } from "../store/store";
 import {
   shuffleLetters,
   gcgExport,
   backupKey,
+  keptThenDrawn,
   needsFullReset,
 } from "./board_panel_utils";
 import { handleBlindfoldKeydown } from "./blindfold_mode";
@@ -486,6 +491,7 @@ export const BoardPanel = React.memo((props: Props) => {
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
   const lastGameIDRef = useRef<string>(undefined);
   const lastIsExaminingRef = useRef<boolean>(undefined);
+  const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
     isMyTurn: boolean;
@@ -498,6 +504,7 @@ export const BoardPanel = React.memo((props: Props) => {
       show: boolean;
     };
     placedTilesTempScore: number | undefined;
+    drawnApart: boolean;
   }>(undefined);
   readOnlyEffectDependenciesRef.current = {
     displayedRack,
@@ -506,6 +513,7 @@ export const BoardPanel = React.memo((props: Props) => {
     dim: props.board.dim,
     arrowProperties,
     placedTilesTempScore,
+    drawnApart,
   };
 
   // Need to sync state to props here whenever the board changes.
@@ -541,6 +549,7 @@ export const BoardPanel = React.memo((props: Props) => {
     // Do not reset if considering a new placement move when challenging.
     if (fullReset || (bak && dep.placedTiles.size === 0)) {
       backupStatesRef.current.clear();
+      const justPlayed = clearBackupRef.current;
       if (!clearBackupRef.current) {
         const lastRack = lastRackRef.current;
         if (lastLetters && lastRack && dep.displayedRack.length) {
@@ -582,7 +591,15 @@ export const BoardPanel = React.memo((props: Props) => {
             // ignore invalid data
           }
         }
-        if (!restored && sharedEnableAutoShuffle) {
+        if (!restored && dep.drawnApart && justPlayed && !isExamining) {
+          // after this player's own play: what was left, as arranged, then
+          // what was drawn
+          const { kept, drawn } = keptThenDrawn(dep.displayedRack, rack);
+          rack = [
+            ...kept,
+            ...(sharedEnableAutoShuffle ? shuffleLetters(drawn) : drawn),
+          ];
+        } else if (!restored && sharedEnableAutoShuffle) {
           rack = shuffleLetters(rack);
         }
         if (!restored && !isExamining && lastGameIDRef.current === gameID) {

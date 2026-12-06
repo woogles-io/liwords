@@ -10,6 +10,27 @@ import { Client } from "@connectrpc/connect";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 import { flashError } from "../utils/hooks/connect";
 
+// The rack after a play, kept tiles first: the tiles left on the rack as it
+// was shown, in that order, then the tiles drawn, in the new rack's order.
+// A tile of the new rack counts as kept while the old rack still has one
+// like it. A kept blank keeps the letter it showed (see isRackBlank).
+export const keptThenDrawn = (
+  shownRack: Array<MachineLetter>,
+  newRack: Array<MachineLetter>,
+): { kept: Array<MachineLetter>; drawn: Array<MachineLetter> } => {
+  const drawn = [...newRack];
+  const kept: Array<MachineLetter> = [];
+  for (const ml of shownRack) {
+    if (ml === EmptyRackSpaceMachineLetter) continue;
+    const i = drawn.indexOf(plainRackTile(ml));
+    if (i >= 0) {
+      kept.push(ml);
+      drawn.splice(i, 1);
+    }
+  }
+  return { kept, drawn };
+};
+
 // Shuffle the letters in a rack, preserving gaps.
 export function shuffleLetters(a: Array<MachineLetter>): Array<MachineLetter> {
   const alistWithGaps = [...a];
