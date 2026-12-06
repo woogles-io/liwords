@@ -24,7 +24,6 @@ import {
   EmptyBoardSpaceMachineLetter,
   BlankMachineLetter,
   isRackBlank,
-  keepBlankLabels,
   plainRackTile,
   stepBlankLabel,
 } from "../utils/cwgame/common";
@@ -99,6 +98,7 @@ import {
   shuffleLetters,
   gcgExport,
   backupKey,
+  carryBlankLabels,
   keptThenDrawn,
   needsFullReset,
 } from "./board_panel_utils";
@@ -490,6 +490,9 @@ export const BoardPanel = React.memo((props: Props) => {
   const lastNumEventsRef = useRef<number>(undefined);
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
   const lastGameIDRef = useRef<string>(undefined);
+  // how many blanks the player's last exchange gave back, whose letters are
+  // not to be kept
+  const exchangedBlanksRef = useRef(0);
   const lastIsExaminingRef = useRef<boolean>(undefined);
   const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
   const readOnlyEffectDependenciesRef = useRef<{
@@ -591,6 +594,8 @@ export const BoardPanel = React.memo((props: Props) => {
             // ignore invalid data
           }
         }
+        const exchangedBlanks = exchangedBlanksRef.current;
+        exchangedBlanksRef.current = 0;
         if (!restored && dep.drawnApart && justPlayed && !isExamining) {
           // after this player's own play: what was left, as arranged, then
           // what was drawn
@@ -603,8 +608,7 @@ export const BoardPanel = React.memo((props: Props) => {
           rack = shuffleLetters(rack);
         }
         if (!restored && !isExamining && lastGameIDRef.current === gameID) {
-          // a blank kept from the rack shown keeps the letter it showed
-          rack = keepBlankLabels(dep.displayedRack, rack);
+          rack = carryBlankLabels(dep.displayedRack, rack, exchangedBlanks);
         }
         setDisplayedRack(rack);
         setPlacedTiles(new Set<EphemeralTile>());
@@ -1278,6 +1282,9 @@ export const BoardPanel = React.memo((props: Props) => {
   const handleExchangeModalOk = useCallback(
     (exchangedTiles: Array<MachineLetter>) => {
       setCurrentMode("NORMAL");
+      exchangedBlanksRef.current = exchangedTiles.filter(
+        (ml) => ml === BlankMachineLetter,
+      ).length;
       makeMove("exchange", exchangedTiles);
     },
     [makeMove, setCurrentMode],

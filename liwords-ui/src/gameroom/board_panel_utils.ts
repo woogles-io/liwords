@@ -3,6 +3,7 @@ import {
   EmptyBoardSpaceMachineLetter,
   EmptyRackSpaceMachineLetter,
   EphemeralTile,
+  keepBlankLabels,
   plainRackTile,
 } from "../utils/cwgame/common";
 import { PlayerInfo } from "../gen/api/proto/ipc/omgwords_pb";
@@ -30,6 +31,19 @@ export const keptThenDrawn = (
   }
   return { kept, drawn };
 };
+
+// The next rack in the same game, a blank kept from the rack shown keeping
+// the letter it showed. Not when the rack already carries letters (the tiles
+// kept apart carry theirs), nor after an exchange that gave a blank back,
+// when which blank was kept is not known.
+export const carryBlankLabels = (
+  shownRack: Array<MachineLetter>,
+  rack: Array<MachineLetter>,
+  exchangedBlanks: number,
+): Array<MachineLetter> =>
+  exchangedBlanks > 0 || rack.some((ml) => ml > EmptyRackSpaceMachineLetter)
+    ? rack
+    : keepBlankLabels(shownRack, rack);
 
 // Shuffle the letters in a rack, preserving gaps.
 export function shuffleLetters(a: Array<MachineLetter>): Array<MachineLetter> {

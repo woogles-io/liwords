@@ -1,5 +1,6 @@
 import {
   FullResetInputs,
+  carryBlankLabels,
   keptThenDrawn,
   needsFullReset,
 } from "./board_panel_utils";
@@ -211,5 +212,23 @@ describe("keptThenDrawn", () => {
       kept: [0x85],
       drawn: [1],
     });
+  });
+});
+
+describe("carryBlankLabels", () => {
+  it("lets a kept blank keep its letter in the next rack", () => {
+    // shown: a blank showing E, then gaps; next rack: the blank, A, B
+    expect(carryBlankLabels([0x85, 0x80, 0x80], [0, 1, 2], 0)).toEqual([
+      0x85, 1, 2,
+    ]);
+  });
+
+  it("gives no second blank a letter already carried", () => {
+    // the kept blank carries E already; the drawn blank stays a blank
+    expect(carryBlankLabels([0x85, 0x80], [0x85, 0], 0)).toEqual([0x85, 0]);
+  });
+
+  it("keeps no letter after an exchange that gave a blank back", () => {
+    expect(carryBlankLabels([0x85, 0], [0, 1], 1)).toEqual([0, 1]);
   });
 });
