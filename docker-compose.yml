@@ -74,18 +74,31 @@ services:
   bot:
     build:
       context: ../macondo
-      dockerfile: Dockerfile-bot-dev
+      # Go and Zig: the bot plays through macondo's Zig engine, which the
+      # command below builds from the mounted checkout.
+      dockerfile_inline: |
+        FROM golang:alpine
+        ARG ZIG_VERSION=0.17.1
+        RUN apk add --no-cache git make build-base curl xz
+        RUN curl -sSfL https://ziglang.org/download/$${ZIG_VERSION}/zig-$$(uname -m)-linux-$${ZIG_VERSION}.tar.xz | tar -xJ -C /opt \
+          && ln -s /opt/zig-*-linux-$${ZIG_VERSION}/zig /usr/local/bin/zig
+        COPY go.mod go.sum /opt/
+        RUN cd /opt && go mod download
+        WORKDIR /opt/program
     environment:
       MACONDO_DATA_PATH: /opt/program/data
       MACONDO_NATS_URL: nats://nats:4222
       MACONDO_DEBUG: 1
       MACONDO_WOLGES_AWSM_URL: http://wolges_awsm:4500
+      MACONDO_ZIG_ENGINE: /opt/zig-out/bin/macondo-zig
     volumes:
       - ../macondo:/opt/program:rw
       # Use the same gaddag files we use for the WASM integration.
       - ./data/lexica/gaddag:/opt/program/data/lexica/gaddag
       - ${AWS_CREDENTIALS_PATH:-~/.aws}:/root/.aws:ro
-    command: sh -c "go run -race cmd/bot/*.go"
+    # The engine's build goes outside the mounted checkout, so it doesn't
+    # mix with a host build.
+    command: sh -c "cd zigcore && zig build -Doptimize=ReleaseFast -p /opt/zig-out --cache-dir /root/.cache/zig-local && cd .. && go run -race cmd/bot/*.go"
     depends_on: ["nats"]
     networks:
       - aeronet
