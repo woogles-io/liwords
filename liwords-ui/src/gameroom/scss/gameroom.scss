@@ -1068,10 +1068,20 @@ p.streak-loss {
     }
 
     .ca-ply-details {
-      padding: 4px 8px;
+      padding: 4px 8px 8px 16px;
+      white-space: normal;
+
+      // Zero width so the table's columns size without it, then as wide as
+      // the row: the text wraps and the ply table scrolls rather than
+      // widening the table past the panel.
+      .ca-ply-details-body {
+        width: 0;
+        min-width: 100%;
+        overflow-x: auto;
+      }
 
       .ca-ply-iters {
-        font-size: 12px;
+        font-size: 11px;
         margin-bottom: 3px;
 
         color: m($gray-medium);
@@ -1079,11 +1089,21 @@ p.streak-loss {
 
       .ca-ply-table {
         font-family: $font-monospaced;
-        font-size: 14px;
+        font-size: 11px;
         width: auto;
 
+        th {
+          font-size: 10px;
+          padding: 1px 10px 1px 0;
+        }
+
         td {
-          padding: 1px 12px 1px 0;
+          padding: 1px 10px 1px 0;
+        }
+
+        th:last-child,
+        td:last-child {
+          padding-right: 0;
         }
       }
     }

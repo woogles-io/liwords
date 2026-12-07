@@ -59,7 +59,10 @@ it("shows the sim's totals and a play's endgame result and time", () => {
   expect(screen.getByText(/1,090 rollouts, 750 µs each/)).toBeTruthy();
   expect(screen.getByText(/The bag emptied in 1,012 of these/)).toBeTruthy();
   expect(screen.getByText(/won 25\.9%/)).toBeTruthy();
-  expect(screen.getByText("78 rollouts")).toBeTruthy();
+  // Each ply's rollouts, as fewer than all reached the second.
+  expect(screen.getByText("Reached")).toBeTruthy();
+  expect(screen.getByText("all")).toBeTruthy();
+  expect(screen.getByText("78")).toBeTruthy();
 });
 
 it("shows older results as before", () => {
@@ -85,4 +88,5 @@ it("shows older results as before", () => {
   expect(screen.queryByText(/in all/)).toBeNull();
   fireEvent.click(screen.getByTitle("Show ply details"));
   expect(screen.queryByText(/bag emptied/)).toBeNull();
+  expect(screen.queryByText("Reached")).toBeNull();
 });
