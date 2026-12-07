@@ -500,46 +500,75 @@ const PlyDetailsRow: React.FC<{
   const activePlies = plyStats.filter(
     (ps) => ps.rollouts > 0 || ps.scoreMean !== 0 || ps.scoreStdev !== 0,
   );
-  const hasPlyCounts = plyStats.some((ps) => ps.rollouts > 0);
+  // Each ply's count only when some ply has fewer than all the rollouts:
+  // otherwise every row would repeat the total above the table.
+  const showReached = activePlies.some(
+    (ps) => ps.rollouts > 0 && ps.rollouts < iterations,
+  );
   return (
     <tr>
       <td colSpan={colSpan} className="ca-ply-details">
-        <div className="ca-ply-iters">
-          {plural(iterations, "rollout")}
-          {rolloutMs > 0 && iterations > 0
-            ? `, ${formatPerRollout(rolloutMs / iterations)} each`
-            : ""}
-        </div>
-        {endgameRollouts > 0 && (
+        {/* Never wider than the table: a wide row here would push its last
+            columns, and the button that closes this, out of the panel. */}
+        <div className="ca-ply-details-body">
           <div className="ca-ply-iters">
-            The bag emptied in {endgameRollouts.toLocaleString()} of these (
-            {((endgameRollouts / Math.max(iterations, 1)) * 100).toFixed(0)}
-            %). Those endgames were solved
-            {endgamePlies > 0
-              ? ` (${endgamePlies}-ply search, then greedy playout)`
-              : ""}
-            : won {(endgameWinProb * 100).toFixed(1)}%.
-            {endgameRollouts < iterations
-              ? " The others played on with static moves."
+            {plural(iterations, "rollout")}
+            {rolloutMs > 0 && iterations > 0
+              ? `, ${formatPerRollout(rolloutMs / iterations)} each`
               : ""}
           </div>
-        )}
-        <table className="ca-ply-table">
-          <tbody>
-            {activePlies.map((ps) => (
-              <tr key={ps.ply}>
-                <td>
-                  Ply {ps.ply} ({ps.ply % 2 === 1 ? "Opp" : "You"})
-                </td>
-                <td>
-                  Avg {ps.scoreMean.toFixed(1)}, σ {ps.scoreStdev.toFixed(1)}
-                </td>
-                <td>Bingo {(ps.bingoPct * 100).toFixed(1)}%</td>
-                {hasPlyCounts && <td>{plural(ps.rollouts, "rollout")}</td>}
+          {endgameRollouts > 0 && (
+            <div className="ca-ply-iters">
+              The bag emptied in {endgameRollouts.toLocaleString()} of these (
+              {((endgameRollouts / Math.max(iterations, 1)) * 100).toFixed(0)}
+              %). Those endgames were solved
+              {endgamePlies > 0
+                ? ` (${endgamePlies}-ply search, then greedy playout)`
+                : ""}
+              : won {(endgameWinProb * 100).toFixed(1)}%.
+              {endgameRollouts < iterations
+                ? " The others played on with static moves."
+                : ""}
+            </div>
+          )}
+          <table className="ca-ply-table">
+            <thead>
+              <tr>
+                <th>Ply</th>
+                <th className="ca-num">Avg</th>
+                <th className="ca-num">σ</th>
+                <th className="ca-num">Bingo</th>
+                {showReached && (
+                  <th
+                    className="ca-num"
+                    title="Rollouts that reached this ply. The rest had gone to an endgame search, or the game had ended."
+                  >
+                    Reached
+                  </th>
+                )}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {activePlies.map((ps) => (
+                <tr key={ps.ply}>
+                  <td>
+                    {ps.ply} {ps.ply % 2 === 1 ? "Opp" : "You"}
+                  </td>
+                  <td className="ca-num">{ps.scoreMean.toFixed(1)}</td>
+                  <td className="ca-num">{ps.scoreStdev.toFixed(1)}</td>
+                  <td className="ca-num">{(ps.bingoPct * 100).toFixed(1)}%</td>
+                  {showReached && (
+                    <td className="ca-num">
+                      {ps.rollouts < iterations
+                        ? ps.rollouts.toLocaleString()
+                        : "all"}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </td>
     </tr>
   );
