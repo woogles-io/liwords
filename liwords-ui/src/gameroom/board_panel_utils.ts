@@ -3,6 +3,7 @@ import {
   EmptyBoardSpaceMachineLetter,
   EmptyRackSpaceMachineLetter,
   EphemeralTile,
+  plainRackTile,
 } from "../utils/cwgame/common";
 import { PlayerInfo } from "../gen/api/proto/ipc/omgwords_pb";
 import { Client } from "@connectrpc/connect";
@@ -155,7 +156,9 @@ export function needsFullReset(inputs: FullResetInputs): boolean {
           const ml = ephemeralTile.letter;
           return (ml & 0x80) !== 0 ? 0 : ml;
         }),
-        ...displayedRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter),
+        ...displayedRack
+          .filter((ml) => ml !== EmptyRackSpaceMachineLetter)
+          .map(plainRackTile),
       ].sort(),
     ) !== JSON.stringify([...currentRack].sort())
   ) {

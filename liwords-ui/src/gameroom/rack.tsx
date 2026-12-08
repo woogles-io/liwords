@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useDragDropManager, useDrop, XYCoord } from "react-dnd";
 import Tile, { TILE_TYPE } from "./tile";
-import { MachineLetter, MachineWord } from "../utils/cwgame/common";
+import { useBlankStepper } from "./blank_stepper";
+import {
+  MachineLetter,
+  MachineWord,
+  isRackBlank,
+} from "../utils/cwgame/common";
 import { Alphabet, scoreFor } from "../constants/alphabets";
 import {
   RackDragState,
@@ -37,6 +42,9 @@ type Props = {
   grabbable: boolean;
   alphabet: Alphabet;
   onTileClick?: (idx: number) => void;
+  // Set while a blank may be given a letter to try, stepped through by
+  // pressing it (blank_stepper.ts).
+  onBlankStep?: (idx: number, delta: number) => void;
   selected?: Set<number>;
   rearrangeRack?: (newRack: Array<MachineLetter>) => void;
   returnToRack?: (
@@ -46,6 +54,9 @@ type Props = {
 };
 
 const RACK_DROP_RESULT = { rack: true };
+
+// how long the blank's bubble stays after its last step
+export const BUBBLE_MS = 600;
 
 export const prefersReducedMotion = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -154,6 +165,20 @@ export const Rack = React.memo((props: Props) => {
     props.grabbable,
   );
 
+  // While a blank is stepped, a copy of it shows above, where the finger
+  // pressing it does not cover it, until a moment after the last step.
+  const [bubbleAt, setBubbleAt] = useState<number | null>(null);
+  const bubbleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const showBubble = useCallback((idx: number) => {
+    setBubbleAt(idx);
+    clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = setTimeout(() => setBubbleAt(null), BUBBLE_MS);
+  }, []);
+  useEffect(() => () => clearTimeout(bubbleTimerRef.current), []);
+  const blankStepper = useBlankStepper(props.onBlankStep, showBubble);
+
   const lettersRef = useRef(props.letters);
   lettersRef.current = props.letters;
   const rearrangeRef = useRef(props.rearrangeRack);
@@ -234,6 +259,11 @@ export const Rack = React.memo((props: Props) => {
         <div
           key={`tile_${n}`}
           data-rack-slot={n}
+          onPointerDown={
+            props.onBlankStep && isRackBlank(letter)
+              ? (e) => blankStepper.onPointerDown(n, e)
+              : undefined
+          }
           style={
             dragState
               ? {
@@ -261,7 +291,24 @@ export const Rack = React.memo((props: Props) => {
                 props.onTileClick(n);
               }
             }}
+            onContextMenu={
+              props.onBlankStep && isRackBlank(letter)
+                ? blankStepper.onContextMenu
+                : undefined
+            }
           />
+          {bubbleAt === n && isRackBlank(letter) && (
+            <div className="blank-bubble">
+              <Tile
+                letter={letter}
+                alphabet={props.alphabet}
+                value={0}
+                lastPlayed={false}
+                playerOfTile={props.tileColorId}
+                grabbable={false}
+              />
+            </div>
+          )}
         </div>,
       );
     }

@@ -54,6 +54,18 @@ it("resets when the tiles do not add up to the rack", () => {
   );
 });
 
+it("keeps a blank showing a letter as the blank it is", () => {
+  // the rack holds a blank; on the rack it shows E (0x80 | 5)
+  expect(
+    needsFullReset(
+      inputs({
+        currentRack: [3, 1, 20, 5, 19, 9, 0],
+        displayedRack: [5, 19, 9, 0x85],
+      }),
+    ),
+  ).toBe(false);
+});
+
 it("resets while examining", () => {
   expect(needsFullReset(inputs({ isExamining: true }))).toBe(true);
 });

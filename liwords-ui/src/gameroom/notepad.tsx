@@ -17,7 +17,7 @@ import {
   contiguousTilesFromTileSet,
   simpletile,
 } from "../utils/cwgame/scoring";
-import { Direction, isMobile } from "../utils/cwgame/common";
+import { Direction, isMobile, plainRackTile } from "../utils/cwgame/common";
 import { BoopSounds } from "../sound/boop";
 import {
   machineLetterToRune,
@@ -148,7 +148,8 @@ export const Notepad = React.memo((props: NotepadProps) => {
     let play = "";
     let position = "";
     const leave = machineWordToRunes(
-      sortTiles(displayedRack, gameContext.alphabet),
+      // a blank showing a letter is written as a blank
+      sortTiles(displayedRack.map(plainRackTile), gameContext.alphabet),
       gameContext.alphabet,
     );
     if (contiguousTiles?.length === 2) {

@@ -16,7 +16,7 @@ import {
   machineLetterToRune,
 } from "../../constants/alphabets";
 import { isDesignatedBlankMachineLetter } from "./common";
-import { BlankMachineLetter } from "./common";
+import { BlankMachineLetter, isRackBlank } from "./common";
 
 const NormalizedBackspace = "BACKSPACE";
 const NormalizedSpace = " ";
@@ -261,7 +261,8 @@ export const handleKeyPress = (
     };
   }
 
-  const blankIdx = unplacedTiles.indexOf(BlankMachineLetter);
+  // a blank showing a letter is a blank all the same
+  const blankIdx = unplacedTiles.findIndex(isRackBlank);
   let existed = false;
   const typedML = getMachineLetterForKey(normalizedKey, alphabet);
   const wantsBlank = normalizedKey === key; // User typed uppercase (Shift+letter)

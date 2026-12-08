@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,6 +23,10 @@ import {
   MachineLetter,
   EmptyBoardSpaceMachineLetter,
   BlankMachineLetter,
+  isRackBlank,
+  keepBlankLabels,
+  plainRackTile,
+  stepBlankLabel,
 } from "../utils/cwgame/common";
 
 import GameBoard from "./board";
@@ -83,7 +88,7 @@ import { GameMetadataService } from "../gen/api/proto/game_service/game_service_
 
 import { RackEditor } from "./rack_editor";
 import { ANALYZER_LAB_KEY, ANALYZER_LAB_WHAT_IF_KEY } from "./analyzer_lab";
-import { CONFIRM_PLAY_KEY } from "./play_prefs";
+import { BLANK_LETTERS_KEY, CONFIRM_PLAY_KEY } from "./play_prefs";
 import { whatIfRack, whatIfRackRefusal, whatIfSideOf } from "./what_if";
 import { useExamineStoreContext } from "../store/store";
 import {
@@ -479,6 +484,7 @@ export const BoardPanel = React.memo((props: Props) => {
   const lastLettersRef = useRef<Array<MachineLetter>>(undefined);
   const lastNumEventsRef = useRef<number>(undefined);
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
+  const lastGameIDRef = useRef<string>(undefined);
   const lastIsExaminingRef = useRef<boolean>(undefined);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
@@ -563,7 +569,10 @@ export const BoardPanel = React.memo((props: Props) => {
               const parsed = JSON.parse(savedRack) as Array<number>;
               if (
                 parsed.length === rack.length &&
-                [...parsed].sort().every((v, i) => v === [...rack].sort()[i])
+                parsed
+                  .map(plainRackTile)
+                  .sort()
+                  .every((v, i) => v === [...rack].sort()[i])
               ) {
                 rack = parsed;
                 restored = true;
@@ -575,6 +584,10 @@ export const BoardPanel = React.memo((props: Props) => {
         }
         if (!restored && sharedEnableAutoShuffle) {
           rack = shuffleLetters(rack);
+        }
+        if (!restored && !isExamining && lastGameIDRef.current === gameID) {
+          // a blank kept from the rack shown keeps the letter it showed
+          rack = keepBlankLabels(dep.displayedRack, rack);
         }
         setDisplayedRack(rack);
         setPlacedTiles(new Set<EphemeralTile>());
@@ -590,6 +603,7 @@ export const BoardPanel = React.memo((props: Props) => {
     lastLettersRef.current = props.board.letters;
     lastNumEventsRef.current = props.events.length;
     lastRackRef.current = props.currentRack;
+    lastGameIDRef.current = gameID;
   }, [
     isExamining,
     gameID,
@@ -1085,6 +1099,33 @@ export const BoardPanel = React.memo((props: Props) => {
       setCurrentMode,
     ],
   );
+
+  // A blank on the rack is given a letter to try, one step at a time (see
+  // isRackBlank): a reminder only, kept with the tile as the rack moves.
+  const stepBlank = useCallback(
+    (rackIndex: number, delta: number) => {
+      const ml = displayedRack[rackIndex];
+      if (ml === undefined || !isRackBlank(ml)) return;
+      const rack = [...displayedRack];
+      rack[rackIndex] = stepBlankLabel(
+        ml,
+        delta,
+        props.alphabet.letters.length,
+      );
+      setDisplayedRack(rack);
+    },
+    [displayedRack, props.alphabet.letters.length, setDisplayedRack],
+  );
+
+  const [blankLetters] = useLocalStorageBool(BLANK_LETTERS_KEY);
+  // turned off, here or in another tab, the blanks on the rack show no
+  // letter again, before the rack is drawn
+  useLayoutEffect(() => {
+    if (blankLetters) return;
+    if (displayedRack.some((ml) => ml > EmptyRackSpaceMachineLetter)) {
+      setDisplayedRack(displayedRack.map(plainRackTile));
+    }
+  }, [blankLetters, displayedRack, setDisplayedRack]);
 
   const clickToBoard = useCallback(
     (rackIndex: number) => {
@@ -1657,7 +1698,9 @@ export const BoardPanel = React.memo((props: Props) => {
               <RackEditor
                 tileColorId={tileColorId}
                 boardLetters={props.board.letters}
-                currentRack={rackEditorPrefill ?? displayedRack}
+                currentRack={
+                  rackEditorPrefill ?? displayedRack.map(plainRackTile)
+                }
                 alphabet={props.alphabet}
                 rackCallback={(rack: MachineWord) => {
                   if (whatIfRackEditing) {
@@ -1700,6 +1743,9 @@ export const BoardPanel = React.memo((props: Props) => {
               grabbable
               returnToRack={returnToRack}
               onTileClick={clickToBoard}
+              onBlankStep={
+                blankLetters && !arrowProperties.show ? stepBlank : undefined
+              }
               rearrangeRack={rearrangeRack}
               alphabet={props.alphabet}
             />
