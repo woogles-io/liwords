@@ -23,9 +23,9 @@ package xwordgame
 
 import (
 	"fmt"
-	"math/rand/v2"
 
 	"github.com/domino14/word-golib/tilemapping"
+	"lukechampine.com/frand"
 )
 
 // Rand is the source of randomness for tile draws. *math/rand/v2.Rand
@@ -36,14 +36,18 @@ type Rand interface {
 	IntN(n int) int
 }
 
-// DefaultRand is the source used when a nil Rand is passed. The math/rand/v2
-// global source is seeded randomly at process start and is ChaCha8-based, which
-// is plenty for dealing tiles.
-var DefaultRand Rand = globalRand{}
+// DefaultRand is the source used when a nil Rand is passed: frand, a
+// cryptographically strong generator seeded from crypto/rand, as macondo's
+// bag uses. Predicting the bag would be cheating, so draws need a generator
+// that promises to be unpredictable. math/rand/v2's top-level functions run
+// on ChaCha8 too, but Go documents the package as unfit for security-
+// sensitive work, and its runtime seeding has a fallback for when system
+// entropy can't be read; frand refuses to start instead.
+var DefaultRand Rand = cryptoRand{}
 
-type globalRand struct{}
+type cryptoRand struct{}
 
-func (globalRand) IntN(n int) int { return rand.IntN(n) }
+func (cryptoRand) IntN(n int) int { return frand.Intn(n) }
 
 // TilesRemaining returns the number of tiles left in the bag.
 func (s *State) TilesRemaining() int {

@@ -171,8 +171,9 @@ position before a live challenge -- and the hooks.
 
 - **Downloading a `.kad`.** In production macondo downloads a lexicon's
   `.kad` when it builds a WordSmog game's rules, before any move, so the file
-  is on disk whenever the shadow reads it; `kad.Get` only reads. Once macondo
-  is off the live path (phase 2), liwords needs its own download.
+  is on disk whenever the shadow reads it; `kad.Get` only reads. No download
+  is planned: the API has the data directory, which is checked before phase 2
+  deploys (`referee_phase2_plan.md`).
 
 - **Everything in #2037's phase 2 and 3 lists:** `InvalidWordsError` listing
   the words, empty-row decoding, dealing new games, moving the protos.

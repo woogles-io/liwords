@@ -142,7 +142,7 @@ func newRefShadow(ctx context.Context, g *entity.Game, kind string) *refShadow {
 	}
 	before, err := xwordbridge.StateFromGame(&g.Game)
 	if err != nil {
-		refCounts.add(kind, g.ChallengeRule(), outcomeSkipped)
+		refCounts.add(kind, g.ChallengeRule(), xwordbridge.SpecFromHistory(g.History()).Variant, outcomeSkipped)
 		return nil
 	}
 	l := zerolog.Ctx(ctx).With().Str("gameID", g.GameID()).Logger()
@@ -575,7 +575,7 @@ func (sh *refShadow) report(diffs []string) {
 }
 
 func (sh *refShadow) count(o outcome) {
-	refCounts.add(sh.kind, sh.spec.ChallengeRule, o)
+	refCounts.add(sh.kind, sh.spec.ChallengeRule, sh.spec.Variant, o)
 }
 
 type outcome int
@@ -588,7 +588,8 @@ const (
 	numOutcomes
 )
 
-// refShadowCounts counts comparisons by move kind and challenge rule, so
+// refShadowCounts counts comparisons by move kind, challenge rule and
+// variant ("play/void/wordsmog"), so
 // "no mismatches" can be read against how many challenges, timeouts and
 // endings were actually compared.
 type refShadowCounts struct {
@@ -598,8 +599,8 @@ type refShadowCounts struct {
 
 var refCounts = refShadowCounts{m: map[string]*[numOutcomes]atomic.Int64{}}
 
-func (c *refShadowCounts) add(kind string, rule macondopb.ChallengeRule, o outcome) {
-	key := kind + "/" + strings.ToLower(rule.String())
+func (c *refShadowCounts) add(kind string, rule macondopb.ChallengeRule, variant string, o outcome) {
+	key := kind + "/" + strings.ToLower(rule.String()) + "/" + variant
 	c.mu.Lock()
 	n, ok := c.m[key]
 	if !ok {
@@ -626,7 +627,7 @@ func (c *refShadowCounts) take() map[string][numOutcomes]int64 {
 }
 
 // RunRefereeShadowSummary logs, once per interval, what the referee shadow
-// compared and concluded, one line per move kind and challenge rule
+// compared and concluded, one line per move kind, challenge rule and variant
 // ("referee-shadow-summary"). It returns when ctx is done, or straight away
 // if the shadow is off.
 func RunRefereeShadowSummary(ctx context.Context, cfg *config.Config, every time.Duration) {

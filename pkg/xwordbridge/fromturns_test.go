@@ -221,11 +221,14 @@ func TestDecodeTurnAcceptsEitherEncoding(t *testing.T) {
 	is.True(err != nil)
 }
 
-// A zero-valued event marshals to binary as zero bytes, which must not be
-// mistaken for JSON or for a decode failure.
-func TestDecodeTurnHandlesEmptyBinary(t *testing.T) {
+// Empty bytes would decode as a zero event -- a tile placement with nothing
+// in it -- and the replay would then fail somewhere unrelated. No real event
+// encodes to nothing (none of production's binary rows is empty), so an empty
+// row is an error at the row.
+func TestDecodeTurnRefusesAnEmptyRow(t *testing.T) {
 	is := is.New(t)
-	evt, err := DecodeTurn(nil)
-	is.NoErr(err)
-	is.Equal(evt.Type, macondopb.GameEvent_TILE_PLACEMENT_MOVE) // the zero value
+	for _, raw := range [][]byte{nil, {}, []byte("  \n")} {
+		_, err := DecodeTurn(raw)
+		is.Equal(err, errEmptyTurn)
+	}
 }

@@ -544,6 +544,8 @@ Flag: `SHADOW_REFEREE`, default off. Serves nothing.
 
 ### Phase 2: xwordgame serves
 
+The plan for it, as built, is `referee_phase2_plan.md`.
+
 Flag: `XWORDGAME_REFEREE`, default off, turned on per game mode: real-time
 first, correspondence last (a bad real-time game is over in twenty minutes, a
 bad correspondence game carries a corrupt position for weeks).
@@ -563,6 +565,10 @@ bad correspondence game carries a corrupt position for weeks).
   archival, phase 1's shadow left on for flag-off games.
 
 ### Phase 3: take macondo off the live path
+
+Prerequisite: game stats move to ClickHouse first (#2172). This phase stops
+writing the `history` bytea, and a stats backfill after that would have to
+read every game from the S3 archives instead of from Postgres.
 
 - `entity.Game` stops embedding macondo's game and holds the xwordgame
   position plus the history proto.

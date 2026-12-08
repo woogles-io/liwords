@@ -2,6 +2,7 @@ package xwordbridge
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -344,6 +345,7 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 		t.Run(pc.name, func(t *testing.T) {
 			t.Parallel()
 			plays, exchanges, passes, games, endings, rejected, emitted := 0, 0, 0, 0, 0, 0, 0
+			invalidWordMessages := 0
 
 			for seed := range pc.seeds {
 				rng := rand.New(rand.NewPCG(uint64(seed), 2024))
@@ -374,6 +376,17 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 						}
 						if ourProbeErr != nil {
 							rejected++
+						}
+						// Players see the refusal as written, and the
+						// invalid-word-play tooling searches for its text, so
+						// for invalid words it must be macondo's to the letter.
+						var iwe *xwordgame.InvalidWordsError
+						if errors.As(ourProbeErr, &iwe) {
+							if ourProbeErr.Error() != theirProbeErr.Error() {
+								t.Fatalf("seed %d turn %d: invalid words: ours %q, macondo %q",
+									seed, turn, ourProbeErr, theirProbeErr)
+							}
+							invalidWordMessages++
 						}
 					}
 
@@ -504,6 +517,14 @@ func TestStateMachineParityAgainstMacondo(t *testing.T) {
 			}
 			if rejected < pc.minRejected {
 				t.Errorf("only %d plays were rejected, wanted at least %d", rejected, pc.minRejected)
+			}
+			if pc.rule == macondopb.ChallengeRule_VOID {
+				t.Logf("%s: %d invalid-words refusals compared", pc.name, invalidWordMessages)
+				// The super board's random plays almost never connect, so
+				// only the standard-board configs reach the word check.
+				if pc.name != "void-super" && invalidWordMessages == 0 {
+					t.Error("no invalid-words refusal was compared")
+				}
 			}
 			if games != pc.seeds {
 				t.Errorf("%d of %d games did not reach a conclusion", pc.seeds-games, pc.seeds)

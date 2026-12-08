@@ -297,3 +297,22 @@ func BenchmarkDrawSeven(b *testing.B) {
 		buf, _ = s.DrawAtMost(rng, RackTileLimit, buf[:0])
 	}
 }
+
+// DefaultRand must stay in range and spread its draws evenly; the parity
+// tests inject their own source, so this is the only place it runs.
+func TestDefaultRandIsUniform(t *testing.T) {
+	const n, per = 7, 20000
+	var counts [n]int
+	for range n * per {
+		k := DefaultRand.IntN(n)
+		if k < 0 || k >= n {
+			t.Fatalf("IntN(%d) returned %d", n, k)
+		}
+		counts[k]++
+	}
+	for k, c := range counts {
+		if c < per*9/10 || c > per*11/10 {
+			t.Errorf("value %d came up %d times in %d draws, want about %d", k, c, n*per, per)
+		}
+	}
+}

@@ -33,6 +33,8 @@ package xwordbridge
 // challenge -- is computed from the events.
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
@@ -128,6 +130,13 @@ func StateFromTurns(in TurnsInput, r *xwordgame.Rules, rng xwordgame.Rand) (*Tur
 // which binary proto for this message never does -- field 1 would encode as
 // 0x0a, and no field number produces 0x7b in a tag byte position.
 func DecodeTurn(raw []byte) (*macondopb.GameEvent, error) {
+	// Empty bytes decode, as proto, to a zero event -- a tile placement by
+	// player 0 with nothing in it -- and the replay then fails somewhere else
+	// entirely. No real event encodes to nothing, so an empty row is a
+	// missing one.
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, errEmptyTurn
+	}
 	evt := &macondopb.GameEvent{}
 	if isJSON(raw) {
 		if err := protojson.Unmarshal(raw, evt); err != nil {
@@ -140,6 +149,8 @@ func DecodeTurn(raw []byte) (*macondopb.GameEvent, error) {
 	}
 	return evt, nil
 }
+
+var errEmptyTurn = errors.New("xwordbridge: empty turn row")
 
 func isJSON(raw []byte) bool {
 	for _, b := range raw {

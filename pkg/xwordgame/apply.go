@@ -21,6 +21,7 @@ package xwordgame
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/domino14/word-golib/tilemapping"
 )
@@ -29,9 +30,13 @@ import (
 // game. Six is standard across every variant we support.
 const MaxScorelessTurns = 6
 
+// Refusals of a player's move are shown to the player as they are, so they
+// carry no package prefix, and where macondo refused the same move they use
+// its wording: players, and searches of the logs for refused plays, know
+// those messages.
 var (
-	errGameIsOver          = errors.New("xwordgame: the game is over")
-	errOnlyPassOrChallenge = errors.New("xwordgame: you can only pass or challenge")
+	errGameIsOver          = errors.New("cannot play a move on a game that is over")
+	errOnlyPassOrChallenge = errors.New("you can only pass or challenge")
 )
 
 // InvalidWordsError reports a tile play rejected under the void challenge rule,
@@ -39,14 +44,35 @@ var (
 //
 // pkg/gameplay currently recovers this information by calling FormedWords again
 // after ValidateMove has failed and inferring the case from the pair of results
-// (game.go:511). A typed error makes that unnecessary. Rendering the words for
-// humans needs an alphabet, which is the caller's to supply.
+// (game.go:511). A typed error makes that unnecessary.
 type InvalidWordsError struct {
 	Words []tilemapping.MachineWord
+	// Visible is Words as the player sees them, blanks in lower case.
+	Visible []string
 }
 
+// Error is macondo's message for the same refusal, word for word: the
+// invalid-word-play log line and the tooling that searches for it read it.
 func (e *InvalidWordsError) Error() string {
-	return fmt.Sprintf("xwordgame: the play formed %d invalid word(s)", len(e.Words))
+	return "the play contained invalid words: " + strings.Join(e.Visible, ", ")
+}
+
+// errTileNotOnRack names the first tile the move asks for that the rack does
+// not hold, as macondo's message does.
+func (s *State) errTileNotOnRack(r *Rules, tiles []tilemapping.MachineLetter) error {
+	have := s.rackCounts(int(s.OnTurn))
+	for _, ml := range tiles {
+		n, err := normalizeRackTile(ml)
+		if err != nil {
+			return err
+		}
+		if have[n] == 0 {
+			return fmt.Errorf("your play contained a tile not in your rack: %s",
+				n.UserVisible(r.LetterDistribution.TileMapping(), false))
+		}
+		have[n]--
+	}
+	return errors.New("your play contained a tile not in your rack")
 }
 
 // ApplyResult describes the side effects of applying a move: everything the
@@ -124,26 +150,26 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 			return nil, err
 		}
 		if len(m.Tiles) == 0 {
-			return nil, errors.New("xwordgame: an exchange must name at least one tile")
+			return nil, errors.New("an exchange must name at least one tile")
 		}
 		if len(m.Tiles) > RackTileLimit {
-			return nil, fmt.Errorf("xwordgame: cannot exchange %d tiles, a rack holds %d",
+			return nil, fmt.Errorf("cannot exchange %d tiles, a rack holds %d",
 				len(m.Tiles), RackTileLimit)
 		}
 		if remaining := s.TilesRemaining(); remaining < r.exchangeLimit() {
-			return nil, fmt.Errorf("xwordgame: cannot exchange with fewer than %d tiles in the bag, there are %d",
-				r.exchangeLimit(), remaining)
+			return nil, fmt.Errorf("not allowed to exchange with fewer than %d tiles in the bag",
+				r.exchangeLimit())
 		}
 		// With a limit below seven (FISE, FILE) a player can name more tiles
 		// than the bag holds. Refuse it here, before anything moves: the draw
 		// would fail after the tiles had already left the rack. macondo refuses
 		// it too, from inside its bag's Exchange.
 		if remaining := s.TilesRemaining(); len(m.Tiles) > remaining {
-			return nil, fmt.Errorf("xwordgame: cannot exchange %d tiles, the bag holds %d",
+			return nil, fmt.Errorf("cannot exchange %d tiles, the bag holds %d",
 				len(m.Tiles), remaining)
 		}
 		if !s.RackHas(int(s.OnTurn), m.Tiles) {
-			return nil, fmt.Errorf("xwordgame: your exchange contained a tile that is not on your rack")
+			return nil, s.errTileNotOnRack(r, m.Tiles)
 		}
 		return nil, nil
 
@@ -156,12 +182,11 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 		}
 		played := m.TilesPlayed()
 		if played > RackTileLimit {
-			return nil, fmt.Errorf("xwordgame: your play contained %d tiles, a rack holds %d",
-				played, RackTileLimit)
+			return nil, errors.New("your play contained too many tiles")
 		}
 		var buf [RackTileLimit]tilemapping.MachineLetter
 		if played <= RackTileLimit && !s.RackHas(int(s.OnTurn), m.PlayedTiles(buf[:0])) {
-			return nil, fmt.Errorf("xwordgame: your play contained a tile that is not on your rack")
+			return nil, s.errTileNotOnRack(r, m.PlayedTiles(buf[:0]))
 		}
 		if err := s.errorIfIllegalPlay(r.Layout, m, r.TrustRecordedPlays); err != nil {
 			return nil, err
@@ -177,7 +202,12 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 				return nil, errors.New("xwordgame: the void challenge rule needs a lexicon to validate plays")
 			}
 			if bad := invalidWords(r.Lexicon, words, r.Variant); len(bad) > 0 {
-				return nil, &InvalidWordsError{Words: bad}
+				alph := r.LetterDistribution.TileMapping()
+				vis := make([]string, len(bad))
+				for i, w := range bad {
+					vis[i] = w.UserVisible(alph)
+				}
+				return nil, &InvalidWordsError{Words: bad, Visible: vis}
 			}
 		}
 		return words, nil
@@ -206,9 +236,9 @@ func checkTileCodes(ld *tilemapping.LetterDistribution, m *Move) error {
 			if m.Type == MoveTypeExchange {
 				continue
 			}
-			return errors.New("xwordgame: a blank must be played as a letter")
+			return errors.New("a blank must be played as a letter")
 		case letter >= n:
-			return fmt.Errorf("xwordgame: tile %d is not in the alphabet", ml)
+			return fmt.Errorf("tile %d is not in the alphabet", ml)
 		}
 	}
 	return nil
