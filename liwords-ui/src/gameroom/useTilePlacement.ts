@@ -4,9 +4,9 @@ import {
   EphemeralTile,
   EmptyBoardSpaceMachineLetter,
   EmptyRackSpaceMachineLetter,
-  keepBlankLabels,
 } from "../utils/cwgame/common";
 import { Board } from "../utils/cwgame/board";
+import { recalledRack } from "./board_panel_utils";
 
 type UseTilePlacementParams = {
   arrowProperties: {
@@ -112,8 +112,7 @@ export function useTilePlacement(params: UseTilePlacementParams) {
 
     setPlacedTilesTempScore(0);
     setPlacedTiles(new Set<EphemeralTile>());
-    // a blank still on the rack keeps the letter it shows
-    setDisplayedRack(keepBlankLabels(displayedRack, currentRack));
+    setDisplayedRack(recalledRack(displayedRack, placedTiles, currentRack));
     // Clear pending exchange tiles if present
     if (setPendingExchangeTiles) {
       setPendingExchangeTiles(null);

@@ -1,11 +1,16 @@
 import { someTileLayout } from "./scoring.test";
-import { handleKeyPress } from "./tile_placement";
+import {
+  handleKeyPress,
+  handleTileDeletion,
+  returnTileToRack,
+} from "./tile_placement";
 import { Board } from "./board";
 import {
   isRackBlank,
   keepBlankLabels,
   plainRackTile,
   stepBlankLabel,
+  uniqueTileIdx,
 } from "./common";
 import { StandardEnglishAlphabet } from "../../constants/alphabets";
 
@@ -59,4 +64,31 @@ it("keeps the letters the blanks on the rack show, from the left", () => {
   ).toStrictEqual([0x80 | 5, 0x80 | 19, 1, 12]);
   // a blank that was played comes back as a blank
   expect(keepBlankLabels([0x80, 1], [0, 1])).toStrictEqual([0, 1]);
+});
+
+it("takes a blank back from the board showing the letter it had", () => {
+  const board = new Board();
+  board.setTileLayout(someTileLayout);
+  // a blank placed as L at the arrow; backspace takes it back
+  const arrow = { row: 7, col: 8, horizontal: true, show: true };
+  const placed = new Set([{ row: 7, col: 8, letter: 0x80 | 12 }]);
+  const deleted = handleTileDeletion(
+    arrow,
+    [0x80, 15, 20],
+    placed,
+    board,
+    StandardEnglishAlphabet,
+  );
+  expect(deleted.newDisplayedRack).toStrictEqual([0x80 | 12, 15, 20]);
+  // dragged back to the rack instead
+  const returned = returnTileToRack(
+    board,
+    [0x80, 15, 20],
+    placed,
+    StandardEnglishAlphabet,
+    -1,
+    uniqueTileIdx(7, 8),
+  );
+  // (where it lands is stableInsertRack's business)
+  expect(returned?.newDisplayedRack).toContain(0x80 | 12);
 });

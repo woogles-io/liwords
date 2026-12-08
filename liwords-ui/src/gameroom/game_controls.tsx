@@ -280,6 +280,8 @@ export type Props = {
   showRematch: boolean;
   tournamentSlug?: string;
   lexicon: string;
+  // the player's rack as its tiles show, for the word check
+  rack?: string;
   challengeRule: ChallengeRule;
   puzzleMode?: boolean;
   setHandlePassShortcut:
@@ -722,6 +724,7 @@ const GameControls = React.memo((props: Props) => {
               <WordCheck
                 gameID={gameContext.gameID}
                 disabled={gameHasNotStarted}
+                rack={props.rack}
               />
             ) : props.isExamining &&
               props.challengeRule === ChallengeRule.FIVE_POINT ? (

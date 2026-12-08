@@ -11,6 +11,58 @@ import { Client } from "@connectrpc/connect";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 import { flashError } from "../utils/hooks/connect";
 
+// The rack as Recall leaves it. With nothing on the board, the rack in its
+// own order, its blanks showing no letter: a reset. With tiles on the board,
+// what is left on the rack first, as arranged, then the tiles from the board
+// in reading order (along the row, or down the column), a blank there
+// showing the letter it was given. Should the tiles not add up to the rack,
+// the rack in its own order.
+export const recalledRack = (
+  displayedRack: Array<MachineLetter>,
+  placedTiles: Set<EphemeralTile>,
+  currentRack: Array<MachineLetter>,
+): Array<MachineLetter> => {
+  if (placedTiles.size === 0) {
+    return [...currentRack];
+  }
+  const inOrder = keepBlankLabels(displayedRack, currentRack);
+  const word = [...placedTiles]
+    .sort((a, b) => a.row - b.row || a.col - b.col)
+    .map((t) => t.letter);
+  const rack = [
+    ...displayedRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter),
+    ...word,
+  ];
+  const tally = (r: Array<MachineLetter>) =>
+    r
+      .map(plainRackTile)
+      .sort((x, y) => x - y)
+      .join();
+  return tally(rack) === tally(currentRack) ? rack : inOrder;
+};
+
+// The rack as the word check shows it: as Recall would leave it, except
+// that with nothing on the board the rack stays as arranged, gaps closed up,
+// rather than going back to its own order.
+export const checkedRack = (
+  displayedRack: Array<MachineLetter>,
+  placedTiles: Set<EphemeralTile>,
+  currentRack: Array<MachineLetter>,
+): Array<MachineLetter> => {
+  if (placedTiles.size > 0) {
+    return recalledRack(displayedRack, placedTiles, currentRack);
+  }
+  const rack = displayedRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter);
+  const tally = (r: Array<MachineLetter>) =>
+    r
+      .map(plainRackTile)
+      .sort((x, y) => x - y)
+      .join();
+  return tally(rack) === tally(currentRack)
+    ? rack
+    : keepBlankLabels(displayedRack, currentRack);
+};
+
 // The rack after a play, kept tiles first: the tiles left on the rack as it
 // was shown, in that order, then the tiles drawn, in the new rack's order.
 // A tile of the new rack counts as kept while the old rack still has one

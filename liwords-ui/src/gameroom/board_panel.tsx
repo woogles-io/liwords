@@ -66,7 +66,11 @@ import {
   PlayState,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { TilePreview } from "./tile";
-import { Alphabet, runesToMachineWord } from "../constants/alphabets";
+import {
+  Alphabet,
+  machineLetterToDisplayedTile,
+  runesToMachineWord,
+} from "../constants/alphabets";
 import { MessageType } from "../gen/api/proto/ipc/ipc_pb";
 import {
   MatchUserSchema,
@@ -99,6 +103,7 @@ import {
   gcgExport,
   backupKey,
   carryBlankLabels,
+  checkedRack,
   keptThenDrawn,
   needsFullReset,
 } from "./board_panel_utils";
@@ -1566,6 +1571,10 @@ export const BoardPanel = React.memo((props: Props) => {
         exchangeAllowed={exchangeAllowed}
         observer={authedSolvingPuzzle || boardEditingMode ? false : observer}
         onRecall={recallTiles}
+        // as arranged, tiles on the board after it
+        rack={checkedRack(displayedRack, placedTiles, props.currentRack)
+          .map((ml) => machineLetterToDisplayedTile(ml, props.alphabet))
+          .join("")}
         showExchangeModal={showExchangeModal}
         onPass={handlePass}
         onResign={handleResign}
