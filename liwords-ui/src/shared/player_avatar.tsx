@@ -9,12 +9,17 @@ import { fixedCharAt } from "../utils/cwgame/common";
 import "./avatar.scss";
 import { Tooltip } from "antd";
 import { useBriefProfile } from "../utils/brief_profiles";
+import { useSquish } from "./pettable_dog";
 import { PlayerInfo } from "../gen/api/proto/ipc/omgwords_pb";
 
 import variables from "../base.module.scss";
 const { colorPrimary } = variables;
 
 import petMacondog from "../assets/pet-macondog.gif";
+
+// The bots whose avatar is a dog picture of their own, which a press squishes
+// as it does the default bot avatar (macondog).
+const dogBots = new Set(["BestBot", "BeginnerBot", "HastyBot"]);
 
 const doNothing = () => {};
 export const PettableContext = createContext<{
@@ -56,6 +61,7 @@ export const PlayerAvatar = (props: AvatarProps) => {
   const profile = useBriefProfile(props.player?.userId);
   const avatarUrl = props.avatarUrl ?? profile?.avatarUrl;
   const username = props.username ?? profile?.username;
+  const squish = useSquish();
 
   let canPet = false;
 
@@ -81,6 +87,11 @@ export const PlayerAvatar = (props: AvatarProps) => {
     };
   }
 
+  // a picture, not the letter shown when there is none
+  const isDog =
+    !!avatarUrl &&
+    (canPet || dogBots.has(username ?? props.player?.nickname ?? ""));
+
   useEffect(() => {
     if (canPet) {
       setPettable(true);
@@ -91,7 +102,11 @@ export const PlayerAvatar = (props: AvatarProps) => {
   }, [canPet, setPettable]);
 
   const renderAvatar = (
-    <div className="player-avatar" style={avatarStyle}>
+    <div
+      className={isDog ? `player-avatar ${squish.className}` : "player-avatar"}
+      style={avatarStyle}
+      {...(isDog ? squish.handlers : {})}
+    >
       {!avatarUrl && props.icon}
       {!avatarUrl && !props.icon
         ? fixedCharAt(
