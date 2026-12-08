@@ -1,5 +1,14 @@
-import { FullResetInputs, needsFullReset } from "./board_panel_utils";
-import { EphemeralTile, MachineLetter } from "../utils/cwgame/common";
+import {
+  FullResetInputs,
+  carryBlankLabels,
+  keptThenDrawn,
+  needsFullReset,
+} from "./board_panel_utils";
+import {
+  EmptyRackSpaceMachineLetter,
+  EphemeralTile,
+  MachineLetter,
+} from "../utils/cwgame/common";
 
 const dim = 15;
 
@@ -174,5 +183,52 @@ describe("reinstating a premove the opponent's phony displaced", () => {
         numEventsChanged: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("keptThenDrawn", () => {
+  const gap = EmptyRackSpaceMachineLetter;
+
+  it("keeps the leave as arranged and puts the drawn tiles after it", () => {
+    // shown --I--SN (I S N as 9 19 14) after playing RATE; the new rack,
+    // in order, is A E F I N R S (1 5 6 9 14 18 19)
+    expect(
+      keptThenDrawn([gap, gap, 9, gap, gap, 19, 14], [1, 5, 6, 9, 14, 18, 19]),
+    ).toEqual({ kept: [9, 19, 14], drawn: [1, 5, 6, 18] });
+  });
+
+  it("counts a drawn tile like a kept one as drawn", () => {
+    // kept one S, drew another S
+    expect(keptThenDrawn([gap, 19, gap], [19, 19, 1])).toEqual({
+      kept: [19],
+      drawn: [19, 1],
+    });
+  });
+
+  it("keeps a blank, and the letter it shows", () => {
+    expect(keptThenDrawn([0, gap], [0, 1])).toEqual({ kept: [0], drawn: [1] });
+    // a blank showing E (0x80 | 5) is kept, still showing it
+    expect(keptThenDrawn([0x85, gap], [0, 1])).toEqual({
+      kept: [0x85],
+      drawn: [1],
+    });
+  });
+});
+
+describe("carryBlankLabels", () => {
+  it("lets a kept blank keep its letter in the next rack", () => {
+    // shown: a blank showing E, then gaps; next rack: the blank, A, B
+    expect(carryBlankLabels([0x85, 0x80, 0x80], [0, 1, 2], 0)).toEqual([
+      0x85, 1, 2,
+    ]);
+  });
+
+  it("gives no second blank a letter already carried", () => {
+    // the kept blank carries E already; the drawn blank stays a blank
+    expect(carryBlankLabels([0x85, 0x80], [0x85, 0], 0)).toEqual([0x85, 0]);
+  });
+
+  it("keeps no letter after an exchange that gave a blank back", () => {
+    expect(carryBlankLabels([0x85, 0], [0, 1], 1)).toEqual([0, 1]);
   });
 });
