@@ -175,6 +175,15 @@ jobs:
       - name: Test API
         run: go test -race ./...
 
+      # The gameplay tests again, with xwordgame deciding every move instead
+      # of macondo (XWORDGAME_REFEREE, referee phase 2). Same assertions;
+      # it also fails if xwordgame served nothing or macondo's copy ever
+      # disagreed with it.
+      - name: Test gameplay with xwordgame deciding
+        run: go test -race ./pkg/gameplay/
+        env:
+          TEST_XWORDGAME_REFEREE: all
+
       - name: Build Puzzle Generator
         run: cd cmd/puzzlegen && go build
 

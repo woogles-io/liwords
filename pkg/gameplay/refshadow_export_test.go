@@ -1,5 +1,7 @@
 package gameplay
 
+import "sync/atomic"
+
 // For the external test package's TestMain, which runs every test with the
 // referee shadow on.
 
@@ -30,4 +32,15 @@ func RefereeShadowPeek(prefix string) [4]int64 {
 		}
 	}
 	return out
+}
+
+// RefereeServed returns the moves and challenges xwordgame decided and
+// served, by kind, and after how many macondo's rebuilt copy disagreed.
+func RefereeServed() (map[string]int64, int64) {
+	out := map[string]int64{}
+	refereeDecisions.Range(func(k, v any) bool {
+		out[k.(string)] = v.(*atomic.Int64).Load()
+		return true
+	})
+	return out, refereeDivergences.Load()
 }

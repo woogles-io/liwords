@@ -21,6 +21,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/common"
+	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -99,10 +100,37 @@ func TestMain(m *testing.M) {
 	// Every game these tests play is also decided by xwordgame, and any
 	// disagreement fails the run: the referee shadow's own test.
 	DefaultConfig.ShadowReferee = true
+	// TEST_XWORDGAME_REFEREE=all runs every test with xwordgame deciding the
+	// moves (CI runs the package both ways), and then it must actually have
+	// served, with macondo's copy agreeing every time.
+	served := os.Getenv("TEST_XWORDGAME_REFEREE")
+	if served != "" {
+		DefaultConfig.XwordgameReferee = served
+		// As in production: xwordgame reads a game's turn rows, which are
+		// only written with dual-write on. Without them every load after a
+		// game's first move falls back to macondo.
+		DefaultConfig.DualWriteTurns = true
+	}
 	code := m.Run()
 	gameplay.WaitRefereeShadow()
 	if !refereeShadowClean() && code == 0 {
 		code = 1
+	}
+	if served != "" {
+		byKind, divergences := gameplay.RefereeServed()
+		kinds := make([]string, 0, len(byKind))
+		for k := range byKind {
+			kinds = append(kinds, k)
+		}
+		sort.Strings(kinds)
+		fmt.Printf("xwordgame served (%d loads fell back to macondo; %d divergences):\n",
+			gamestore.RefereeFallbacks(), divergences)
+		for _, k := range kinds {
+			fmt.Printf("  %-32s %d\n", k, byKind[k])
+		}
+		if (len(byKind) == 0 || divergences > 0) && code == 0 {
+			code = 1
+		}
 	}
 	os.Exit(code)
 }

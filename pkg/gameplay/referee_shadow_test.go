@@ -1,6 +1,7 @@
 package gameplay_test
 
 import (
+	"os"
 	"testing"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
@@ -40,6 +41,7 @@ func TestRefereeShadowTimeoutForfeit(t *testing.T) {
 // Running out of time after the opponent went out is the final pass, not a
 // forfeit; the shadow decides it with ApplyTimeout.
 func TestRefereeShadowTimeoutDuringFinalPass(t *testing.T) {
+	skipWhenXwordgameDecides(t)
 	is := is.New(t)
 	gs := loadGameForTest("game3", t)
 	ctx := ctxForTests()
@@ -104,6 +106,7 @@ func TestRefereeShadowResignNotOnTurn(t *testing.T) {
 // must not count that as a disagreement, and must still check the racks
 // against the ones the history keeps.
 func TestRefereeShadowTriplePhony(t *testing.T) {
+	skipWhenXwordgameDecides(t)
 	is := is.New(t)
 	gs := setupNewGame(func(gr *pb.GameRequest) { gr.ChallengeRule = macondopb.ChallengeRule_TRIPLE })
 	ctx := ctxForTests()
@@ -139,4 +142,15 @@ func TestRefereeShadowTriplePhony(t *testing.T) {
 	gs.cancel()
 	<-gs.donechan
 	teardownGame(gs)
+}
+
+// skipWhenXwordgameDecides skips a test of the shadow's move or challenge
+// comparison when the package runs with xwordgame deciding the moves
+// (TEST_XWORDGAME_REFEREE): macondo then decides nothing to compare.
+// Endings are compared either way.
+func skipWhenXwordgameDecides(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TEST_XWORDGAME_REFEREE") != "" {
+		t.Skip("xwordgame decides the moves, so the shadow has nothing to compare them with")
+	}
 }

@@ -334,6 +334,17 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	if err != nil {
 		t.Fatalf("failed to insert game: %v", err)
 	}
+	// What dual-write would have stored for a game played on Woogles: a turn
+	// row per event, and the racks each player holds now. xwordgame decides
+	// a game from these (TEST_XWORDGAME_REFEREE), and the load shadow
+	// compares against them.
+	if err := stores.GameStore.AppendTurns(ctx, "98uhDKtp", 0, hist.Events); err != nil {
+		t.Fatalf("failed to write turn rows: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE games SET last_known_racks = $1 WHERE uuid = $2`,
+		hist.LastKnownRacks, "98uhDKtp"); err != nil {
+		t.Fatalf("failed to set last known racks: %v", err)
+	}
 
 	entGame, err := stores.GameStore.Get(ctx, "98uhDKtp")
 	if err != nil {
