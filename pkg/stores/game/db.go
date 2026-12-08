@@ -31,6 +31,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 
+	macondoconfig "github.com/domino14/macondo/config"
 	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/cwgame/board"
@@ -137,8 +138,12 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	//
 	// The aggregate is skipped when withTurns is false, so a plain load costs
 	// what it always did.
+	// xwordgame decides a game's moves from its turn rows
+	// (XWORDGAME_REFEREE), so they come with the row whenever it is on for
+	// any kind of game.
 	withTurns := false
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.ShadowTurnsLoad {
+	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil &&
+		(cfg.ShadowTurnsLoad || cfg.RefereeServes(false) || cfg.RefereeServes(true)) {
 		withTurns = true
 	}
 	row, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
@@ -289,6 +294,41 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("game %s has no players", id)
 	}
 
+	if err := rebuildMacondo(ctx, s.cfg.MacondoConfig(), entGame, hist); err != nil {
+		span.RecordError(err)
+		log.Err(err).Str("gid", id).Msg("new-from-history-failed")
+		return nil, err
+	}
+
+	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
+
+	if withTurns {
+		entGame.Referee = s.refereeFor(ctx, g, row.TurnEvents, entGame)
+		span.SetAttributes(attribute.Bool("game.referee.xwordgame", entGame.Referee != nil))
+	}
+
+	if withTurns {
+		s.spawnShadowLoadFromTurns(ctx, g, row.TurnEvents, entGame)
+	}
+
+	return entGame, nil
+}
+
+// RebuildMacondo replaces g's macondo game with one rebuilt from its own
+// history, as a load does. When xwordgame decides a move (XWORDGAME_REFEREE),
+// it writes the move's events into the history and this brings the macondo
+// copy, which everything else reads, up to date.
+func RebuildMacondo(ctx context.Context, cfg *config.Config, g *entity.Game) error {
+	return rebuildMacondo(ctx, cfg.MacondoConfig(), g, g.History())
+}
+
+// rebuildMacondo builds g's macondo game from hist: its rules from the
+// history and the game request, then a replay of every event.
+func rebuildMacondo(ctx context.Context, mcfg *macondoconfig.Config, entGame *entity.Game,
+	hist *macondopb.GameHistory) error {
+
+	tracer := otel.Tracer("game-store")
+	gamereq := entGame.GameReq
 	lexicon := hist.Lexicon
 	if lexicon == "" {
 		// This can happen for some early games where we didn't migrate this.
@@ -318,13 +358,12 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		),
 	)
 	rules, err := macondogame.NewBasicGameRules(
-		s.cfg.MacondoConfig(), lexicon, boardLayoutName,
+		mcfg, lexicon, boardLayoutName,
 		letterDistributionName, macondogame.CrossScoreOnly,
 		macondogame.Variant(variantName))
 	rulesSpan.End()
 	if err != nil {
-		span.RecordError(err)
-		return nil, err
+		return err
 	}
 
 	// There's a chance the game is over, so we want to get that state before
@@ -351,9 +390,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	mcg, err := macondogame.NewFromHistory(hist, rules, len(hist.Events))
 	historySpan.End()
 	if err != nil {
-		span.RecordError(err)
-		log.Err(err).Str("gid", id).Msg("new-from-history-failed")
-		return nil, err
+		return err
 	}
 	// XXX: We should probably move this to `NewFromHistory`:
 	mcg.SetBackupMode(macondogame.InteractiveGameplayMode)
@@ -372,13 +409,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	entGame.History().ChallengeRule = histChallRule
 	entGame.History().PlayState = histPlayState
 
-	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
-
-	if withTurns {
-		s.spawnShadowLoadFromTurns(ctx, g, row.TurnEvents, entGame)
-	}
-
-	return entGame, nil
+	return nil
 }
 
 // spawnShadowLoadFromTurns rebuilds this same game from game_turns and diffs

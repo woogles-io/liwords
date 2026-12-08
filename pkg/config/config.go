@@ -103,6 +103,11 @@ type Config struct {
 	// Nothing it decides is served. Phase 1 of
 	// docs/mikado/referee_phase1_plan.md.
 	ShadowReferee bool
+	// XwordgameReferee says which games xwordgame decides and serves instead
+	// of macondo: "off" (none), "realtime" (all but correspondence) or
+	// "all". Phase 2 of docs/mikado/referee_phase2_plan.md. See
+	// RefereeServes.
+	XwordgameReferee string
 }
 
 type ctxKey string
@@ -127,6 +132,7 @@ func (c *Config) Load(args []string) error {
 	fs.BoolVar(&c.QuitAfterMigration, "quit-after-migration", false, "quit after running migrations (for dedicated migration tasks)")
 	fs.BoolVar(&c.DualWriteTurns, "dual-write-turns", false, "dual-write game events to game_turns alongside history bytea (migration phase 2)")
 	fs.BoolVar(&c.ShadowTurnsLoad, "shadow-turns-load", false, "on every live-game load, also rebuild from game_turns and compare; never served (migration phase 3)")
+	fs.StringVar(&c.XwordgameReferee, "xwordgame-referee", "off", "which games xwordgame decides and serves instead of macondo: off, realtime or all (referee phase 2)")
 	fs.BoolVar(&c.ShadowReferee, "shadow-referee", false, "have xwordgame decide every move alongside macondo and log disagreements; never served (referee phase 1)")
 	fs.BoolVar(&c.ShadowTurns, "shadow-turns", false, "shadow-compare turns-based reconstruction against history bytea on every Get (migration phase 2)")
 
@@ -184,6 +190,20 @@ func (c *Config) Load(args []string) error {
 	c.DBConnDSN = common.PostgresConnDSN(c.DBHost, c.DBPort, c.DBName, c.DBUser, c.DBPassword, c.DBSSLMode)
 
 	return err
+}
+
+// RefereeServes reports whether xwordgame decides a game's moves rather than
+// macondo, by XwordgameReferee. Correspondence games go last: a bad
+// real-time game is over in twenty minutes, a bad correspondence game carries
+// a broken position for weeks. Anything but "realtime" or "all" is off.
+func (c *Config) RefereeServes(correspondence bool) bool {
+	switch c.XwordgameReferee {
+	case "all":
+		return true
+	case "realtime":
+		return !correspondence
+	}
+	return false
 }
 
 // WithContext stores the config in the passed-in context, returning a new context. Context.
