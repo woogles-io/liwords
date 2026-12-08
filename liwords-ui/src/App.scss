@@ -26,6 +26,27 @@
   }
 }
 
+// A dog picture petted (shared/pettable_dog.tsx) squishes down onto its feet
+// while held and springs back when let go, as the loading dog does
+// (index.html). A long press is a pet too, not a call for the image's menu.
+// Unlike the loading dog it leaves touch-action alone, so a swipe that starts
+// on a dog still scrolls the page (and lets the dog go).
+.pettable-dog {
+  cursor: pointer;
+  transform-origin: bottom center;
+  transition: transform 0.12s ease-out;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+
+  &.petted {
+    transform: scale(1.12, 0.85);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
 @keyframes disappear {
   0% {
     opacity: 1;

@@ -1,5 +1,16 @@
-import { FullResetInputs, needsFullReset } from "./board_panel_utils";
-import { EphemeralTile, MachineLetter } from "../utils/cwgame/common";
+import {
+  FullResetInputs,
+  carryBlankLabels,
+  checkedRack,
+  keptThenDrawn,
+  needsFullReset,
+  recalledRack,
+} from "./board_panel_utils";
+import {
+  EmptyRackSpaceMachineLetter,
+  EphemeralTile,
+  MachineLetter,
+} from "../utils/cwgame/common";
 
 const dim = 15;
 
@@ -52,6 +63,18 @@ it("resets when the tiles do not add up to the rack", () => {
   expect(needsFullReset(inputs({ currentRack: [1, 2, 3, 4, 5, 6, 7] }))).toBe(
     true,
   );
+});
+
+it("keeps a blank showing a letter as the blank it is", () => {
+  // the rack holds a blank; on the rack it shows E (0x80 | 5)
+  expect(
+    needsFullReset(
+      inputs({
+        currentRack: [3, 1, 20, 5, 19, 9, 0],
+        displayedRack: [5, 19, 9, 0x85],
+      }),
+    ),
+  ).toBe(false);
 });
 
 it("resets while examining", () => {
@@ -162,5 +185,149 @@ describe("reinstating a premove the opponent's phony displaced", () => {
         numEventsChanged: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("keptThenDrawn", () => {
+  const gap = EmptyRackSpaceMachineLetter;
+
+  it("keeps the leave as arranged and puts the drawn tiles after it", () => {
+    // shown --I--SN (I S N as 9 19 14) after playing RATE; the new rack,
+    // in order, is A E F I N R S (1 5 6 9 14 18 19)
+    expect(
+      keptThenDrawn([gap, gap, 9, gap, gap, 19, 14], [1, 5, 6, 9, 14, 18, 19]),
+    ).toEqual({ kept: [9, 19, 14], drawn: [1, 5, 6, 18] });
+  });
+
+  it("counts a drawn tile like a kept one as drawn", () => {
+    // kept one S, drew another S
+    expect(keptThenDrawn([gap, 19, gap], [19, 19, 1])).toEqual({
+      kept: [19],
+      drawn: [19, 1],
+    });
+  });
+
+  it("keeps a blank, and the letter it shows", () => {
+    expect(keptThenDrawn([0, gap], [0, 1])).toEqual({ kept: [0], drawn: [1] });
+    // a blank showing E (0x80 | 5) is kept, still showing it
+    expect(keptThenDrawn([0x85, gap], [0, 1])).toEqual({
+      kept: [0x85],
+      drawn: [1],
+    });
+  });
+});
+
+describe("carryBlankLabels", () => {
+  it("lets a kept blank keep its letter in the next rack", () => {
+    // shown: a blank showing E, then gaps; next rack: the blank, A, B
+    expect(carryBlankLabels([0x85, 0x80, 0x80], [0, 1, 2], 0)).toEqual([
+      0x85, 1, 2,
+    ]);
+  });
+
+  it("gives no second blank a letter already carried", () => {
+    // the kept blank carries E already; the drawn blank stays a blank
+    expect(carryBlankLabels([0x85, 0x80], [0x85, 0], 0)).toEqual([0x85, 0]);
+  });
+
+  it("keeps no letter after an exchange that gave a blank back", () => {
+    expect(carryBlankLabels([0x85, 0], [0, 1], 1)).toEqual([0, 1]);
+  });
+});
+
+describe("recalledRack", () => {
+  const gap = EmptyRackSpaceMachineLetter;
+  // R A T E I S N, as the server has the rack: A E I N R S T
+  const [A, E, I, N, R, S, T] = [1, 5, 9, 14, 18, 19, 20];
+  const server = [A, E, I, N, R, S, T];
+  const at = (letter: number, row: number, col: number) => ({
+    row,
+    col,
+    letter,
+  });
+
+  it("puts the rack in its own order with nothing on the board", () => {
+    expect(recalledRack([T, A, S, I, E, N, R], new Set(), server)).toEqual(
+      server,
+    );
+  });
+
+  it("takes a blank's letter off with nothing on the board", () => {
+    expect(recalledRack([T, 0x85], new Set(), [0, T])).toEqual([0, T]);
+  });
+
+  it("puts the leave first, as arranged, then the word as it reads", () => {
+    // --I--SN left after RATE went down across, placed out of order
+    const shown = [gap, gap, I, gap, gap, S, N];
+    const placed = new Set([
+      at(T, 7, 9),
+      at(R, 7, 7),
+      at(E, 7, 10),
+      at(A, 7, 8),
+    ]);
+    expect(recalledRack(shown, placed, server)).toEqual([I, S, N, R, A, T, E]);
+  });
+
+  it("reads a word going down by its rows", () => {
+    const placed = new Set([at(A, 8, 7), at(T, 7, 7)]);
+    expect(recalledRack([gap, gap], placed, [A, T])).toEqual([T, A]);
+  });
+
+  it("brings a blank back showing the letter it was given", () => {
+    // the blank went down as R
+    const placed = new Set([at(0x80 | R, 7, 7)]);
+    expect(recalledRack([A, gap], placed, [0, A])).toEqual([A, 0x80 | R]);
+  });
+
+  it("is the rack in its own order when the tiles do not add up", () => {
+    expect(recalledRack([A, gap], new Set([at(S, 7, 7)]), [A, T])).toEqual([
+      A,
+      T,
+    ]);
+  });
+});
+
+describe("checkedRack", () => {
+  const gap = EmptyRackSpaceMachineLetter;
+  // E I ? F V O S, as the server has the rack: E F I O S V ?
+  const [E, F, I, O, S, V] = [5, 6, 9, 15, 19, 22];
+  const server = [E, F, I, O, S, V, 0];
+
+  it("keeps the rack as arranged with nothing on the board", () => {
+    expect(checkedRack([E, I, 0, F, V, O, S], new Set(), server)).toEqual([
+      E,
+      I,
+      0,
+      F,
+      V,
+      O,
+      S,
+    ]);
+  });
+
+  it("closes up the gaps and keeps a blank's letter", () => {
+    expect(
+      checkedRack([E, gap, I, 0x80 | 1, F, V, O, S], new Set(), server),
+    ).toEqual([E, I, 0x80 | 1, F, V, O, S]);
+  });
+
+  it("puts the tiles on the board after what is left", () => {
+    const placed = new Set([
+      { row: 7, col: 8, letter: O },
+      { row: 7, col: 7, letter: F },
+    ]);
+    expect(checkedRack([E, I, 0, gap, V, gap, S], placed, server)).toEqual([
+      E,
+      I,
+      0,
+      V,
+      S,
+      F,
+      O,
+    ]);
+  });
+
+  it("falls back to the rack's own order if the tiles do not add up", () => {
+    expect(checkedRack([E, I, F], new Set(), server)).toEqual(server);
   });
 });

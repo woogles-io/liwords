@@ -181,3 +181,9 @@ it("asks with the Check beside the box, as a phone may have no Enter", async () 
   expect(await screen.findByText("valid")).toBeInTheDocument();
   expect(checkWord).toHaveBeenCalledWith({ gameId: "g1", word: "qi" });
 });
+
+it("shows the player's rack above the box", async () => {
+  render(<WordCheck gameID="g1" rack="AEIN?ST" />);
+  fireEvent.click(await screen.findByText("Check"));
+  expect(await screen.findByText("AEIN?ST")).toBeInTheDocument();
+});

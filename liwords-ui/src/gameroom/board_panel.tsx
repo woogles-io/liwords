@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,6 +23,9 @@ import {
   MachineLetter,
   EmptyBoardSpaceMachineLetter,
   BlankMachineLetter,
+  isRackBlank,
+  plainRackTile,
+  stepBlankLabel,
 } from "../utils/cwgame/common";
 
 import GameBoard from "./board";
@@ -62,7 +66,11 @@ import {
   PlayState,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { TilePreview } from "./tile";
-import { Alphabet, runesToMachineWord } from "../constants/alphabets";
+import {
+  Alphabet,
+  machineLetterToDisplayedTile,
+  runesToMachineWord,
+} from "../constants/alphabets";
 import { MessageType } from "../gen/api/proto/ipc/ipc_pb";
 import {
   MatchUserSchema,
@@ -83,13 +91,20 @@ import { GameMetadataService } from "../gen/api/proto/game_service/game_service_
 
 import { RackEditor } from "./rack_editor";
 import { ANALYZER_LAB_KEY, ANALYZER_LAB_WHAT_IF_KEY } from "./analyzer_lab";
-import { CONFIRM_PLAY_KEY } from "./play_prefs";
+import {
+  BLANK_LETTERS_KEY,
+  CONFIRM_PLAY_KEY,
+  DRAWN_APART_KEY,
+} from "./play_prefs";
 import { whatIfRack, whatIfRackRefusal, whatIfSideOf } from "./what_if";
 import { useExamineStoreContext } from "../store/store";
 import {
   shuffleLetters,
   gcgExport,
   backupKey,
+  carryBlankLabels,
+  checkedRack,
+  keptThenDrawn,
   needsFullReset,
 } from "./board_panel_utils";
 import { handleBlindfoldKeydown } from "./blindfold_mode";
@@ -479,7 +494,12 @@ export const BoardPanel = React.memo((props: Props) => {
   const lastLettersRef = useRef<Array<MachineLetter>>(undefined);
   const lastNumEventsRef = useRef<number>(undefined);
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
+  const lastGameIDRef = useRef<string>(undefined);
+  // how many blanks the player's last exchange gave back, whose letters are
+  // not to be kept
+  const exchangedBlanksRef = useRef(0);
   const lastIsExaminingRef = useRef<boolean>(undefined);
+  const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
     isMyTurn: boolean;
@@ -492,6 +512,7 @@ export const BoardPanel = React.memo((props: Props) => {
       show: boolean;
     };
     placedTilesTempScore: number | undefined;
+    drawnApart: boolean;
   }>(undefined);
   readOnlyEffectDependenciesRef.current = {
     displayedRack,
@@ -500,6 +521,7 @@ export const BoardPanel = React.memo((props: Props) => {
     dim: props.board.dim,
     arrowProperties,
     placedTilesTempScore,
+    drawnApart,
   };
 
   // Need to sync state to props here whenever the board changes.
@@ -535,6 +557,7 @@ export const BoardPanel = React.memo((props: Props) => {
     // Do not reset if considering a new placement move when challenging.
     if (fullReset || (bak && dep.placedTiles.size === 0)) {
       backupStatesRef.current.clear();
+      const justPlayed = clearBackupRef.current;
       if (!clearBackupRef.current) {
         const lastRack = lastRackRef.current;
         if (lastLetters && lastRack && dep.displayedRack.length) {
@@ -563,7 +586,10 @@ export const BoardPanel = React.memo((props: Props) => {
               const parsed = JSON.parse(savedRack) as Array<number>;
               if (
                 parsed.length === rack.length &&
-                [...parsed].sort().every((v, i) => v === [...rack].sort()[i])
+                parsed
+                  .map(plainRackTile)
+                  .sort()
+                  .every((v, i) => v === [...rack].sort()[i])
               ) {
                 rack = parsed;
                 restored = true;
@@ -573,8 +599,21 @@ export const BoardPanel = React.memo((props: Props) => {
             // ignore invalid data
           }
         }
-        if (!restored && sharedEnableAutoShuffle) {
+        const exchangedBlanks = exchangedBlanksRef.current;
+        exchangedBlanksRef.current = 0;
+        if (!restored && dep.drawnApart && justPlayed && !isExamining) {
+          // after this player's own play: what was left, as arranged, then
+          // what was drawn
+          const { kept, drawn } = keptThenDrawn(dep.displayedRack, rack);
+          rack = [
+            ...kept,
+            ...(sharedEnableAutoShuffle ? shuffleLetters(drawn) : drawn),
+          ];
+        } else if (!restored && sharedEnableAutoShuffle) {
           rack = shuffleLetters(rack);
+        }
+        if (!restored && !isExamining && lastGameIDRef.current === gameID) {
+          rack = carryBlankLabels(dep.displayedRack, rack, exchangedBlanks);
         }
         setDisplayedRack(rack);
         setPlacedTiles(new Set<EphemeralTile>());
@@ -590,6 +629,7 @@ export const BoardPanel = React.memo((props: Props) => {
     lastLettersRef.current = props.board.letters;
     lastNumEventsRef.current = props.events.length;
     lastRackRef.current = props.currentRack;
+    lastGameIDRef.current = gameID;
   }, [
     isExamining,
     gameID,
@@ -1086,6 +1126,33 @@ export const BoardPanel = React.memo((props: Props) => {
     ],
   );
 
+  // A blank on the rack is given a letter to try, one step at a time (see
+  // isRackBlank): a reminder only, kept with the tile as the rack moves.
+  const stepBlank = useCallback(
+    (rackIndex: number, delta: number) => {
+      const ml = displayedRack[rackIndex];
+      if (ml === undefined || !isRackBlank(ml)) return;
+      const rack = [...displayedRack];
+      rack[rackIndex] = stepBlankLabel(
+        ml,
+        delta,
+        props.alphabet.letters.length,
+      );
+      setDisplayedRack(rack);
+    },
+    [displayedRack, props.alphabet.letters.length, setDisplayedRack],
+  );
+
+  const [blankLetters] = useLocalStorageBool(BLANK_LETTERS_KEY);
+  // turned off, here or in another tab, the blanks on the rack show no
+  // letter again, before the rack is drawn
+  useLayoutEffect(() => {
+    if (blankLetters) return;
+    if (displayedRack.some((ml) => ml > EmptyRackSpaceMachineLetter)) {
+      setDisplayedRack(displayedRack.map(plainRackTile));
+    }
+  }, [blankLetters, displayedRack, setDisplayedRack]);
+
   const clickToBoard = useCallback(
     (rackIndex: number) => {
       if (
@@ -1220,6 +1287,9 @@ export const BoardPanel = React.memo((props: Props) => {
   const handleExchangeModalOk = useCallback(
     (exchangedTiles: Array<MachineLetter>) => {
       setCurrentMode("NORMAL");
+      exchangedBlanksRef.current = exchangedTiles.filter(
+        (ml) => ml === BlankMachineLetter,
+      ).length;
       makeMove("exchange", exchangedTiles);
     },
     [makeMove, setCurrentMode],
@@ -1501,6 +1571,10 @@ export const BoardPanel = React.memo((props: Props) => {
         exchangeAllowed={exchangeAllowed}
         observer={authedSolvingPuzzle || boardEditingMode ? false : observer}
         onRecall={recallTiles}
+        // as arranged, tiles on the board after it
+        rack={checkedRack(displayedRack, placedTiles, props.currentRack)
+          .map((ml) => machineLetterToDisplayedTile(ml, props.alphabet))
+          .join("")}
         showExchangeModal={showExchangeModal}
         onPass={handlePass}
         onResign={handleResign}
@@ -1657,7 +1731,9 @@ export const BoardPanel = React.memo((props: Props) => {
               <RackEditor
                 tileColorId={tileColorId}
                 boardLetters={props.board.letters}
-                currentRack={rackEditorPrefill ?? displayedRack}
+                currentRack={
+                  rackEditorPrefill ?? displayedRack.map(plainRackTile)
+                }
                 alphabet={props.alphabet}
                 rackCallback={(rack: MachineWord) => {
                   if (whatIfRackEditing) {
@@ -1700,6 +1776,9 @@ export const BoardPanel = React.memo((props: Props) => {
               grabbable
               returnToRack={returnToRack}
               onTileClick={clickToBoard}
+              onBlankStep={
+                blankLetters && !arrowProperties.show ? stepBlank : undefined
+              }
               rearrangeRack={rearrangeRack}
               alphabet={props.alphabet}
             />

@@ -1931,6 +1931,28 @@ p.streak-loss {
   height: auto;
 }
 
+// The blank's letter, twice the size, a tile clear above the blank,
+// while it is stepped (rack.tsx): clear of the finger pressing it.
+.rack [data-rack-slot] {
+  position: relative;
+  // a long press steps a blank, so it opens no callout
+  -webkit-touch-callout: none;
+}
+
+.blank-bubble {
+  bottom: 200%;
+  left: 50%;
+  pointer-events: none;
+  position: absolute;
+  transform: translateX(-50%) scale(2);
+  transform-origin: bottom center;
+  z-index: 10;
+
+  .tile {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+}
+
 .ant-modal-header {
   border: 0;
 }
@@ -4107,6 +4129,19 @@ p.rune {
 
 // Its box is as tall as the Check beside it, a button as the site's buttons
 // are (base.scss, @mixin button).
+// What is typed shows in capitals, as words on the board do; only the showing
+// changes, the word asked is still what was typed.
 .word-check .ant-input {
   height: 36px;
+  text-transform: uppercase;
+
+  &::placeholder {
+    text-transform: none;
+  }
+}
+
+// the rack, above the box that covers it
+.word-check-rack {
+  letter-spacing: 0.1em;
+  margin-bottom: 8px;
 }

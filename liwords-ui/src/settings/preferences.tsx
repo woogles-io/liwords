@@ -10,7 +10,11 @@ import {
   CHAT_FONT_SCALE_OPTIONS,
 } from "../chat/chat_prefs";
 import { ABSOLUTE_TIMES_KEY } from "../profile/history_prefs";
-import { CONFIRM_PLAY_KEY } from "../gameroom/play_prefs";
+import {
+  BLANK_LETTERS_KEY,
+  CONFIRM_PLAY_KEY,
+  DRAWN_APART_KEY,
+} from "../gameroom/play_prefs";
 import {
   preferredSortOrder,
   setPreferredSortOrder,
@@ -202,6 +206,9 @@ export const Preferences = React.memo(() => {
   const [gameHistoryDates, setGameHistoryDates] =
     useLocalStorageBool(ABSOLUTE_TIMES_KEY);
   const [confirmPlay, setConfirmPlay] = useLocalStorageBool(CONFIRM_PLAY_KEY);
+  const [blankLetters, setBlankLetters] =
+    useLocalStorageBool(BLANK_LETTERS_KEY);
+  const [drawnApart, setDrawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
 
   const initialPuzzleLexicon =
     localStorage?.getItem("puzzleLexicon") || undefined;
@@ -520,6 +527,34 @@ export const Preferences = React.memo(() => {
                 checked={confirmPlay}
                 onChange={setConfirmPlay}
                 className="confirm-play-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">Letters on blanks</div>
+            <div>
+              <div>
+                Tap or hold a blank on the rack to show a letter on it, two
+                fingers or right-click to go back
+              </div>
+              <Switch
+                checked={blankLetters}
+                onChange={setBlankLetters}
+                className="blank-letters-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">New tiles apart</div>
+            <div>
+              <div>
+                After a play, keep the tiles left as arranged and put the new
+                ones after them
+              </div>
+              <Switch
+                checked={drawnApart}
+                onChange={setDrawnApart}
+                className="drawn-apart-toggle"
               />
             </div>
           </div>
