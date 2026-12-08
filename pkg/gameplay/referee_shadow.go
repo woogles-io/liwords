@@ -140,6 +140,11 @@ func newRefShadow(ctx context.Context, g *entity.Game, kind string) *refShadow {
 	if err != nil || !cfg.ShadowReferee {
 		return nil
 	}
+	// When xwordgame decides the game, macondo decides nothing to compare a
+	// move or challenge against. Endings are liwords code either way.
+	if g.Referee != nil && kind != "ending" {
+		return nil
+	}
 	before, err := xwordbridge.StateFromGame(&g.Game)
 	if err != nil {
 		refCounts.add(kind, g.ChallengeRule(), xwordbridge.SpecFromHistory(g.History()).Variant, outcomeSkipped)
