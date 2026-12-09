@@ -136,5 +136,8 @@ func TestArchiveInBackgroundSurvivesAPanic(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	is.NoErr(archiver.Wait(ctx))
-	is.Equal(safego.Panics(), before+1)
+	// The count is process-wide, and a background goroutine left by another
+	// test may panic too, so this asserts that ours was counted, not that
+	// nothing else was.
+	is.True(safego.Panics() > before)
 }

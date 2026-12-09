@@ -1,6 +1,6 @@
 # Referee phase 2: xwordgame serves
 
-Status: in progress (2026-12-02). Phase 2 of "After the split" in
+Status: PR 1 merged (#2412); PR 2, the switch, in review (2026-12-07). Phase 2 of "After the split" in
 `pr1975_split.md`; phase 1 is `referee_phase1_plan.md`.
 
 Phase 1 has xwordgame decide every live move beside macondo, and compares
@@ -37,12 +37,43 @@ read model of the history:
 - **Rollback** is turning the flag off: both engines read and write the same
   events, so a game can switch engines between moves.
 
+## Safety
+
+- **xwordgame serves only a position it can vouch for.** On load, a game it
+  is to decide gets its position rebuilt from its turn rows, read in the same
+  statement as its games row, and compared field by field with macondo's
+  game rebuilt from the history (the load shadow's comparison). If the rows
+  don't account for every event, the rules don't load, or the two disagree,
+  macondo decides that move instead, and `referee-load-fallback` says why.
+  Games already under way when dual-write began fall back this way, game
+  after game, until they end.
+- **Every move xwordgame serves is checked.** After its events go into the
+  history, macondo's copy is rebuilt from them and compared with xwordgame's
+  position. Any disagreement is logged as `referee-serve-divergence`. Nothing
+  is undone (both were built from the same events, so it would be a rebuild
+  bug, not a bad move), but it should never appear.
+- **The phase 1 shadow** keeps comparing every move macondo still decides,
+  and every game's ending. It skips moves xwordgame decides: macondo decides
+  nothing there to compare with.
+
 ## Flag
 
 `XWORDGAME_REFEREE`: `off` (default), `realtime`, or `all`. Real-time games
 first: a bad real-time game is over in twenty minutes, a bad correspondence
 game carries a broken position for weeks. The phase 1 shadow keeps running
 for games macondo still decides.
+
+## Rollout
+
+1. Deploy with `XWORDGAME_REFEREE` unset (off): nothing changes.
+2. Check the data directory (below), then set `XWORDGAME_REFEREE=realtime`.
+3. Watch: `referee-load-fallback` (each with its reason; games older than
+   dual-write are expected), `referee-serve-divergence` (should be none),
+   refused-move and `invalid-word-play` rates, `archive-verify-mismatch` at
+   archival, and the shadow summary for the games macondo still decides.
+4. After a quiet stretch, `XWORDGAME_REFEREE=all`.
+
+Rollback is setting it back to `off`.
 
 ## Before deploying
 
@@ -61,7 +92,10 @@ for games macondo still decides.
    words; an empty turn row is an error; the shadow counts by variant, so
    WordSmog and ZOMGWords (`classic_super`) have their own numbers.
 2. **The switch,** behind `XWORDGAME_REFEREE`. The gameplay tests run once
-   with each engine and the same assertions.
+   with each engine and the same assertions (CI runs them a second time with
+   `TEST_XWORDGAME_REFEREE=all`); with xwordgame deciding they cover plays,
+   passes, exchanges, challenges under every rule both ways, and a timeout
+   after the opponent went out.
 
 ## Not needed
 

@@ -12,10 +12,17 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
+
+// Referee is what xwordgame needs to decide a game's next move.
+type Referee struct {
+	State *xwordgame.State
+	Rules *xwordgame.Rules
+}
 
 const (
 	CrosswordGame string = "CrosswordGame"
@@ -243,6 +250,14 @@ func (g *GameRequest) Scan(value interface{}) error {
 // macondo.game.History (which can be exported as GCG, etc in the future)
 type Game struct {
 	game.Game
+
+	// Referee is xwordgame's position, set by the store on load when
+	// xwordgame decides this game's moves (XWORDGAME_REFEREE) and its
+	// position rebuilt from game_turns agrees with macondo's. Nil means
+	// macondo decides, as it always did. The macondo game above stays the
+	// copy everything else reads, rebuilt from the history after each move
+	// xwordgame decides.
+	Referee *Referee
 
 	DBID        uint
 	Type        pb.GameType

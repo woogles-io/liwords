@@ -35,6 +35,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/stats"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/user"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	gs "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -542,15 +543,23 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 		}
 	}
 
-	valid, err := entGame.Game.ChallengeEvent(0, timeRemaining)
-	if err != nil {
-		shadow.challenged(entGame, numEvts, false, "", err)
-		return err
+	var valid bool
+	if entGame.Referee != nil {
+		valid, returnedTiles, err = refereeChallenge(ctx, entGame, timeRemaining)
+		if err != nil {
+			return err
+		}
+	} else {
+		valid, err = entGame.Game.ChallengeEvent(0, timeRemaining)
+		if err != nil {
+			shadow.challenged(entGame, numEvts, false, "", err)
+			return err
+		}
+		if valid {
+			returnedTiles = ""
+		}
+		shadow.challenged(entGame, numEvts, valid, returnedTiles, nil)
 	}
-	if valid {
-		returnedTiles = ""
-	}
-	shadow.challenged(entGame, numEvts, valid, returnedTiles, nil)
 	resultEvent := &pb.ServerChallengeResultEvent{
 		Valid:         valid,
 		ChallengeRule: entGame.ChallengeRule(),
@@ -650,6 +659,17 @@ func PlayMove(ctx context.Context,
 
 	log.Debug().Msg("validating")
 
+	// xwordgame decides this game (XWORDGAME_REFEREE): a bot's move arrives
+	// as a macondo move, and is asked of xwordgame as is. A challenge goes on
+	// to handleChallenge, which decides it with xwordgame too.
+	if entGame.Referee != nil && m.Action() != move.MoveTypeChallenge {
+		xm, err := xwordbridge.MoveFromMacondo(m)
+		if err != nil {
+			return err
+		}
+		return playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, xm)
+	}
+
 	// A challenge is shadowed in handleChallenge, where it is decided.
 	var shadow *refShadow
 	if m.Action() != move.MoveTypeChallenge {
@@ -701,6 +721,17 @@ func PlayMove(ctx context.Context,
 		return err
 	}
 	shadow.played(entGame, oldTurnLength)
+	return afterMove(ctx, entGame, stores, userID, onTurn, oldTurnLength)
+}
+
+// afterMove does what follows a tile play, pass or exchange, whichever engine
+// decided it: it writes the move's events (from oldTurnLength on) to the turn
+// rows, sends them to the players and observers, and ends the game or asks a
+// bot to move.
+func afterMove(ctx context.Context, entGame *entity.Game, stores *stores.Stores,
+	userID string, onTurn, oldTurnLength int) error {
+
+	log := zerolog.Ctx(ctx)
 
 	// Get the turn(s) that we _just_ appended to the history
 	turns := entGame.Game.History().Events[oldTurnLength:]
@@ -765,8 +796,7 @@ func PlayMove(ctx context.Context,
 		}
 	}
 	if playing == macondopb.PlayState_GAME_OVER {
-		err = performEndgameDuties(ctx, entGame, stores)
-		if err != nil {
+		if err := performEndgameDuties(ctx, entGame, stores); err != nil {
 			return err
 		}
 	} else {
@@ -894,15 +924,26 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 			return entGame, err
 		}
 	} else {
-		m, err := clientEventToMove(cge, &entGame.Game)
-		if err != nil {
-			shadowUnparsedMove(ctx, entGame, cge, err)
-			return entGame, err
-		}
+		if ref := entGame.Referee; ref != nil && cge.Type != pb.ClientGameplayEvent_CHALLENGE_PLAY {
+			// xwordgame decides this game: it parses the client's move too.
+			xm, err := xwordbridge.MoveFromClient(ref.State, cge, ref.Rules.LetterDistribution.TileMapping())
+			if err != nil {
+				return entGame, err
+			}
+			if err := playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, xm); err != nil {
+				return entGame, err
+			}
+		} else {
+			m, err := clientEventToMove(cge, &entGame.Game)
+			if err != nil {
+				shadowUnparsedMove(ctx, entGame, cge, err)
+				return entGame, err
+			}
 
-		err = PlayMove(withClientEvent(ctx, cge), entGame, stores, userID, onTurn, timeRemaining, m)
-		if err != nil {
-			return entGame, err
+			err = PlayMove(withClientEvent(ctx, cge), entGame, stores, userID, onTurn, timeRemaining, m)
+			if err != nil {
+				return entGame, err
+			}
 		}
 	}
 	// If the game hasn't ended yet, save it to the store. If it HAS ended,
