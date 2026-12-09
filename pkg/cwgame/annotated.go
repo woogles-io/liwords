@@ -2,6 +2,7 @@ package cwgame
 
 import (
 	"bytes"
+	"fmt"
 
 	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/domino14/word-golib/tilemapping"
@@ -90,6 +91,37 @@ func resolveKnownRacks(cfg *wglconfig.Config, gdoc *ipc.GameDocument) error {
 	}
 	_, err := NewTileInventory(gdoc, cfg).drawTilesFromBagToRack(unknown[0], len(gdoc.Bag.Tiles))
 	return err
+}
+
+// CheckTypedRacks refuses, in an annotated game, a rack that holds more
+// tiles than its player has at this point. The moves settle that count: each
+// player holds 7 while the bag has tiles, and once it is empty, what is left
+// of 7 after their plays. A shorter rack is fine (the rest are unknown); a
+// longer one could only be filled with the other player's tiles.
+func CheckTypedRacks(gdoc *ipc.GameDocument, racks [][]byte) error {
+	if gdoc.Type != ipc.GameType_ANNOTATED {
+		return nil
+	}
+	sizes := rackSizes(gdoc)
+	for i, r := range racks {
+		if i >= len(sizes) || len(r) <= sizes[i] {
+			continue
+		}
+		name := fmt.Sprintf("player %d", i+1)
+		if i < len(gdoc.Players) && gdoc.Players[i].Nickname != "" {
+			name = gdoc.Players[i].Nickname
+		}
+		return fmt.Errorf("%s holds %s at this point in the game, so the rack can't have %d",
+			name, tileCount(sizes[i]), len(r))
+	}
+	return nil
+}
+
+func tileCount(n int) string {
+	if n == 1 {
+		return "1 tile"
+	}
+	return fmt.Sprintf("%d tiles", n)
 }
 
 // rackSizes returns how many tiles each player really holds.
