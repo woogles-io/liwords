@@ -661,6 +661,11 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 			Int("bag_count", len(gdocClone.Bag.Tiles)).
 			Msg("setracks-after-replay-bag")
 		cwgame.LogTileState(gdocClone, "setracks-after-replay")
+		typed := make([][]byte, len(g.Players))
+		typed[evt.PlayerIndex] = newRack
+		if err := cwgame.CheckTypedRacks(gdocClone, typed); err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
 
 		// Try to re-apply the edited event with the new rack
 		// ApplyEventInEditorMode will assign the rack from the event, then try to play the move
@@ -732,6 +737,9 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 			Int("final_num_events", len(g.Events)).
 			Msg("setracks-amendment-complete")
 	} else {
+		if err := cwgame.CheckTypedRacks(g, req.Msg.Racks); err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
 		err = cwgame.AssignRacks(gs.cfg.WGLConfig(), g, req.Msg.Racks, cwgame.AssignEmptyIfUnambiguous)
 		if err != nil {
 			return nil, apiserver.InvalidArg(err.Error())
