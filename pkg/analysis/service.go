@@ -33,7 +33,7 @@ import (
 
 // MinMacondoVersion is the minimum macondo worker version accepted.
 // Workers older than this are rejected at ClaimJob.
-const MinMacondoVersion = "v0.14.0"
+const MinMacondoVersion = "v1.0.2"
 
 const (
 	// maxActiveClaimsPerWorker caps how many jobs one worker holds at once.
