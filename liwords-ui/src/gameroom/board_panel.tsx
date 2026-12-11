@@ -284,6 +284,7 @@ export const BoardPanel = React.memo((props: Props) => {
   }, [autoUprightAtEnd, props.gameDone]);
 
   const submittedTilesRef = useRef<Set<EphemeralTile> | null>(null);
+  const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
 
   const { recallTiles, shuffleTiles, rearrangeRack } = useTilePlacement({
     arrowProperties,
@@ -297,6 +298,7 @@ export const BoardPanel = React.memo((props: Props) => {
     currentRack: props.currentRack,
     setPendingExchangeTiles,
     submittedTiles: submittedTilesRef,
+    keepOrder: drawnApart,
   });
 
   const {
@@ -503,7 +505,6 @@ export const BoardPanel = React.memo((props: Props) => {
   // not to be kept
   const exchangedBlanksRef = useRef(0);
   const lastIsExaminingRef = useRef<boolean>(undefined);
-  const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
     isMyTurn: boolean;
@@ -1575,8 +1576,13 @@ export const BoardPanel = React.memo((props: Props) => {
         exchangeAllowed={exchangeAllowed}
         observer={authedSolvingPuzzle || boardEditingMode ? false : observer}
         onRecall={recallTiles}
-        // as arranged, tiles on the board after it
-        rack={checkedRack(displayedRack, placedTiles, props.currentRack)
+        // as arranged, tiles on the board after it (New tiles apart on)
+        rack={checkedRack(
+          displayedRack,
+          placedTiles,
+          props.currentRack,
+          drawnApart,
+        )
           .map((ml) => machineLetterToDisplayedTile(ml, props.alphabet))
           .join("")}
         showExchangeModal={showExchangeModal}

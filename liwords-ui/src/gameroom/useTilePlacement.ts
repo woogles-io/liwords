@@ -34,6 +34,10 @@ type UseTilePlacementParams = {
   // and Recall puts the rack back in its own order rather than keep the
   // order the tiles had on the board.
   submittedTiles?: { current: Set<EphemeralTile> | null };
+  // New tiles apart: Recall keeps what is left on the rack as arranged and
+  // brings the tiles back after it. Off, Recall puts the rack in its own
+  // order.
+  keepOrder?: boolean;
 };
 
 export function useTilePlacement(params: UseTilePlacementParams) {
@@ -49,6 +53,7 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     currentRack,
     setPendingExchangeTiles,
     submittedTiles,
+    keepOrder,
   } = params;
 
   // Recall all tiles to rack
@@ -122,8 +127,9 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     setDisplayedRack(
       recalledRack(
         displayedRack,
-        refused ? new Set<EphemeralTile>() : placedTiles,
+        placedTiles,
         currentRack,
+        !!keepOrder && !refused,
       ),
     );
     // Clear pending exchange tiles if present
@@ -143,6 +149,7 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     setArrowProperties,
     setPendingExchangeTiles,
     submittedTiles,
+    keepOrder,
   ]);
 
   // Shuffle the rack

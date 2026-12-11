@@ -30,7 +30,7 @@ describe("useTilePlacement recall", () => {
   ]);
   const shown = [gap, gap, gap, E, gap, gap, gap];
 
-  const recall = (submitted: Set<EphemeralTile> | null) => {
+  const recall = (submitted: Set<EphemeralTile> | null, keepOrder = true) => {
     const setDisplayedRack = vi.fn<(rack: Array<MachineLetter>) => void>();
     const { result } = renderHook(() =>
       useTilePlacement({
@@ -44,6 +44,7 @@ describe("useTilePlacement recall", () => {
         board: new Board(),
         currentRack: server,
         submittedTiles: { current: submitted },
+        keepOrder,
       }),
     );
     result.current.recallTiles();
@@ -60,5 +61,9 @@ describe("useTilePlacement recall", () => {
 
   it("keeps the order they read once the tiles on the board have changed", () => {
     expect(recall(new Set(placed))).toEqual([E, T, R, A, I, N, S]);
+  });
+
+  it("puts the rack in its own order with New tiles apart off", () => {
+    expect(recall(null, false)).toEqual(server);
   });
 });

@@ -16,13 +16,15 @@ import { flashError } from "../utils/hooks/connect";
 // what is left on the rack first, as arranged, then the tiles from the board
 // in reading order (along the row, or down the column), a blank there
 // showing the letter it was given. Should the tiles not add up to the rack,
-// the rack in its own order.
+// the rack in its own order. Without keepOrder (New tiles apart off), always
+// the reset.
 export const recalledRack = (
   displayedRack: Array<MachineLetter>,
   placedTiles: Set<EphemeralTile>,
   currentRack: Array<MachineLetter>,
+  keepOrder = true,
 ): Array<MachineLetter> => {
-  if (placedTiles.size === 0) {
+  if (!keepOrder || placedTiles.size === 0) {
     return [...currentRack];
   }
   const inOrder = keepBlankLabels(displayedRack, currentRack);
@@ -48,9 +50,10 @@ export const checkedRack = (
   displayedRack: Array<MachineLetter>,
   placedTiles: Set<EphemeralTile>,
   currentRack: Array<MachineLetter>,
+  keepOrder = true,
 ): Array<MachineLetter> => {
   if (placedTiles.size > 0) {
-    return recalledRack(displayedRack, placedTiles, currentRack);
+    return recalledRack(displayedRack, placedTiles, currentRack, keepOrder);
   }
   const rack = displayedRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter);
   const tally = (r: Array<MachineLetter>) =>

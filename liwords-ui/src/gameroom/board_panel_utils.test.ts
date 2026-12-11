@@ -285,6 +285,17 @@ describe("recalledRack", () => {
       T,
     ]);
   });
+
+  it("is the rack in its own order without keepOrder", () => {
+    const shown = [gap, gap, I, gap, gap, S, N];
+    const placed = new Set([
+      at(R, 7, 7),
+      at(A, 7, 8),
+      at(T, 7, 9),
+      at(E, 7, 10),
+    ]);
+    expect(recalledRack(shown, placed, server, false)).toEqual(server);
+  });
 });
 
 describe("checkedRack", () => {
@@ -325,6 +336,16 @@ describe("checkedRack", () => {
       F,
       O,
     ]);
+  });
+
+  it("shows the rack in its own order with tiles on the board, without keepOrder", () => {
+    const placed = new Set([
+      { row: 7, col: 8, letter: O },
+      { row: 7, col: 7, letter: F },
+    ]);
+    expect(
+      checkedRack([E, I, 0, gap, V, gap, S], placed, server, false),
+    ).toEqual(server);
   });
 
   it("falls back to the rack's own order if the tiles do not add up", () => {
