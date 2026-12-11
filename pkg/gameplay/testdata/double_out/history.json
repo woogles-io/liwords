@@ -1,0 +1,426 @@
+{
+  "events": [
+    {
+      "rack": "?AEELOQ",
+      "cumulative": 48,
+      "row": 7,
+      "column": 3,
+      "position": "8D",
+      "playedTiles": "QuELEA",
+      "score": 48,
+      "wordsFormed": [
+        "QUELEA"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 6
+    },
+    {
+      "rack": "IIJMRTU",
+      "cumulative": 35,
+      "row": 6,
+      "column": 8,
+      "position": "7I",
+      "playedTiles": "JUT",
+      "score": 35,
+      "wordsFormed": [
+        "JUT",
+        "JA"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 3
+    },
+    {
+      "rack": "?ABHILO",
+      "cumulative": 146,
+      "row": 3,
+      "column": 10,
+      "direction": "VERTICAL",
+      "position": "K4",
+      "playedTiles": "BIA.HLOn",
+      "score": 98,
+      "isBingo": true,
+      "wordsFormed": [
+        "BIATHLON"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 7
+    },
+    {
+      "rack": "ACIIMOR",
+      "cumulative": 96,
+      "row": 10,
+      "column": 5,
+      "position": "11F",
+      "playedTiles": "MORAI.IC",
+      "score": 61,
+      "isBingo": true,
+      "wordsFormed": [
+        "MORAINIC"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 7
+    },
+    {
+      "rack": "DEERRWW",
+      "cumulative": 180,
+      "row": 9,
+      "column": 9,
+      "direction": "VERTICAL",
+      "position": "J10",
+      "playedTiles": "W.RED",
+      "score": 34,
+      "wordsFormed": [
+        "WIRED",
+        "WO"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "EEGNTTU",
+      "cumulative": 132,
+      "row": 2,
+      "column": 11,
+      "direction": "VERTICAL",
+      "position": "L3",
+      "playedTiles": "TENGE",
+      "score": 36,
+      "wordsFormed": [
+        "TENGE",
+        "BE",
+        "IN",
+        "AG",
+        "JUTE"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 5
+    },
+    {
+      "rack": "EEEFIRW",
+      "cumulative": 247,
+      "row": 13,
+      "column": 2,
+      "position": "14C",
+      "playedTiles": "FIREWEE.",
+      "score": 67,
+      "isBingo": true,
+      "wordsFormed": [
+        "FIREWEED"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 7
+    },
+    {
+      "rack": "ENPTUYZ",
+      "cumulative": 180,
+      "row": 1,
+      "column": 12,
+      "direction": "VERTICAL",
+      "position": "M2",
+      "playedTiles": "YEZ",
+      "score": 48,
+      "wordsFormed": [
+        "YEZ",
+        "TE",
+        "BEZ"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 3
+    },
+    {
+      "rack": "ADINSST",
+      "cumulative": 277,
+      "row": 7,
+      "column": 3,
+      "direction": "VERTICAL",
+      "position": "D8",
+      "playedTiles": ".ADIS",
+      "score": 30,
+      "wordsFormed": [
+        "QADIS"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "BFNPSTU",
+      "cumulative": 213,
+      "row": 12,
+      "column": 8,
+      "position": "13I",
+      "playedTiles": "F.TUS",
+      "score": 33,
+      "wordsFormed": [
+        "FETUS",
+        "FE"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "GHNOOST",
+      "cumulative": 329,
+      "column": 10,
+      "position": "1K",
+      "playedTiles": "SHOON",
+      "score": 52,
+      "wordsFormed": [
+        "SHOON",
+        "OYEZ"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 5
+    },
+    {
+      "rack": "BIINNNP",
+      "cumulative": 231,
+      "row": 12,
+      "column": 1,
+      "position": "13B",
+      "playedTiles": "PI",
+      "score": 18,
+      "wordsFormed": [
+        "PI",
+        "IF"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 2
+    },
+    {
+      "rack": "ADGIOTY",
+      "cumulative": 378,
+      "row": 14,
+      "column": 5,
+      "position": "15F",
+      "playedTiles": "TODY",
+      "score": 49,
+      "wordsFormed": [
+        "TODY",
+        "ET",
+        "WO",
+        "ED",
+        "FEY"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "BCINNNT",
+      "cumulative": 251,
+      "row": 8,
+      "column": 2,
+      "direction": "VERTICAL",
+      "position": "C9",
+      "playedTiles": "BIT",
+      "score": 20,
+      "wordsFormed": [
+        "BIT",
+        "BA",
+        "ID",
+        "TI"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 3
+    },
+    {
+      "rack": "AGGIMRT",
+      "cumulative": 407,
+      "row": 6,
+      "column": 1,
+      "direction": "VERTICAL",
+      "position": "B7",
+      "playedTiles": "TRAM",
+      "score": 29,
+      "wordsFormed": [
+        "TRAM",
+        "ABA",
+        "MID"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "CDNNNOS",
+      "cumulative": 273,
+      "row": 5,
+      "column": 4,
+      "direction": "VERTICAL",
+      "position": "E6",
+      "playedTiles": "DO.CS",
+      "score": 22,
+      "wordsFormed": [
+        "DOUCS",
+        "ABAC",
+        "MIDS"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "AEEGGIR",
+      "cumulative": 442,
+      "row": 2,
+      "direction": "VERTICAL",
+      "position": "A3",
+      "playedTiles": "RAGGEE",
+      "score": 35,
+      "wordsFormed": [
+        "RAGGEE",
+        "ET",
+        "ER"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 6
+    },
+    {
+      "rack": "AANNNNX",
+      "cumulative": 295,
+      "row": 9,
+      "column": 9,
+      "position": "10J",
+      "playedTiles": "..X",
+      "score": 22,
+      "wordsFormed": [
+        "WOX",
+        "XI"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 1
+    },
+    {
+      "rack": "IKLOOUU",
+      "cumulative": 479,
+      "row": 8,
+      "column": 6,
+      "position": "9G",
+      "playedTiles": "ILK",
+      "score": 37,
+      "wordsFormed": [
+        "ILK",
+        "LI",
+        "EL",
+        "JAK"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 3
+    },
+    {
+      "rack": "AAANNNN",
+      "cumulative": 310,
+      "row": 5,
+      "column": 9,
+      "position": "6J",
+      "playedTiles": "N..ANA",
+      "score": 15,
+      "wordsFormed": [
+        "NAGANA",
+        "NU"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "ELOOPUU",
+      "cumulative": 498,
+      "row": 11,
+      "column": 3,
+      "position": "12D",
+      "playedTiles": ".LOPE",
+      "score": 19,
+      "wordsFormed": [
+        "SLOPE",
+        "MO",
+        "OP",
+        "RE"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 4
+    },
+    {
+      "rack": "AINNRVV",
+      "cumulative": 340,
+      "row": 4,
+      "column": 14,
+      "direction": "VERTICAL",
+      "position": "O5",
+      "playedTiles": "N.VARIN",
+      "score": 30,
+      "wordsFormed": [
+        "NAVARIN"
+      ],
+      "millisRemaining": 1500000,
+      "playerIndex": 1,
+      "numTilesFromRack": 6
+    },
+    {
+      "rack": "OUU",
+      "cumulative": 512,
+      "row": 1,
+      "column": 12,
+      "position": "2M",
+      "playedTiles": ".U",
+      "score": 14,
+      "wordsFormed": [
+        "YU",
+        "OU"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 1
+    },
+    {
+      "rack": "V",
+      "type": "PASS",
+      "cumulative": 340,
+      "millisRemaining": 1500000,
+      "playerIndex": 1
+    },
+    {
+      "rack": "OU",
+      "cumulative": 519,
+      "row": 11,
+      "position": "12A",
+      "playedTiles": "OU",
+      "score": 7,
+      "wordsFormed": [
+        "OU",
+        "UP"
+      ],
+      "millisRemaining": 1500000,
+      "numTilesFromRack": 2
+    }
+  ],
+  "players": [
+    {
+      "nickname": "jesse",
+      "userId": "3xpEkpRAy3AizbVmDg3kdi"
+    },
+    {
+      "nickname": "cesar4",
+      "userId": "xjCWug7EZtDxDHX5fRZTLo"
+    }
+  ],
+  "version": 2,
+  "lexicon": "CSW21",
+  "idAuth": "io.woogles",
+  "uid": "98uhDKtp",
+  "description": "Created with Macondo",
+  "lastKnownRacks": [
+    "",
+    "V"
+  ],
+  "challengeRule": "DOUBLE",
+  "playState": "WAITING_FOR_FINAL_PASS",
+  "variant": "classic",
+  "boardLayout": "CrosswordGame",
+  "letterDistribution": "english"
+}

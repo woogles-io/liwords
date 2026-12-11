@@ -163,6 +163,13 @@ func commitReferee(ctx context.Context, entGame *entity.Game, s *xwordgame.State
 	if err := gamestore.RebuildMacondo(ctx, cfg, entGame); err != nil {
 		return err
 	}
+	// Once a game is over, a rebuild gets two fields wrong that a game played
+	// live gets right: it passes the turn after every event, the end-rack ones
+	// included, and counts a final pass as scoreless. Whose turn it is still
+	// matters then -- handleChallenge charges the challenger's clock by it --
+	// so take both from xwordgame, which keeps them as live play does.
+	entGame.SetPlayerOnTurn(int(s.OnTurn))
+	entGame.SetScorelessTurns(int(s.ScorelessTurns))
 	checkServedCopy(ctx, entGame)
 	return nil
 }
