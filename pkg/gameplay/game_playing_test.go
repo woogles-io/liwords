@@ -325,7 +325,7 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
         "lexicon": "CSW21",
         "requestId": "KKaVaNtAc6byE3tJXzLrP8",
         "playerVsBot": true,
-        "challengeRule": "FIVE_POINT",
+        "challengeRule": "`+hist.ChallengeRule.String()+`",
         "originalRequestId": "KKaVaNtAc6byE3tJXzLrP8",
         "initialTimeSeconds": 3600,
         "maxOvertimeMinutes": 1

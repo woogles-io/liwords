@@ -144,3 +144,36 @@ func TestXwordgameDecidesATimeoutPass(t *testing.T) {
 	is.Equal(g.GameEndReason, pb.GameEndReason_STANDARD) // ended by the pass, not on time
 	is.Equal(g.History().PlayState, macondopb.PlayState_GAME_OVER)
 }
+
+// A wrong challenge of a going-out play under the double rule ends the game,
+// and the challenger's clock pays for the time they took to make it. liwords
+// works out whose clock that is from whose turn macondo's copy says it is,
+// and a copy rebuilt from a finished game's history had that the wrong way
+// round, so the other player was charged, overtime penalty included.
+func TestXwordgameChargesTheChallengerWhenTheChallengeEndsTheGame(t *testing.T) {
+	is := is.New(t)
+	gs := loadGameForTest("double_out", t) // jesse (0) has gone out; cesar (1) to pass or challenge
+	defer func() {
+		gs.cancel()
+		<-gs.donechan
+		teardownGame(gs)
+	}()
+	ctx := servedCtx()
+	before := gs.g.Timers.TimeRemaining
+	jesse, cesar := before[0], before[1]
+
+	n := servedDelta(t, "challenge/DOUBLE", func() {
+		gs.nower.Sleep(10000)
+		_, err := gameplay.HandleEvent(ctx, gs.stores, cesarID, &pb.ClientGameplayEvent{
+			Type: pb.ClientGameplayEvent_CHALLENGE_PLAY, GameId: gs.g.GameID(),
+		})
+		is.NoErr(err)
+	})
+	is.Equal(n, int64(1))
+
+	g, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
+	is.NoErr(err)
+	is.Equal(g.GameEndReason, pb.GameEndReason_STANDARD)
+	is.Equal(g.Timers.TimeRemaining[1], cesar-10000) // the challenger's clock ran
+	is.Equal(g.Timers.TimeRemaining[0], jesse)       // the other player's did not
+}
