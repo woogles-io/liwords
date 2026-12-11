@@ -283,6 +283,8 @@ export const BoardPanel = React.memo((props: Props) => {
     );
   }, [autoUprightAtEnd, props.gameDone]);
 
+  const submittedTilesRef = useRef<Set<EphemeralTile> | null>(null);
+
   const { recallTiles, shuffleTiles, rearrangeRack } = useTilePlacement({
     arrowProperties,
     setArrowProperties,
@@ -294,6 +296,7 @@ export const BoardPanel = React.memo((props: Props) => {
     board: props.board,
     currentRack: props.currentRack,
     setPendingExchangeTiles,
+    submittedTiles: submittedTilesRef,
   });
 
   const {
@@ -387,6 +390,7 @@ export const BoardPanel = React.memo((props: Props) => {
               // this is an invalid play
               return;
             }
+            submittedTilesRef.current = placedTiles;
           }
           clearBackupRef.current = true;
           break;
