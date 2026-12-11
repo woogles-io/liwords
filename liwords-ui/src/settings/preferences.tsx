@@ -548,8 +548,8 @@ export const Preferences = React.memo(() => {
             <div className="title">New tiles apart</div>
             <div>
               <div>
-                After a play, keep the tiles left as arranged and put the new
-                ones after them
+                After a play or a recall, keep the tiles left as arranged and
+                put the others after them
               </div>
               <Switch
                 checked={drawnApart}

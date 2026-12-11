@@ -29,6 +29,15 @@ type UseTilePlacementParams = {
   board: Board;
   currentRack: Array<MachineLetter>;
   setPendingExchangeTiles?: (tiles: Array<MachineLetter> | null) => void;
+  // The tiles last sent as a play. While the very same tiles are still on
+  // the board, the play was refused (under VOID, a word not in the lexicon),
+  // and Recall puts the rack back in its own order rather than keep the
+  // order the tiles had on the board.
+  submittedTiles?: { current: Set<EphemeralTile> | null };
+  // New tiles apart: Recall keeps what is left on the rack as arranged and
+  // brings the tiles back after it. Off, Recall puts the rack in its own
+  // order.
+  keepOrder?: boolean;
 };
 
 export function useTilePlacement(params: UseTilePlacementParams) {
@@ -43,6 +52,8 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     board,
     currentRack,
     setPendingExchangeTiles,
+    submittedTiles,
+    keepOrder,
   } = params;
 
   // Recall all tiles to rack
@@ -112,7 +123,15 @@ export function useTilePlacement(params: UseTilePlacementParams) {
 
     setPlacedTilesTempScore(0);
     setPlacedTiles(new Set<EphemeralTile>());
-    setDisplayedRack(recalledRack(displayedRack, placedTiles, currentRack));
+    const refused = submittedTiles?.current === placedTiles;
+    setDisplayedRack(
+      recalledRack(
+        displayedRack,
+        placedTiles,
+        currentRack,
+        !!keepOrder && !refused,
+      ),
+    );
     // Clear pending exchange tiles if present
     if (setPendingExchangeTiles) {
       setPendingExchangeTiles(null);
@@ -129,6 +148,8 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     setDisplayedRack,
     setArrowProperties,
     setPendingExchangeTiles,
+    submittedTiles,
+    keepOrder,
   ]);
 
   // Shuffle the rack
