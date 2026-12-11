@@ -133,6 +133,9 @@ Resources:
             - { Name: SHADOW_TURNS, Value: "1" }
             - { Name: SHADOW_TURNS_LOAD, Value: "1" }
             - { Name: SHADOW_REFEREE, Value: "1" }
+            # Referee phase 2: xwordgame decides real-time games' moves.
+            # off | realtime | all; docs/mikado/referee_phase2_plan.md.
+            - { Name: XWORDGAME_REFEREE, Value: realtime }
           # Read from SSM SecureStrings when the task starts.
           Secrets:
             - Name: DB_PASSWORD
