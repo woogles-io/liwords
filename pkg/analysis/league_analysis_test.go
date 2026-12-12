@@ -144,7 +144,8 @@ func TestEnqueueGameForAnalysis(t *testing.T) {
 	is.NoErr(err)
 
 	// Check key config values
-	is.Equal(config["sim_plays_early_mid"], float64(40))
+	is.Equal(config["sim_plays_early_mid"], float64(100))
+	is.Equal(config["sim_plays_early_preendgame"], float64(100))
 	is.Equal(config["sim_plies_early_mid"], float64(5))
 	is.Equal(config["peg_early_cutoff"], true)
 	is.Equal(config["threads"], float64(0))
