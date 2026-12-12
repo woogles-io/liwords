@@ -1615,7 +1615,7 @@ export const BoardPanel = React.memo((props: Props) => {
         tournamentSlug={props.tournamentSlug}
         tournamentPairedMode={props.tournamentPairedMode}
         isLeagueGame={!!props.leagueID}
-        examineInPlay={isCorrespondenceGame}
+        examineInPlay={!authedSolvingPuzzle}
         lexicon={props.lexicon}
         challengeRule={props.challengeRule}
         setHandlePassShortcut={setHandlePassShortcut}
