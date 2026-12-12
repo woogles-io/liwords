@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 
 import Tile from "./tile";
 import {
@@ -11,10 +11,13 @@ import {
 } from "../utils/cwgame/common";
 import { PlacementArrow } from "../utils/cwgame/tile_placement";
 import { Alphabet, machineWordToRunes, scoreFor } from "../constants/alphabets";
+import { BonusType } from "../constants/board_layout";
+import { getBonusProperties } from "./board_space";
 
 type Props = {
   tileColorId: number;
   gridDim: number;
+  gridLayout?: Array<string>;
   tilesLayout: Array<MachineLetter>;
   alphabet: Alphabet;
   lastPlayedTiles: PlayedTiles;
@@ -46,6 +49,27 @@ type Props = {
 };
 
 const Tiles = React.memo((props: Props) => {
+  // While a played tile is held down, every played tile on a premium square
+  // is edged in that square's color. Letting go anywhere takes it away.
+  const [peeking, setPeeking] = useState(false);
+  useEffect(() => {
+    if (!peeking) {
+      return;
+    }
+    const stopPeeking = () => {
+      setPeeking(false);
+    };
+    window.addEventListener("pointerup", stopPeeking);
+    window.addEventListener("pointercancel", stopPeeking);
+    // a release outside the window reaches no pointerup
+    window.addEventListener("blur", stopPeeking);
+    return () => {
+      window.removeEventListener("pointerup", stopPeeking);
+      window.removeEventListener("pointercancel", stopPeeking);
+      window.removeEventListener("blur", stopPeeking);
+    };
+  }, [peeking]);
+
   const tiles = [];
   if (props.tilesLayout.length === 0) {
     return null;
@@ -219,6 +243,18 @@ const Tiles = React.memo((props: Props) => {
             tentativeScore={tentativeScoreHere}
             tentativeScoreIsHorizontal={tentativeScoreHereIsHorizontal}
             grabbable={false}
+            premium={
+              getBonusProperties(
+                (props.gridLayout?.[y]?.[x] ?? BonusType.NoBonus) as BonusType,
+              ).bonusClass
+            }
+            onPointerDown={() => {
+              setPeeking(true);
+            }}
+            onContextMenu={(evt: React.MouseEvent<HTMLElement>) => {
+              // a long press shows the premium squares, so it opens no menu
+              evt.preventDefault();
+            }}
             {...definitionHandlers}
           />,
         );
@@ -273,7 +309,7 @@ const Tiles = React.memo((props: Props) => {
     }
   }
 
-  return <div className="tiles">{tiles}</div>;
+  return <div className={peeking ? "tiles peeking" : "tiles"}>{tiles}</div>;
 });
 
 export default Tiles;

@@ -154,6 +154,10 @@ type TileProps = {
   onDragEnd?: (didDrop: boolean, dropResult: unknown) => void;
   onClick?: (evt: React.MouseEvent<HTMLElement>) => void;
   onContextMenu?: (evt: React.MouseEvent<HTMLElement>) => void;
+  onPointerDown?: (evt: React.PointerEvent<HTMLElement>) => void;
+  // the premium square under a played tile (2WS, 3LS, ...), marked while
+  // a played tile is held down
+  premium?: string;
   onMouseEnter?: (evt: React.MouseEvent<HTMLElement>) => void;
   onMouseLeave?: (evt: React.MouseEvent<HTMLElement>) => void;
   x?: number | undefined;
@@ -252,6 +256,8 @@ const Tile = React.memo((props: TileProps) => {
   }${props.lastPlayed ? " last-played" : ""}${
     isDesignatedBlankMachineLetter(props.letter) ? " blank" : ""
   }${props.playerOfTile ? " tile-p1" : " tile-p0"}${
+    props.premium ? ` on-${props.premium}` : ""
+  }${
     (bicolorMode ? props.playerOfTile && !props.tentative : props.lastPlayed)
       ? " second-color"
       : ""
@@ -271,6 +277,7 @@ const Tile = React.memo((props: TileProps) => {
         }}
         onClick={props.onClick}
         onContextMenu={props.onContextMenu}
+        onPointerDown={props.onPointerDown}
         onMouseEnter={props.onMouseEnter}
         onMouseLeave={props.onMouseLeave}
       >

@@ -332,6 +332,7 @@ const Board = React.memo((props: Props) => {
         <Tiles
           tileColorId={props.tileColorId}
           gridDim={props.gridSize}
+          gridLayout={props.gridLayout}
           onClick={props.handleBoardTileClick}
           tilesLayout={props.tilesLayout}
           lastPlayedTiles={props.lastPlayedTiles}
