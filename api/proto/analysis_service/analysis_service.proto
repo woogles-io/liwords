@@ -247,4 +247,17 @@ message GetGamesAnalysisStatusRequest {
 
 message GetGamesAnalysisStatusResponse {
   repeated string analyzed_game_ids = 1;
+  // The same games with their players' mistake indexes, so a caller that only
+  // needs those doesn't have to fetch each whole result.
+  repeated GameMistakeIndexes games = 2;
+}
+
+// GameMistakeIndexes is a game's mistake indexes from its latest completed
+// analysis. Players are in the game's order, as in the result's
+// player_summaries. An index is absent when the analysis has none for that
+// player (a zero-turn game); 0 is a perfect game.
+message GameMistakeIndexes {
+  string game_id = 1;
+  optional double player0_mistake_index = 2;
+  optional double player1_mistake_index = 3;
 }

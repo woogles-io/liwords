@@ -264,9 +264,11 @@ SET status = 'pending',
     priority = $2
 WHERE id = $1;
 
--- name: GetAnalyzedGameIds :many
--- Get which of the given game IDs have completed analysis
-SELECT game_id
+-- name: GetAnalyzedGames :many
+-- Which of the given game IDs have completed analysis, with the players'
+-- mistake indexes from each game's latest completed job.
+SELECT DISTINCT ON (game_id) game_id, player0_mistake_index, player1_mistake_index
 FROM analysis_jobs
 WHERE game_id = ANY($1::text[])
-  AND status = 'completed';
+  AND status = 'completed'
+ORDER BY game_id, created_at DESC;

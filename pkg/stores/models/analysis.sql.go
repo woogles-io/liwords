@@ -269,27 +269,35 @@ func (q *Queries) GetAnalysisLeaderboard(ctx context.Context, limit int32) ([]Ge
 	return items, nil
 }
 
-const getAnalyzedGameIds = `-- name: GetAnalyzedGameIds :many
-SELECT game_id
+const getAnalyzedGames = `-- name: GetAnalyzedGames :many
+SELECT DISTINCT ON (game_id) game_id, player0_mistake_index, player1_mistake_index
 FROM analysis_jobs
 WHERE game_id = ANY($1::text[])
   AND status = 'completed'
+ORDER BY game_id, created_at DESC
 `
 
-// Get which of the given game IDs have completed analysis
-func (q *Queries) GetAnalyzedGameIds(ctx context.Context, dollar_1 []string) ([]string, error) {
-	rows, err := q.db.Query(ctx, getAnalyzedGameIds, dollar_1)
+type GetAnalyzedGamesRow struct {
+	GameID              string
+	Player0MistakeIndex pgtype.Float8
+	Player1MistakeIndex pgtype.Float8
+}
+
+// Which of the given game IDs have completed analysis, with the players'
+// mistake indexes from each game's latest completed job.
+func (q *Queries) GetAnalyzedGames(ctx context.Context, dollar_1 []string) ([]GetAnalyzedGamesRow, error) {
+	rows, err := q.db.Query(ctx, getAnalyzedGames, dollar_1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []GetAnalyzedGamesRow
 	for rows.Next() {
-		var game_id string
-		if err := rows.Scan(&game_id); err != nil {
+		var i GetAnalyzedGamesRow
+		if err := rows.Scan(&i.GameID, &i.Player0MistakeIndex, &i.Player1MistakeIndex); err != nil {
 			return nil, err
 		}
-		items = append(items, game_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

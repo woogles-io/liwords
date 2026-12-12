@@ -1043,14 +1043,29 @@ func (s *AnalysisService) GetGamesAnalysisStatus(
 		return nil, apiserver.InvalidArg(fmt.Sprintf("at most %d games per request", maxAnalysisStatusGames))
 	}
 
-	gameIDs, err := s.queries.GetAnalyzedGameIds(ctx, req.Msg.GameIds)
+	rows, err := s.queries.GetAnalyzedGames(ctx, req.Msg.GameIds)
 	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to get analyzed game ids: %w", err))
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to get analyzed games: %w", err))
 	}
 
-	return connect.NewResponse(&pb.GetGamesAnalysisStatusResponse{
-		AnalyzedGameIds: gameIDs,
-	}), nil
+	resp := &pb.GetGamesAnalysisStatusResponse{}
+	for _, r := range rows {
+		resp.AnalyzedGameIds = append(resp.AnalyzedGameIds, r.GameID)
+		resp.Games = append(resp.Games, &pb.GameMistakeIndexes{
+			GameId:              r.GameID,
+			Player0MistakeIndex: optFloat(r.Player0MistakeIndex),
+			Player1MistakeIndex: optFloat(r.Player1MistakeIndex),
+		})
+	}
+	return connect.NewResponse(resp), nil
+}
+
+// optFloat is a nullable column as an optional proto field.
+func optFloat(f pgtype.Float8) *float64 {
+	if !f.Valid {
+		return nil
+	}
+	return &f.Float64
 }
 
 // EnqueueGameForAnalysis creates an analysis job for a completed game
