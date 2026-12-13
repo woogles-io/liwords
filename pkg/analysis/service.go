@@ -740,16 +740,7 @@ func (s *AnalysisService) RequestAnalysis(
 	}
 
 	// Create analysis job with higher priority for user requests
-	config := map[string]interface{}{
-		"sim_plays_early_mid":        40,
-		"sim_plies_early_mid":        5,
-		"sim_stop_early_mid":         99,
-		"sim_plays_early_preendgame": 80,
-		"sim_plies_early_preendgame": 10,
-		"sim_stop_early_preendgame":  99,
-		"peg_early_cutoff":           true,
-		"threads":                    0,
-	}
+	config := analysisJobConfig()
 
 	configJSON, err := json.Marshal(config)
 	if err != nil {
@@ -1053,19 +1044,25 @@ func (s *AnalysisService) GetGamesAnalysisStatus(
 	}), nil
 }
 
-// EnqueueGameForAnalysis creates an analysis job for a completed game
-func EnqueueGameForAnalysis(ctx context.Context, queries *models.Queries, gameID string, priority int) error {
-	// Default analysis configuration
-	config := map[string]interface{}{
-		"sim_plays_early_mid":        40,
+// analysisJobConfig is how an analysis job's game is analyzed: the sims
+// (more than seven tiles in the bag, and down to two), each of 100 plays;
+// the pre-endgame's early cutoff; the threads the worker's to choose.
+func analysisJobConfig() map[string]interface{} {
+	return map[string]interface{}{
+		"sim_plays_early_mid":        100,
 		"sim_plies_early_mid":        5,
 		"sim_stop_early_mid":         99,
-		"sim_plays_early_preendgame": 80,
+		"sim_plays_early_preendgame": 100,
 		"sim_plies_early_preendgame": 10,
 		"sim_stop_early_preendgame":  99,
 		"peg_early_cutoff":           true,
 		"threads":                    0, // worker chooses
 	}
+}
+
+// EnqueueGameForAnalysis creates an analysis job for a completed game
+func EnqueueGameForAnalysis(ctx context.Context, queries *models.Queries, gameID string, priority int) error {
+	config := analysisJobConfig()
 
 	configJSON, err := json.Marshal(config)
 	if err != nil {
