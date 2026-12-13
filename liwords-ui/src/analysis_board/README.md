@@ -39,12 +39,12 @@ that.
 
 ### Its files: Macondo's, pinned and versioned
 
-| File | Size | Brotli |
-| --- | --- | --- |
-| `gui.wasm` (the app's Go side) | 35 MB | 4.7 MB |
-| `macondo-zig.wasm` (the engine) | 8 MB | 1.7 MB |
-| `data/` | 1.4 MB | |
-| `assets/` (hashed names), `web.html`, `site.json`, `wasm_exec.js` | small | |
+| File                                                              | Size   | Brotli |
+| ----------------------------------------------------------------- | ------ | ------ |
+| `gui.wasm` (the app's Go side)                                    | 35 MB  | 4.7 MB |
+| `macondo-zig.wasm` (the engine)                                   | 8 MB   | 1.7 MB |
+| `data/`                                                           | 1.4 MB |        |
+| `assets/` (hashed names), `web.html`, `site.json`, `wasm_exec.js` | small  |        |
 
 - Macondo builds the board as one bundle, `analysis-board-<version>.tar.gz`,
   with its sha256 (its CI already builds both browser builds).
