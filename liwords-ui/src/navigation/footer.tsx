@@ -9,6 +9,7 @@ import {
   InstagramFilled,
   TwitterCircleFilled,
 } from "@ant-design/icons";
+import { BOARD_PATH } from "../analysis_board/analysis_board";
 
 const Footer = React.memo(() => {
   const { currentLagMs } = useLagStoreContext();
@@ -64,6 +65,9 @@ const Footer = React.memo(() => {
           <Link to="/leagues">Leagues</Link>
           <Link to="/puzzle">Puzzles</Link>
           <Link to="/editor">Board editor</Link>
+          <a href={BOARD_PATH} target="_blank" rel="noopener noreferrer">
+            Analysis board
+          </a>
           <a
             href="//anagrams.mynetgear.com/"
             target="_blank"

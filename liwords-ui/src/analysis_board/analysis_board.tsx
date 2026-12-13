@@ -8,7 +8,8 @@
 import { useEffect } from "react";
 import { useParams, useSearchParams } from "react-router";
 
-const BOARD_PATH = "/analysis-board/web.html";
+/** The Analysis Board's page, with no game: its search for games. */
+export const BOARD_PATH = "/analysis-board/web.html";
 
 /** The Analysis Board's address for a game, at a turn (the number of
  * events shown) if given. */
