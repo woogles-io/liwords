@@ -53,6 +53,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/collections"
 	"github.com/woogles-io/liwords/pkg/comments"
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/crosstables"
 	"github.com/woogles-io/liwords/pkg/debugserver"
 	"github.com/woogles-io/liwords/pkg/disposableemail"
 	"github.com/woogles-io/liwords/pkg/embed"
@@ -88,6 +89,7 @@ import (
 	"github.com/woogles-io/liwords/rpc/api/proto/collections_service/collections_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/comments_service/comments_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/config_service/config_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/crosstables_service/crosstables_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/game_service/game_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/league_service/league_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/mod_service/mod_serviceconnect"
@@ -361,6 +363,7 @@ func main() {
 	organizationService := organization.NewOrganizationService(stores.UserStore, stores.Queries, verificationService)
 
 	wordService := words.NewWordService(cfg)
+	crossTablesService := crosstables.NewService(crosstables.NewClient(crosstables.Site))
 	autocompleteService := userservices.NewAutocompleteService(stores.UserStore)
 	socializeService := userservices.NewSocializeService(stores.UserStore, stores.ChatStore, stores.PresenceStore, stores.Queries)
 	configService := config.NewConfigService(stores.ConfigStore, stores.UserStore, stores.Queries,
@@ -476,6 +479,9 @@ func main() {
 	)
 	connectapi.Handle(
 		word_serviceconnect.NewWordServiceHandler(wordService, options),
+	)
+	connectapi.Handle(
+		crosstables_serviceconnect.NewCrossTablesServiceHandler(crossTablesService, options),
 	)
 	connectapi.Handle(
 		config_serviceconnect.NewConfigServiceHandler(configService, options),

@@ -15,6 +15,9 @@ broadcasts); this folder links to it.
   counts them: Macondo has a turn for each event.
 - It is its own page, `/analysis-board/web.html`, reached by a full page
   load: it needs headers no other page should have.
+- It reads cross-tables' annotated games through Woogles
+  (`CrossTablesService`, `pkg/crosstables`): cross-tables lets no other
+  site's pages read it.
 
 ## Serving it
 
