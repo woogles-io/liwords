@@ -58,6 +58,7 @@ import { message } from "antd";
 import {
   GameEvent,
   GameEvent_Type,
+  PlayState,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { create } from "@bufbuild/protobuf";
 import { calculateHistoricalTimeBanks } from "../utils/time_bank_calculator";
@@ -266,6 +267,9 @@ type ExamineStoreData = {
   addHandleExaminer: (x: () => void) => void;
   removeHandleExaminer: (x: () => void) => void;
   doneButtonRef: React.MutableRefObject<HTMLButtonElement | null>;
+  // a player examining their own game in play: its running clock, and the
+  // card on turn, stay the game's
+  runningClockKept: boolean;
   // moves made up on top of the turn examined, as events, replayed after it
   // into the position examined; a move of the game, or another turn
   // examined, lets them go
@@ -467,6 +471,7 @@ const ExamineContext = createContext<ExamineStoreData>({
   addHandleExaminer: defaultFunction,
   removeHandleExaminer: defaultFunction,
   doneButtonRef: { current: null },
+  runningClockKept: false,
   whatIf: [],
   playWhatIf: defaultFunction,
   setRackWhatIf: defaultFunction,
@@ -511,6 +516,27 @@ const NOT_TEXT_INPUTS = new Set([
   "submit",
 ]);
 
+// A player examining their own game in play keeps seeing its running clock.
+export const keepsRunningClock = (
+  isExamining: boolean,
+  playState: number,
+  playerIDs: Array<string>,
+  userID: string,
+) =>
+  isExamining &&
+  playState !== PlayState.GAME_OVER &&
+  userID !== "" &&
+  playerIDs.includes(userID);
+
+// Otherwise examining shows each position's clock.
+export const clockToShow = (
+  isExamining: boolean,
+  runningClockKept: boolean,
+  examinedTimes: Times | undefined,
+  liveTimes: Times,
+): Times =>
+  isExamining && !runningClockKept && examinedTimes ? examinedTimes : liveTimes;
+
 // Whether a key pressed there is text, not a shortcut: a text box's, as the
 // lab's boxes inside the analyzer are. The board's typing field is the
 // board's, not a text box: its keys are the board's keys.
@@ -525,6 +551,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
   const gameContextStore = useGameContextStoreContext();
   const gameEndMessageStore = useGameEndMessageStoreContext();
   const timerStore = useTimerStoreContext();
+  const { loginState } = useContext(LoginStateContext);
   const [shortcutsDisabled, setShortcutsDisabled] = useState(false);
 
   const shouldTrigger = useCallback(
@@ -920,12 +947,18 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       setGameEndMessage: doNothing,
     };
   }, [isShowingLatest, gameEndMessage]);
-  let shownTimes: Times;
-  if (isExamining && examinableGameContext.clockController?.current?.times) {
-    shownTimes = examinableGameContext.clockController?.current?.times;
-  } else {
-    shownTimes = timerStore.timerContext;
-  }
+  const runningClockKept = keepsRunningClock(
+    isExamining,
+    gameContext.playState,
+    gameContext.players.map((p) => p.userID),
+    loginState.userID,
+  );
+  const shownTimes = clockToShow(
+    isExamining,
+    runningClockKept,
+    examinableGameContext.clockController?.current?.times,
+    timerStore.timerContext,
+  );
 
   const examinableTimerStore = useMemo(() => {
     return {
@@ -1033,6 +1066,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       addHandleExaminer,
       removeHandleExaminer,
       doneButtonRef,
+      runningClockKept,
       whatIf,
       playWhatIf,
       setRackWhatIf,
@@ -1061,6 +1095,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       addHandleExaminer,
       removeHandleExaminer,
       doneButtonRef,
+      runningClockKept,
     ],
   );
 

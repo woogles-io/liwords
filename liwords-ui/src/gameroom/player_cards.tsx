@@ -7,6 +7,7 @@ import {
   useExaminableGameContextStoreContext,
   useExaminableTimerStoreContext,
   useExamineStoreContext,
+  useGameContextStoreContext,
 } from "../store/store";
 import {
   Millis,
@@ -268,7 +269,8 @@ export const PlayerCards = React.memo((props: Props) => {
     useExaminableGameContextStoreContext();
   const { timerContext: examinableTimerContext } =
     useExaminableTimerStoreContext();
-  const { isExamining } = useExamineStoreContext();
+  const { isExamining, runningClockKept } = useExamineStoreContext();
+  const { gameContext } = useGameContextStoreContext();
 
   // If the gameContext is not yet available, we should try displaying player cards
   // from the meta information, until the information comes in.
@@ -294,6 +296,14 @@ export const PlayerCards = React.memo((props: Props) => {
         currentRack: new Array<MachineLetter>(),
       };
     }
+  }
+
+  // A player examining their own game in play sees its running clock, so the
+  // card on turn, which carries the low-time colors, is the one whose clock
+  // runs, not the examined position's.
+  if (runningClockKept) {
+    if (p0) p0 = { ...p0, onturn: !!gameContext.players[0]?.onturn };
+    if (p1) p1 = { ...p1, onturn: !!gameContext.players[1]?.onturn };
   }
 
   const initialTimeSeconds =
