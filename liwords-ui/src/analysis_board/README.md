@@ -6,10 +6,13 @@ reads. The board is Macondo's (`gui/web` in domino14/macondo, whose
 DESIGN.md says what it is and how it relates to annotation and
 broadcasts); this folder links to it.
 
-- The game page's Analysis Board button (finished games) and the examine
-  menu's Analysis Board item (played and annotated games, at the turn
-  examined) open it in a new tab; `/analysis/<game id>[?turn=n]` sends the
-  browser there.
+- Analyze is the way in: the analyzer's Macondo button (the logo, beside
+  the computer analysis's) opens the board at the turn examined, in
+  finished and annotated games; each turn of the computer analysis has an
+  Open in Macondo link, at that turn; and so has the examine menu. They
+  open it in a new tab; `/analysis/<game id>[?turn=n]` sends the browser
+  there. The board's turn is the number of events shown, as liwords
+  counts them: Macondo has a turn for each event.
 - It is its own page, `/analysis-board/web.html`, reached by a full page
   load: it needs headers no other page should have.
 

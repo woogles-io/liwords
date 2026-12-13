@@ -126,7 +126,7 @@ const ExamineGameControls = React.memo(
       });
       if (gameDone || props.editMode) {
         items.push({
-          label: "Analysis Board (Macondo)",
+          label: "Open in Macondo",
           key: "analysis-board",
           disabled: gameHasNotStarted,
         });
@@ -999,15 +999,6 @@ const EndGameControls = (props: EGCProps) => {
           )}
           <Button disabled={gameHasNotStarted} onClick={props.onExamine}>
             Analyze
-          </Button>
-          <Button
-            // The game is over (these are its end controls): the board needs
-            // only its ID, not the moves this page has loaded.
-            disabled={props.puzzleMode}
-            onClick={() => openAnalysisBoard(props.gameID)}
-            title="Sim, solve endgames and pre-endgames with Macondo, in your browser"
-          >
-            Analysis Board
           </Button>
         </div>
         <div className="secondary-controls">

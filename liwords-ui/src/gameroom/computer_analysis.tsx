@@ -1,6 +1,11 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { Alert, Button, Modal, Popover, Table, Tag, Typography } from "antd";
-import { InfoCircleOutlined, QuestionCircleOutlined } from "@ant-design/icons";
+import {
+  ExportOutlined,
+  InfoCircleOutlined,
+  QuestionCircleOutlined,
+} from "@ant-design/icons";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
 import { Link } from "react-router";
 import { fromJsonString } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
@@ -1220,6 +1225,16 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
             <Tag color={mistakeColor(turn.mistakeSize)} className="ca-tag">
               {mistakeLabel(turn.mistakeSize)}
             </Tag>
+            <Button
+              title="Open this turn in Macondo, in a new tab: sim the plays yourself, solve the endgame, read the opponent's rack"
+              className="ca-macondo"
+              size="small"
+              type="link"
+              icon={<ExportOutlined />}
+              onClick={() => openAnalysisBoard(gameID, turn.turnNumber - 1)}
+            >
+              Open in Macondo
+            </Button>
           </div>
           {(() => {
             // Find leaves from sim plays so rack updates correctly on click
@@ -1320,7 +1335,7 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
         </div>
       );
     },
-    [isV2, placeMove, tilesOffBoard],
+    [gameID, isV2, placeMove, tilesOffBoard],
   );
 
   const toolbar = (
