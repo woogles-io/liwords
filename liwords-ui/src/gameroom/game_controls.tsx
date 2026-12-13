@@ -31,6 +31,7 @@ const Board3DModal = React.lazy(() => import("./board3d/Board3DModal"));
 import { convertGameStateTo3DData } from "./board3d/convert";
 import { Board3DData } from "./board3d/types";
 import { WordCheck } from "./word_check";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
 
 const downloadGameImg = (downloadFilename: string) => {
   const link = document.createElement("a");
@@ -123,6 +124,13 @@ const ExamineGameControls = React.memo(
         key: "view-3d-board",
         disabled: gameHasNotStarted,
       });
+      if (gameDone || props.editMode) {
+        items.push({
+          label: "Analysis Board (Macondo)",
+          key: "analysis-board",
+          disabled: gameHasNotStarted,
+        });
+      }
       if (props.onFlipBoard) {
         items.push({
           label: "Flip (6)",
@@ -167,6 +175,12 @@ const ExamineGameControls = React.memo(
           break;
         case "download-gcg":
           props.onExportGCG();
+          break;
+        case "analysis-board":
+          openAnalysisBoard(
+            gameContext.gameID,
+            examinableGameContext.turns.length,
+          );
           break;
         case "view-3d-board":
           setBoard3DData(
@@ -985,6 +999,15 @@ const EndGameControls = (props: EGCProps) => {
           )}
           <Button disabled={gameHasNotStarted} onClick={props.onExamine}>
             Analyze
+          </Button>
+          <Button
+            // The game is over (these are its end controls): the board needs
+            // only its ID, not the moves this page has loaded.
+            disabled={props.puzzleMode}
+            onClick={() => openAnalysisBoard(props.gameID)}
+            title="Sim, solve endgames and pre-endgames with Macondo, in your browser"
+          >
+            Analysis Board
           </Button>
         </div>
         <div className="secondary-controls">

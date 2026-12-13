@@ -54,3 +54,4 @@ cmd/profile-game-load/profile-game-load
 cmd/repair-force-finished/repair-force-finished
 cmd/league-tester/test_users*.json
 *.test
+liwords-ui/public/analysis-board/
