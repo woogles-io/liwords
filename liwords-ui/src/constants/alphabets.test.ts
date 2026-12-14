@@ -11,6 +11,7 @@ import {
   runesToMachineWord,
   machineWordToRunes,
   machineWordToRuneArray,
+  playedTilesToMachineWord,
 } from "./alphabets";
 
 it("test simple runestoarr", () => {
@@ -145,5 +146,50 @@ describe("tiles read by their labels", () => {
     const es = StandardSpanishAlphabet;
     expect(getMachineLetterForKey("K", es)).toBe(ml("[CH]", es));
     expect(getMachineLetterForKey("k", es)).toBe(ml("[CH]", es));
+  });
+});
+
+describe("playedTilesToMachineWord", () => {
+  const en = StandardEnglishAlphabet;
+
+  it("reads played-through letters in parentheses as macondo v1.0.4 writes them", () => {
+    // The play that crashed the analysis panel.
+    expect(playedTilesToMachineWord("TA(B)OURIN", en)).toEqual(
+      runesToMachineWord("TA.OURIN", en),
+    );
+    expect(playedTilesToMachineWord("TA(BOU)RIN", en)).toEqual(
+      runesToMachineWord("TA...RIN", en),
+    );
+    expect(playedTilesToMachineWord("TA(BOU)RIN", en)).toEqual([
+      20, 1, 0, 0, 0, 18, 9, 14,
+    ]);
+    expect(playedTilesToMachineWord("(DIS)TRAiL", en)).toEqual(
+      runesToMachineWord("...TRAiL", en),
+    );
+    expect(playedTilesToMachineWord("(U)M(E)", en)).toEqual(
+      runesToMachineWord(".M.", en),
+    );
+    expect(playedTilesToMachineWord("E(N)", en)).toEqual(
+      runesToMachineWord("E.", en),
+    );
+  });
+
+  it("counts a blank played through as one square", () => {
+    expect(playedTilesToMachineWord("Q(u)A", en)).toEqual(
+      runesToMachineWord("Q.A", en),
+    );
+  });
+
+  it("still reads the dots of analyses saved before", () => {
+    expect(playedTilesToMachineWord("TA.OURIN", en)).toEqual(
+      runesToMachineWord("TA.OURIN", en),
+    );
+  });
+
+  it("counts a multi-rune letter played through as one square", () => {
+    const ca = StandardCatalanAlphabet;
+    expect(playedTilesToMachineWord("CO(L·L)A", ca)).toEqual(
+      runesToMachineWord("CO.A", ca),
+    );
   });
 });
