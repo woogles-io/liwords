@@ -19,6 +19,13 @@
 # - index.html and the other .html, .js, .json and .txt files at the top
 #   (config.js, sw.js, manifest.json, robots.txt): revalidated on every load,
 #   so a deploy takes effect at once.
+# - analysis-board/<version>/: the Analysis Board, a Macondo release's
+#   bundle (scripts/fetch-board.mjs). A version's files never change, so a
+#   version the bucket has is not sent again, and its files are cached for a
+#   year. Its .wasm files go compressed with brotli (CloudFront compresses
+#   only files of up to about 10 MB, and gui.wasm is 35), with
+#   Content-Encoding br; its page goes last. analysis-board/web.html, which
+#   sends the browser on to the pinned version, is revalidated on every load.
 # - Everything else (images, fonts, favicon): a day.
 #
 # Expiry: each deploy records the files it serves in _deploys/<time>.txt. A
@@ -83,10 +90,37 @@ if [[ -d wasm ]]; then
     --cache-control "$WASM" "${meta[@]}"
 fi
 
+echo "== analysis-board/ (versions the bucket lacks)"
+if [[ -d analysis-board ]]; then
+  for v in analysis-board/*/; do
+    v="${v%/}"
+    if aws s3api head-object --bucket "$BUCKET" --key "$v/web.html" >/dev/null 2>&1; then
+      echo "  $v: there already"
+      continue
+    fi
+    mkdir -p "$work/br"
+    run aws s3 sync "$v" "s3://$BUCKET/$v" --no-progress \
+      --cache-control "$YEAR" "${meta[@]}" --exclude '*.wasm' --exclude web.html
+    while IFS= read -r f; do
+      out="$work/br/$(basename "$f")"
+      node -e 'const z = require("zlib"), fs = require("fs");
+        fs.writeFileSync(process.argv[2], z.brotliCompressSync(fs.readFileSync(process.argv[1]),
+          { params: { [z.constants.BROTLI_PARAM_QUALITY]: 11 } }));' "$f" "$out"
+      echo "  $f: $(stat -c %s "$f") bytes, $(stat -c %s "$out") with brotli"
+      run aws s3 cp "$out" "s3://$BUCKET/$f" --no-progress --cache-control "$YEAR" \
+        --content-type application/wasm --content-encoding br "${meta[@]}"
+    done < <(find "$v" -name '*.wasm')
+    run aws s3 cp "$v/web.html" "s3://$BUCKET/$v/web.html" --no-progress \
+      --cache-control "$YEAR" "${meta[@]}"
+  done
+  run aws s3 cp analysis-board/web.html "s3://$BUCKET/analysis-board/web.html" \
+    --no-progress --cache-control "$ALWAYS" "${meta[@]}"
+fi
+
 echo "== other directories"
 for d in */; do
   d="${d%/}"
-  [[ "$d" == static || "$d" == wasm ]] && continue
+  [[ "$d" == static || "$d" == wasm || "$d" == analysis-board ]] && continue
   run aws s3 sync "$d" "s3://$BUCKET/$d" --no-progress \
     --cache-control "$DAY" "${meta[@]}"
 done

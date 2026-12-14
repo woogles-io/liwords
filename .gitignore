@@ -55,3 +55,6 @@ cmd/repair-force-finished/repair-force-finished
 cmd/league-tester/test_users*.json
 *.test
 liwords-ui/public/analysis-board/
+
+# The Analysis Board bundle fetch-board.mjs keeps (scripts/fetch-board.mjs).
+liwords-ui/.analysis-board-cache/
