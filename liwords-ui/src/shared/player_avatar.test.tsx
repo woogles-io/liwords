@@ -31,3 +31,14 @@ it("leaves other avatars, and a dog bot with no picture, alone", () => {
     expect(other.classList.contains("petted")).toBe(false);
   }
 });
+
+it("a press on a dog bot's avatar in a clickable row leaves the row put", () => {
+  const onRowClick = vi.fn();
+  const { container } = render(
+    <div onClick={onRowClick}>
+      <PlayerAvatar username="HastyBot" avatarUrl="https://example.com/h.png" />
+    </div>,
+  );
+  fireEvent.click(container.querySelector(".player-avatar")!);
+  expect(onRowClick).not.toHaveBeenCalled();
+});

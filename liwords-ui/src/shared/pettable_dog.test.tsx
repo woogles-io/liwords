@@ -1,4 +1,4 @@
-import { Select } from "antd";
+import { Dropdown, Select } from "antd";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { PettableDog } from "./pettable_dog";
 
@@ -26,7 +26,6 @@ const pickerOptions = [
       <PettableDog
         src="dog.png"
         alt="picker dog"
-        onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -76,4 +75,53 @@ it("petting the picked dog leaves the picker shut", () => {
   // the rest of the picker still opens it
   fireEvent.mouseDown(container.querySelector(".ant-select-selector")!);
   expect(onOpenChange).toHaveBeenCalledWith(true);
+});
+
+it("a press on a dog in a clickable row pets it, and the row stays put", () => {
+  const onRowClick = vi.fn();
+  render(
+    <div onClick={onRowClick}>
+      <PettableDog src="dog.png" alt="row dog" />
+      <span>the rest of the row</span>
+    </div>,
+  );
+  pet(screen.getByAltText("row dog"));
+  expect(onRowClick).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("the rest of the row"));
+  expect(onRowClick).toHaveBeenCalledTimes(1);
+});
+
+it("a press on a dog in a link pets it, and goes nowhere", () => {
+  render(
+    <a href="/there">
+      <PettableDog src="dog.png" alt="link dog" />
+    </a>,
+  );
+  const dog = screen.getByAltText("link dog");
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  fireEvent.pointerDown(dog);
+  fireEvent.pointerUp(dog);
+  dog.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+});
+
+it("a press on a dog in a menu's opener pets it, and opens no menu", () => {
+  const onOpenChange = vi.fn();
+  render(
+    <Dropdown
+      trigger={["click"]}
+      onOpenChange={onOpenChange}
+      menu={{ items: [{ key: "pet", label: "Pet" }] }}
+    >
+      <span>
+        <span>someone</span>
+        <PettableDog src="dog.png" alt="menu dog" />
+      </span>
+    </Dropdown>,
+  );
+  pet(screen.getByAltText("menu dog"));
+  expect(onOpenChange).not.toHaveBeenCalled();
+  // the name still opens it
+  fireEvent.click(screen.getByText("someone"));
+  expect(onOpenChange).toHaveBeenCalledWith(true, expect.anything());
 });

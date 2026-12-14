@@ -71,7 +71,6 @@ const BotImage = (props: BotImageProps) => {
       {...(props.dog && {
         ...squish.handlers,
         draggable: false,
-        onClick: (e: React.MouseEvent) => e.stopPropagation(),
         onMouseDown: (e: React.MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
