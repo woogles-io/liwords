@@ -96,6 +96,10 @@ services:
       # Use the same gaddag files we use for the WASM integration.
       - ./data/lexica/gaddag:/opt/program/data/lexica/gaddag
       - ${AWS_CREDENTIALS_PATH:-~/.aws}:/root/.aws:ro
+      # Keep the Zig and Go build caches and the built engine across container
+      # recreation, so startup only rebuilds what changed.
+      - bot-cache:/root/.cache
+      - bot-zig-out:/opt/zig-out
     # The engine's build goes outside the mounted checkout, so it doesn't
     # mix with a host build.
     command: sh -c "cd zigcore && zig build -Doptimize=ReleaseFast -p /opt/zig-out --cache-dir /root/.cache/zig-local && cd .. && go run -race cmd/bot/*.go"
@@ -301,3 +305,5 @@ volumes:
     external: false
   minio_data:
     driver: local
+  bot-cache:
+  bot-zig-out:
