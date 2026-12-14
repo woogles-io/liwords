@@ -45,46 +45,52 @@ board's page and `/analysis/<gameID>` work either way.
 ## Deploying it
 
 The frontend goes to the `woogles.io` bucket (`scripts/deploy-s3.sh`, from
-CI's `build_fe`), which CloudFront serves. The board adds three things to
-that.
+CI's `deploy_fe`), which CloudFront serves. The board is a Macondo
+release's bundle, pinned.
 
-### Its files: Macondo's, pinned and versioned
+### Its files: a Macondo release's, pinned and versioned
 
-| File                                                              | Size   | Brotli |
-| ----------------------------------------------------------------- | ------ | ------ |
-| `gui.wasm` (the app's Go side)                                    | 35 MB  | 4.7 MB |
-| `macondo-zig.wasm` (the engine)                                   | 8 MB   | 1.7 MB |
-| `data/`                                                           | 1.4 MB |        |
-| `assets/` (hashed names), `web.html`, `site.json`, `wasm_exec.js` | small  |        |
+| File                                                            | Size   | Brotli |
+| --------------------------------------------------------------- | ------ | ------ |
+| `gui.wasm` (the app's Go side)                                  | 35 MB  | 5 MB   |
+| `macondo-zig.wasm` (the engine)                                 | 8 MB   | 1.8 MB |
+| `data/`                                                         | 1.4 MB |        |
+| `assets/` (hashed names), `web.html`, `wasm_exec.js`, `VERSION` | small  |        |
 
-- Macondo builds the board as one bundle, `analysis-board-<version>.tar.gz`,
-  with its sha256 (its CI already builds both browser builds).
-- liwords pins it as it pins wolges' files: `analysis-board.json` names the
-  version, the bundle's URL and its sha256. `build_fe` fetches it, checks
-  the sha256 and unpacks it into `dist/analysis-board/<version>/`.
+- Each Macondo release has `analysis-board-<version>.tar.gz` (its
+  `gui/web/bundle.sh`), with its sha256.
+- `analysis-board.json` pins one, as `wasm-files.json` pins wolges' files:
+  its version, URL and sha256. To move to another release, change all
+  three.
+- `scripts/fetch-board.mjs` (`build_fe`, after the build) fetches it,
+  checks its sha256 and unpacks it into `dist/analysis-board/<version>/`,
+  with `site.json` (data beside the page, lexica at `/wasm/<dir>/`, the
+  Woogles look) and, in `data/manifest.json`, the lexica `wasm-files.json`
+  has both a `.kwg` and a `.klv2` of. `npm run fetch-board` does the same
+  into `public/`, for the dev server.
 - A version is a folder of its own, because the board's own files don't
   carry hashes in their names: `gui.wasm`, the engine and the page must
   come from one build, and a folder per version means no browser mixes a
-  cached old one with a new one. A version's files never change: cached a
-  year, immutable.
-- `/analysis-board/web.html` is a small page, never cached, that sends the
-  browser on to the pinned version's, query string and all: old links and
-  bookmarks keep working. liwords' own links go to the pinned version's
-  page directly.
+  cached old one with a new one.
+- `/analysis-board/web.html`, which liwords' links open, sends the browser
+  on to the pinned version's page, query string and all: old links and
+  bookmarks keep working.
 
 ### Uploading: compressed beforehand
 
 CloudFront compresses only files of up to about 10 MB, so `gui.wasm` would
-go out whole (35 MB). `deploy-s3.sh` gets a section for `analysis-board/`:
+go out whole. `deploy-s3.sh`, for `analysis-board/`:
 
-- `.wasm` (and the larger `.js`) compressed with brotli before upload, and
-  uploaded with `Content-Encoding: br`; `.wasm` as `application/wasm`.
-  Every browser that runs the threaded engine accepts brotli.
-- `analysis-board/<version>/` cached a year, immutable; the forwarding page
-  `no-cache`.
-- The pinned version never expires (as the analyzer's folder doesn't);
-  older versions go after the usual `RETAIN_DAYS`, so an open tab keeps
-  working.
+- A version the bucket already has (its `web.html` is there) is not sent
+  again: a version's files never change.
+- Its `.wasm` files go compressed with brotli, with `Content-Encoding: br`
+  and `application/wasm` (every browser that runs the threaded engine
+  accepts brotli); everything is cached a year; its page goes last, once
+  its files are there.
+- The forwarding page is revalidated on every load.
+- Expiry is the bucket's usual: the deployed version is in every deploy's
+  record, so it stays; one that is no longer deployed goes after
+  `RETAIN_DAYS`, so an open tab keeps working.
 
 ### The headers: one CloudFront behavior
 
@@ -99,24 +105,17 @@ adding:
 
 Everything the board loads is on the same site (its files, `/wasm/2026/`,
 `/api/`), so `require-corp` blocks nothing; no other page gets these
-headers, so their embeds keep working. If the distribution answers a
-missing file with `index.html` (the app's fallback), a missing `.wasm`
-comes back as a page, with a 200: CI checks the pinned version's files are
-served before a deploy links to it, as `fetch-wasm.mjs --check` does for
-wolges' files, and without the headers (CloudFront adds none to
-its error responses).
+headers, so their embeds keep working. The distribution answers a missing
+file with `index.html` (the app's fallback), with a 200 and without these
+headers (CloudFront adds none to its error responses).
 
-### In order
+### Checked after each deploy
 
-1. The API: it carries `CrossTablesService`, which the board's cross-tables
-   games come through.
-2. The CloudFront behavior (harmless before the files are there).
-3. The frontend: the board's files, and the links to it (the top bar's
-   menu, the footer, Analyze, the computer analysis's turns).
-4. Checked live: `curl -I` on the pinned page shows both headers, and on
-   `gui.wasm` `content-encoding: br` and `application/wasm`;
-   `crossOriginIsolated` is true in the page; a game opens and a sim runs.
+`deploy_fe`'s last step, `fetch-board.mjs --check`: the pinned version's
+`VERSION` is served, its page and the forwarding page come with both
+headers, and its `.wasm` files with `application/wasm` and
+`Content-Encoding: br`. It fails the job, after everything else has run.
 
-Going back is pinning the version before: its files are still there.
+Going back is pinning the version before.
 
 Macondo is GPL-3.0: the board's About links to its source.

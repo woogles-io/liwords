@@ -288,6 +288,11 @@ jobs:
       - name: Build Frontend
         run: cd liwords-ui && npm run build
 
+      # The Analysis Board: the Macondo release analysis-board.json pins,
+      # checked against its sha256, in dist/analysis-board/<version>/.
+      - name: Add the Analysis Board
+        run: cd liwords-ui && node scripts/fetch-board.mjs --into dist
+
       - name: Persist Dist Directory
         uses: actions/upload-artifact@v4
         with:
@@ -316,6 +321,13 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: /tmp/liwords-ui
+
+      # deploy-s3.sh compresses the Analysis Board's .wasm files with it, and
+      # fetch-board.mjs checks them after.
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
 
       # The hash of the build, which the app compares with what the API
       # reports to tell people with an older version open to reload.
@@ -357,3 +369,9 @@ jobs:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: ./scripts/utilities/notify-discord.sh "liwords front-end deployed successfully for branch {{GITHUB_REF_NAME}}."
         continue-on-error: true
+
+      # Last, so a problem with the board doesn't hold back the rest: its
+      # pages with the isolation headers (CloudFront's /analysis-board/*
+      # behavior, aws/cfn/cloudfront.yaml), its .wasm files with brotli.
+      - name: Check the Analysis Board is served
+        run: node liwords-ui/scripts/fetch-board.mjs --check

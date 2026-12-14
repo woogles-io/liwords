@@ -43,6 +43,7 @@
   "scripts": {
     "analyze": "source-map-explorer 'build/static/js/*.js'",
     "prestart": "node scripts/fetch-wasm.mjs",
+    "fetch-board": "node scripts/fetch-board.mjs",
     "start": "rsbuild dev",
     "fetch-wasm": "node scripts/fetch-wasm.mjs --strict",
     "build": "tsc && rsbuild build --env-mode production",
