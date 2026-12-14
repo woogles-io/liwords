@@ -1643,8 +1643,11 @@ func (x *GetGamesAnalysisStatusRequest) GetGameIds() []string {
 type GetGamesAnalysisStatusResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	AnalyzedGameIds []string               `protobuf:"bytes,1,rep,name=analyzed_game_ids,json=analyzedGameIds,proto3" json:"analyzed_game_ids,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The same games with their players' mistake indexes, so a caller that only
+	// needs those doesn't have to fetch each whole result.
+	Games         []*GameMistakeIndexes `protobuf:"bytes,2,rep,name=games,proto3" json:"games,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetGamesAnalysisStatusResponse) Reset() {
@@ -1682,6 +1685,77 @@ func (x *GetGamesAnalysisStatusResponse) GetAnalyzedGameIds() []string {
 		return x.AnalyzedGameIds
 	}
 	return nil
+}
+
+func (x *GetGamesAnalysisStatusResponse) GetGames() []*GameMistakeIndexes {
+	if x != nil {
+		return x.Games
+	}
+	return nil
+}
+
+// GameMistakeIndexes is a game's mistake indexes from its latest completed
+// analysis. Players are in the game's order, as in the result's
+// player_summaries. An index is absent when the analysis has none for that
+// player (a zero-turn game); 0 is a perfect game.
+type GameMistakeIndexes struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	GameId              string                 `protobuf:"bytes,1,opt,name=game_id,json=gameId,proto3" json:"game_id,omitempty"`
+	Player0MistakeIndex *float64               `protobuf:"fixed64,2,opt,name=player0_mistake_index,json=player0MistakeIndex,proto3,oneof" json:"player0_mistake_index,omitempty"`
+	Player1MistakeIndex *float64               `protobuf:"fixed64,3,opt,name=player1_mistake_index,json=player1MistakeIndex,proto3,oneof" json:"player1_mistake_index,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GameMistakeIndexes) Reset() {
+	*x = GameMistakeIndexes{}
+	mi := &file_proto_analysis_service_analysis_service_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GameMistakeIndexes) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GameMistakeIndexes) ProtoMessage() {}
+
+func (x *GameMistakeIndexes) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_analysis_service_analysis_service_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GameMistakeIndexes.ProtoReflect.Descriptor instead.
+func (*GameMistakeIndexes) Descriptor() ([]byte, []int) {
+	return file_proto_analysis_service_analysis_service_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *GameMistakeIndexes) GetGameId() string {
+	if x != nil {
+		return x.GameId
+	}
+	return ""
+}
+
+func (x *GameMistakeIndexes) GetPlayer0MistakeIndex() float64 {
+	if x != nil && x.Player0MistakeIndex != nil {
+		return *x.Player0MistakeIndex
+	}
+	return 0
+}
+
+func (x *GameMistakeIndexes) GetPlayer1MistakeIndex() float64 {
+	if x != nil && x.Player1MistakeIndex != nil {
+		return *x.Player1MistakeIndex
+	}
+	return 0
 }
 
 var File_proto_analysis_service_analysis_service_proto protoreflect.FileDescriptor
@@ -1802,9 +1876,16 @@ const file_proto_analysis_service_analysis_service_proto_rawDesc = "" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12%\n" +
 	"\x0equeue_position\x18\x02 \x01(\x05R\rqueuePosition\":\n" +
 	"\x1dGetGamesAnalysisStatusRequest\x12\x19\n" +
-	"\bgame_ids\x18\x01 \x03(\tR\agameIds\"L\n" +
+	"\bgame_ids\x18\x01 \x03(\tR\agameIds\"\x88\x01\n" +
 	"\x1eGetGamesAnalysisStatusResponse\x12*\n" +
-	"\x11analyzed_game_ids\x18\x01 \x03(\tR\x0fanalyzedGameIds2\xee\x02\n" +
+	"\x11analyzed_game_ids\x18\x01 \x03(\tR\x0fanalyzedGameIds\x12:\n" +
+	"\x05games\x18\x02 \x03(\v2$.analysis_service.GameMistakeIndexesR\x05games\"\xd3\x01\n" +
+	"\x12GameMistakeIndexes\x12\x17\n" +
+	"\agame_id\x18\x01 \x01(\tR\x06gameId\x127\n" +
+	"\x15player0_mistake_index\x18\x02 \x01(\x01H\x00R\x13player0MistakeIndex\x88\x01\x01\x127\n" +
+	"\x15player1_mistake_index\x18\x03 \x01(\x01H\x01R\x13player1MistakeIndex\x88\x01\x01B\x18\n" +
+	"\x16_player0_mistake_indexB\x18\n" +
+	"\x16_player1_mistake_index2\xee\x02\n" +
 	"\x14AnalysisQueueService\x12Q\n" +
 	"\bClaimJob\x12!.analysis_service.ClaimJobRequest\x1a\".analysis_service.ClaimJobResponse\x12T\n" +
 	"\tHeartbeat\x12\".analysis_service.HeartbeatRequest\x1a#.analysis_service.HeartbeatResponse\x12]\n" +
@@ -1834,7 +1915,7 @@ func file_proto_analysis_service_analysis_service_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_analysis_service_analysis_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_proto_analysis_service_analysis_service_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_proto_analysis_service_analysis_service_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_proto_analysis_service_analysis_service_proto_goTypes = []any{
 	(RequestAnalysisResponse_Status)(0),      // 0: analysis_service.RequestAnalysisResponse.Status
 	(GetAnalysisStatusResponse_JobStatus)(0), // 1: analysis_service.GetAnalysisStatusResponse.JobStatus
@@ -1864,45 +1945,47 @@ var file_proto_analysis_service_analysis_service_proto_goTypes = []any{
 	(*RequeueAnalysisResponse)(nil),          // 25: analysis_service.RequeueAnalysisResponse
 	(*GetGamesAnalysisStatusRequest)(nil),    // 26: analysis_service.GetGamesAnalysisStatusRequest
 	(*GetGamesAnalysisStatusResponse)(nil),   // 27: analysis_service.GetGamesAnalysisStatusResponse
-	(*macondo.GameAnalysisResult)(nil),       // 28: macondo.GameAnalysisResult
+	(*GameMistakeIndexes)(nil),               // 28: analysis_service.GameMistakeIndexes
+	(*macondo.GameAnalysisResult)(nil),       // 29: macondo.GameAnalysisResult
 }
 var file_proto_analysis_service_analysis_service_proto_depIdxs = []int32{
 	4,  // 0: analysis_service.ClaimJobResponse.config:type_name -> analysis_service.AnalysisConfig
-	28, // 1: analysis_service.SubmitResultRequest.result:type_name -> macondo.GameAnalysisResult
+	29, // 1: analysis_service.SubmitResultRequest.result:type_name -> macondo.GameAnalysisResult
 	0,  // 2: analysis_service.RequestAnalysisResponse.status:type_name -> analysis_service.RequestAnalysisResponse.Status
 	1,  // 3: analysis_service.GetAnalysisStatusResponse.status:type_name -> analysis_service.GetAnalysisStatusResponse.JobStatus
-	28, // 4: analysis_service.GetAnalysisResultResponse.result:type_name -> macondo.GameAnalysisResult
+	29, // 4: analysis_service.GetAnalysisResultResponse.result:type_name -> macondo.GameAnalysisResult
 	17, // 5: analysis_service.GetAnalysisResultResponse.run_info:type_name -> analysis_service.AnalysisRunInfo
 	19, // 6: analysis_service.GetAdminStatsResponse.leaderboard:type_name -> analysis_service.LeaderboardEntry
 	19, // 7: analysis_service.GetAdminStatsResponse.contributors:type_name -> analysis_service.LeaderboardEntry
 	22, // 8: analysis_service.ListAnalyzedGamesResponse.games:type_name -> analysis_service.AnalyzedGameSummary
-	2,  // 9: analysis_service.AnalysisQueueService.ClaimJob:input_type -> analysis_service.ClaimJobRequest
-	5,  // 10: analysis_service.AnalysisQueueService.Heartbeat:input_type -> analysis_service.HeartbeatRequest
-	7,  // 11: analysis_service.AnalysisQueueService.SubmitResult:input_type -> analysis_service.SubmitResultRequest
-	9,  // 12: analysis_service.AnalysisQueueService.FailJob:input_type -> analysis_service.FailJobRequest
-	18, // 13: analysis_service.AnalysisAdminService.GetAdminStats:input_type -> analysis_service.GetAdminStatsRequest
-	21, // 14: analysis_service.AnalysisAdminService.ListAnalyzedGames:input_type -> analysis_service.ListAnalyzedGamesRequest
-	24, // 15: analysis_service.AnalysisAdminService.RequeueAnalysis:input_type -> analysis_service.RequeueAnalysisRequest
-	11, // 16: analysis_service.AnalysisService.RequestAnalysis:input_type -> analysis_service.RequestAnalysisRequest
-	13, // 17: analysis_service.AnalysisService.GetAnalysisStatus:input_type -> analysis_service.GetAnalysisStatusRequest
-	15, // 18: analysis_service.AnalysisService.GetAnalysisResult:input_type -> analysis_service.GetAnalysisResultRequest
-	26, // 19: analysis_service.AnalysisService.GetGamesAnalysisStatus:input_type -> analysis_service.GetGamesAnalysisStatusRequest
-	3,  // 20: analysis_service.AnalysisQueueService.ClaimJob:output_type -> analysis_service.ClaimJobResponse
-	6,  // 21: analysis_service.AnalysisQueueService.Heartbeat:output_type -> analysis_service.HeartbeatResponse
-	8,  // 22: analysis_service.AnalysisQueueService.SubmitResult:output_type -> analysis_service.SubmitResultResponse
-	10, // 23: analysis_service.AnalysisQueueService.FailJob:output_type -> analysis_service.FailJobResponse
-	20, // 24: analysis_service.AnalysisAdminService.GetAdminStats:output_type -> analysis_service.GetAdminStatsResponse
-	23, // 25: analysis_service.AnalysisAdminService.ListAnalyzedGames:output_type -> analysis_service.ListAnalyzedGamesResponse
-	25, // 26: analysis_service.AnalysisAdminService.RequeueAnalysis:output_type -> analysis_service.RequeueAnalysisResponse
-	12, // 27: analysis_service.AnalysisService.RequestAnalysis:output_type -> analysis_service.RequestAnalysisResponse
-	14, // 28: analysis_service.AnalysisService.GetAnalysisStatus:output_type -> analysis_service.GetAnalysisStatusResponse
-	16, // 29: analysis_service.AnalysisService.GetAnalysisResult:output_type -> analysis_service.GetAnalysisResultResponse
-	27, // 30: analysis_service.AnalysisService.GetGamesAnalysisStatus:output_type -> analysis_service.GetGamesAnalysisStatusResponse
-	20, // [20:31] is the sub-list for method output_type
-	9,  // [9:20] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	28, // 9: analysis_service.GetGamesAnalysisStatusResponse.games:type_name -> analysis_service.GameMistakeIndexes
+	2,  // 10: analysis_service.AnalysisQueueService.ClaimJob:input_type -> analysis_service.ClaimJobRequest
+	5,  // 11: analysis_service.AnalysisQueueService.Heartbeat:input_type -> analysis_service.HeartbeatRequest
+	7,  // 12: analysis_service.AnalysisQueueService.SubmitResult:input_type -> analysis_service.SubmitResultRequest
+	9,  // 13: analysis_service.AnalysisQueueService.FailJob:input_type -> analysis_service.FailJobRequest
+	18, // 14: analysis_service.AnalysisAdminService.GetAdminStats:input_type -> analysis_service.GetAdminStatsRequest
+	21, // 15: analysis_service.AnalysisAdminService.ListAnalyzedGames:input_type -> analysis_service.ListAnalyzedGamesRequest
+	24, // 16: analysis_service.AnalysisAdminService.RequeueAnalysis:input_type -> analysis_service.RequeueAnalysisRequest
+	11, // 17: analysis_service.AnalysisService.RequestAnalysis:input_type -> analysis_service.RequestAnalysisRequest
+	13, // 18: analysis_service.AnalysisService.GetAnalysisStatus:input_type -> analysis_service.GetAnalysisStatusRequest
+	15, // 19: analysis_service.AnalysisService.GetAnalysisResult:input_type -> analysis_service.GetAnalysisResultRequest
+	26, // 20: analysis_service.AnalysisService.GetGamesAnalysisStatus:input_type -> analysis_service.GetGamesAnalysisStatusRequest
+	3,  // 21: analysis_service.AnalysisQueueService.ClaimJob:output_type -> analysis_service.ClaimJobResponse
+	6,  // 22: analysis_service.AnalysisQueueService.Heartbeat:output_type -> analysis_service.HeartbeatResponse
+	8,  // 23: analysis_service.AnalysisQueueService.SubmitResult:output_type -> analysis_service.SubmitResultResponse
+	10, // 24: analysis_service.AnalysisQueueService.FailJob:output_type -> analysis_service.FailJobResponse
+	20, // 25: analysis_service.AnalysisAdminService.GetAdminStats:output_type -> analysis_service.GetAdminStatsResponse
+	23, // 26: analysis_service.AnalysisAdminService.ListAnalyzedGames:output_type -> analysis_service.ListAnalyzedGamesResponse
+	25, // 27: analysis_service.AnalysisAdminService.RequeueAnalysis:output_type -> analysis_service.RequeueAnalysisResponse
+	12, // 28: analysis_service.AnalysisService.RequestAnalysis:output_type -> analysis_service.RequestAnalysisResponse
+	14, // 29: analysis_service.AnalysisService.GetAnalysisStatus:output_type -> analysis_service.GetAnalysisStatusResponse
+	16, // 30: analysis_service.AnalysisService.GetAnalysisResult:output_type -> analysis_service.GetAnalysisResultResponse
+	27, // 31: analysis_service.AnalysisService.GetGamesAnalysisStatus:output_type -> analysis_service.GetGamesAnalysisStatusResponse
+	21, // [21:32] is the sub-list for method output_type
+	10, // [10:21] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_proto_analysis_service_analysis_service_proto_init() }
@@ -1910,13 +1993,14 @@ func file_proto_analysis_service_analysis_service_proto_init() {
 	if File_proto_analysis_service_analysis_service_proto != nil {
 		return
 	}
+	file_proto_analysis_service_analysis_service_proto_msgTypes[26].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_analysis_service_analysis_service_proto_rawDesc), len(file_proto_analysis_service_analysis_service_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   26,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   3,
 		},
