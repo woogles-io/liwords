@@ -1192,6 +1192,29 @@ export const runesToMachineWord = (
   return bts;
 };
 
+// playedTilesToMachineWord reads the tiles of a move as an analysis writes
+// them. Since macondo v1.0.4 the letters a play goes through are named in
+// parentheses, "TA(B)OURIN"; analyses saved before dot them, "TA.OURIN".
+// Either way each played-through square is a 0, as runesToMachineWord gives
+// for a dot.
+export const playedTilesToMachineWord = (
+  tiles: string,
+  alphabet: Alphabet,
+): MachineWord => {
+  const bts: MachineWord = [];
+  let last = 0;
+  for (const m of tiles.matchAll(/\(([^)]*)\)/g)) {
+    bts.push(...runesToMachineWord(tiles.slice(last, m.index), alphabet));
+    const through = runesToMachineWord(m[1], alphabet).length;
+    for (let k = 0; k < through; k++) {
+      bts.push(0);
+    }
+    last = m.index + m[0].length;
+  }
+  bts.push(...runesToMachineWord(tiles.slice(last), alphabet));
+  return bts;
+};
+
 export const runesToRuneArray = (
   runes: string,
   alphabet: Alphabet,

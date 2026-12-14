@@ -20,6 +20,7 @@ import {
 import {
   Alphabet,
   machineLetterToRune,
+  playedTilesToMachineWord,
   runesToMachineWord,
 } from "../constants/alphabets";
 import { MachineLetter, MachineWord } from "../utils/cwgame/common";
@@ -330,7 +331,8 @@ type BoardContext = {
   alphabet: Alphabet;
 };
 
-// parseMoveDescription parses a moveDescription string like "7A QUITc." into
+// parseMoveDescription parses a moveDescription string like "7A QUI(T)c" (or
+// "7A QUI.c", as analyses before macondo v1.0.4 wrote it) into
 // an AnalyzerMove that can be placed on the board and displayed with
 // through-tile parenthesization (e.g. "QUI(T)c").
 const parseMoveDescription = (
@@ -398,7 +400,7 @@ const parseMoveDescription = (
   }
 
   const liwordsTiles: MachineWord = tilesStr
-    ? runesToMachineWord(tilesStr, alphabet)
+    ? playedTilesToMachineWord(tilesStr, alphabet)
     : [];
   const leaveNum = runesToMachineWord(leave, alphabet);
 
@@ -852,7 +854,7 @@ const parseEndgameVariation = (
       const spaceIdx = trimmed.indexOf(" ");
       const tilesStr = spaceIdx >= 0 ? trimmed.slice(spaceIdx + 1) : "";
       const liwordsTiles = tilesStr
-        ? runesToMachineWord(tilesStr, boardCtx.alphabet)
+        ? playedTilesToMachineWord(tilesStr, boardCtx.alphabet)
         : [];
       currentBoard = applyMoveToBoard(
         currentBoard,
