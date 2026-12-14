@@ -60,9 +60,9 @@ release's bundle, pinned.
 - Each Macondo release has `analysis-board-<version>.tar.gz` (its
   `gui/web/bundle.sh`), with its sha256.
 - `analysis-board.json` pins one, as `wasm-files.json` pins wolges' files:
-  its version, URL and sha256. To move to another release, `npm run
-pin-board -- v1.0.5` (it checks the bundle against the release's
-  `.sha256`), commit, merge: the deploy puts it on the site.
+  its version, URL and sha256. To move to another release, run
+  `npm run pin-board -- v1.0.5` (it checks the bundle against the
+  release's `.sha256`), commit, merge: the deploy puts it on the site.
 - `scripts/fetch-board.mjs` (`build_fe`, after the build) fetches it,
   checks its sha256 and unpacks it into `dist/analysis-board/<version>/`,
   with `site.json` (data beside the page, lexica at `/wasm/<dir>/`, the
