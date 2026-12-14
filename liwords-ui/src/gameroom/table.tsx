@@ -1449,7 +1449,7 @@ export const Table = React.memo((props: Props) => {
             />
           ) : null}
           {isExamining && !examiningOwnGameInPlay ? (
-            <Analyzer includeCard />
+            <Analyzer includeCard annotated={props.annotated} />
           ) : (
             <React.Fragment key="not-examining">
               <Notepad includeCard />

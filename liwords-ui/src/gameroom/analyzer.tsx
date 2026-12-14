@@ -8,6 +8,11 @@ import React, {
 } from "react";
 import { App, Button, Card, Switch, Tooltip } from "antd";
 import { BulbOutlined, RobotOutlined } from "@ant-design/icons";
+import MacondoIcon from "../assets/macondo.svg?react";
+import {
+  analysisBoardEnabled,
+  openAnalysisBoard,
+} from "../analysis_board/analysis_board";
 import { useQuery, useMutation } from "@connectrpc/connect-query";
 import { roomToGive } from "../chat/chat";
 import { Giver, useGrowToWindowBottom } from "../utils/grow_to_window_bottom";
@@ -80,6 +85,8 @@ type AnalyzerProps = {
   includeCard?: boolean;
   // In the board editor, Space opens the rack editor.
   boardEditingMode?: boolean;
+  // An annotated game: Macondo can open it, finished or not.
+  annotated?: boolean;
   style?: React.CSSProperties;
 };
 
@@ -1200,6 +1207,21 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
           size="small"
         />
       </div>
+      {analysisBoardEnabled() &&
+        (gameDone || props.annotated || props.boardEditingMode) &&
+        !!gameID && (
+          <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
+            <Button
+              className="macondo-btn"
+              shape="circle"
+              aria-label="Open in Macondo"
+              icon={<MacondoIcon className="macondo-icon" />}
+              onClick={() =>
+                openAnalysisBoard(gameID, examinableGameContext.turns.length)
+              }
+            />
+          </Tooltip>
+        )}
       {gameDone && !variant?.includes("wordsmog") && (
         <Tooltip title={analysisButtonLabel()}>
           <Button

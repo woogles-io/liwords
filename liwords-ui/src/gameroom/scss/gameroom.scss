@@ -262,8 +262,20 @@ p.streak-loss {
   }
 
   .analyze-trigger,
-  .computer-analysis-btn {
+  .computer-analysis-btn,
+  .macondo-btn {
     margin-left: 12px;
+  }
+
+  // Macondo's logo, the button's whole face.
+  .macondo-btn.ant-btn {
+    padding: 0;
+    overflow: hidden;
+    border: none;
+    .macondo-icon {
+      width: 26px;
+      height: 26px;
+    }
   }
 
   .computer-analysis-btn.legacy {
@@ -860,6 +872,13 @@ p.streak-loss {
     align-items: center;
     gap: 6px;
     margin-bottom: 4px;
+  }
+
+  // The turn opened in Macondo, at the header's far end.
+  .ca-macondo {
+    margin-left: auto;
+    padding: 0;
+    height: auto;
   }
 
   .ca-player-name {

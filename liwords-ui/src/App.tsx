@@ -1,3 +1,4 @@
+import { AnalysisBoardRedirect } from "./analysis_board/analysis_board";
 import React, {
   useCallback,
   useEffect,
@@ -472,6 +473,10 @@ const App = React.memo(() => {
                   }
                 />
 
+                <Route
+                  path="analysis/:gameID"
+                  element={<AnalysisBoardRedirect />}
+                />
                 <Route path="embed/game/:gameID" element={<Embed />} />
                 <Route path="editor" element={<BoardEditor />}>
                   <Route path=":gameID" element={<BoardEditor />} />

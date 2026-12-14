@@ -42,6 +42,15 @@ var (
 		IPCeiling: Limit{Rate: 150, Per: time.Minute, Burst: 75},
 		User:      Limit{Rate: 120, Per: time.Minute, Burst: 60},
 	}
+	// cross-tables through Woogles (pkg/crosstables): each call that isn't
+	// already kept reads cross-tables, a small site that is not ours. A
+	// person opening games stays below this.
+	crossTablesBucket = bucket{
+		Name:      "crosstables",
+		Anon:      Limit{Rate: 10, Per: time.Minute, Burst: 10},
+		IPCeiling: Limit{Rate: 30, Per: time.Minute, Burst: 20},
+		User:      Limit{Rate: 20, Per: time.Minute, Burst: 20},
+	}
 	// Endpoints that send an email. The ceiling leaves room for a class
 	// signing up together.
 	emailBucket = bucket{
@@ -71,27 +80,29 @@ var (
 // Paths are as the middleware sees them: Connect procedures without the /api
 // prefix, other routes as they are.
 var procedureBuckets = map[string][]bucket{
-	"/analysis_service.AnalysisService/GetAnalysisResult":       {heavyBucket},
-	"/game_service.GameMetadataService/GetGCG":                  {heavyBucket},
-	"/game_service.GameMetadataService/GetGameHistory":          {heavyBucket},
-	"/game_service.GameMetadataService/GetGameDocument":         {heavyBucket},
-	"/game_service.GameMetadataService/GetRecentGames":          {heavyBucket},
-	"/omgwords_service.GameEventService/GetGameDocument":        {heavyBucket},
-	"/omgwords_service.GameEventService/GetCGP":                 {heavyBucket},
-	"/word_service.WordService/DefineWords":                     {heavyBucket},
-	"/tournament_service.TournamentService/GetTournament":       {heavyBucket},
-	"/tournament_service.TournamentService/RecentGames":         {heavyBucket},
-	"/league_service.LeagueService/GetDivisionStandings":        {heavyBucket},
-	"/league_service.LeagueService/GetAllDivisionStandings":     {heavyBucket},
-	"/league_service.LeagueService/GetLeagueRoster":             {heavyBucket},
-	"/league_service.LeagueService/GetPlayerLeagueHistory":      {heavyBucket},
-	"/league_service.LeagueService/GetPlayerLeagueH2H":          {heavyBucket},
-	"/league_service.LeagueService/GetPlayerSeasonGames":        {heavyBucket},
-	"/user_service.RegistrationService/Register":                {signupBucket, passwordHashBucket},
-	"/user_service.RegistrationService/ResendVerificationEmail": {emailBucket},
-	"/user_service.RegistrationService/ConfirmEmailChange":      {emailBucket},
-	"/user_service.AuthenticationService/ResetPasswordStep1":    {emailBucket},
-	"/user_service.AuthenticationService/ResetPasswordStep2":    {passwordHashBucket},
+	"/analysis_service.AnalysisService/GetAnalysisResult":        {heavyBucket},
+	"/game_service.GameMetadataService/GetGCG":                   {heavyBucket},
+	"/game_service.GameMetadataService/GetGameHistory":           {heavyBucket},
+	"/game_service.GameMetadataService/GetGameDocument":          {heavyBucket},
+	"/game_service.GameMetadataService/GetRecentGames":           {heavyBucket},
+	"/omgwords_service.GameEventService/GetGameDocument":         {heavyBucket},
+	"/omgwords_service.GameEventService/GetCGP":                  {heavyBucket},
+	"/word_service.WordService/DefineWords":                      {heavyBucket},
+	"/crosstables_service.CrossTablesService/GetAnnotatedGame":   {crossTablesBucket},
+	"/crosstables_service.CrossTablesService/ListAnnotatedGames": {crossTablesBucket},
+	"/tournament_service.TournamentService/GetTournament":        {heavyBucket},
+	"/tournament_service.TournamentService/RecentGames":          {heavyBucket},
+	"/league_service.LeagueService/GetDivisionStandings":         {heavyBucket},
+	"/league_service.LeagueService/GetAllDivisionStandings":      {heavyBucket},
+	"/league_service.LeagueService/GetLeagueRoster":              {heavyBucket},
+	"/league_service.LeagueService/GetPlayerLeagueHistory":       {heavyBucket},
+	"/league_service.LeagueService/GetPlayerLeagueH2H":           {heavyBucket},
+	"/league_service.LeagueService/GetPlayerSeasonGames":         {heavyBucket},
+	"/user_service.RegistrationService/Register":                 {signupBucket, passwordHashBucket},
+	"/user_service.RegistrationService/ResendVerificationEmail":  {emailBucket},
+	"/user_service.RegistrationService/ConfirmEmailChange":       {emailBucket},
+	"/user_service.AuthenticationService/ResetPasswordStep1":     {emailBucket},
+	"/user_service.AuthenticationService/ResetPasswordStep2":     {passwordHashBucket},
 }
 
 var prefixBuckets = []struct {

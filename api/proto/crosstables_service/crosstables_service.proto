@@ -1,0 +1,57 @@
+syntax = "proto3";
+package crosstables_service;
+
+// cross-tables.com through Woogles. cross-tables lets no other site's pages
+// read it (it sends no Access-Control-Allow-Origin), so a page of Woogles'
+// (the Analysis Board) asks Woogles, which asks cross-tables.
+
+message GetAnnotatedGameRequest {
+  // The game's number on cross-tables (annotated.php?u=<id>).
+  int32 id = 1;
+}
+
+// An annotated game on cross-tables.
+message AnnotatedGame {
+  int32 id = 1;
+  // Its GCG, as cross-tables has it: often without the lexicon, and with
+  // the players' nicknames.
+  string gcg = 2;
+  // The dictionary its page says it is played in ("" if the page couldn't
+  // be read): cross-tables goes by it, whatever the GCG says.
+  string lexicon = 3;
+  // The players' names on its page, first player first ("" where unknown).
+  repeated string player_names = 4;
+}
+
+message ListAnnotatedGamesRequest {
+  // Part of a player's name, either player's ("" for anyone's).
+  string player = 1;
+  // A lexicon ("" for any).
+  string lexicon = 2;
+  // The page, counted from 1; a page lists up to 100 games, newest first.
+  int32 page = 3;
+}
+
+// A game in a list of annotated games.
+message ListedGame {
+  int32 id = 1;
+  string lexicon = 2;
+  repeated string player_names = 3;
+  // The bingos the list shows for it, as one line.
+  string bingos = 4;
+  // Whether it has a video.
+  bool video = 5;
+}
+
+message ListAnnotatedGamesResponse {
+  repeated ListedGame games = 1;
+  int32 page = 2;
+  // How many pages there are, as far as the page's links say.
+  int32 pages = 3;
+}
+
+service CrossTablesService {
+  rpc GetAnnotatedGame(GetAnnotatedGameRequest) returns (AnnotatedGame);
+  rpc ListAnnotatedGames(ListAnnotatedGamesRequest)
+      returns (ListAnnotatedGamesResponse);
+}
