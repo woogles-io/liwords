@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
@@ -245,19 +244,25 @@ func (g *GameRequest) Scan(value interface{}) error {
 	return protojson.Unmarshal(b, g.GameRequest)
 }
 
-// A Game should be saved to the database or store. It wraps a macondo.Game,
-// and we should save most of the included fields here, especially the
-// macondo.game.History (which can be exported as GCG, etc in the future)
+// A Game is a game as liwords plays and stores it: its event log, xwordgame's
+// position, and everything around them (players, clocks, request, result).
 type Game struct {
-	game.Game
+	// history is the game's event log, in macondo's GameHistory proto: the
+	// format of every stored game, S3 archive and bot request, and what the
+	// players are sent. xwordgame decides each move and its events are
+	// appended here.
+	history *macondopb.GameHistory
 
-	// Referee is xwordgame's position, set by the store on load when
-	// xwordgame decides this game's moves (XWORDGAME_REFEREE) and its
-	// position rebuilt from game_turns agrees with macondo's. Nil means
-	// macondo decides, as it always did. The macondo game above stays the
-	// copy everything else reads, rebuilt from the history after each move
-	// xwordgame decides.
+	// Referee is xwordgame's position and the game's rules. The store builds
+	// it on every load: from the turn rows for a live game, by replaying the
+	// history for a finished one. It is nil only for a finished game whose
+	// history does not replay; such a game is read, never played, and the
+	// accessors below fall back to what the history records.
 	Referee *Referee
+
+	// storedOnTurn is the games row's player_on_turn, which PlayerOnTurn
+	// returns when there is no position.
+	storedOnTurn int
 
 	DBID        uint
 	Type        pb.GameType
@@ -363,11 +368,10 @@ func (g GameTimer) Now() int64 {
 	return time.Now().UnixNano() / (int64(time.Millisecond) / int64(time.Nanosecond))
 }
 
-// NewGame takes in a Macondo game that was just "started". Note that
-// Macondo games when they start do not log any time, they just deal tiles.
-// The time of start must be logged later, when both players are in the table
-// and ready.
-func NewGame(mcg *game.Game, req *pb.GameRequest) *Game {
+// NewGame wraps a game whose tiles were just dealt: its history and
+// xwordgame's position. No time is logged yet; the clock starts when both
+// players are at the table and ready (ResetTimersAndStart).
+func NewGame(hist *macondopb.GameHistory, ref *Referee, req *pb.GameRequest) *Game {
 	ms := 0
 	mom := 0
 	var inc int32
@@ -377,7 +381,8 @@ func NewGame(mcg *game.Game, req *pb.GameRequest) *Game {
 		inc = req.IncrementSeconds
 	}
 	return &Game{
-		Game: *mcg,
+		history: hist,
+		Referee: ref,
 		Timers: Timers{
 			TimeRemaining:    []int{ms, ms},
 			MaxOvertime:      mom,
@@ -435,7 +440,7 @@ func (g *Game) TimeRemaining(idx int) int {
 	if !g.Started {
 		return g.Timers.TimeRemaining[idx]
 	}
-	if g.Game.PlayerOnTurn() == idx {
+	if g.PlayerOnTurn() == idx {
 		now := g.nower.Now()
 		return g.Timers.TimeRemaining[idx] - int(now-g.Timers.TimeOfLastUpdate)
 	}
@@ -457,7 +462,7 @@ func (g *Game) TimeRanOut(idx int) bool {
 		// time never runs out for annotated games
 		return false
 	}
-	if g.Game.PlayerOnTurn() != idx {
+	if g.PlayerOnTurn() != idx {
 		return false
 	}
 	return g.Timers.RanOut(idx, g.nower.Now())
@@ -519,7 +524,7 @@ func (g *Game) TimeStarted() int64 {
 // }
 
 func (g *Game) GameID() string {
-	return g.Game.History().Uid
+	return g.history.Uid
 }
 
 // calculateTimeRemaining calculates the remaining time for the given player.
@@ -539,7 +544,7 @@ func (g *Game) calculateAndSetTimeRemaining(pidx int, now int64, accountForIncre
 	if !g.Started {
 		return
 	}
-	if g.Game.PlayerOnTurn() == pidx {
+	if g.PlayerOnTurn() == pidx {
 		// For correspondence games with reset-to-increment, check time bank and reset
 		if accountForIncrement && g.Timers.ResetToIncrementAfterTurn {
 			// Check if player went over their allowed turn time
@@ -660,8 +665,17 @@ func LastOutstandingMetaRequest(evts []*pb.GameMetaEvent, uid string, now int64)
 func (g *Game) HistoryRefresherEvent() *pb.GameHistoryRefresher {
 	now := g.nower.Now()
 
-	g.calculateAndSetTimeRemaining(0, now, false)
-	g.calculateAndSetTimeRemaining(1, now, false)
+	// A finished game's clocks are as they stood when it ended. Running the
+	// clock of whoever is on turn would charge them for the time since.
+	ended := g.GameEndReason != pb.GameEndReason_NONE
+	if !ended {
+		g.calculateAndSetTimeRemaining(0, now, false)
+		g.calculateAndSetTimeRemaining(1, now, false)
+	}
+	timeFor := g.TimeRemaining
+	if ended {
+		timeFor = g.CachedTimeRemaining
+	}
 	var outstandingEvent *pb.GameMetaEvent
 	if g.Playing() != macondopb.PlayState_GAME_OVER {
 		outstandingEvent = LastOutstandingMetaRequest(g.MetaEvents.Events, "", now)
@@ -675,8 +689,8 @@ func (g *Game) HistoryRefresherEvent() *pb.GameHistoryRefresher {
 
 	return &pb.GameHistoryRefresher{
 		History:                g.History(),
-		TimePlayer1:            int32(g.TimeRemaining(0)),
-		TimePlayer2:            int32(g.TimeRemaining(1)),
+		TimePlayer1:            int32(timeFor(0)),
+		TimePlayer2:            int32(timeFor(1)),
 		MaxOvertimeMinutes:     g.GameReq.MaxOvertimeMinutes,
 		OutstandingEvent:       outstandingEvent,
 		TimeBankPlayer1:        timeBankPlayer1,

@@ -73,9 +73,7 @@ func TestArchiveInBackgroundReturnsAtOnceAndWaitWaits(t *testing.T) {
 		UsePathStyle: true,
 		Credentials:  credentials.NewStaticCredentialsProvider("k", "s", ""),
 	})
-	mcg := newMacondoGame([2]*entity.User{{UUID: "u1", Username: "one"}, {UUID: "u2", Username: "two"}})
-	mcg.StartGame()
-	g := entity.NewGame(mcg, &pb.GameRequest{
+	g := newTestGame([2]*entity.User{{UUID: "u1", Username: "one"}, {UUID: "u2", Username: "two"}}, &pb.GameRequest{
 		Lexicon: "NWL20",
 		Rules:   &pb.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english"},
 	})
@@ -124,9 +122,7 @@ func (*panickingArchiveStore) GetTurns(context.Context, string) ([]models.GetGam
 func TestArchiveInBackgroundSurvivesAPanic(t *testing.T) {
 	is := is.New(t)
 
-	mcg := newMacondoGame([2]*entity.User{{UUID: "u1", Username: "one"}, {UUID: "u2", Username: "two"}})
-	mcg.StartGame()
-	g := entity.NewGame(mcg, &pb.GameRequest{Lexicon: "NWL20"})
+	g := newTestGame([2]*entity.User{{UUID: "u1", Username: "one"}, {UUID: "u2", Username: "two"}}, &pb.GameRequest{Lexicon: "NWL20"})
 	g.History().Uid = "bgArchivePanic"
 
 	before := safego.Panics()

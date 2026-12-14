@@ -144,7 +144,7 @@ func (ffm *ForceFinishManager) RepairForceFinishedGames(
 		// games. Not crucial at this time.
 		// Ensure PlayState is GAME_OVER (fixes timer ticking issue)
 		gameEntity.History().PlayState = macondopb.PlayState_GAME_OVER
-		gameEntity.Game.SetPlaying(macondopb.PlayState_GAME_OVER)
+		gameEntity.SetPlaying(macondopb.PlayState_GAME_OVER)
 
 		// Ensure winner in history matches reality
 		gameEntity.History().Winner = int32(gameEntity.WinnerIdx)

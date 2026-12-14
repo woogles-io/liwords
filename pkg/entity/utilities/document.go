@@ -111,20 +111,33 @@ func ToGameDocument(g *entity.Game, cfg *config.Config) (*ipc.GameDocument, erro
 	return gdoc, nil
 }
 
+// populateBoard and populateBag read xwordgame's position. A finished game
+// whose history didn't replay has none, and gets an empty board and bag.
 func populateBoard(g *entity.Game, gdoc *ipc.GameDocument) {
-	gdoc.Board.NumCols = int32(g.Board().Dim())
-	gdoc.Board.NumRows = int32(g.Board().Dim())
-	gdoc.Board.IsEmpty = g.Board().IsEmpty()
-
-	gdoc.Board.Tiles = lo.Map(g.Board().GetSquares(), func(ml tilemapping.MachineLetter, idx int) byte {
+	if g.Referee == nil {
+		return
+	}
+	st := g.Referee.State
+	gdoc.Board.NumCols = int32(st.Dim())
+	gdoc.Board.NumRows = int32(st.Dim())
+	gdoc.Board.IsEmpty = true
+	gdoc.Board.Tiles = lo.Map(st.Board(), func(ml tilemapping.MachineLetter, idx int) byte {
+		if ml != 0 {
+			gdoc.Board.IsEmpty = false
+		}
 		return byte(ml)
 	})
 }
 
 func populateBag(g *entity.Game, gdoc *ipc.GameDocument) {
-	gdoc.Bag.Tiles = lo.Map(g.Bag().Peek(), func(ml tilemapping.MachineLetter, idx int) byte {
-		return byte(ml)
-	})
+	if g.Referee == nil {
+		return
+	}
+	for ml, n := range g.Referee.State.BagCounts() {
+		for range n {
+			gdoc.Bag.Tiles = append(gdoc.Bag.Tiles, byte(ml))
+		}
+	}
 }
 
 // ToGameHistory is a helper function to convert a GameDocument back to a game history.

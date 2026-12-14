@@ -134,8 +134,12 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 			if err != nil {
 				return false, err
 			}
-			entGame.Game.SetCrossSetGen(csgen)
-			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, "", ipc.GameType_NATIVE)
+			mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
+			if err != nil {
+				return false, err
+			}
+			mcg.SetCrossSetGen(csgen)
+			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE)
 			if err != nil {
 				return false, err
 			}
@@ -176,7 +180,7 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 			}
 			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
 			// equity loss total limit is some big number for this, don't worry about it.
-			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, "", ipc.GameType_BOT_VS_BOT)
+			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT)
 			if err != nil {
 				return false, err
 			}
@@ -195,9 +199,9 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, authorId string, gameType ipc.GameType) (bool, bool, error) {
+	g *entity.Game, mcg *macondogame.Game, authorId string, gameType ipc.GameType) (bool, bool, error) {
 
-	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, "", gameType, false)
+	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, mcg, "", gameType, false)
 	if err != nil {
 		return false, false, err
 	}
@@ -222,17 +226,17 @@ func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleG
 func newBotvBotPuzzleGame(mcg *macondogame.Game, lexicon, letterdistribution string) *entity.Game {
 	mockBotGameReq.Lexicon = lexicon
 	mockBotGameReq.Rules.LetterDistributionName = letterdistribution
-	g := entity.NewGame(mcg, mockBotGameReq)
+	g := entity.NewGame(mcg.History(), nil, mockBotGameReq)
 	g.Started = true
 	uuid := shortuuid.New()
 	g.GameEndReason = ipc.GameEndReason_STANDARD
-	g.Quickdata.FinalScores = []int32{int32(g.Game.PointsFor(0)), int32(g.Game.PointsFor(1))}
+	g.Quickdata.FinalScores = []int32{int32(mcg.PointsFor(0)), int32(mcg.PointsFor(1))}
 	g.Quickdata.PlayerInfo = []*ipc.PlayerInfo{&common.DefaultPlayerOneInfo, &common.DefaultPlayerTwoInfo}
 	// add a fake uuid for each user
-	g.Game.History().Players[0].UserId = common.DefaultPlayerOneInfo.UserId
-	g.Game.History().Players[1].UserId = common.DefaultPlayerTwoInfo.UserId
-	g.Game.History().Uid = uuid
-	g.Game.History().PlayState = macondopb.PlayState_GAME_OVER
+	g.History().Players[0].UserId = common.DefaultPlayerOneInfo.UserId
+	g.History().Players[1].UserId = common.DefaultPlayerTwoInfo.UserId
+	g.History().Uid = uuid
+	g.History().PlayState = macondopb.PlayState_GAME_OVER
 	g.Timers = entity.Timers{
 		TimeRemaining: []int{0, 0},
 		MaxOvertime:   0,

@@ -1,14 +1,8 @@
 package gameplay
 
-// xwordgame deciding and serving a game's moves (XWORDGAME_REFEREE). Phase 2
-// of docs/mikado/referee_phase2_plan.md.
-//
-// The store sets entity.Game.Referee on load when xwordgame decides the game
-// and its position agrees with macondo's. Then xwordgame validates and plays
-// each move, writes the move's events into the history -- the same events
-// macondo would have written, which the phase 1 shadow checked on real
-// traffic -- and macondo's game is rebuilt from that history, so everything
-// after the decision (events to clients, turn rows, endings) runs unchanged.
+// xwordgame decides every move: it validates and plays it, and the move's
+// events -- the same events macondo used to write -- go into the history,
+// which is what the players are sent and what is stored.
 
 import (
 	"context"
@@ -18,17 +12,11 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores"
-	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 )
-
-// refereeDivergences counts moves after which macondo's copy, rebuilt from
-// the events xwordgame wrote, disagreed with xwordgame's position.
-var refereeDivergences atomic.Int64
 
 // refereeDecisions counts the moves and challenges xwordgame decided and
 // served, by kind (refereeKind).
@@ -140,64 +128,22 @@ func refereeChallenge(ctx context.Context, entGame *entity.Game, timeRemaining i
 	return out.PlayLegal, returned, nil
 }
 
-// commitReferee writes what xwordgame decided into the game: the events and
-// history fields, xwordgame's new position, and macondo's copy rebuilt from
-// the history. It then checks the copy against xwordgame's position.
+// commitReferee writes what xwordgame decided into the game.
 func commitReferee(ctx context.Context, entGame *entity.Game, s *xwordgame.State, em *xwordbridge.Emitted) error {
-	hist := entGame.History()
-	hist.Events = append(hist.Events, em.Events...)
-	if p := em.LastKnownRackPlayer; p >= 0 && p < len(hist.LastKnownRacks) {
-		hist.LastKnownRacks[p] = em.LastKnownRack
-	}
-	hist.PlayState = em.PlayState
-	if em.FinalScores != nil {
-		hist.FinalScores = em.FinalScores
-		hist.Winner = em.Winner
-	}
-	entGame.Referee.State = s
-
-	cfg, err := config.Ctx(ctx)
-	if err != nil {
-		return err
-	}
-	if err := gamestore.RebuildMacondo(ctx, cfg, entGame); err != nil {
-		return err
-	}
-	// Once a game is over, a rebuild gets two fields wrong that a game played
-	// live gets right: it passes the turn after every event, the end-rack ones
-	// included, and counts a final pass as scoreless. Whose turn it is still
-	// matters then -- handleChallenge charges the challenger's clock by it --
-	// so take both from xwordgame, which keeps them as live play does.
-	entGame.SetPlayerOnTurn(int(s.OnTurn))
-	entGame.SetScorelessTurns(int(s.ScorelessTurns))
-	checkServedCopy(ctx, entGame)
+	xwordbridge.Commit(entGame, s, em)
 	return nil
 }
 
-// checkServedCopy compares macondo's copy, which is what the players are sent,
-// with xwordgame's position, and logs any disagreement as
-// referee-serve-divergence. Nothing is undone: both were built from the same
-// events, so a divergence is a rebuild bug to find, not a bad move.
-func checkServedCopy(ctx context.Context, entGame *entity.Game) {
-	served, err := xwordbridge.StateFromGame(&entGame.Game)
-	if err != nil {
-		zerolog.Ctx(ctx).Error().Err(err).Str("gameID", entGame.GameID()).Msg("referee-serve-divergence")
-		refereeDivergences.Add(1)
-		return
-	}
-	divs := xwordbridge.DivergencesVsReconstruction(entGame.Referee.State, served,
-		xwordbridge.ReconstructionOpts{
-			LastEvent:         xwordbridge.LastMeaningfulEvent(entGame.History().Events),
-			PlayStateReliable: true,
-		})
-	if len(divs) == 0 {
-		return
-	}
-	refereeDivergences.Add(1)
-	parts := make([]string, len(divs))
-	for i, d := range divs {
-		parts[i] = d.String()
-	}
-	zerolog.Ctx(ctx).Error().Str("gameID", entGame.GameID()).Strs("diffs", parts).
-		Msg("referee-serve-divergence")
+type timeoutPassKey struct{}
+
+// withTimeoutPass marks the pass liwords makes for a player who ran out of
+// time after their opponent went out. xwordgame decides that with
+// ApplyTimeout, which passes in that case.
+func withTimeoutPass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, timeoutPassKey{}, true)
+}
+
+func isTimeoutPass(ctx context.Context) bool {
+	b, _ := ctx.Value(timeoutPassKey{}).(bool)
+	return b
 }

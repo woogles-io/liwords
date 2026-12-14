@@ -88,7 +88,6 @@ func withLockedGame(ctx context.Context, stores *stores.Stores, gameID string,
 func performEndgameDuties(ctx context.Context, g *entity.Game,
 	stores *stores.Stores) error {
 	log := zerolog.Ctx(ctx)
-	shadow := beginEndingShadow(ctx, g)
 
 	log.Debug().Interface("game-end-reason", g.GameEndReason).Msg("checking-game-over")
 	// The game is over already. Set an end game reason if there hasn't been
@@ -100,7 +99,7 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 			g.SetGameEndReason(pb.GameEndReason_CONSECUTIVE_ZEROES)
 		}
 	}
-	g.Game.SetPlaying(macondopb.PlayState_GAME_OVER)
+	g.SetPlaying(macondopb.PlayState_GAME_OVER)
 
 	// evts := []*pb.ServerGameplayEvent{}
 
@@ -150,12 +149,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 		})
 		g.SetPointsFor(1, newscore)
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if penaltyEvts := g.History().Events[evtIdxBeforePenalties:]; len(penaltyEvts) > 0 {
-			if dwtErr := stores.GameStore.StageTurns(g, evtIdxBeforePenalties, penaltyEvts); dwtErr != nil {
-				log.Err(dwtErr).Str("gameID", g.GameID()).Msg("dual-write-turns-error-penalty")
-			}
-		}
+	if err := stores.GameStore.StageTurns(g, evtIdxBeforePenalties, g.History().Events[evtIdxBeforePenalties:]); err != nil {
+		return err
 	}
 
 	if !g.WinnerWasSet() {
@@ -183,12 +178,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	if len(g.History().FinalScores) == 0 || len(g.History().Events) > evtIdxBeforePenalties {
 		g.AddFinalScoresToHistory()
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if finalScoreEvts := g.History().Events[evtIdxBeforeFinalScores:]; len(finalScoreEvts) > 0 {
-			if dwtErr := stores.GameStore.StageTurns(g, evtIdxBeforeFinalScores, finalScoreEvts); dwtErr != nil {
-				log.Err(dwtErr).Str("gameID", g.GameID()).Msg("dual-write-turns-error-final-scores")
-			}
-		}
+	if err := stores.GameStore.StageTurns(g, evtIdxBeforeFinalScores, g.History().Events[evtIdxBeforeFinalScores:]); err != nil {
+		return err
 	}
 
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
@@ -197,7 +188,6 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	// The history's winner is set in macondo based on just the score of the game
 	// However we are possibly editing it above.
 	g.History().Winner = int32(g.WinnerIdx)
-	shadow.ended(g, evtIdxBeforePenalties)
 
 	// Set the game quickdata
 
@@ -395,7 +385,7 @@ func setTimedOut(ctx context.Context, entGame *entity.Game, pidx int,
 	stores *stores.Stores) error {
 
 	log := zerolog.Ctx(ctx)
-	log.Debug().Interface("playing", entGame.Game.Playing()).Msg("timed out!")
+	log.Debug().Interface("playing", entGame.Playing()).Msg("timed out!")
 
 	// The losing player always overtimes by the maximum amount.
 	// Not less, even if no moves in the final minute.
@@ -452,7 +442,7 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 
 	g.SetGameEndReason(gameEndReason)
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
-	g.Game.SetPlaying(macondopb.PlayState_GAME_OVER)
+	g.SetPlaying(macondopb.PlayState_GAME_OVER)
 
 	// For ABORTED games, explicitly set winner/loser to -1 (no winner)
 	// This prevents the default value of 0 from being interpreted as "player 0 won"

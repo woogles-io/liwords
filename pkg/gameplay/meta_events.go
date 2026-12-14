@@ -206,7 +206,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 		}
 
 		// Receiver may not be the one on turn, since either player may request abort.
-		onTurn := g.Game.PlayerOnTurn()
+		onTurn := g.PlayerOnTurn()
 		timeRemaining := g.TimeRemaining(onTurn)
 		overtimeMsecs := int(g.GameReq.MaxOvertimeMinutes * 60 * 1000)
 		totalTimeRemaining := timeRemaining + overtimeMsecs
@@ -217,7 +217,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 			return ErrPleaseWaitToEnd
 		}
 
-		if g.Game.PlayerIDOnTurn() == evt.PlayerId && evt.Type == pb.GameMetaEvent_REQUEST_ADJUDICATION {
+		if g.PlayerIDOnTurn() == evt.PlayerId && evt.Type == pb.GameMetaEvent_REQUEST_ADJUDICATION {
 			// people with running clocks shouldn't be allowed to request adjudication.
 			return ErrNotAllowed
 		}
@@ -463,7 +463,7 @@ func processMetaEvent(ctx context.Context, g *entity.Game, evt *pb.GameMetaEvent
 		g.History().PlayState = macondopb.PlayState_GAME_OVER
 		// The playerid in the original event is the player who initiated the adjudication.
 		// So they should be the winner of this game.
-		hist := g.Game.History()
+		hist := g.History()
 		winner := 0
 		if matchingEvt.PlayerId == hist.Players[0].UserId {
 			// winner already set to 0

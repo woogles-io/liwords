@@ -17,6 +17,7 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 	"lukechampine.com/frand"
 
+	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/domino14/macondo/move"
 	macondopuzzles "github.com/domino14/macondo/puzzles"
@@ -46,9 +47,9 @@ type PuzzleStore interface {
 }
 
 func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, reqId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, authorId string, gt ipc.GameType, multiple bool) ([]*macondopb.PuzzleCreationResponse, error) {
+	g *entity.Game, mcg *macondogame.Game, authorId string, gt ipc.GameType, multiple bool) ([]*macondopb.PuzzleCreationResponse, error) {
 
-	pzls, err := macondopuzzles.CreatePuzzlesFromGame(g.Config(), int(eqLossLimit), &g.Game, req)
+	pzls, err := macondopuzzles.CreatePuzzlesFromGame(mcg.Config(), int(eqLossLimit), mcg, req)
 	if err != nil {
 		return nil, err
 	}

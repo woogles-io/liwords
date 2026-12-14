@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/gameplay"
@@ -65,11 +64,8 @@ func TestChallengeOnlyTheLastPlay(t *testing.T) {
 			gs := setupNewGame()
 			defer teardownGame(gs)
 
-			gs.g.SetChallengeRule(macondopb.ChallengeRule_DOUBLE)
-			gs.g.SetRacksForBoth([]*tilemapping.Rack{
-				tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-				tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-			})
+			setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
+			setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 			is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 
 			for _, m := range tc.moves {
@@ -79,8 +75,8 @@ func TestChallengeOnlyTheLastPlay(t *testing.T) {
 				is.NoErr(err)
 			}
 			before := gs.reload(t)
-			onTurn := before.Game.PlayerIDOnTurn()
-			scores := []int{before.Game.PointsFor(0), before.Game.PointsFor(1)}
+			onTurn := before.PlayerIDOnTurn()
+			scores := []int{before.PointsFor(0), before.PointsFor(1)}
 
 			_, err := gameplay.HandleEvent(ctx, gs.stores, onTurn, &pb.ClientGameplayEvent{
 				Type:   pb.ClientGameplayEvent_CHALLENGE_PLAY,
@@ -91,8 +87,8 @@ func TestChallengeOnlyTheLastPlay(t *testing.T) {
 
 			after := gs.reload(t)
 			is.Equal(len(after.History().Events), len(before.History().Events))
-			is.Equal(after.Game.PlayerIDOnTurn(), onTurn)
-			is.Equal([]int{after.Game.PointsFor(0), after.Game.PointsFor(1)}, scores)
+			is.Equal(after.PlayerIDOnTurn(), onTurn)
+			is.Equal([]int{after.PointsFor(0), after.PointsFor(1)}, scores)
 
 			gs.cancel()
 			<-gs.donechan

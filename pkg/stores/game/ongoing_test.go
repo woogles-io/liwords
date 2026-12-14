@@ -55,10 +55,7 @@ func TestOngoingRowFollowsTheGame(t *testing.T) {
 	is.Equal(row.Lexicon, entGame.History().Lexicon)
 
 	// A move moves the row with it.
-	before := len(entGame.History().Events)
-	_, err = entGame.PlayScoringMove("8E", "AGUE", true)
-	is.NoErr(err)
-	is.NoErr(gstore.StageTurns(entGame, before, entGame.History().Events[before:]))
+	playWord(t, gstore, entGame, "8E", "AGUE")
 	is.NoErr(gstore.Set(ctx, entGame))
 
 	row, err = gstore.queries.GetOngoingGame(ctx, ongoingGID)

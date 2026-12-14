@@ -165,7 +165,7 @@ func TestCorrespondenceTimeoutWithoutTimeBank(t *testing.T) {
 	nower.Sleep(120 * 1000) // 120 seconds in milliseconds
 
 	// Check that TimeRanOut returns true
-	playerOnTurn := g.Game.PlayerOnTurn()
+	playerOnTurn := g.PlayerOnTurn()
 	is.True(g.TimeRanOut(playerOnTurn))
 
 	// Call TimedOut to end the game
@@ -202,7 +202,7 @@ func TestCorrespondenceTimeoutWithExhaustedTimeBank(t *testing.T) {
 	nower.Sleep(240 * 1000) // 240 seconds = 4 minutes
 
 	// Check that TimeRanOut returns true
-	playerOnTurn := g.Game.PlayerOnTurn()
+	playerOnTurn := g.PlayerOnTurn()
 	is.True(g.TimeRanOut(playerOnTurn))
 
 	// Call TimedOut to end the game
@@ -239,7 +239,7 @@ func TestCorrespondenceNoTimeoutWithTimeBank(t *testing.T) {
 	nower.Sleep(120 * 1000) // 120 seconds = 2 minutes
 
 	// Check that TimeRanOut returns FALSE (time bank covers it)
-	playerOnTurn := g.Game.PlayerOnTurn()
+	playerOnTurn := g.PlayerOnTurn()
 	is.True(!g.TimeRanOut(playerOnTurn)) // Should NOT timeout
 
 	// Verify game is still ongoing
@@ -267,7 +267,7 @@ func TestCorrespondenceWithinAllowedTime(t *testing.T) {
 	nower.Sleep(30 * 1000) // 30 seconds
 
 	// Check that TimeRanOut returns FALSE
-	playerOnTurn := g.Game.PlayerOnTurn()
+	playerOnTurn := g.PlayerOnTurn()
 	is.True(!g.TimeRanOut(playerOnTurn)) // Should NOT timeout
 
 	// Verify game is still ongoing

@@ -4,40 +4,27 @@ import (
 	"testing"
 	"time"
 
-	"github.com/domino14/macondo/board"
-	"github.com/domino14/macondo/config"
-	"github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
 
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-var DefaultConfig = config.DefaultConfig()
-
-func newMacondoGame() *game.Game {
-	rules, err := game.NewBasicGameRules(
-		DefaultConfig, "", board.CrosswordGameLayout,
-		"english", game.CrossScoreOnly, "")
-	if err != nil {
-		panic(err)
+// newHistory is a game's history before any move: the clock tests need no
+// position, only whose turn it is, which a game without one keeps itself.
+func newHistory() *macondopb.GameHistory {
+	return &macondopb.GameHistory{
+		Players: []*macondopb.PlayerInfo{
+			{Nickname: "p1", RealName: "Player 1"},
+			{Nickname: "p2", RealName: "Player 2"},
+		},
+		LastKnownRacks: []string{"", ""},
 	}
-	players := []*macondopb.PlayerInfo{
-		{Nickname: "p1", RealName: "Player 1"},
-		{Nickname: "p2", RealName: "Player 2"},
-	}
-
-	mcg, err := game.NewGame(rules, players)
-	if err != nil {
-		panic(err)
-	}
-	return mcg
 }
 
 func TestTimeCalc(t *testing.T) {
 	is := is.New(t)
-	mcg := newMacondoGame()
-	g := NewGame(mcg, &pb.GameRequest{InitialTimeSeconds: 60, IncrementSeconds: 0})
+	g := NewGame(newHistory(), nil, &pb.GameRequest{InitialTimeSeconds: 60, IncrementSeconds: 0})
 	g.SetTimerModule(NewFakeNower(1234))
 	g.ResetTimersAndStart()
 
@@ -52,8 +39,7 @@ func TestTimeCalc(t *testing.T) {
 func TestTimeCalcWithSleep(t *testing.T) {
 	is := is.New(t)
 
-	mcg := newMacondoGame()
-	g := NewGame(mcg, &pb.GameRequest{InitialTimeSeconds: 60, IncrementSeconds: 0})
+	g := NewGame(newHistory(), nil, &pb.GameRequest{InitialTimeSeconds: 60, IncrementSeconds: 0})
 	nower := NewFakeNower(1234)
 	g.SetTimerModule(nower)
 
@@ -71,8 +57,7 @@ func TestTimeCalcWithSleep(t *testing.T) {
 func TestTimeCalcWithMultipleSleep(t *testing.T) {
 	is := is.New(t)
 
-	mcg := newMacondoGame()
-	g := NewGame(mcg, &pb.GameRequest{InitialTimeSeconds: 10, IncrementSeconds: 0})
+	g := NewGame(newHistory(), nil, &pb.GameRequest{InitialTimeSeconds: 10, IncrementSeconds: 0})
 	nower := NewFakeNower(1234)
 	g.SetTimerModule(nower)
 
@@ -104,8 +89,7 @@ func TestTimeCalcWithMultipleSleep(t *testing.T) {
 func TestTimeCalcWithMultipleSleepIncrement(t *testing.T) {
 	is := is.New(t)
 
-	mcg := newMacondoGame()
-	g := NewGame(mcg, &pb.GameRequest{InitialTimeSeconds: 10, IncrementSeconds: 5})
+	g := NewGame(newHistory(), nil, &pb.GameRequest{InitialTimeSeconds: 10, IncrementSeconds: 5})
 	nower := NewFakeNower(1234)
 	g.SetTimerModule(nower)
 
@@ -131,4 +115,23 @@ func TestTimeCalcWithMultipleSleepIncrement(t *testing.T) {
 
 	is.Equal(g.TimeRemaining(0), 10000-2233-755+5000)
 	is.Equal(g.TimeRemaining(1), 10000-1520-1122+5000+5000)
+}
+
+// A finished game's refresher shows the clocks as they stood at its end: the
+// time since is charged to nobody, whoever the history leaves on turn.
+func TestRefresherOfAFinishedGameKeepsItsClocks(t *testing.T) {
+	is := is.New(t)
+	g := NewGame(newHistory(), nil, &pb.GameRequest{InitialTimeSeconds: 60, MaxOvertimeMinutes: 1})
+	g.MetaEvents = &MetaEventData{}
+	nower := NewFakeNower(1234)
+	g.SetTimerModule(nower)
+	g.ResetTimersAndStart()
+	nower.Sleep(5000)
+	g.RecordTimeOfMove(0)
+	g.SetGameEndReason(pb.GameEndReason_STANDARD)
+
+	nower.Sleep(24 * 3600 * 1000)
+	hre := g.HistoryRefresherEvent()
+	is.Equal(hre.TimePlayer1, int32(55000))
+	is.Equal(hre.TimePlayer2, int32(60000))
 }

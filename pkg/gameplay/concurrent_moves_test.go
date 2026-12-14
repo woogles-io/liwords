@@ -105,11 +105,7 @@ func contestedMoves(t *testing.T, servers int, mode pb.GameMode) {
 		defer storesB.Disconnect()
 	}
 
-	// Production's flags: turn rows written with every save, and both shadows on.
 	runCfg := *cfg
-	runCfg.DualWriteTurns = true
-	runCfg.ShadowTurns = true
-	runCfg.ShadowTurnsLoad = true
 	var errLog lockedBuffer
 	logger := zerolog.New(&errLog).Level(zerolog.WarnLevel)
 	ctx, cancel := context.WithCancel(runCfg.WithContext(logger.WithContext(context.Background())))
@@ -165,7 +161,7 @@ func contestedMoves(t *testing.T, servers int, mode pb.GameMode) {
 					results <- outcome{game: gi, round: r, errs: []string{err.Error()}}
 					return
 				}
-				onTurn := g.Game.PlayerIDOnTurn()
+				onTurn := g.PlayerIDOnTurn()
 				cge := &pb.ClientGameplayEvent{Type: pb.ClientGameplayEvent_PASS, GameId: gid}
 
 				// Both callers are released together.

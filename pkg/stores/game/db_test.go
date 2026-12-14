@@ -14,7 +14,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/domino14/macondo/board"
-	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 
 	"github.com/woogles-io/liwords/pkg/config"
@@ -22,6 +21,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/user"
 	pkguser "github.com/woogles-io/liwords/pkg/user"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -32,16 +32,16 @@ func init() {
 	DefaultConfig.DBConnDSN = common.TestingPostgresConnDSN(pkg)
 }
 
-func newMacondoGame(users [2]*entity.User) *macondogame.Game {
-	rules, err := macondogame.NewBasicGameRules(
-		DefaultConfig.MacondoConfig(), "NWL20",
-		board.CrosswordGameLayout, "english",
-		macondogame.CrossScoreOnly, "")
-	if err != nil {
-		panic(err)
+// newTestGame deals a new NWL20 game between users, as game creation does,
+// with req's settings (its lexicon and rules filled in if it has none).
+func newTestGame(users [2]*entity.User, req *pb.GameRequest) *entity.Game {
+	if req.Lexicon == "" {
+		req.Lexicon = "NWL20"
+	}
+	if req.Rules == nil {
+		req.Rules = &pb.GameRules{BoardLayoutName: board.CrosswordGameLayout, LetterDistributionName: "english"}
 	}
 	var players []*macondopb.PlayerInfo
-
 	for _, u := range users {
 		players = append(players, &macondopb.PlayerInfo{
 			Nickname: u.Username,
@@ -49,12 +49,24 @@ func newMacondoGame(users [2]*entity.User) *macondogame.Game {
 			RealName: u.RealName(),
 		})
 	}
-
-	mcg, err := macondogame.NewGame(rules, players)
+	hist, ref, err := xwordbridge.DealGame(DefaultConfig.MacondoConfig(), req, players)
 	if err != nil {
 		panic(err)
 	}
-	return mcg
+	return entity.NewGame(hist, ref, req)
+}
+
+// playWord plays tiles for the player on turn and stages the move's turn
+// rows, as a move does, for the next save to write.
+func playWord(t testing.TB, gstore *DBStore, g *entity.Game, coords, tiles string) {
+	t.Helper()
+	before := len(g.History().Events)
+	if err := xwordbridge.PlayWord(g, coords, tiles); err != nil {
+		t.Fatal(err)
+	}
+	if err := gstore.StageTurns(g, before, g.History().Events[before:]); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func userStore(pool *pgxpool.Pool) pkguser.Store {
@@ -148,15 +160,7 @@ func createGame(ustore pkguser.Store, gstore *DBStore, p0, p1 string, initTime i
 	u2, err := ustore.Get(context.Background(), p1)
 	is.NoErr(err)
 
-	mcg := newMacondoGame([2]*entity.User{u1, u2})
-	mcg.StartGame()
-	// Overwrite Uid to make it liwords-compatible (short). This is probably
-	// a code smell to do it here.
-	mcg.History().Uid = shortuuid.New()[2:10]
-	mcg.SetChallengeRule(macondopb.ChallengeRule_FIVE_POINT)
-	mcg.SetBackupMode(macondogame.InteractiveGameplayMode)
-	mcg.SetStateStackLength(1)
-	entGame := entity.NewGame(mcg, &pb.GameRequest{
+	entGame := newTestGame([2]*entity.User{u1, u2}, &pb.GameRequest{
 		InitialTimeSeconds: initTime,
 		ChallengeRule:      macondopb.ChallengeRule_FIVE_POINT,
 		Rules: &pb.GameRules{
@@ -164,6 +168,8 @@ func createGame(ustore pkguser.Store, gstore *DBStore, p0, p1 string, initTime i
 			LetterDistributionName: "english",
 		},
 	})
+	// A short, liwords-style ID.
+	entGame.History().Uid = shortuuid.New()[2:10]
 	entGame.PlayerDBIDs = [2]uint{u1.ID, u2.ID}
 	entGame.Quickdata = &entity.Quickdata{
 		PlayerInfo: []*pb.PlayerInfo{
@@ -214,10 +220,9 @@ func TestSet(t *testing.T) {
 	log.Debug().Interface("history", entGame.History()).Msg("test-set")
 	is.Equal(entGame.History().ChallengeRule, macondopb.ChallengeRule_FIVE_POINT)
 	is.Equal(entGame.NickOnTurn(), "mina")
-	is.Equal(entGame.Turn(), 0)
+	is.Equal(len(entGame.History().Events), 0)
 
-	_, err = entGame.PlayScoringMove("8E", "AGUE", true)
-	is.NoErr(err)
+	playWord(t, gstore, entGame, "8E", "AGUE")
 	// Save it back
 	err = gstore.Set(context.Background(), entGame)
 	is.NoErr(err)
@@ -225,11 +230,11 @@ func TestSet(t *testing.T) {
 	// Now, fetch the game again and see if things have updated.
 	g, err := gstore.Get(context.Background(), "wJxURccCgSAPivUvj4QdYL")
 	is.NoErr(err)
-	is.Equal(g.Turn(), 1)
+	is.Equal(len(g.History().Events), 1)
 	is.Equal(g.NickOnTurn(), "cesar")
 	is.Equal(g.RackLettersFor(1), "AEIJVVW")
 	// AGUE was worth 10. The spread for cesar is therefore -10.
-	is.Equal(g.SpreadFor(1), -10)
+	is.Equal(g.PointsFor(1)-g.PointsFor(0), -10)
 
 	// Clean up connections
 	ustore.(*user.DBStore).Disconnect()

@@ -85,11 +85,16 @@ func tilesByLabel(word string, tm *tilemapping.TileMapping) (tilemapping.Machine
 // is not in the game's letters, or is longer than its board, is refused.
 func checkWord(g *entity.Game, word string) (string, bool, error) {
 	word = strings.TrimSpace(word)
-	mw, ok := tilesByLabel(word, g.Alphabet())
-	if !ok || len(mw) > g.Board().Dim() {
+	ref := g.Referee
+	if ref == nil {
+		return word, false, apiserver.InvalidArg("this game's words can't be checked")
+	}
+	alph := ref.Rules.LetterDistribution.TileMapping()
+	mw, ok := tilesByLabel(word, alph)
+	if !ok || len(mw) > ref.State.Dim() {
 		return word, false, apiserver.InvalidArg("not a word in this game's letters")
 	}
-	return mw.UserVisible(g.Alphabet()), g.ValidateWords(g.Lexicon(), []tilemapping.MachineWord{mw}) == nil, nil
+	return mw.UserVisible(alph), ref.Rules.ValidWord(mw), nil
 }
 
 const (
