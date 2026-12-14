@@ -12,17 +12,26 @@ import { useParams, useSearchParams } from "react-router";
 export const BOARD_PATH = "/analysis-board/web.html";
 
 /** The Analysis Board's address for a game, at a turn (the number of
- * events shown) if given. */
-export function analysisBoardURL(gameID: string, turn?: number): string {
+ * events shown) if given; back, a path on this site for its "Back to
+ * game" (the page it was opened from), if given. */
+export function analysisBoardURL(
+  gameID: string,
+  turn?: number,
+  back?: string,
+): string {
   const q = new URLSearchParams({ game: `woog:${gameID}` });
   if (turn !== undefined && Number.isFinite(turn)) q.set("turn", String(turn));
+  if (back) q.set("back", back);
   return `${BOARD_PATH}?${q.toString()}`;
 }
 
-/** Opens a game in the Analysis Board, in a new tab: the game room (and
- * its chat) stays open. */
+/** Opens a game in the Analysis Board, in this tab (a full page load), its
+ * "Back to game" returning to the page it was opened from. */
 export function openAnalysisBoard(gameID: string, turn?: number) {
-  window.open(analysisBoardURL(gameID, turn), "_blank", "noopener");
+  const { pathname, search, hash } = window.location;
+  window.location.assign(
+    analysisBoardURL(gameID, turn, pathname + search + hash),
+  );
 }
 
 /** /analysis/:gameID: the friendly address, sent on to the board's page. */

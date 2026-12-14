@@ -1226,7 +1226,7 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               {mistakeLabel(turn.mistakeSize)}
             </Tag>
             <Button
-              title="Open this turn in Macondo, in a new tab: sim the plays yourself, solve the endgame, read the opponent's rack"
+              title="Open this turn in Macondo: sim the plays yourself, solve the endgame, read the opponent's rack"
               className="ca-macondo"
               size="small"
               type="link"

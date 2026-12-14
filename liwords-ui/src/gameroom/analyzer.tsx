@@ -1205,7 +1205,7 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
         />
       </div>
       {(gameDone || props.annotated || props.boardEditingMode) && !!gameID && (
-        <Tooltip title="Open this position in Macondo, in a new tab: sim plays, solve endgames and pre-endgames, read the opponent's rack">
+        <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
           <Button
             className="macondo-btn"
             shape="circle"

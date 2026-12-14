@@ -10,8 +10,11 @@ broadcasts); this folder links to it.
   the computer analysis's) opens the board at the turn examined, in
   finished and annotated games; each turn of the computer analysis has an
   Open in Macondo link, at that turn; and so has the examine menu. They
-  open it in a new tab; `/analysis/<game id>[?turn=n]` sends the browser
-  there. The board's turn is the number of events shown, as liwords
+  open it in the same tab, passing the page they're on as `back`, which
+  the board's **Back to game** returns to (a path on this site only);
+  `/analysis/<game id>[?turn=n]` sends the browser there. The top bar's
+  and the footer's Analysis board links open it, with no game, in the
+  same tab too. The board's turn is the number of events shown, as liwords
   counts them: Macondo has a turn for each event.
 - It is its own page, `/analysis-board/web.html`, reached by a full page
   load: it needs headers no other page should have.

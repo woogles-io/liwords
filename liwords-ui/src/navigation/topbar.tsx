@@ -44,14 +44,9 @@ const TopMenu = React.memo((props: Props) => {
       label: <Link to="/editor">Board editor</Link>,
     },
     {
-      // Its own page (a full page load: it needs headers of its own), in a
-      // new tab.
+      // Its own page (a full page load: it needs headers of its own).
       key: "analysis-board",
-      label: (
-        <a href={BOARD_PATH} target="_blank" rel="noopener noreferrer">
-          Analysis board
-        </a>
-      ),
+      label: <a href={BOARD_PATH}>Analysis board</a>,
     },
     {
       key: "anagrams",
