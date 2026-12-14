@@ -5,7 +5,10 @@ import {
   InfoCircleOutlined,
   QuestionCircleOutlined,
 } from "@ant-design/icons";
-import { openAnalysisBoard } from "../analysis_board/analysis_board";
+import {
+  analysisBoardEnabled,
+  openAnalysisBoard,
+} from "../analysis_board/analysis_board";
 import { Link } from "react-router";
 import { fromJsonString } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
@@ -1225,16 +1228,18 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
             <Tag color={mistakeColor(turn.mistakeSize)} className="ca-tag">
               {mistakeLabel(turn.mistakeSize)}
             </Tag>
-            <Button
-              title="Open this turn in Macondo: sim the plays yourself, solve the endgame, read the opponent's rack"
-              className="ca-macondo"
-              size="small"
-              type="link"
-              icon={<ExportOutlined />}
-              onClick={() => openAnalysisBoard(gameID, turn.turnNumber - 1)}
-            >
-              Open in Macondo
-            </Button>
+            {analysisBoardEnabled() && (
+              <Button
+                title="Open this turn in Macondo: sim the plays yourself, solve the endgame, read the opponent's rack"
+                className="ca-macondo"
+                size="small"
+                type="link"
+                icon={<ExportOutlined />}
+                onClick={() => openAnalysisBoard(gameID, turn.turnNumber - 1)}
+              >
+                Open in Macondo
+              </Button>
+            )}
           </div>
           {(() => {
             // Find leaves from sim plays so rack updates correctly on click

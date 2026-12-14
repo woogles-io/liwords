@@ -34,6 +34,14 @@ already are. The dev server sends the board's headers for
 `LIWORDS_API_PROXY=https://woogles.io npm start` runs it against Woogles'
 API, to try the board on real games without the backend.
 
+## Hidden until it's switched on
+
+The ways into the board (the Macondo button in Analyze, the computer
+analysis's "Open in Macondo", the game menu's item, the top bar's and the
+footer's links) show only with the secret setting "Analysis board"
+(Settings, Secret features: localStorage `enableAnalysisBoard`). The
+board's page and `/analysis/<gameID>` work either way.
+
 ## Deploying it
 
 The frontend goes to the `woogles.io` bucket (`scripts/deploy-s3.sh`, from
@@ -81,10 +89,10 @@ go out whole (35 MB). `deploy-s3.sh` gets a section for `analysis-board/`:
 ### The headers: one CloudFront behavior
 
 The engine's threads need `SharedArrayBuffer`, which a page has only when
-it is cross-origin isolated. On the production distribution (set up by
-hand: see `aws/cloudfront-functions/README.md`, and never update its old
-CloudFormation stack), a cache behavior for `/analysis-board/*`, on the S3
-origin, with a response headers policy adding:
+it is cross-origin isolated. The production distribution
+(`aws/cfn/cloudfront.yaml`) has a cache behavior for `/analysis-board/*`, on
+the S3 origin, with a response headers policy (`woogles-analysis-board`)
+adding:
 
 - `Cross-Origin-Opener-Policy: same-origin`
 - `Cross-Origin-Embedder-Policy: require-corp`
@@ -95,7 +103,8 @@ headers, so their embeds keep working. If the distribution answers a
 missing file with `index.html` (the app's fallback), a missing `.wasm`
 comes back as a page, with a 200: CI checks the pinned version's files are
 served before a deploy links to it, as `fetch-wasm.mjs --check` does for
-wolges' files.
+wolges' files, and without the headers (CloudFront adds none to
+its error responses).
 
 ### In order
 

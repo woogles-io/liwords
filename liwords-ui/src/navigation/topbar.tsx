@@ -19,9 +19,13 @@ import { flashError, useClient } from "../utils/hooks/connect";
 import { AuthenticationService } from "../gen/api/proto/user_service/user_service_pb";
 import { PushService } from "../gen/api/proto/push_service/push_service_pb";
 import { logOutForgettingDevice } from "../utils/web_push";
-import { BOARD_PATH } from "../analysis_board/analysis_board";
+import {
+  BOARD_PATH,
+  useAnalysisBoardEnabled,
+} from "../analysis_board/analysis_board";
 
 const TopMenu = React.memo((props: Props) => {
+  const boardEnabled = useAnalysisBoardEnabled();
   const playMenuItems = [
     {
       key: "omgwords",
@@ -43,11 +47,15 @@ const TopMenu = React.memo((props: Props) => {
       key: "editor",
       label: <Link to="/editor">Board editor</Link>,
     },
-    {
-      // Its own page (a full page load: it needs headers of its own).
-      key: "analysis-board",
-      label: <a href={BOARD_PATH}>Analysis board</a>,
-    },
+    // Its own page (a full page load: it needs headers of its own).
+    ...(boardEnabled
+      ? [
+          {
+            key: "analysis-board",
+            label: <a href={BOARD_PATH}>Analysis board</a>,
+          },
+        ]
+      : []),
     {
       key: "anagrams",
       label: (
