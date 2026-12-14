@@ -826,6 +826,6 @@ After the split (see "After the split"):
 
 | Phase | What | Flag | Needs | Started | Flag on |
 |---|---|---|---|---|---|
-| 1 | xwordgame decides live moves alongside macondo, compared, serves nothing | `SHADOW_REFEREE` | step 3 deployed, its shadows quiet | | |
-| 2 | xwordgame serves, real-time first, correspondence last | `XWORDGAME_REFEREE` | phase 1 quiet for a week; steps 4-6 | | |
-| 3 | macondo off the live path | none | phase 2 on for every game mode | | |
+| 1 | xwordgame decides live moves alongside macondo, compared, serves nothing | `SHADOW_REFEREE` | step 3 deployed, its shadows quiet | 2026-12-02 (#2409; fixes #2410, #2411) | 2026-12-02 |
+| 2 | xwordgame serves, real-time first, correspondence last | `XWORDGAME_REFEREE` | phase 1 quiet for a week; steps 4-6 | 2026-12-07 (#2412, #2428) | `realtime` 2026-12-11 (#2430; clock fix #2433); `all` 2026-12-14 (#2444, `liwords-api-fargate:29`) |
+| 3 | macondo off the live path | none | phase 2 on for every game mode; stats in ClickHouse (#2172) before the bytea stops | | |

@@ -1,7 +1,9 @@
 # Referee phase 2: xwordgame serves
 
-Status: PR 1 merged (#2412); PR 2, the switch, in review (2026-12-07). Phase 2 of "After the split" in
-`pr1975_split.md`; phase 1 is `referee_phase1_plan.md`.
+Status: done. #2412 and #2428 (the switch) deployed with the flag off;
+`realtime` on 2026-12-11 (#2430, with the clock fix #2433); `all` on
+2026-12-14 (#2444). Phase 2 of "After the split" in `pr1975_split.md`; phase 1
+is `referee_phase1_plan.md`.
 
 Phase 1 has xwordgame decide every live move beside macondo, and compares
 them (`SHADOW_REFEREE`). Phase 2 serves xwordgame's decisions.

@@ -1,7 +1,8 @@
 // The mikado graph for the game-storage work.
 //
 // Checked against the code and production on 2026-11-02; the end-state,
-// stats and infra nodes were added on 2026-11-11. A node marked done
+// stats and infra nodes were added on 2026-11-11; brought up to date on
+// 2026-12-14 (referee phases 1 and 2, zero-downtime work, binary turns). A node marked done
 // means merged AND deployed, unless its label says otherwise. A graph that
 // claims finished work is worse than no graph: an earlier version marked the
 // turns read path done (it was reverted after corrupting ~944 games in May
@@ -61,6 +62,15 @@ digraph RedoGameModel {
     TimersCarryIncrement [label = "Timers carry the increment ✅\n(\"inc\", #2235; refilled by #2232's\nmigration: 1,972 of 1,972 live rows)";];
     ListingsOnOngoingGames [label = "Move active-game listings onto ongoing_games ✅\n(READ_ONGOING_GAMES on 2026-11-13. Correspondence\nadjudicator 92 ms -> 15 ms and 0 game loads)";];
     DeleteGamesListingQueries [label = "Delete the games versions of the\nlisting queries and both ongoing flags ✅\n(meta events now live in ongoing_games only)";];
+    TurnsBinaryProto [label = "game_turns.event as binary proto ✅\n(event_bin column, written beside the jsonb;\nno backfill: rows are deleted at archival. #2259)";];
+    DropUnusedGamesIndexes [label = "Drop unused indexes on games ✅\n(#2260; ~2.4 GB with near-zero scans)";];
+    ShadowReferee [label = "Phase 1: xwordgame decides live moves\nalongside macondo, compared, serves nothing ✅\n(SHADOW_REFEREE on 2026-12-02, #2409;\nfixes #2410, #2411; referee_phase1_plan.md)";];
+    XwordgameServes [label = "Phase 2: xwordgame serves, position rebuilt\nfrom game_turns ✅ (XWORDGAME_REFEREE, #2412, #2428:\nreal-time 2026-12-11, #2430, clock fix #2433;\nall 2026-12-14, #2444. History bytea still\nwritten: rollback is the flag. referee_phase2_plan.md)";];
+    EventStreamPlainSubs [label = "Event-stream API: plain NATS\nsubscriptions for user.> / game.> ✅\n(queueGroup in pkg/bus/bus.go, 2026-11-11)";];
+    BroadcastFeedRefresh [label = "Broadcast feed cache refreshed\non every server ✅\n(pkg/broadcasts/feed_store.go)";];
+    DrainOnShutdown [label = "Drain on SIGTERM ✅\n(pkg/bus/drain.go: health check fails first,\nNATS drain, tracked move handlers;\nFargate stopTimeout 40 s)";];
+    TournamentStoreNoCache [label = "Tournament store without the cache ✅\n(sqlc store, targeted reads, ready table,\nlock per tournament: #2238-#2242)";];
+    OverlappingDeploys [label = "Overlapping deploys ✅\n(API on Fargate, #2302; min 100% /\nmax 200%; version-skew rules in zdt_plan.md)";];
 
     // ── Dropped nodes ❌ ──────────────────────────────────────────────────
     node [shape = box; color = lightgray; fontcolor = lightgray; style = "dashed,filled"; fillcolor = "#f0f0f0";];
@@ -69,6 +79,7 @@ digraph RedoGameModel {
     UsePastGamesTable [label = "Transparently use PastGames table ❌";];
     MigrateToPastGamesTable [label = "Migrate to PastGames table ❌";];
     SeparateReadPathFromTurns [label = "Serve from game_turns as its own step ❌\n(impossible while entity.Game embeds\nmacondo's game: merged into phase 2)";];
+    WorkerService [label = "Worker service for background jobs ❌\n(not a step any more: pkg/jobs runs them\nin the API servers, #2277, #2289;\nmoves out only if jobs slow requests)";];
 
     // ── Open nodes ────────────────────────────────────────────────────────
     node [shape = box; color = black; fontcolor = black; style = solid; fillcolor = white;];
@@ -81,30 +92,20 @@ digraph RedoGameModel {
     OTelObservability [label = "Re-enable the OTel meter provider\n(otel.go — disabled for a heap leak.\nNeeds delta temporality + deny-by-default\nviews + OTLP. Traces are unaffected.)";];
 
     // ── The referee: phases 1-3 (pr1975_split.md, "After the split") ─────
-    ShadowReferee [label = "Phase 1: xwordgame decides live moves\nalongside macondo, compared, serves nothing\n(SHADOW_REFEREE; referee-shadow-mismatch)";];
-    XwordgameServes [label = "Phase 2: xwordgame serves, position rebuilt\nfrom game_turns (StateFromTurns)\n(XWORDGAME_REFEREE; real-time first,\ncorrespondence last; history bytea\nstill written for instant rollback)";];
     MacondoOffLivePath [label = "Phase 3: macondo off the live path\n(entity.Game holds the xwordgame position;\nstop writing history bytea)";];
     DeleteBridgeScaffolding [label = "Delete xwordbridge's comparison scaffolding\n(StateFromGame, Compare, quirks.go.\nNOT ReplayHistory, StateFromTurns, DecodeTurn(s),\nMoveFromEvent, rules.go: they are the\nturns read path and move to xwordgame\nor a storage package)";];
 
     // ── Zero-downtime and more than one API server (zdt_plan.md) ──────────
-    EventStreamPlainSubs [label = "Event-stream API: plain NATS\nsubscriptions for user.> / game.>\n(queue group splits events across servers)";];
-    BroadcastFeedRefresh [label = "Broadcast feed cache refreshed\non every server, not just the poller";];
-    DrainOnShutdown [label = "Drain on SIGTERM\n(health check fails first, NATS drain,\ntracked move handlers, ECS stopTimeout)";];
-    TournamentStoreNoCache [label = "Tournament store without the cache\n(lock per tournament or division;\ntournament_store_rewrite.md, #2169)";];
-    OverlappingDeploys [label = "Overlapping deploys\n(Fargate or dynamic ports; min 100% /\nmax 200%; ALB timings; version-skew rules)";];
     TwoServerStaging [label = "Two API servers on staging\n(bots + a tournament round while\ndeploying; kill a server mid-game)";];
-    WorkerService [label = "Worker service for background jobs\n(adjudication tickers, sweeps; safe\ntwice today, so this is last)";];
     CacheWrapperCleanup [label = "Delete the Cache wrapper\n(cache.go is a pass-through now,\nplus the per-server activeGames TTL)";];
 
     // ── MakeDBFaster prerequisites ────────────────────────────────────────
     DropLiveColumns [label = "Drop live-game columns from games\n(timers, player_on_turn, ready_flag, started,\nmeta_events: read only while the game is live;\nlast_known_racks moves to ongoing_games)";];
     DropHistoryBytea [label = "Drop games.history bytea\n(the last large field)";];
-    TurnsBinaryProto [label = "game_turns.event jsonb → bytea proto\n(no backfill: rows are deleted at archival)\nDeferred: #2259 is a draft until\nturn loads show up as hot";];
-    DropUnusedGamesIndexes [label = "Drop unused indexes on games ✅\n(#2260)\n(~2.4 GB with near-zero scans;\nxwordgame_remaining.md)";];
     EfficientTable [label = "Make game DB model more efficient";];
     ClearLargeFields [label = "Clear large fields in games table\n(history, stats, quickdata, timers)";];
     MigrateStatsToClickhouse [label = "Migrate game stats to ClickHouse\n(replaces liststats + games.stats;\nreads assembled GameHistory at end-of-game)";];
-    StatsAudit [label = "Audit which stats to keep\n(list stats and game stats)";];
+    StatsAudit [label = "Audit which stats to keep\n(list stats and game stats; liststats\nstopped and dropped, #2380, #2381)";];
     ClickHouseServer [label = "Bring up a ClickHouse server";];
     StatsBackfill [label = "Recompute all stats into ClickHouse\nfrom every game's history bytea\n(before the bytea is dropped: reading it\nin the DB is faster and cheaper than\nfetching ~11M objects from S3)";];
     StatsWriterToClickhouse [label = "End-of-game writer also writes\nstats to ClickHouse\n(on before the backfill, so no game\nfinished during it is missed)";];
@@ -146,7 +147,7 @@ digraph RedoGameModel {
 
     // ── Edges: zero-downtime ──────────────────────────────────────────────
     LessDowntimeBetweenDeploys -> TwoServerStaging;
-    LessDowntimeBetweenDeploys -> WorkerService;
+    LessDowntimeBetweenDeploys -> WorkerService [style = dashed; color = lightgray;];
     LessDowntimeBetweenDeploys -> CacheWrapperCleanup;
     TwoServerStaging -> OverlappingDeploys;
     TwoServerStaging -> TournamentStoreNoCache;
