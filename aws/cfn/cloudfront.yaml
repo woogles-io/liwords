@@ -1,0 +1,245 @@
+# The production distribution (woogles.io, www.woogles.io): E2FYSPAB7W8UDX.
+#
+# Stack woogles-cloudfront. The distribution was made in 2020 by an older
+# stack and changed by hand for years; it was imported into this one from its
+# live config. Change it here, through a change set, never in the console:
+# see aws/cfn/README-cloudfront.md.
+#
+# The DNS records for woogles.io and www.woogles.io (Route 53, aliases to the
+# distribution's domain name) are not in this stack.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: woogles.io's CloudFront distribution
+
+Parameters:
+  OriginVerifySecret:
+    Type: String
+    NoEcho: true
+    Description: >-
+      X-Origin-Verify, the header CloudFront adds to requests to the backend,
+      which the backend checks. Pass UsePreviousValue=true unless changing it.
+
+Resources:
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Tags:
+        - Key: Name
+          Value: woogles.io
+      DistributionConfig:
+        Enabled: true
+        Aliases:
+          - www.woogles.io
+          - woogles.io
+        DefaultRootObject: index.html
+        HttpVersion: http2
+        IPV6Enabled: true
+        PriceClass: PriceClass_100 # US, Canada, and Europe
+        Staging: false
+        ViewerCertificate:
+          AcmCertificateArn: arn:aws:acm:us-east-1:509130939211:certificate/2a9496e7-81f2-4f8f-8532-0edd4e0636ed
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        Restrictions:
+          GeoRestriction:
+            RestrictionType: none
+        Logging:
+          Bucket: woogles-prod-cloudfront-logs.s3.amazonaws.com
+          IncludeCookies: false
+          Prefix: woogles.io/
+
+        Origins:
+          # The frontend's bucket, through its S3 endpoint over HTTP.
+          - Id: S3-woogles.io
+            DomainName: woogles.io.s3.amazonaws.com
+            ConnectionAttempts: 3
+            ConnectionTimeout: 10
+            OriginShield:
+              Enabled: false
+            CustomOriginConfig:
+              HTTPPort: 80
+              HTTPSPort: 443
+              OriginProtocolPolicy: http-only
+              OriginSSLProtocols:
+                - SSLv3
+                - TLSv1
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+          # The API and socket servers.
+          - Id: Custom-backend.woogles.io
+            DomainName: backend.woogles.io
+            ConnectionAttempts: 3
+            ConnectionTimeout: 10
+            OriginShield:
+              Enabled: false
+            OriginCustomHeaders:
+              - HeaderName: X-Origin-Verify
+                HeaderValue: !Ref OriginVerifySecret
+            CustomOriginConfig:
+              HTTPPort: 80
+              HTTPSPort: 443
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1
+                - TLSv1.1
+                - TLSv1.2
+              OriginReadTimeout: 30
+              OriginKeepaliveTimeout: 5
+
+        # A missing file is the app's page: its router shows the path.
+        CustomErrorResponses:
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+            ErrorCachingMinTTL: 60
+
+        DefaultCacheBehavior:
+          TargetOriginId: S3-woogles.io
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [HEAD, GET]
+          CachedMethods: [HEAD, GET]
+          Compress: true
+          SmoothStreaming: false
+          ForwardedValues:
+            QueryString: false
+            Cookies:
+              Forward: none
+          MinTTL: 0
+          DefaultTTL: 86400
+          MaxTTL: 31536000
+
+        # In order: the first whose pattern matches serves the request.
+        # Managed policies: 4135ea2d… CachingDisabled, 658327ea…
+        # CachingOptimized, 216adef6… AllViewer (origin request).
+        CacheBehaviors:
+          - PathPattern: /ws*
+            TargetOriginId: Custom-backend.woogles.io
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [HEAD, DELETE, POST, GET, OPTIONS, PUT, PATCH]
+            CachedMethods: [HEAD, GET]
+            Compress: false
+            SmoothStreaming: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+          - PathPattern: /api/*
+            TargetOriginId: Custom-backend.woogles.io
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [HEAD, DELETE, POST, GET, OPTIONS, PUT, PATCH]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+          - PathPattern: /twirp/*
+            TargetOriginId: Custom-backend.woogles.io
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [HEAD, DELETE, POST, GET, OPTIONS, PUT, PATCH]
+            CachedMethods: [HEAD, GET]
+            Compress: false
+            SmoothStreaming: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+          - PathPattern: /gameimg/*
+            TargetOriginId: Custom-backend.woogles.io
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [HEAD, GET]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          - PathPattern: /integrations/*
+            TargetOriginId: Custom-backend.woogles.io
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [HEAD, DELETE, POST, GET, OPTIONS, PUT, PATCH]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: 216adef6-5c7f-47e4-b989-5492eafa07d3
+          # Page loads that pass the edge check first (the human check's
+          # cookie): aws/cloudfront-functions/README.md.
+          - PathPattern: /game/*
+            TargetOriginId: S3-woogles.io
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [HEAD, GET]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            ForwardedValues:
+              QueryString: false
+              Cookies:
+                Forward: none
+            MinTTL: 0
+            DefaultTTL: 86400
+            MaxTTL: 31536000
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: arn:aws:cloudfront::509130939211:function/woogles-page-gate
+          - PathPattern: /profile/*
+            TargetOriginId: S3-woogles.io
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [HEAD, GET]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            ForwardedValues:
+              QueryString: false
+              Cookies:
+                Forward: none
+            MinTTL: 0
+            DefaultTTL: 86400
+            MaxTTL: 31536000
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: arn:aws:cloudfront::509130939211:function/woogles-page-gate
+          - PathPattern: /anno/*
+            TargetOriginId: S3-woogles.io
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [HEAD, GET]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            ForwardedValues:
+              QueryString: false
+              Cookies:
+                Forward: none
+            MinTTL: 0
+            DefaultTTL: 86400
+            MaxTTL: 31536000
+            FunctionAssociations:
+              - EventType: viewer-request
+                FunctionARN: arn:aws:cloudfront::509130939211:function/woogles-page-gate
+          # The Analysis Board (Macondo in the browser): its engine's threads
+          # need SharedArrayBuffer, so its pages are cross-origin isolated.
+          # Only these pages: the headers would break embeds elsewhere.
+          # Its files are compressed before upload (deploy-s3.sh); caching
+          # follows their Cache-Control.
+          - PathPattern: /analysis-board/*
+            TargetOriginId: S3-woogles.io
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [HEAD, GET]
+            CachedMethods: [HEAD, GET]
+            Compress: true
+            SmoothStreaming: false
+            CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+            ResponseHeadersPolicyId: !Ref AnalysisBoardHeaders
+
+  AnalysisBoardHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: woogles-analysis-board
+        Comment: Cross-origin isolation for the Analysis Board
+        CustomHeadersConfig:
+          Items:
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Embedder-Policy
+              Value: require-corp
+              Override: true
+
+Outputs:
+  DomainName:
+    Value: !GetAtt Distribution.DomainName
