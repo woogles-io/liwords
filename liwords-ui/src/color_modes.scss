@@ -280,7 +280,7 @@ $derived: (
   dls-selected: (mix, "color-board-dls", "color-timer-light", 30%),
   timer-light-shade: (scale, "color-timer-light", null, -10%),
   // game lists: sort-column and hover backgrounds
-  column-sorter-hover: (scale, "color-column-sorter", null, 10%),
+  timer-low-light-hover: (scale, "color-timer-low-light", null, 10%),
   off-background-hover: (scale, "color-off-background", null, 10%),
   card-on-timer-low: (
     mix,
