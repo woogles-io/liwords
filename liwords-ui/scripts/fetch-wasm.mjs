@@ -15,6 +15,11 @@
 //                                         exits 1 unless every file is
 //                                         served, at its size and with its
 //                                         sha256, fetching none of them
+//   --word-maps                           fetches the word maps too
+// The word maps (<lexicon>.wmp.zst, 20 to 80 MB each) are for the Analysis
+// Board, which reads them from woogles.io: a fetch leaves them out, as
+// neither the page served locally nor the tests need them, unless
+// --word-maps is given. --check and --write take them as any other file.
 // WOOGLES_WASM_BASE, when set, is fetched from in place of the manifest's
 // base, which ends with a slash, as it must. woogles.io answers a file it
 // lacks with its page (HTTP 200, text/html), and many of the files share a
@@ -76,10 +81,12 @@ if (process.argv.includes("--check")) {
   console.log(`wasm-files.json lists ${files.length} files`);
 } else {
   const strict = process.argv.includes("--strict");
+  const wordMaps = process.argv.includes("--word-maps");
   await mkdir(dir, { recursive: true });
   const missing = [];
   let fetched = 0;
   for (const { name, size, sha256: sum } of manifest.files) {
+    if (!wordMaps && name.endsWith(".wmp.zst")) continue;
     const file = path.join(dir, name);
     const have = await readFile(file).catch(() => null);
     if (have && have.length === size && sha256(have) === sum) continue;
