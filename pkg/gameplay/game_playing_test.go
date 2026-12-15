@@ -326,10 +326,9 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	if err != nil {
 		t.Fatalf("failed to insert game: %v", err)
 	}
-	// What dual-write would have stored for a game played on Woogles: a turn
-	// row per event, and the racks each player holds now. xwordgame decides
-	// a game from these (TEST_XWORDGAME_REFEREE), and the load shadow
-	// compares against them.
+	// What a game played on Woogles has stored: a turn row per event, and
+	// the racks each player holds now. A live game's position is built from
+	// these when it loads.
 	if err := stores.GameStore.AppendTurns(ctx, "98uhDKtp", 0, hist.Events); err != nil {
 		t.Fatalf("failed to write turn rows: %v", err)
 	}
