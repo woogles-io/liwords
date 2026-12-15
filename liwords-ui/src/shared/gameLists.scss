@@ -161,7 +161,7 @@
         background-color: m($timer-low-light);
         color: #414141;
         &:hover {
-          background-color: d(column-sorter-hover);
+          background-color: d(timer-low-light-hover);
         }
         td.ant-table-column-sort {
           background-color: d(card-on-timer-low);
