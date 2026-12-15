@@ -467,9 +467,10 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 	return nil
 }
 
-// PlayMove plays a tile placement, pass or exchange for the player on turn.
-// A bot's move comes through here, parsed from its event
-// (xwordbridge.MoveFromEvent); a client's from handleEventAfterLockingGame.
+// PlayMove plays a move for the player on turn. A bot's move comes through
+// here, parsed from its event (xwordbridge.MoveFromEvent); a client's from
+// handleEventAfterLockingGame. A bot's challenge is settled as one, by
+// handleChallenge: xwordgame refuses to apply a challenge as a move.
 func PlayMove(ctx context.Context,
 	entGame *entity.Game,
 	stores *stores.Stores,
@@ -477,6 +478,9 @@ func PlayMove(ctx context.Context,
 	timeRemaining int,
 	m *xwordgame.Move) error {
 
+	if m.Type == xwordgame.MoveTypeChallenge {
+		return handleChallenge(ctx, entGame, stores, timeRemaining, userID)
+	}
 	return playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, m)
 }
 
