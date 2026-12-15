@@ -13,9 +13,10 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/crosstables_service"
 )
 
-// Service is cross-tables through Woogles, for Woogles' own pages:
-// cross-tables lets no other site's pages read it, so the Analysis Board
-// asks here. It reads only annotated games and their lists, and keeps
+// Service is cross-tables through Woogles, for Woogles' own pages: Analysis
+// Boards up to Macondo v1.0.5 read annotated games and their lists here.
+// Later boards read cross-tables themselves (its API and its GCGs answer
+// any site), so this can go once no pinned board asks here. It reads only annotated games and their lists, and keeps
 // them a while (Client); the API's rate limits guard it (ratelimit's
 // cross-tables bucket).
 type Service struct {

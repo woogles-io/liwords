@@ -363,7 +363,7 @@ func main() {
 	organizationService := organization.NewOrganizationService(stores.UserStore, stores.Queries, verificationService)
 
 	wordService := words.NewWordService(cfg)
-	crossTablesService := crosstables.NewService(crosstables.NewClient(crosstables.Site))
+	crossTablesService := crosstables.NewService(crosstables.NewClient(crosstables.API, crosstables.Functions))
 	autocompleteService := userservices.NewAutocompleteService(stores.UserStore)
 	socializeService := userservices.NewSocializeService(stores.UserStore, stores.ChatStore, stores.PresenceStore, stores.Queries)
 	configService := config.NewConfigService(stores.ConfigStore, stores.UserStore, stores.Queries,
