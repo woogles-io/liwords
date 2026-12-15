@@ -30,6 +30,11 @@ var DefaultPuzzleGenerationJobRequest = &pb.PuzzleGenerationJobRequest{
 	},
 }
 
+// What this checks is liwords' side of a generation job, not which turns make
+// puzzles (macondo tests that): a job stops once every bucket is full, stops
+// unfulfilled at its game limit, records an error, and reports what each bucket
+// got. Puzzles come from bot-vs-bot games played on the engine, and every
+// puzzle asked for costs games, so the buckets are small.
 func TestPuzzleGeneration(t *testing.T) {
 	is := is.New(t)
 	dbc, _, _ := RecreateDB()
@@ -42,29 +47,49 @@ func TestPuzzleGeneration(t *testing.T) {
 	cfg.MacondoConfig().Set(macondoconfig.ConfigDefaultLetterDistribution, DefaultPuzzleGenerationJobRequest.LetterDistribution)
 	ctx := context.Background()
 
-	// A fulfilled request
+	bucket := func(size int32, tags ...macondopb.PuzzleTag) *macondopb.PuzzleBucket {
+		return &macondopb.PuzzleBucket{Size: size, Includes: tags, Excludes: []macondopb.PuzzleTag{}}
+	}
+
+	// Fulfilled: several buckets, which fill at different times, so a full
+	// one has to stop taking puzzles while the others go on.
 	pgrjReq := proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
+	pgrjReq.GameCreationLimit = 1000
+	pgrjReq.Request.Buckets = []*macondopb.PuzzleBucket{
+		bucket(3, macondopb.PuzzleTag_EQUITY),
+		bucket(2, macondopb.PuzzleTag_BINGO),
+		bucket(1, macondopb.PuzzleTag_CEL_ONLY),
+		bucket(1, macondopb.PuzzleTag_POWER_TILE),
+	}
 	genId, err := Generate(ctx, cfg, gs, ps, pgrjReq)
 	is.NoErr(err)
-
-	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, _, _, err := GetJobInfo(ctx, ps, genId)
+	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, _, breakdowns, err := GetJobInfo(ctx, ps, genId)
 	is.NoErr(err)
 	is.True(*fulfilledOption)
 	is.Equal(errorStatusOption, nil)
-	is.Equal(totalPuzzles, 50)
+	is.Equal(totalPuzzles, 7)
+	got := map[int]int{}
+	for _, bd := range breakdowns {
+		got[bd[0]] = bd[1]
+	}
+	is.Equal(got, map[int]int{0: 3, 1: 2, 2: 1, 3: 1})
 
-	// An unfulfilled request
+	// Unfulfilled: the game limit comes first.
 	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
-	pgrjReq.GameCreationLimit = 10
+	pgrjReq.GameCreationLimit = 2
+	pgrjReq.Request.Buckets = []*macondopb.PuzzleBucket{
+		bucket(1000, macondopb.PuzzleTag_EQUITY),
+		bucket(1000, macondopb.PuzzleTag_BINGO),
+	}
 	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
 	is.NoErr(err)
 	_, _, _, fulfilledOption, errorStatusOption, _, totalGames, _, err := GetJobInfo(ctx, ps, genId)
 	is.NoErr(err)
 	is.True(!*fulfilledOption)
 	is.Equal(errorStatusOption, nil)
-	is.Equal(totalGames, 10)
+	is.Equal(totalGames, 2)
 
-	// An error
+	// An error is recorded on the job.
 	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
 	pgrjReq.Request = nil
 	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
@@ -75,101 +100,4 @@ func TestPuzzleGeneration(t *testing.T) {
 	is.Equal(*errorStatusOption, "puzzle generation request is nil")
 	is.Equal(totalGames, 0)
 	is.Equal(totalPuzzles, 0)
-
-	// Multiple buckets, request fulfilled
-	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
-	pgrjReq.GameCreationLimit = 1000
-	pgrjReq.Request.Buckets = append(pgrjReq.Request.Buckets, []*macondopb.PuzzleBucket{
-		{
-			Size:     50,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_BINGO},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     50,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_CEL_ONLY},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-	}...)
-	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
-	is.NoErr(err)
-	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, _, breakdowns, err := GetJobInfo(ctx, ps, genId)
-	is.NoErr(err)
-	is.Equal(*fulfilledOption, true)
-	is.Equal(errorStatusOption, nil)
-	is.Equal(totalPuzzles, 150)
-	for _, bd := range breakdowns {
-		is.Equal(bd[1], 50)
-	}
-
-	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
-	pgrjReq.GameCreationLimit = 100000
-	pgrjReq.Request.Buckets = append(pgrjReq.Request.Buckets, []*macondopb.PuzzleBucket{
-		{
-			Size:     25,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_BINGO},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     10,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_CEL_ONLY},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     50,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_ONLY_BINGO},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     2,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_POWER_TILE},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-	}...)
-	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
-	is.NoErr(err)
-	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, _, breakdowns, err = GetJobInfo(ctx, ps, genId)
-	is.NoErr(err)
-	is.Equal(*fulfilledOption, true)
-	is.Equal(errorStatusOption, nil)
-	is.Equal(totalPuzzles, 137)
-	is.Equal(breakdowns[0][1], 50)
-	is.Equal(breakdowns[1][1], 25)
-	is.Equal(breakdowns[2][1], 10)
-	is.Equal(breakdowns[3][1], 50)
-	is.Equal(breakdowns[4][1], 2)
-
-	// Multitple buckets, request unfulfilled
-	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
-	pgrjReq.GameCreationLimit = 20
-	pgrjReq.Request.Buckets = append(pgrjReq.Request.Buckets, []*macondopb.PuzzleBucket{
-		{
-			Size:     25,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_BINGO},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     10,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_CEL_ONLY},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     50,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_BINGO, macondopb.PuzzleTag_EQUITY},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-		{
-			Size:     2,
-			Includes: []macondopb.PuzzleTag{macondopb.PuzzleTag_POWER_TILE},
-			Excludes: []macondopb.PuzzleTag{},
-		},
-	}...)
-	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
-	is.NoErr(err)
-	_, _, _, fulfilledOption, errorStatusOption, _, totalGames, _, err = GetJobInfo(ctx, ps, genId)
-	is.NoErr(err)
-	is.Equal(*fulfilledOption, false)
-	is.Equal(errorStatusOption, nil)
-	is.Equal(totalGames, 20)
-
 }

@@ -1061,7 +1061,7 @@ func RecreateDB() (*DBController, int, int) {
 			gameReq.Lexicon = OtherLexicon
 		}
 		entGame := entity.NewGame(game.History(), nil, gameReq)
-		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, game, pcUUID, ipc.GameType_ANNOTATED, true, testEngine().ListMoves)
+		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, game, pcUUID, ipc.GameType_ANNOTATED, true, fixtureLister())
 		if err != nil {
 			panic(err)
 		}
