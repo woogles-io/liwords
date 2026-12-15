@@ -158,15 +158,35 @@ message BotRequest {
     FAST_ML_BOT = 14;
     RANDOM_BOT_WITH_TEMPERATURE = 15;
     SIMMING_WITH_ML_EVAL_BOT = 16;
+    // No-endgame variants: sim only, no preendgame or endgame solver.
+    // Used for controlled experiments isolating midgame sim quality.
+    // With the bag empty they play the static best move, or, when autoplay's
+    // -quickendgame is set, the quick N-ply search every non-solving bot uses.
+    SIMMING_BOT_NO_EG = 17;
+    SIMMING_INFER_BOT_NO_EG = 18;
     // custom bots can be used to run custom algorithms.
     // They should be used with the BotSpec below.
     CUSTOM_BOT = 20;
+    // Plays the best move all of whose words are in the common-word lexicon,
+    // except that any two-letter word from the game's own lexicon is allowed.
+    // Produces boards a casual player can read while still hooking and
+    // overlapping naturally. Used to generate puzzle positions.
+    COMMON_WORD_PLUS_TWOS_BOT = 21;
+    // Weaker than level 1: each beats the level 1 bot of its kind about one
+    // game in seven (the common-word one for English and German lexicons,
+    // the probabilistic one for the others).
+    LEVEL0_COMMON_WORD_BOT = 22;
+    LEVEL0_PROBABILISTIC = 23;
     // This should have probably been number 0.
     UNKNOWN = 100;
   }
 
   BotCode bot_type = 3;
   int32 millis_remaining = 4;
+  // Echoed in BotResponse.request_id, so the sender can tell which request a
+  // move answers and drop one that arrives after the game has moved on (a
+  // retried request answered twice, or a move that took too long).
+  string request_id = 5;
 }
 
 message EvaluationRequest {
@@ -184,6 +204,9 @@ message SingleEvaluation {
   bool possible_star_play = 4;
   bool missed_star_play = 5;
   bool top_is_bingo = 6;
+  // The main word formed by the top (highest-equity) move, with designated
+  // blanks in lowercase. Empty if the top move is not a tile placement.
+  string top_move_word = 7;
 }
 
 message BotResponse {
@@ -193,6 +216,8 @@ message BotResponse {
   }
   Evaluation eval = 3;
   string game_id = 4;
+  // The request_id of the BotRequest this answers.
+  string request_id = 5;
 }
 
 // Puzzles
@@ -206,6 +231,48 @@ enum PuzzleTag {
   POWER_TILE = 5;
   BINGO_NINE_OR_ABOVE = 6;
   CEL_ONLY = 7;
+  // POINTS fires when the answer is the top-scoring play by at least score_margin points.
+  POINTS = 8;
+  // CEL_PLUS_TWOS fires when every word the answer forms is in the common-word
+  // lexicon, or is a two-letter word in the game's lexicon. It is deliberately
+  // separate from CEL_ONLY, whose meaning downstream consumers already depend on.
+  CEL_PLUS_TWOS = 9;
+}
+
+// PuzzleStats holds numeric attributes of a puzzle's answer move.
+// These are stored downstream as queryable columns for curriculum filtering
+// (e.g. WHERE words_formed >= 3 AND score >= 30 AND tws_covered >= 1).
+message PuzzleStats {
+  int32  words_formed                                          = 1;
+  int32  main_word_length                                      = 2;
+  int32  tiles_played                                         = 3;
+  int32  score                                                 = 4;
+  double equity_advantage                                      = 5;
+  // score_advantage: moves[0].Score - best_score_among_rest (negative if answer is not the top scorer)
+  int32  score_advantage                                       = 6;
+  // tiles_played of the top-scoring move (7 = bingo); useful for "top score is a bingo but answer isn't"
+  int32  top_score_play_tiles_played                           = 7;
+  int32  tws_covered                                           = 8;
+  int32  dws_covered                                           = 9;
+  int32  dls_covered                                           = 10;
+  int32  tls_covered                                           = 11;
+  int32  bonus_squares_covered                                 = 12;
+  int32  max_cross_word_length                                 = 13;
+  int32  min_cross_word_length                                 = 14;
+  // longest_hooked_word_length: existing tile count perpendicular to the play at its first or last fresh tile
+  int32  longest_hooked_word_length                            = 15;
+  // longest_extended_word_length: existing word length at the front or back of the play along the main axis
+  int32  longest_extended_word_length                          = 16;
+  int32  max_played_through_tile_score                         = 17;
+  // max_fresh_tile_face_value_on_letter_bonus_with_crossword: "X on DLS forming XI"-type plays
+  int32  max_fresh_tile_face_value_on_letter_bonus_with_crossword = 18;
+  int32  max_rack_tile_score                                   = 19;
+  // max_fresh_tile_face_value_on_tls: highest face value of a fresh tile placed on a TLS square
+  int32  max_fresh_tile_face_value_on_tls                      = 20;
+  // max_fresh_tile_face_value_on_dls: highest face value of a fresh tile placed on a DLS square
+  int32  max_fresh_tile_face_value_on_dls                      = 21;
+  // total_rack_tile_score: sum of face values of all tiles on the rack
+  int32  total_rack_tile_score                                  = 22;
 }
 
 message PuzzleCreationResponse {
@@ -214,6 +281,7 @@ message PuzzleCreationResponse {
   GameEvent answer = 3;
   repeated PuzzleTag tags = 4;
   int32 bucket_index = 5;
+  PuzzleStats stats = 6;
 }
 
 message PuzzleBucket {
@@ -223,7 +291,13 @@ message PuzzleBucket {
   repeated PuzzleTag excludes = 4;
 }
 
-message PuzzleGenerationRequest { repeated PuzzleBucket buckets = 1; }
+message PuzzleGenerationRequest {
+  repeated PuzzleBucket buckets = 1;
+  // equity_margin: minimum equity gap for the EQUITY tag. Defaults to 10 when 0.
+  double equity_margin = 2;
+  // score_margin: minimum score gap for the POINTS tag. Defaults to 10 when 0.
+  double score_margin = 3;
+}
 
 // ============================================================================
 // GAME ANALYSIS
@@ -250,6 +324,17 @@ message SimmedPlayInfo {
   // The time its rollouts took, in milliseconds, added up over the sim's
   // threads (rollout_ms / iterations is the time a rollout took).
   double rollout_ms = 15;
+  // exact: the play empties the bag and was scored by solving every endgame
+  // it can lead to (each deal of the unseen tiles), not by rollouts, so its
+  // win_prob and equity have no sampling error. Of those endgames: how many,
+  // how many it loses and ties, and the chance (0-1) the deal leads to a
+  // loss or a tie (the endgames are weighted by how likely their deal is).
+  bool exact = 16;
+  int32 exact_endgames = 17;
+  int32 exact_lost = 18;
+  int32 exact_tied = 19;
+  double exact_loss_prob = 20;
+  double exact_tie_prob = 21;
 }
 
 // PlyStats holds per-ply score and bingo statistics for a simmed play
@@ -275,13 +360,25 @@ message PEGPlayInfo {
   double avg_spread = 8;
   bool is_played_move = 9;
   bool is_ignored = 10;
+  // The orderings of the bag it won, drew and lost: whole, or with the
+  // practical model sums of chances.
+  double wins = 11;
+  double draws = 12;
+  double losses = 13;
 }
 
-// PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis
+// PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis:
+// the tiles in the order they are drawn, and how many orderings it stands
+// for. A mixed outcome (the practical model: it hangs on which of the
+// players' tied plays is made) has the chances of each result, win, draw
+// and loss.
 message PEGOutcomeInfo {
   string tiles = 1;
   PEGOutcomeType outcome = 2;
   int32 count = 3;
+  double win = 4;
+  double draw = 5;
+  double loss = 6;
 }
 
 enum PEGOutcomeType {
@@ -289,6 +386,7 @@ enum PEGOutcomeType {
   PEG_OUTCOME_WIN = 1;
   PEG_OUTCOME_DRAW = 2;
   PEG_OUTCOME_LOSS = 3;
+  PEG_OUTCOME_MIXED = 4;
 }
 
 // EndgameVariation holds a move sequence from endgame analysis
@@ -316,6 +414,11 @@ message GameAnalysisResult {
   repeated PlayerSummary player_summaries = 2;
   int32 analysis_version = 3;
   string analyzer_version = 4;
+  // read_budget, if positive, is the mini-sims each sim of the analysis
+  // read the opponent's leave from their last play with before simming,
+  // dealing their racks from the read (0: their racks at random). Each
+  // turn says what its read found (sim_read).
+  int32 read_budget = 5;
 }
 
 // TurnAnalysis contains analysis for a single turn
@@ -329,14 +432,14 @@ message TurnAnalysis {
   int32 tiles_in_bag = 6;
 
   // Moves
-  string played_move = 7;       // e.g., "8D QUIXOTIC" or "(exch AEI)"
+  string played_move = 7; // e.g., "8D QUIXOTIC" or "(exch AEI)"
   int32 played_score = 8;
   string optimal_move = 9;
   int32 optimal_score = 10;
 
   // Loss metrics
-  double win_prob_loss = 11;    // For sim/PEG phases (0-1)
-  int32 spread_loss = 12;       // For endgame phase
+  double win_prob_loss = 11; // For sim/PEG phases (0-1)
+  int32 spread_loss = 12;    // For endgame phase
 
   // Mistake categorization
   bool was_optimal = 13;
@@ -360,7 +463,8 @@ message TurnAnalysis {
   repeated EndgameVariation other_variations = 25;
 
   // Known opponent rack (from challenged phony)
-  string known_opp_rack = 27;  // e.g., "JAM" - tiles revealed by challenged phony
+  string known_opp_rack =
+      27; // e.g., "JAM" - tiles revealed by challenged phony
 
   // The sim (sim phases): every rollout of every play, its wall time in
   // milliseconds, the threads it ran on, and how deep the endgame searches
@@ -369,6 +473,29 @@ message TurnAnalysis {
   int64 sim_ms = 29;
   int32 sim_threads = 30;
   int32 sim_endgame_plies = 31;
+
+  // The read (an analysis with a read_budget, sim phases): sim_read if the
+  // sim's racks for the opponent were dealt from a read of their last
+  // play; its leaves and how far it moved from the tile counts alone, in
+  // bits. read_skipped, if the sim read none, says why (the engine's
+  // reason: no play to read, as on the first move or after a pass).
+  bool sim_read = 32;
+  int32 read_leaves = 33;
+  double read_bits = 34;
+  string read_skipped = 35;
+
+  // The pre-endgame (its phase): the depth of its endgames it finished and
+  // the depth asked for, how it ended (done, or movetime: its time ran out
+  // with that depth finished), the endgames it solved, its wall time in
+  // milliseconds, the orderings of the bag each play is valued over, and
+  // how it played the later turns (pessimistic or practical).
+  int32 peg_depth = 36;
+  int32 peg_plies = 37;
+  string peg_status = 38;
+  int64 peg_endgames = 39;
+  int64 peg_ms = 40;
+  int32 peg_orderings = 41;
+  string peg_model = 42;
 }
 
 enum GamePhase {
@@ -406,4 +533,144 @@ message PlayerSummary {
   // Bingo tracking
   int32 available_bingos = 11;
   int32 missed_bingos = 12;
+}
+
+// AutoplayPlayerConfig configures one player in an autoplay experiment.
+message AutoplayPlayerConfig {
+  BotRequest.BotCode bot_code = 1;
+  string leave_file = 2;
+  string peg_file = 3;
+  int32 min_sim_plies = 4;
+  // Gone: a sim's threads (one per game; threads sets the games at once),
+  // the stochastic static evaluation, a read's time budget (inference_budget
+  // bounds it), its enumeration threshold, the endgame's and pre-endgame's
+  // threads, and the sim's stop rule (best-arm only).
+  reserved 5, 6, 8, 11, 22, 23, 27;
+  reserved "sim_threads", "stochastic_static_eval", "inference_time_secs",
+    "inference_max_enumerated_leaves", "endgame_threads", "preendgame_threads",
+    "sim_stop_rule";
+  // inference_tau is the softmax temperature for P(play|leave) in inference.
+  // If 0, the default SoftmaxTemperature constant is used.
+  double inference_tau = 7;
+  // inference_sim_iters is the max mini-sim iterations per rack candidate.
+  // If 0, defaults to 200. Lower values trade weight accuracy for more
+  // rack coverage in the same time budget.
+  int32 inference_sim_iters = 9;
+  // oracle_inference skips the Bayesian inference loop and instead passes
+  // the opponent's true leave (from the game history) directly to the simmer.
+  // This establishes an upper bound on how much perfect inference could help.
+  bool oracle_inference = 10;
+  // inference_budget is how many leaves inference may evaluate, one mini-sim
+  // each, so the same position always produces the same posterior. If 0, 200.
+  int32 inference_budget = 12;
+  // quick_endgame_plies > 0 makes any non-solving bot play close endgames
+  // (bag empty, |spread| <= quick_endgame_margin, 0 = no gate) with a
+  // quick N-ply endgame search, greedy playout at the leaves, bounded by its
+  // depth (no time cap, no pruned word graph). Makes game results accurate
+  // where greedy play gets them wrong, at a few solves per close game.
+  int32 quick_endgame_plies = 13;
+  int32 quick_endgame_margin = 14;
+  // A quick endgame's time cap and its pruned word graph went.
+  reserved 15, 19;
+  reserved "quick_endgame_cap_ms", "quick_endgame_no_prune";
+  // fixed_sim_plies, when positive, makes every sim exactly this many plies
+  // deep whenever tiles are left in the bag. Without it a simming bot sims
+  // min_sim_plies in the midgame but `unseen` plies (9..14) once the bag is
+  // down to 2..7 tiles, and a no-endgame bot plays statically with one tile
+  // in the bag. For benchmarks where "N-ply" must mean N plies throughout.
+  int32 fixed_sim_plies = 16;
+  // triton_model, when set, makes this player's ML bot query that Triton
+  // model (version 1) instead of the global triton-model-name, so two ML
+  // bots with different nets can play each other. Needs Triton enabled.
+  string triton_model = 17;
+  // 18 was sim_leaf_win, a fitted end-of-line win model for sims
+  // (shelved, see pytorch/SHELVED.md).
+  reserved 18;
+  reserved "sim_leaf_win";
+  // external_engine_binary is the path to the external engine binary.
+  // Only used when bot_code == CUSTOM_BOT.
+  string external_engine_binary = 20;
+  // external_engine_args are optional extra arguments prepended before the
+  // standard --gcg/--lexicon/--rack flags.
+  repeated string external_engine_args = 21;
+  // sim_plays, when positive, is how many of the top plays by static equity
+  // a simming bot starts its sim from (default 100). Lets a sim bot consider
+  // as many plays as FastMlBot ranks.
+  int32 sim_plays = 24;
+  // sim_stop_cap, when positive, is the most rollouts a sim makes, as an
+  // average per candidate play (default 1,000).
+  int32 sim_stop_cap = 28;
+  // sim_play_cap stops a bai sim once its leading play has been rolled out
+  // this many times, told apart from the rest or not. 0 = the bot's default
+  // (10,000), negative = no such stop.
+  int32 sim_play_cap = 29;
+  // inference_tau_cap caps the inference temperature, pinned or scheduled.
+  // The fitted schedule is very flat late in the game (2.5 at bag 2); a cap
+  // keeps its early values and sharpens only the late reads. 0 = the bot's
+  // default cap (0.1), negative = no cap.
+  double inference_tau_cap = 25;
+  // no_sim_endgame_leaves makes a simming bot's sims play endgames out with
+  // static moves. By default a sim of a position with one or two tiles in the
+  // bag searches each endgame its rollouts reach (a quick 2-ply result-only
+  // search, cached per sim) instead.
+  bool no_sim_endgame_leaves = 26;
+  // sim_leaf_bag, when positive, is how full the bag may be for a simming
+  // bot's sims to search the endgames their rollouts reach (the engine's
+  // leafbag; 0 = the engine's 2). 7 is what game analysis uses: right about
+  // 99 times in 100 against exact solves, but each sim there takes about 17
+  // times as long.
+  int32 sim_leaf_bag = 31;
+  // engine is the player as the Zig engine's `autoplayer` takes it ("gen
+  // random 1 60", "auto sim 1 depth 3 cap 500"), passed on as written for the
+  // engine to check; bot_code and the other fields are then not read.
+  string engine = 30;
+}
+
+// AutoplayConfig defines a complete autoplay experiment.
+message AutoplayConfig {
+  // Human-readable description of the experiment.
+  string description = 1;
+  // Unique experiment identifier used for naming output files.
+  // If empty, one is auto-generated from the current timestamp.
+  string experiment_id = 2;
+  string lexicon = 3;
+  string letter_distribution = 4;
+  int32 num_games = 5;
+  // Number of parallel game threads.
+  int32 threads = 6;
+  // Directory where output files are written. Defaults to current directory.
+  string output_dir = 7;
+  AutoplayPlayerConfig player1 = 8;
+  AutoplayPlayerConfig player2 = 9;
+  // If true, block until all games complete before returning.
+  bool block = 10;
+  // Seed files gave way to the master seed.
+  reserved 11, 12, 13;
+  reserved "seed_file", "generate_seeds", "deterministic";
+  // If true, play every game twice: same seed, same tile order, with the two
+  // bots swapping who moves first. num_games counts pairs, so the run plays
+  // 2 * num_games games. Pairing cancels out draw luck, which is what lets a
+  // small strategy improvement show up without being buried in variance.
+  bool game_pairs = 14;
+  // Master seed for the run. Each game (or pair) derives its own seed from
+  // this, so the same value replays the same experiment. If 0, one is picked
+  // and logged.
+  uint64 seed = 15;
+  // Random openings (both seats, any bot type). Each game's first K plies
+  // are sampled instead of played by the bots, with K drawn per game from a
+  // rounded exponential of this mean (0 = off). A sampled ply is a softmax
+  // over static equity (opening_temperature, in points) across the top
+  // opening_top_n plays, or with probability opening_uniform_prob a uniform
+  // draw over every legal play and exchange. The per-turn log gains an
+  // `openingplies` column carrying K, so a training consumer can start its
+  // eligible positions at the last sampled ply: everything after it is
+  // ordinary bot play, so no outcome label is decided by a sampled move.
+  double opening_plies_mean = 16;
+  double opening_temperature = 17;
+  int32 opening_top_n = 18;
+  double opening_uniform_prob = 19;
+  // Each game's endgame table, in MB, when the engine plays the run (its
+  // searching bots' endgames, pre-endgames and sims' endgame leaves). 0 is
+  // the engine's default, 256 MB, the least it makes.
+  int32 endgame_hash_mb = 20;
 }
