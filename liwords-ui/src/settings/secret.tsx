@@ -1,7 +1,6 @@
 import React from "react";
 import { Switch } from "antd";
 import { ANALYZER_LAB_KEY } from "../gameroom/analyzer_lab";
-import { BOARD_FLAG } from "../analysis_board/analysis_board";
 import { useLocalStorageBool } from "../utils/use_local_storage";
 
 export const Secret = React.memo(() => {
@@ -24,7 +23,6 @@ export const Secret = React.memo(() => {
   const [flipBoardOffTurn, setFlipBoardOffTurn] =
     useLocalStorageBool("flipBoardOffTurn");
   const [analyzerLab, setAnalyzerLab] = useLocalStorageBool(ANALYZER_LAB_KEY);
-  const [analysisBoard, setAnalysisBoard] = useLocalStorageBool(BOARD_FLAG);
 
   return (
     <div className="preferences secret">
@@ -159,20 +157,6 @@ export const Secret = React.memo(() => {
                 checked={analyzerLab}
                 onChange={setAnalyzerLab}
                 className="analyzer-lab-toggle"
-              />
-            </div>
-          </div>
-          <div className="toggle-section">
-            <div className="title">Analysis board</div>
-            <div>
-              <div>
-                Open games in Macondo, in the browser: sims, endgames,
-                pre-endgames
-              </div>
-              <Switch
-                checked={analysisBoard}
-                onChange={setAnalysisBoard}
-                className="analysis-board-toggle"
               />
             </div>
           </div>

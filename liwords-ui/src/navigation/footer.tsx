@@ -9,13 +9,9 @@ import {
   InstagramFilled,
   TwitterCircleFilled,
 } from "@ant-design/icons";
-import {
-  BOARD_PATH,
-  useAnalysisBoardEnabled,
-} from "../analysis_board/analysis_board";
+import { BOARD_PATH } from "../analysis_board/analysis_board";
 
 const Footer = React.memo(() => {
-  const boardEnabled = useAnalysisBoardEnabled();
   const { currentLagMs } = useLagStoreContext();
   const currentYear = new Date().getFullYear();
   return (
@@ -69,7 +65,7 @@ const Footer = React.memo(() => {
           <Link to="/leagues">Leagues</Link>
           <Link to="/puzzle">Puzzles</Link>
           <Link to="/editor">Board editor</Link>
-          {boardEnabled && <a href={BOARD_PATH}>Analysis board</a>}
+          <a href={BOARD_PATH}>Analysis board</a>
           <a
             href="//anagrams.mynetgear.com/"
             target="_blank"

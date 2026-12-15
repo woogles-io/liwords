@@ -31,10 +31,7 @@ const Board3DModal = React.lazy(() => import("./board3d/Board3DModal"));
 import { convertGameStateTo3DData } from "./board3d/convert";
 import { Board3DData } from "./board3d/types";
 import { WordCheck } from "./word_check";
-import {
-  analysisBoardEnabled,
-  openAnalysisBoard,
-} from "../analysis_board/analysis_board";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
 
 const downloadGameImg = (downloadFilename: string) => {
   const link = document.createElement("a");
@@ -127,7 +124,7 @@ const ExamineGameControls = React.memo(
         key: "view-3d-board",
         disabled: gameHasNotStarted,
       });
-      if (analysisBoardEnabled() && (gameDone || props.editMode)) {
+      if (gameDone || props.editMode) {
         items.push({
           label: "Open in Macondo",
           key: "analysis-board",
