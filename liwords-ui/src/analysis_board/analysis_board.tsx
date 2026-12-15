@@ -7,27 +7,6 @@
 // browser; nothing it does changes the game.
 import { useEffect } from "react";
 import { useParams, useSearchParams } from "react-router";
-import { useLocalStorageBool } from "../utils/use_local_storage";
-
-/** The localStorage key that shows the ways into the Analysis Board (the
- * Macondo button, its links and menu items), "true" to show them: hidden
- * otherwise while the board is tried out. Its page itself is always there. */
-export const BOARD_FLAG = "enableAnalysisBoard";
-
-/** Whether the ways into the Analysis Board are shown (BOARD_FLAG). */
-export function analysisBoardEnabled(): boolean {
-  try {
-    return localStorage.getItem(BOARD_FLAG) === "true";
-  } catch {
-    return false;
-  }
-}
-
-/** analysisBoardEnabled, for what stays on screen (the top bar, the
- * footer): it changes when the secret setting does. */
-export function useAnalysisBoardEnabled(): boolean {
-  return useLocalStorageBool(BOARD_FLAG)[0];
-}
 
 /** The Analysis Board's page, with no game: its search for games. */
 export const BOARD_PATH = "/analysis-board/web.html";

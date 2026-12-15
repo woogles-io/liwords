@@ -34,13 +34,13 @@ already are. The dev server sends the board's headers for
 `LIWORDS_API_PROXY=https://woogles.io npm start` runs it against Woogles'
 API, to try the board on real games without the backend.
 
-## Hidden until it's switched on
+## The ways in
 
-The ways into the board (the Macondo button in Analyze, the computer
-analysis's "Open in Macondo", the game menu's item, the top bar's and the
-footer's links) show only with the secret setting "Analysis board"
-(Settings, Secret features: localStorage `enableAnalysisBoard`). The
-board's page and `/analysis/<gameID>` work either way.
+The Macondo button in Analyze (a finished, annotated or edited game), the
+computer analysis's "Open in Macondo" on each turn, the game menu's "Open
+in Macondo", and the top bar's and the footer's "Analysis board" links;
+and `/analysis/<gameID>`. (They were behind a secret setting while the
+board was tried out.)
 
 ## Deploying it
 
