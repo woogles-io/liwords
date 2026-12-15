@@ -13,7 +13,7 @@ interface BonusProperties {
   bonusClass: string;
 }
 
-function getBonusProperties(bt: BonusType): BonusProperties {
+export function getBonusProperties(bt: BonusType): BonusProperties {
   switch (bt) {
     case BonusType.DoubleWord:
       return { bonusText: "2x word", bonusClass: "2WS" };

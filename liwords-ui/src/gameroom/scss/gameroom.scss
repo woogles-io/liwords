@@ -2201,6 +2201,34 @@ p.streak-loss {
   opacity: 0.4;
 }
 
+// a played tile held down shows the premium squares under every played tile
+// (tiles.tsx), and a long press there opens no callout
+.tiles .tile:not(.tentative) {
+  -webkit-touch-callout: none;
+}
+
+// the edge is drawn inside the tile, so it takes no room from the squares
+// next to it
+$premium-edge: 2px;
+@each $bonus,
+  $token
+    in (
+      "4WS": $board-qws,
+      "3WS": $board-tws,
+      "2WS": $board-dws,
+      "4LS": $board-qls,
+      "3LS": $board-tls,
+      "2LS": $board-dls
+    )
+{
+  .tiles.peeking .tile.on-#{$bonus}:not(.tentative) {
+    box-shadow: inset 0 0 0 $premium-edge m($token);
+    @include userboard() {
+      box-shadow: inset 0 0 0 $premium-edge ub($token);
+    }
+  }
+}
+
 p.rune {
   @include type-monospace;
   font-family: $font-tile;
