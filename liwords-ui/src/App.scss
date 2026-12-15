@@ -319,6 +319,11 @@ ul {
     color: #ffffff;
     border-color: #9c3e9b;
   }
+
+  .ant-tag-geekblue {
+    background: m($rating-tag-geekblue);
+    border-color: m($rating-tag-geekblue);
+  }
 }
 
 .ant-card-head {

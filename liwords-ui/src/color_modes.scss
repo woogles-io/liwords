@@ -89,6 +89,8 @@ $shadow: "shadow";
 $board-shadow: "board-shadow";
 
 $column-sorter: "color-column-sorter";
+// a rating under 100's tag, the same pale blue on both themes
+$rating-tag-geekblue: "color-rating-tag-geekblue";
 
 $modes: (
   default: (
@@ -162,6 +164,7 @@ $modes: (
     color-profile-game-loss: #ffeaea,
 
     color-column-sorter: #414141,
+    color-rating-tag-geekblue: #adc6ff,
   ),
   dark: (
     shadow: 0px 0px 12px rgba(0, 0, 0, 0.2),
@@ -234,6 +237,7 @@ $modes: (
     color-profile-game-loss: #561f22,
 
     color-column-sorter: #bfbfbf,
+    color-rating-tag-geekblue: #adc6ff,
   ),
 );
 
