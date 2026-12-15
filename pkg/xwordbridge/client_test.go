@@ -1,147 +1,81 @@
 package xwordbridge
 
 import (
-	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
 
-	macondogame "github.com/domino14/macondo/game"
-	macondomove "github.com/domino14/macondo/move"
 	"github.com/domino14/word-golib/tilemapping"
 
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// macondoParse is what gameplay.clientEventToMove does with a tile placement
-// today: machine letters become a played-tiles string, and macondo parses it
-// against its own board.
-func macondoParse(g *macondogame.Game, cge *ipc.ClientGameplayEvent) (*macondomove.Move, error) {
-	tiles := cge.Tiles
-	if len(cge.MachineLetters) > 0 {
-		tiles = tilemapping.FromByteArr(cge.MachineLetters).UserVisiblePlayedTiles(g.Alphabet())
+// Every form a client can send a play in -- played-through squares as dots
+// or spelled out, as letters or machine letters, coordinates in either case --
+// parses to the same move.
+func TestMoveFromClientForms(t *testing.T) {
+	r := testRules(t, classicEnglish)
+	alph := r.LetterDistribution.TileMapping()
+	s := dealtState(t, r, 1)
+	if err := s.AssignRack(0, mustWord(t, alph, "CAT")); err != nil {
+		t.Fatal(err)
 	}
-	return g.CreateAndScorePlacementMove(cge.PositionCoords, tiles, g.RackFor(g.PlayerOnTurn()).String(), false)
+	if _, err := s.ApplyMove(r, nil, xwordgame.NewPlacementMove(7, 7, false, mustWord(t, alph, "CAT"))); err != nil {
+		t.Fatal(err)
+	}
+	ml := func(word string) []byte {
+		w := mustWord(t, alph, word)
+		b := make([]byte, len(w))
+		for i, l := range w {
+			b[i] = byte(l)
+		}
+		return b
+	}
+	for _, c := range []struct {
+		name     string
+		coords   string
+		dotted   string
+		spelled  string
+		row, col int
+		vertical bool
+		tiles    tilemapping.MachineWord
+	}{
+		{"across, through the whole word", "8H", "...S", "CATS", 7, 7, false,
+			append(tilemapping.MachineWord{0, 0, 0}, mustWord(t, alph, "S")...)},
+		{"down, through one letter", "I7", "B.D", "BAD", 6, 8, true,
+			tilemapping.MachineWord{mustWord(t, alph, "B")[0], 0, mustWord(t, alph, "D")[0]}},
+	} {
+		for _, cge := range []*ipc.ClientGameplayEvent{
+			{PositionCoords: c.coords, Tiles: c.dotted},
+			{PositionCoords: c.coords, Tiles: c.spelled},
+			{PositionCoords: c.coords, MachineLetters: bytesWithThroughs(c.tiles)},
+			{PositionCoords: strings.ToLower(c.coords), MachineLetters: ml(c.spelled)},
+		} {
+			m, err := MoveFromClient(s, cge, alph)
+			if err != nil {
+				t.Fatalf("%s: %+v: %v", c.name, cge, err)
+			}
+			if m.Row != c.row || m.Col != c.col || m.Vertical != c.vertical || !slices.Equal(m.Tiles, c.tiles) {
+				t.Errorf("%s: %+v: got %d,%d,%v %v; want %d,%d,%v %v", c.name, cge,
+					m.Row, m.Col, m.Vertical, m.Tiles, c.row, c.col, c.vertical, c.tiles)
+			}
+		}
+	}
 }
 
-// spelled is m's tiles with every played-through square spelled out as the
-// letter on the board, the way a client may send it.
-func spelled(s *xwordgame.State, m *xwordgame.Move) tilemapping.MachineWord {
-	out := slices.Clone(m.Tiles)
-	for i, ml := range out {
-		if ml != 0 {
-			continue
-		}
-		r, c := m.Row, m.Col+i
-		if m.Vertical {
-			r, c = m.Row+i, m.Col
-		}
-		out[i] = s.TileAt(r, c)
-	}
-	return out
-}
-
-func bytesOf(mw tilemapping.MachineWord) []byte {
+func bytesWithThroughs(mw tilemapping.MachineWord) []byte {
 	b := make([]byte, len(mw))
-	for i, ml := range mw {
-		b[i] = byte(ml)
+	for i, l := range mw {
+		b[i] = byte(l)
 	}
 	return b
 }
 
-// Every way a client can write a play must parse to the same move macondo
-// parses it to, on real positions with tiles to play through.
-func TestMoveFromClientMatchesMacondo(t *testing.T) {
-	for _, pc := range []parityConfig{parityConfigs[0], englishSuper()} {
-		t.Run(pc.name, func(t *testing.T) {
-			compared, throughs := 0, 0
-			for seed := range 6 {
-				rng := rand.New(rand.NewPCG(uint64(seed), 7))
-				g, s, r := newGamePair(t, pc, seed)
-				alph := r.LetterDistribution.TileMapping()
-				maxLtr := maxTile(r.LetterDistribution)
-
-				for turn := 0; turn < 40 && s.PlayState == xwordgame.Playing; turn++ {
-					m := randomLegalMove(s, r, rng, maxLtr)
-
-					// Parse the play about to be made every way a client can
-					// send it. It is legal, so macondo parses it too.
-					if m.Type == xwordgame.MoveTypePlay {
-						through := m.TilesPlayed() < len(m.Tiles)
-						coords := macondomove.ToBoardGameCoords(m.Row, m.Col, m.Vertical)
-						for _, cge := range []*ipc.ClientGameplayEvent{
-							{PositionCoords: coords, Tiles: m.Tiles.UserVisiblePlayedTiles(alph)},
-							{PositionCoords: coords, Tiles: spelled(s, m).UserVisiblePlayedTiles(alph)},
-							{PositionCoords: coords, MachineLetters: bytesOf(m.Tiles)},
-							{PositionCoords: strings.ToLower(coords), MachineLetters: bytesOf(spelled(s, m))},
-						} {
-							ours, err := MoveFromClient(s, cge, alph)
-							if err != nil {
-								t.Fatalf("seed %d turn %d: %+v: ours failed: %v", seed, turn, cge, err)
-							}
-							theirs, err := macondoParse(g, cge)
-							if err != nil {
-								t.Fatalf("seed %d turn %d: %+v: macondo failed: %v", seed, turn, cge, err)
-							}
-							row, col, vertical := theirs.CoordsAndVertical()
-							if ours.Row != row || ours.Col != col || ours.Vertical != vertical ||
-								!slices.Equal(ours.Tiles, theirs.Tiles()) {
-								t.Fatalf("seed %d turn %d: %+v: ours %d,%d,%v %v; macondo %d,%d,%v %v",
-									seed, turn, cge, ours.Row, ours.Col, ours.Vertical, ours.Tiles,
-									row, col, vertical, theirs.Tiles())
-							}
-							compared++
-							if through {
-								throughs++
-							}
-						}
-					}
-
-					// Then make it, in both engines.
-					mm, err := macondoMove(g, s, m, alph, r.LetterDistribution)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := s.ApplyMove(r, rng, m); err != nil {
-						t.Fatal(err)
-					}
-					if err := g.PlayMove(mm, true, 0); err != nil {
-						t.Fatal(err)
-					}
-					// The engines draw differently; take macondo's racks, as
-					// the parity test does.
-					theirs, err := StateFromGame(g)
-					if err != nil {
-						t.Fatal(err)
-					}
-					for p := range xwordgame.MaxPlayers {
-						if err := s.AssignRack(p, theirs.Rack(p)); err != nil {
-							t.Fatal(err)
-						}
-					}
-				}
-			}
-			t.Logf("%d client events compared, %d of them playing through tiles", compared, throughs)
-			if throughs < 20 {
-				t.Errorf("only %d events played through a tile; the spelled-out forms are barely tested", throughs)
-			}
-		})
-	}
-}
-
-func englishSuper() parityConfig {
-	for _, pc := range parityConfigs {
-		if pc.name == "super-english" {
-			return pc
-		}
-	}
-	panic("no super-english parity config")
-}
-
 func TestMoveFromClientRefuses(t *testing.T) {
-	_, s, r := newGamePair(t, parityConfigs[0], 1)
+	r := testRules(t, classicEnglish)
 	alph := r.LetterDistribution.TileMapping()
+	s := dealtState(t, r, 1)
 	// Put a word on the board to play through.
 	is := func(cond bool, msg string) {
 		t.Helper()
@@ -189,19 +123,5 @@ func TestParseCoords(t *testing.T) {
 		if err != nil || row != c.row || col != c.col || vertical != c.vertical {
 			t.Errorf("%q: got %d,%d,%v,%v", c.in, row, col, vertical, err)
 		}
-		// And macondo reads it the same way.
-		mr, mc, mv := macondomove.FromBoardGameCoords(c.in, false)
-		if mr != row || mc != col || mv != vertical {
-			t.Errorf("%q: macondo reads %d,%d,%v", c.in, mr, mc, mv)
-		}
 	}
-}
-
-func mustWord(t *testing.T, alph *tilemapping.TileMapping, s string) tilemapping.MachineWord {
-	t.Helper()
-	w, err := tilemapping.ToMachineWord(s, alph)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return w
 }

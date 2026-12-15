@@ -2,9 +2,8 @@ package xwordbridge
 
 // Turning a player's move, as the client sends it, into an xwordgame.Move.
 //
-// This is permanent, unlike StateFromGame, Compare and quirks.go: it is what
-// replaces macondo's CreateAndScorePlacementMove (by way of
-// gameplay.clientEventToMove) when xwordgame decides live moves. It parses
+// It replaced macondo's CreateAndScorePlacementMove (by way of
+// gameplay.clientEventToMove) when xwordgame took over live moves. It parses
 // only. Whether the move is legal, and what it scores, is xwordgame's
 // ValidateMove and ApplyMove.
 

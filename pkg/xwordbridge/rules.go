@@ -24,6 +24,26 @@ import (
 	"github.com/woogles-io/liwords/pkg/xwordgame/kad"
 )
 
+// ChallengeRuleFromMacondo converts the challenge rule a history or game
+// request records.
+func ChallengeRuleFromMacondo(cr macondopb.ChallengeRule) (xwordgame.ChallengeRule, error) {
+	switch cr {
+	case macondopb.ChallengeRule_VOID:
+		return xwordgame.ChallengeRuleVoid, nil
+	case macondopb.ChallengeRule_SINGLE:
+		return xwordgame.ChallengeRuleSingle, nil
+	case macondopb.ChallengeRule_DOUBLE:
+		return xwordgame.ChallengeRuleDouble, nil
+	case macondopb.ChallengeRule_FIVE_POINT:
+		return xwordgame.ChallengeRuleFivePoint, nil
+	case macondopb.ChallengeRule_TEN_POINT:
+		return xwordgame.ChallengeRuleTenPoint, nil
+	case macondopb.ChallengeRule_TRIPLE:
+		return xwordgame.ChallengeRuleTriple, nil
+	}
+	return 0, fmt.Errorf("xwordbridge: unknown challenge rule %v", cr)
+}
+
 // RulesSpec is a game's configuration as liwords stores it: names, not objects.
 //
 // Every field may be empty; Defaults fills in what macondo would have used, so

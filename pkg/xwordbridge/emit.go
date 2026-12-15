@@ -2,12 +2,11 @@ package xwordbridge
 
 // Turning xwordgame's results into the GameEvents liwords stores.
 //
-// This is permanent, unlike StateFromGame, Compare and quirks.go. Every event
-// in game_turns, every S3 archive and every client's view of a game is a
-// macondo GameEvent; when xwordgame decides moves, these are the events it
-// writes, and they must be the events macondo would have written, field for
-// field, or the history a game is rebuilt from changes meaning. The phase 1
-// shadow checked them against macondo's on live traffic.
+// Every event in game_turns, every S3 archive and every client's view of a
+// game is a macondo GameEvent, and these are the events xwordgame's moves are
+// written as. They are the events macondo wrote, field for field -- the phase 1
+// shadow checked that on live traffic -- so a history means the same thing
+// whichever engine decided its moves.
 //
 // The emitter reads the position before and after the move, because events
 // carry running totals and racks at points in between. When the move drew

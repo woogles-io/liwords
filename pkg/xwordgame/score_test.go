@@ -7,9 +7,8 @@ import (
 	"github.com/matryer/is"
 )
 
-// Hand-computed scores. The macondo differential proves the two engines agree;
-// these prove the answer is actually right, which a differential cannot -- a
-// bug shared by both would pass parity silently.
+// Hand-computed scores, so the answer is held to the rules rather than to
+// another implementation of them.
 
 func scoringFixture(t *testing.T) (*State, *BoardLayout, *tilemapping.LetterDistribution) {
 	t.Helper()
