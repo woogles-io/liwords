@@ -296,6 +296,9 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		log.Err(err).Str("gid", id).Msg("game-position-failed")
 		return nil, err
 	}
+	if entGame.GameEndReason == pb.GameEndReason_NONE {
+		shadowLiveHistory(ctx, row, entGame)
+	}
 	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
 
 	return entGame, nil

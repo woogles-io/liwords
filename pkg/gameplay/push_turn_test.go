@@ -139,14 +139,13 @@ func TestRealTimeStartDoesNotPush(t *testing.T) {
 
 func TestCorrespondenceChallengeKeepingTheTurnPushesNothing(t *testing.T) {
 	is := is.New(t)
-	gs := setupNewGame(withCorrespondence, WithInitialTimeSeconds(3*24*3600))
+	gs := setupNewGame(withCorrespondence, WithInitialTimeSeconds(3*24*3600), withChallengeRule(macondopb.ChallengeRule_DOUBLE))
 	defer teardownGame(gs)
 	pusher := &recordingPusher{}
 	gs.stores.PushSender = pusher
 	ctx := ctxForTests()
 
 	g := gs.reload(t)
-	setChallengeRule(t, g, macondopb.ChallengeRule_DOUBLE)
 	racks := []string{"AGLSYYZ", "AGLSYYZ"}
 	racks[g.PlayerOnTurn()] = "ABEJNOR"
 	setRacks(t, g, racks...)
