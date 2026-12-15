@@ -5,39 +5,28 @@ import (
 	"testing"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/matryer/is"
-	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// These run with xwordgame deciding (XWORDGAME_REFEREE=all) whatever mode
-// the rest of the package runs in, and cover the decisions the other tests
-// don't reach on it: a challenged play standing under every rule, phonies
-// under the triple rule, and a timeout after the opponent went out.
+// These cover the decisions the other tests don't reach: a challenged play
+// standing under every rule, phonies under the triple rule, and a timeout
+// after the opponent went out.
 
-// servedCtx is ctxForTests with xwordgame deciding every game, and turn
-// rows written as production writes them.
+// servedCtx is ctxForTests.
 func servedCtx() context.Context {
-	c := *DefaultConfig
-	c.XwordgameReferee = "all"
-	c.DualWriteTurns = true
-	return c.WithContext(log.Logger.WithContext(context.Background()))
+	return ctxForTests()
 }
 
-// servedDelta runs f and returns how many decisions of kind xwordgame served
-// during it, failing the test if macondo's copy ever disagreed.
+// servedDelta runs f and returns how many decisions of kind xwordgame made
+// during it.
 func servedDelta(t *testing.T, kind string, f func()) int64 {
 	t.Helper()
-	before, divBefore := gameplay.RefereeServed()
+	before := gameplay.RefereeServed()
 	f()
-	after, divAfter := gameplay.RefereeServed()
-	if divAfter != divBefore {
-		t.Fatalf("macondo's copy disagreed with xwordgame %d times", divAfter-divBefore)
-	}
-	return after[kind] - before[kind]
+	return gameplay.RefereeServed()[kind] - before[kind]
 }
 
 func TestXwordgameDecidesChallenges(t *testing.T) {
@@ -74,10 +63,7 @@ func TestXwordgameDecidesChallenges(t *testing.T) {
 				teardownGame(gs)
 			}()
 			ctx := servedCtx()
-			gs.g.SetRacksForBoth([]*tilemapping.Rack{
-				tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-				tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-			})
+			setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 			is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 
 			n := servedDelta(t, kind, func() {

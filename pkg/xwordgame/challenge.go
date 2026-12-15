@@ -458,3 +458,10 @@ func invalidWords(lex Lexicon, words []tilemapping.MachineWord, variant Variant)
 	}
 	return bad
 }
+
+// ValidWord reports whether w is a word under r: in its lexicon, spelled out,
+// or for a variant that matches anagrams, as an anagram of one. Without a
+// lexicon no word is valid.
+func (r *Rules) ValidWord(w tilemapping.MachineWord) bool {
+	return r.Lexicon != nil && len(invalidWords(r.Lexicon, []tilemapping.MachineWord{w}, r.Variant)) == 0
+}

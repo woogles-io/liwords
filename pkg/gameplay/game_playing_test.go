@@ -2,7 +2,6 @@ package gameplay_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
@@ -186,10 +184,7 @@ func Test5ptBadWord(t *testing.T) {
 		PositionCoords: "8D",
 		MachineLetters: []byte{2, 1, 14, 10, 15},
 	}
-	gs.g.SetRacksForBoth([]*tilemapping.Rack{
-		tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-		tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-	})
+	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
 	// only exist in this one until they are written.
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
@@ -226,12 +221,9 @@ func TestDoubleChallengeBadWord(t *testing.T) {
 		PositionCoords: "8D",
 		MachineLetters: []byte{2, 1, 14, 10, 15, 5, 18}, // BANJOER
 	}
-	gs.g.SetChallengeRule(macondopb.ChallengeRule_DOUBLE)
+	setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
-	gs.g.SetRacksForBoth([]*tilemapping.Rack{
-		tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-		tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-	})
+	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
 	// only exist in this one until they are written.
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
@@ -378,8 +370,6 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	gs := loadGameForTest("game3", t)
 	ctx := ctxForTests()
 
-	fmt.Println(gs.g.Game.ToDisplayText())
-
 	// "jesse" plays a word after some time
 	gs.nower.Sleep(3750) // 3.75 secs
 
@@ -396,17 +386,15 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	// gs.g is a different object that HandleEvent never touched -- the rest of
 	// this test already works this way.
 	gs.g = entGame
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
-	is.Equal(gs.g.Game.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
+	is.Equal(gs.g.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
 
 	// And it must survive a reload, which is the whole point: this is the state
 	// the May 2026 incident destroyed.
 	reloaded, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
 	is.NoErr(err)
-	is.Equal(reloaded.Game.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
-	is.Equal(reloaded.Game.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
-
-	fmt.Println(gs.g.Game.ToDisplayText())
+	is.Equal(reloaded.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
+	is.Equal(reloaded.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
 
 	//  "mina" HastyBot waits a while before challenging this very plausible word.
 	gs.nower.Sleep(7620)
@@ -421,8 +409,8 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	is.NoErr(err)
 	// Update gs.g with the freshly loaded game
 	gs.g = entGame
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_PLAYING)
-	is.Equal(gs.g.Game.History().PlayState, macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
 
 	gs.nower.Sleep(1000)
 	// unload the game to simulate a restart
@@ -438,9 +426,8 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	entGame, err = gameplay.HandleEvent(ctx, gs.stores, "qUQkST8CendYA3baHNoPjk", cge2)
 	is.NoErr(err)
 	gs.g = entGame
-	fmt.Println(gs.g.Game.ToDisplayText())
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_PLAYING)
-	is.Equal(gs.g.Game.History().PlayState, macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
 	// unload the game to simulate a restart
 	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
 
@@ -454,9 +441,8 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	entGame, err = gameplay.HandleEvent(ctx, gs.stores, "xjCWug7EZtDxDHX5fRZTLo", cge3)
 	is.NoErr(err)
 	gs.g = entGame
-	fmt.Println(gs.g.Game.ToDisplayText())
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_PLAYING)
-	is.Equal(gs.g.Game.History().PlayState, macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
 
 	// unload the game to simulate a restart
 	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
@@ -471,9 +457,8 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	entGame, err = gameplay.HandleEvent(ctx, gs.stores, "qUQkST8CendYA3baHNoPjk", cge4)
 	is.NoErr(err)
 	gs.g = entGame
-	fmt.Println(gs.g.Game.ToDisplayText())
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
-	is.Equal(gs.g.Game.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_WAITING_FOR_FINAL_PASS)
+	is.Equal(gs.g.History().PlayState, macondopb.PlayState_WAITING_FOR_FINAL_PASS)
 
 	entGame, err = gameplay.HandleEvent(ctx, gs.stores, "xjCWug7EZtDxDHX5fRZTLo",
 		&pb.ClientGameplayEvent{
@@ -482,8 +467,7 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 		})
 	is.NoErr(err)
 	gs.g = entGame
-	fmt.Println(gs.g.Game.ToDisplayText())
-	is.Equal(gs.g.Game.Playing(), macondopb.PlayState_GAME_OVER)
+	is.Equal(gs.g.Playing(), macondopb.PlayState_GAME_OVER)
 	is.Equal(gs.g.GameEndReason, pb.GameEndReason_STANDARD)
 
 	// Kill the go-routine and let's see the events.
@@ -510,12 +494,9 @@ func TestDoubleChallengeGoodWord(t *testing.T) {
 		PositionCoords: "8D",
 		MachineLetters: []byte{2, 1, 14, 10, 15},
 	}
-	gs.g.SetChallengeRule(macondopb.ChallengeRule_DOUBLE)
+	setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
-	gs.g.SetRacksForBoth([]*tilemapping.Rack{
-		tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-		tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-	})
+	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
 	// only exist in this one until they are written.
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
@@ -587,12 +568,9 @@ func TestQuickdata(t *testing.T) {
 		PositionCoords: "I8",
 		MachineLetters: []byte{19, 25, 26, 25, 7, 1, 12}, // SYZYGAL
 	}
-	gs.g.SetChallengeRule(macondopb.ChallengeRule_TRIPLE)
+	setChallengeRule(t, gs.g, macondopb.ChallengeRule_TRIPLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
-	gs.g.SetRacksForBoth([]*tilemapping.Rack{
-		tilemapping.RackFromString("ABEJNOR", gs.g.Alphabet()),
-		tilemapping.RackFromString("AGLSYYZ", gs.g.Alphabet()),
-	})
+	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
 	// only exist in this one until they are written.
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))

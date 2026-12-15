@@ -8,11 +8,8 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"sort"
 	"time"
 
-	"github.com/domino14/macondo/turnplayer"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/google/uuid"
 	"github.com/lithammer/shortuuid/v4"
 	"google.golang.org/protobuf/proto"
@@ -24,9 +21,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/macondo/move"
 
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -36,6 +31,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	gs "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -47,7 +43,6 @@ var (
 	errGameAlreadyStarted = errors.New("game already started")
 
 	errChallengeNotLastPlay = errors.New("only the last play can be challenged")
-	errEmptyExchange        = errors.New("you must exchange at least one tile")
 )
 
 const (
@@ -116,33 +111,22 @@ func InstantiateNewGame(ctx context.Context, gameStore GameStore, cfg *config.Co
 
 	log.Debug().Interface("req-rules", req.Rules).Msg("new-game-rules")
 
-	rules, err := game.NewBasicGameRules(
-		cfg.MacondoConfig(), req.Lexicon, req.Rules.BoardLayoutName,
-		req.Rules.LetterDistributionName, game.CrossScoreOnly,
-		game.Variant(req.Rules.VariantName))
+	hist, ref, err := xwordbridge.DealGame(cfg.MacondoConfig(), req, players)
 	if err != nil {
 		return nil, err
 	}
-
-	turnplayer, err := turnplayer.BaseTurnPlayerFromRules(&turnplayer.GameOptions{
-		ChallengeRule: req.ChallengeRule,
-	}, players, rules)
-	if err != nil {
-		return nil, err
-	}
+	hist.IdAuth = IdentificationAuthority
 
 	for {
-		// Overwrite the randomly generated macondo long ID with a shorter
-		// ID for Woogles usage.
-		turnplayer.Game.History().Uid = shortuuid.New()[2:12]
-		turnplayer.Game.History().IdAuth = IdentificationAuthority
+		// A short ID, for nicer URLs.
+		hist.Uid = shortuuid.New()[2:12]
 
-		exists, err := gameStore.Exists(ctx, turnplayer.Game.Uid())
+		exists, err := gameStore.Exists(ctx, hist.Uid)
 		if err != nil {
 			return nil, err
 		}
 		if exists {
-			log.Info().Str("uid", turnplayer.Game.History().Uid).Msg("game-uid-collision")
+			log.Info().Str("uid", hist.Uid).Msg("game-uid-collision")
 			continue
 			// This UUID exists in the database. This is only possible because
 			// we are purposely shortening the UUID for nicer URLs.
@@ -157,7 +141,7 @@ func InstantiateNewGame(ctx context.Context, gameStore GameStore, cfg *config.Co
 		// league starts, this could maybeeeee happen. So we should probably lock.
 	}
 
-	entGame := entity.NewGame(turnplayer.Game, req)
+	entGame := entity.NewGame(hist, ref, req)
 	entGame.PlayerDBIDs = dbids
 	entGame.TournamentData = tdata
 
@@ -205,63 +189,6 @@ func InstantiateNewGame(ctx context.Context, gameStore GameStore, cfg *config.Co
 	// and forward game events to the right channels.
 }
 
-func clientEventToMove(cge *pb.ClientGameplayEvent, g *game.Game) (*move.Move, error) {
-	playerid := g.PlayerOnTurn()
-	rack := g.RackFor(playerid)
-
-	if len(cge.Tiles) > 0 && len(cge.MachineLetters) > 0 {
-		return nil, errors.New("cannot specify both tiles and MachineLetters")
-	}
-
-	switch cge.Type {
-	case pb.ClientGameplayEvent_TILE_PLACEMENT:
-		evtTiles := cge.Tiles
-		if len(cge.MachineLetters) > 0 {
-			evtTiles = tilemapping.FromByteArr(cge.MachineLetters).UserVisiblePlayedTiles(g.Alphabet())
-		}
-		m, err := g.CreateAndScorePlacementMove(cge.PositionCoords, evtTiles, rack.String(), false)
-		if err != nil {
-			return nil, err
-		}
-		log.Debug().Msg("got a client gameplay event tile placement")
-		// Note that we don't validate the move here, but we do so later.
-		return m, nil
-
-	case pb.ClientGameplayEvent_PASS:
-		m := move.NewPassMove(rack.TilesOn(), g.Alphabet())
-		return m, nil
-	case pb.ClientGameplayEvent_EXCHANGE:
-		evtTiles := cge.Tiles
-		if len(cge.MachineLetters) > 0 {
-			// convert to cge.Tiles for now.
-			// this whole file will be obsolete later.
-			evtTiles = tilemapping.FromByteArr(cge.MachineLetters).UserVisible(g.Alphabet())
-		}
-		tiles, err := tilemapping.ToMachineWord(evtTiles, g.Alphabet())
-		if err != nil {
-			return nil, err
-		}
-		// macondo would take an exchange of nothing as a scoreless exchange,
-		// which is a pass that doesn't count as one. The UI never sends it;
-		// refuse it, as xwordgame does.
-		if len(tiles) == 0 {
-			return nil, errEmptyExchange
-		}
-		// zeroIsPlaythrough=false: we're removing tiles (including blanks) from rack for exchange
-		leaveMW, err := tilemapping.Leave(rack.TilesOn(), tiles, false)
-		if err != nil {
-			return nil, err
-		}
-		m := move.NewExchangeMove(tiles, leaveMW, g.Alphabet())
-		return m, nil
-
-	case pb.ClientGameplayEvent_CHALLENGE_PLAY:
-		m := move.NewChallengeMove(rack.TilesOn(), g.Alphabet())
-		return m, nil
-	}
-	return nil, errors.New("client gameplay event not handled")
-}
-
 func StartGame(ctx context.Context, stores *stores.Stores, eventChan chan<- *entity.EventWrapper,
 	entGame *entity.Game) error {
 	return StartGameWithUsers(ctx, stores, stores.UserStore, eventChan, entGame)
@@ -276,7 +203,7 @@ func StartGameWithUsers(ctx context.Context, stores *stores.Stores, users user.S
 	// has already started, but we don't "know" that. It is _this_
 	// function that will actually start the game in the user's eyes.
 	// It needs to reset the timer to now.
-	if entGame.Game.Playing() != macondopb.PlayState_PLAYING {
+	if entGame.Playing() != macondopb.PlayState_PLAYING {
 		return errGameNotActive
 	}
 	if entGame.Started {
@@ -294,7 +221,7 @@ func StartGameWithUsers(ctx context.Context, stores *stores.Stores, users user.S
 	if err := entGame.RegisterChangeHook(eventChan); err != nil {
 		return err
 	}
-	log.Debug().Interface("history", entGame.Game.History()).Msg("game history")
+	log.Debug().Interface("history", entGame.History()).Msg("game history")
 	// A correspondence game starts as soon as its seek is accepted, so the
 	// player on the first turn may not be there to see it.
 	if entGame.IsCorrespondence() {
@@ -366,7 +293,7 @@ func pushTurn(ctx context.Context, entGame *entity.Game, stores *stores.Stores, 
 	if stores.PushSender == nil {
 		return
 	}
-	onTurn := entGame.Game.PlayerIDOnTurn()
+	onTurn := entGame.PlayerIDOnTurn()
 	if onTurn == actedBy {
 		return
 	}
@@ -377,33 +304,8 @@ func pushTurn(ctx context.Context, entGame *entity.Game, stores *stores.Stores, 
 		}
 	}
 	stores.PushSender.Notify(ctx, onTurn, push.TurnMessage(entGame.GameID(),
-		opponent, entGame.Timers.Deadline(entGame.Game.PlayerOnTurn())),
+		opponent, entGame.Timers.Deadline(entGame.PlayerOnTurn())),
 		attribute.String("game.id", entGame.GameID()))
-}
-
-// sorts MLs in place.
-func sortMLsInPlace(mls []tilemapping.MachineLetter) {
-	sort.Slice(mls, func(i, j int) bool { return mls[i] < mls[j] })
-}
-
-// given two sorted arrays of machineletters, overwrite a with a-b, return the shortened slice
-func minusMLs(a, b []tilemapping.MachineLetter) []tilemapping.MachineLetter {
-	la := len(a)
-	lb := len(b)
-	rb := 0
-	wa := 0
-	for ra := 0; ra < la; ra++ {
-		for rb < lb && b[rb] < a[ra] {
-			rb++
-		}
-		if rb < lb && b[rb] == a[ra] {
-			rb++
-		} else {
-			a[wa] = a[ra]
-			wa++
-		}
-	}
-	return a[:wa]
 }
 
 // lastEventIsPlay reports whether the last event in the history placed tiles,
@@ -413,56 +315,10 @@ func lastEventIsPlay(h *macondopb.GameHistory) bool {
 	return n > 0 && h.Events[n-1].Type == macondopb.GameEvent_TILE_PLACEMENT_MOVE
 }
 
-func calculateReturnedTiles(cfg *config.Config, letdist string, playerRack string, lastEventRack string, lastEventTiles string) (string, error) {
-	dist, err := tilemapping.GetDistribution(cfg.WGLConfig(), letdist)
-	if err != nil {
-		return "", err
-	}
-	prackml, err := tilemapping.ToMachineLetters(playerRack, dist.TileMapping())
-	if err != nil {
-		return "", err
-	}
-	lastrackml, err := tilemapping.ToMachineLetters(lastEventRack, dist.TileMapping())
-	if err != nil {
-		return "", err
-	}
-	lastevtml, err := tilemapping.ToMachineLetters(lastEventTiles, dist.TileMapping())
-	if err != nil {
-		return "", err
-	}
-
-	// in prackml and lastrackml, 0 means BlankToken ('?').
-	{
-		l := len(lastevtml)
-		w := 0
-		for r := 0; r < l; r++ {
-			if lastevtml[r] == 0 {
-				// 0 means ASCIIPlayedThrough ('.').
-				// here, 0 does not mean BlankToken ('?').
-			} else {
-				if lastevtml[r].IsBlanked() {
-					// a blank tile was played.
-					lastevtml[w] = 0
-				} else {
-					lastevtml[w] = lastevtml[r]
-				}
-				w++
-			}
-		}
-		lastevtml = lastevtml[:w]
-	}
-
-	sortMLsInPlace(prackml)
-	sortMLsInPlace(lastrackml)
-	sortMLsInPlace(lastevtml)
-	returnedMLs := minusMLs(prackml, minusMLs(lastrackml, lastevtml))
-	return tilemapping.MachineWord(returnedMLs).UserVisible(dist.TileMapping()), nil
-}
-
 // challengeResultLine is the chat line for a challenge's result. A play
 // challenged off the board lists the tiles its player drew after it, which
-// go back to the bag, in machine letter order (calculateReturnedTiles sorts
-// them), so a blank comes first.
+// go back to the bag, in machine letter order (xwordbridge.ReturnedTiles
+// sorts them), so a blank comes first.
 func challengeResultLine(valid bool, returnedTiles string) string {
 	if valid {
 		return "Challenged play was valid"
@@ -517,48 +373,13 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 	// macondo: a game it rebuilds from history keeps the last play's words
 	// through a pass or an exchange, and every game is rebuilt on every event,
 	// so it would rule on a play from two turns ago.
-	if !lastEventIsPlay(entGame.Game.History()) {
+	if !lastEventIsPlay(entGame.History()) {
 		return errChallengeNotLastPlay
 	}
-	numEvts := len(entGame.Game.History().Events)
-	// curTurn := entGame.Game.Turn()
-	shadow := beginChallengeShadow(ctx, entGame, timeRemaining)
-
-	var returnedTiles string
-	var err error
-	if numEvts > 0 {
-		// this must be done before ChallengeEvent irreversibly modifies the history
-		lastEvent := entGame.Game.LastEvent()
-		numPlayers := entGame.Game.NumPlayers() // if this is always 2, we can just do PlayerOnTurn() ^ 1
-		cfg, err := config.Ctx(ctx)
-		if err != nil {
-			return err
-		}
-		returnedTiles, err = calculateReturnedTiles(cfg,
-			entGame.Game.Rules().LetterDistributionName(),
-			entGame.Game.History().LastKnownRacks[(entGame.Game.PlayerOnTurn()+numPlayers-1)%numPlayers],
-			lastEvent.Rack, lastEvent.PlayedTiles)
-		if err != nil {
-			return err
-		}
-	}
-
-	var valid bool
-	if entGame.Referee != nil {
-		valid, returnedTiles, err = refereeChallenge(ctx, entGame, timeRemaining)
-		if err != nil {
-			return err
-		}
-	} else {
-		valid, err = entGame.Game.ChallengeEvent(0, timeRemaining)
-		if err != nil {
-			shadow.challenged(entGame, numEvts, false, "", err)
-			return err
-		}
-		if valid {
-			returnedTiles = ""
-		}
-		shadow.challenged(entGame, numEvts, valid, returnedTiles, nil)
+	numEvts := len(entGame.History().Events)
+	valid, returnedTiles, err := refereeChallenge(ctx, entGame, timeRemaining)
+	if err != nil {
+		return err
 	}
 	resultEvent := &pb.ServerChallengeResultEvent{
 		Valid:         valid,
@@ -577,14 +398,14 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 		entGame.SendChange(ctx, line)
 	}
 
-	newEvts := entGame.Game.History().Events
+	newEvts := entGame.History().Events
 
 	for eidx := numEvts; eidx < len(newEvts); eidx++ {
 		sge := &pb.ServerGameplayEvent{
 			Event:         newEvts[eidx],
 			GameId:        entGame.GameID(),
 			TimeRemaining: int32(newEvts[eidx].MillisRemaining),
-			Playing:       entGame.Game.Playing(),
+			Playing:       entGame.Playing(),
 			// Does the user id matter?
 		}
 		// Handle this special case. If an unsuccessful challenge turn loss
@@ -612,13 +433,11 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 		}
 		entGame.SendChange(ctx, evt)
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if dwtErr := stores.GameStore.StageTurns(entGame, numEvts, newEvts[numEvts:]); dwtErr != nil {
-			log.Err(dwtErr).Str("gameID", entGame.GameID()).Msg("dual-write-turns-error-challenge")
-		}
+	if err := stores.GameStore.StageTurns(entGame, numEvts, newEvts[numEvts:]); err != nil {
+		return err
 	}
 
-	if entGame.Game.Playing() == macondopb.PlayState_GAME_OVER {
+	if entGame.Playing() == macondopb.PlayState_GAME_OVER {
 		if entGame.ChallengeRule() == macondopb.ChallengeRule_TRIPLE {
 			entGame.SetGameEndReason(pb.GameEndReason_TRIPLE_CHALLENGE)
 			// Player may have accrued overtime penalties before challenging.
@@ -648,80 +467,17 @@ func handleChallenge(ctx context.Context, entGame *entity.Game, stores *stores.S
 	return nil
 }
 
+// PlayMove plays a tile placement, pass or exchange for the player on turn.
+// A bot's move comes through here, parsed from its event
+// (xwordbridge.MoveFromEvent); a client's from handleEventAfterLockingGame.
 func PlayMove(ctx context.Context,
 	entGame *entity.Game,
 	stores *stores.Stores,
 	userID string, onTurn,
 	timeRemaining int,
-	m *move.Move) error {
+	m *xwordgame.Move) error {
 
-	log := zerolog.Ctx(ctx)
-
-	log.Debug().Msg("validating")
-
-	// xwordgame decides this game (XWORDGAME_REFEREE): a bot's move arrives
-	// as a macondo move, and is asked of xwordgame as is. A challenge goes on
-	// to handleChallenge, which decides it with xwordgame too.
-	if entGame.Referee != nil && m.Action() != move.MoveTypeChallenge {
-		xm, err := xwordbridge.MoveFromMacondo(m)
-		if err != nil {
-			return err
-		}
-		return playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, xm)
-	}
-
-	// A challenge is shadowed in handleChallenge, where it is decided.
-	var shadow *refShadow
-	if m.Action() != move.MoveTypeChallenge {
-		shadow = beginMoveShadow(ctx, entGame, m, timeRemaining)
-	}
-
-	_, err := entGame.Game.ValidateMove(m)
-	if err != nil {
-		shadow.rejected(err)
-		// Invalid-word plays (VOID challenge rule) form legal words on the board but
-		// fail lexicon validation. FormedWords succeeds only for a geometrically legal
-		// tile play, so a successful call here — after ValidateMove failed — uniquely
-		// identifies the invalid-words case. Log all words (valid + invalid) plus the
-		// game ID for analysis. The error returned to the client is unchanged.
-		if m.Action() == move.MoveTypePlay {
-			if formed, fwErr := entGame.Board().FormedWords(m); fwErr == nil && len(formed) > 0 {
-				words := make([]string, len(formed))
-				for i, w := range formed {
-					words[i] = w.UserVisible(entGame.Alphabet())
-				}
-				log.Info().
-					Str("gameID", entGame.GameID()).
-					Str("userID", userID).
-					Strs("words", words).
-					Err(err).
-					Msg("invalid-word-play")
-			}
-		}
-		return err
-	}
-	// This cannot be deferred, because if performEndgameDuties expires the game this would unexpire it.
-	// But we are not doing this every turn, because at start of game we already set a very long expiry.
-	//entGame.SendChange(entGame.NewActiveGameEntry(true))
-
-	if m.Action() == move.MoveTypeChallenge {
-		// Handle in another way
-		return handleChallenge(ctx, entGame, stores, timeRemaining, userID)
-	}
-
-	oldTurnLength := len(entGame.Game.History().Events)
-
-	// Don't back up the move, but add to history
-	log.Debug().Msg("playing the move")
-	// Register time BEFORE playing the move, so the turn doesn't switch.
-	entGame.RecordTimeOfMove(onTurn)
-	err = entGame.Game.PlayMove(m, true, timeRemaining)
-	if err != nil {
-		shadow.rejected(err)
-		return err
-	}
-	shadow.played(entGame, oldTurnLength)
-	return afterMove(ctx, entGame, stores, userID, onTurn, oldTurnLength)
+	return playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, m)
 }
 
 // afterMove does what follows a tile play, pass or exchange, whichever engine
@@ -734,15 +490,13 @@ func afterMove(ctx context.Context, entGame *entity.Game, stores *stores.Stores,
 	log := zerolog.Ctx(ctx)
 
 	// Get the turn(s) that we _just_ appended to the history
-	turns := entGame.Game.History().Events[oldTurnLength:]
+	turns := entGame.History().Events[oldTurnLength:]
 	if len(turns) > 1 {
 		// This happens with six zeroes for example.
 		log.Debug().Msg("more than one turn appended")
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if dwtErr := stores.GameStore.StageTurns(entGame, oldTurnLength, turns); dwtErr != nil {
-			log.Err(dwtErr).Str("gameID", entGame.GameID()).Msg("dual-write-turns-error")
-		}
+	if err := stores.GameStore.StageTurns(entGame, oldTurnLength, turns); err != nil {
+		return err
 	}
 	// Create a set of ServerGameplayEvents to send back.
 	log.Debug().Interface("turns", turns).Msg("sending turns back")
@@ -755,8 +509,8 @@ func afterMove(ctx context.Context, entGame *entity.Game, stores *stores.Stores,
 		// note that `onTurn` is correct as it was saved up there before
 		// we played the turn.
 		sge.TimeRemaining = int32(entGame.TimeRemaining(onTurn))
-		sge.NewRack = entGame.Game.RackLettersFor(onTurn)
-		sge.Playing = entGame.Game.Playing()
+		sge.NewRack = entGame.RackLettersFor(onTurn)
+		sge.Playing = entGame.Playing()
 		sge.UserId = userID
 		// Set time bank for the player who just moved (for correspondence/league games)
 		if len(entGame.Timers.TimeBank) > onTurn {
@@ -767,7 +521,7 @@ func afterMove(ctx context.Context, entGame *entity.Game, stores *stores.Stores,
 
 	// Since the move was successful, we assume the user gameplay event is valid.
 	// Send the server change event.
-	playing := entGame.Game.Playing()
+	playing := entGame.Playing()
 	players := players(entGame)
 	censorForTV := playing != macondopb.PlayState_GAME_OVER &&
 		shouldCensorRacksForViewers(ctx, entGame, stores)
@@ -855,13 +609,13 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 
 	log := zerolog.Ctx(ctx)
 
-	if entGame.Game.Playing() == macondopb.PlayState_GAME_OVER {
+	if entGame.Playing() == macondopb.PlayState_GAME_OVER {
 		return entGame, errGameNotActive
 	}
-	onTurn := entGame.Game.PlayerOnTurn()
+	onTurn := entGame.PlayerOnTurn()
 
 	// Ensure that it is actually the correct player's turn
-	if cge.Type != pb.ClientGameplayEvent_RESIGN && entGame.Game.PlayerIDOnTurn() != userID {
+	if cge.Type != pb.ClientGameplayEvent_RESIGN && entGame.PlayerIDOnTurn() != userID {
 		log.Info().Interface("client-event", cge).Msg("not on turn")
 		return entGame, errNotOnTurn
 	}
@@ -869,7 +623,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 	log.Debug().Interface("cge", cge).Int("time-remaining", timeRemaining).Msg("handle-gameplay-event")
 	// Check that we didn't run out of time.
 	// Allow auto-passing.
-	if !(entGame.Game.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS &&
+	if !(entGame.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS &&
 		cge.Type == pb.ClientGameplayEvent_PASS) &&
 		entGame.TimeRanOut(onTurn) {
 		// Game is over!
@@ -877,7 +631,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 
 		// If an ending game gets "challenge" just before "timed out",
 		// ignore the challenge, pass instead.
-		if entGame.Game.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
+		if entGame.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
 			log.Debug().Msg("timed out, so passing instead of processing the submitted move")
 			ctx = withTimeoutPass(ctx)
 			cge = &pb.ClientGameplayEvent{
@@ -898,7 +652,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 		log.Info().
 			Str("gid", cge.GameId).
 			Str("userID", userID).
-			Str("rack", entGame.Game.RackLettersFor(onTurn)).
+			Str("rack", entGame.RackLettersFor(onTurn)).
 			Str("tiles", cge.Tiles).
 			Hex("machine-letters", cge.MachineLetters).
 			Msg("exchange-requested")
@@ -913,7 +667,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 		entGame.RecordTimeOfMove(onTurn)
 		winner := 1 - onTurn
 		// If opponent is the one who resigned, current player wins.
-		if entGame.Game.PlayerIDOnTurn() != userID {
+		if entGame.PlayerIDOnTurn() != userID {
 			winner = onTurn
 		}
 		entGame.History().Winner = int32(winner)
@@ -924,24 +678,17 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 			return entGame, err
 		}
 	} else {
-		if ref := entGame.Referee; ref != nil && cge.Type != pb.ClientGameplayEvent_CHALLENGE_PLAY {
-			// xwordgame decides this game: it parses the client's move too.
+		if cge.Type == pb.ClientGameplayEvent_CHALLENGE_PLAY {
+			if err := handleChallenge(ctx, entGame, stores, timeRemaining, userID); err != nil {
+				return entGame, err
+			}
+		} else {
+			ref := entGame.Referee
 			xm, err := xwordbridge.MoveFromClient(ref.State, cge, ref.Rules.LetterDistribution.TileMapping())
 			if err != nil {
 				return entGame, err
 			}
 			if err := playRefereeMove(ctx, entGame, stores, userID, onTurn, timeRemaining, xm); err != nil {
-				return entGame, err
-			}
-		} else {
-			m, err := clientEventToMove(cge, &entGame.Game)
-			if err != nil {
-				shadowUnparsedMove(ctx, entGame, cge, err)
-				return entGame, err
-			}
-
-			err = PlayMove(withClientEvent(ctx, cge), entGame, stores, userID, onTurn, timeRemaining, m)
-			if err != nil {
 				return entGame, err
 			}
 		}
@@ -971,7 +718,7 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 		}
 
 		// For correspondence games, send real-time update with new playerOnTurn
-		if entGame.IsCorrespondence() && entGame.Game.Playing() != macondopb.PlayState_GAME_OVER {
+		if entGame.IsCorrespondence() && entGame.Playing() != macondopb.PlayState_GAME_OVER {
 			metadata, err := stores.GameStore.GetMetadata(ctx, entGame.GameID())
 			if err != nil {
 				log.Err(err).Msg("error-getting-metadata-for-correspondence-update")
@@ -980,11 +727,11 @@ func handleEventAfterLockingGame(ctx context.Context, stores *stores.Stores, use
 				// mid-game. Populate the live fields the lobby list needs (whose
 				// turn, current scores, time bank) so the update doesn't wipe them
 				// on the client. Mirrors ListActiveCorrespondenceForUser.
-				playerOnTurn := uint32(entGame.Game.PlayerOnTurn())
+				playerOnTurn := uint32(entGame.PlayerOnTurn())
 				metadata.PlayerOnTurn = &playerOnTurn
 				metadata.Scores = []int32{
-					int32(entGame.Game.PointsFor(0)),
-					int32(entGame.Game.PointsFor(1)),
+					int32(entGame.PointsFor(0)),
+					int32(entGame.PointsFor(1)),
 				}
 				// Clone: the payload is serialized downstream (async), while the
 				// live game's TimeBank slice is mutated in place on later turns.
@@ -1037,14 +784,14 @@ func TimedOut(ctx context.Context, stores *stores.Stores, timedout string, gameI
 		log.Err(err).Str("gid", gameID).Msg("timed-out-get-game-failed")
 		return err
 	}
-	if entGame.Game.Playing() == macondopb.PlayState_GAME_OVER {
+	if entGame.Playing() == macondopb.PlayState_GAME_OVER {
 		log.Debug().Msg("game not active anymore.")
 		return nil
 	}
-	onTurn := entGame.Game.PlayerOnTurn()
+	onTurn := entGame.PlayerOnTurn()
 
 	// Ensure that it is actually the correct player's turn
-	if entGame.Game.PlayerIDOnTurn() != timedout {
+	if entGame.PlayerIDOnTurn() != timedout {
 		return errNotOnTurn
 	}
 	if !entGame.TimeRanOut(onTurn) {
@@ -1055,10 +802,10 @@ func TimedOut(ctx context.Context, stores *stores.Stores, timedout string, gameI
 	// Ok, the time did run out after all.
 
 	// If opponent played out, auto-pass instead of forfeiting.
-	if entGame.Game.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
+	if entGame.Playing() == macondopb.PlayState_WAITING_FOR_FINAL_PASS {
 		log.Debug().Msg("timed out, so auto-passing instead of forfeiting")
 		_, err = handleEventAfterLockingGame(withTimeoutPass(ctx), stores,
-			entGame.Game.PlayerIDOnTurn(), &pb.ClientGameplayEvent{
+			entGame.PlayerIDOnTurn(), &pb.ClientGameplayEvent{
 				Type:   pb.ClientGameplayEvent_PASS,
 				GameId: gameID,
 			}, entGame)

@@ -5,10 +5,10 @@ import (
 	"time"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/macondo/move"
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -43,9 +43,9 @@ func TestAdjudicateLoadsTheGameInsideTheLock(t *testing.T) {
 	// The move in progress: a pass, played and saved under the lock.
 	mover, err := gs.stores.GameStore.Get(ctx, gid)
 	is.NoErr(err)
-	onTurn := mover.Game.PlayerOnTurn()
-	pass := move.NewPassMove(mover.Game.RackFor(onTurn).TilesOn(), mover.Game.Alphabet())
-	err = gameplay.PlayMove(ctx, mover, gs.stores, mover.Game.PlayerIDOnTurn(), onTurn,
+	onTurn := mover.PlayerOnTurn()
+	pass := xwordgame.NewPassMove()
+	err = gameplay.PlayMove(ctx, mover, gs.stores, mover.PlayerIDOnTurn(), onTurn,
 		mover.TimeRemaining(onTurn), pass)
 	is.NoErr(err)
 	gameLock.Unlock(ctx)

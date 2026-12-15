@@ -15,6 +15,7 @@ import (
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -32,20 +33,20 @@ func wordCheckGameIn(t *testing.T, rule macondopb.ChallengeRule, variant macondo
 	if p := os.Getenv("MACONDO_DATA_PATH"); p != "" {
 		cfg.Set(macondoconfig.ConfigDataPath, p)
 	}
-	rules, err := macondogame.NewBasicGameRules(cfg, lexicon, board.CrosswordGameLayout,
-		dist, macondogame.CrossScoreOnly, variant)
-	if err != nil {
-		t.Fatal(err)
+	req := &ipc.GameRequest{
+		Lexicon:       lexicon,
+		ChallengeRule: rule,
+		Rules: &ipc.GameRules{BoardLayoutName: board.CrosswordGameLayout,
+			LetterDistributionName: dist, VariantName: string(variant)},
 	}
-	mcg, err := macondogame.NewGame(rules, []*macondopb.PlayerInfo{
+	hist, ref, err := xwordbridge.DealGame(cfg, req, []*macondopb.PlayerInfo{
 		{Nickname: "one", UserId: "u1"},
 		{Nickname: "two", UserId: "u2"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	mcg.StartGame()
-	return entity.NewGame(mcg, &ipc.GameRequest{ChallengeRule: rule})
+	return entity.NewGame(hist, ref, req)
 }
 
 func deniedFor(err error) bool {
@@ -168,19 +169,4 @@ func TestWordCheckLimiterSweep(t *testing.T) {
 	is.True(!l.allow("busy", later))
 	_, kept := l.recent["idle"]
 	is.True(!kept)
-}
-
-// An exchange of nothing is refused before it reaches macondo, which would
-// take it as a scoreless exchange.
-func TestEmptyExchangeIsRefused(t *testing.T) {
-	g := wordCheckGame(t, macondopb.ChallengeRule_DOUBLE, macondogame.VarClassic)
-	_, err := clientEventToMove(&ipc.ClientGameplayEvent{Type: ipc.ClientGameplayEvent_EXCHANGE}, &g.Game)
-	if err != errEmptyExchange {
-		t.Errorf("got %v, want errEmptyExchange", err)
-	}
-	rack := g.Game.RackFor(g.Game.PlayerOnTurn()).String()
-	if _, err := clientEventToMove(&ipc.ClientGameplayEvent{
-		Type: ipc.ClientGameplayEvent_EXCHANGE, Tiles: rack[:1]}, &g.Game); err != nil {
-		t.Errorf("exchanging one tile: %v", err)
-	}
 }

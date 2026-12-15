@@ -1,17 +1,16 @@
 package game
 
-// Loading xwordgame's position for a game it decides (XWORDGAME_REFEREE,
-// docs/mikado/referee_phase2_plan.md).
+// Building xwordgame's position for a loaded game.
 
 import (
 	"context"
 	"fmt"
-	"strings"
-	"sync/atomic"
 
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/rs/zerolog"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
-	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
@@ -19,59 +18,75 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// refereeFor builds xwordgame's position for a live game it decides, from
-// the game's turn rows -- read in the same statement as its games row -- or
-// returns nil, and macondo decides this move as it always did.
+// buildPosition sets entGame.Referee, xwordgame's position and the game's
+// rules, for a game whose history is loaded.
 //
-// It serves only a position it can vouch for: one rebuilt from turn rows that
-// account for every event in the history, and that agrees with the macondo
-// game just rebuilt from the history, field by field (the comparison the load
-// shadow has made on every load). Anything else -- rules that don't load,
-// rows missing or torn, a disagreement -- is logged as referee-load-fallback
-// with the reason.
-func (s *DBStore) refereeFor(ctx context.Context, g models.Game, turnRows [][]byte,
-	entGame *entity.Game) *entity.Referee {
+// A live game's position comes from its turn rows, read in the same statement
+// as its games row, when they account for every event in the history;
+// otherwise from replaying the history, which holds the same events. A live
+// game whose position can't be built at all can't be played, and is an error.
+//
+// A finished game's comes from replaying its history. If that fails the game
+// is still served for reading, with no position: the accessors on
+// entity.Game fall back to what the history records.
+func (s *DBStore) buildPosition(ctx context.Context, g models.Game, turnRows [][]byte,
+	entGame *entity.Game) error {
 
-	cfg, err := config.Ctx(ctx)
-	if err != nil || entGame.GameEndReason != pb.GameEndReason_NONE ||
-		!cfg.RefereeServes(entGame.IsCorrespondence()) {
+	log := zerolog.Ctx(ctx)
+	span := trace.SpanFromContext(ctx)
+	hist := entGame.History()
+	spec := specFor(hist, entGame.GameReq)
+
+	if entGame.GameEndReason != pb.GameEndReason_NONE {
+		rules, err := xwordbridge.RulesFor(s.cfg.MacondoConfig(), spec)
+		if err == nil {
+			var res *xwordbridge.ReplayResult
+			res, err = xwordbridge.ReplayHistory(hist, rules, nil)
+			if err == nil {
+				entGame.Referee = &entity.Referee{State: res.State, Rules: rules}
+				span.SetAttributes(attribute.String("game.position.source", "history"))
+				return nil
+			}
+		}
+		log.Warn().Err(err).Str("gameID", g.Uuid.String).Msg("finished-game-replay-failed")
+		span.SetAttributes(attribute.String("game.position.source", "none"))
 		return nil
 	}
-	ref, why := s.buildReferee(g, turnRows, entGame)
-	if ref == nil {
-		refereeFallbacks.Add(1)
-		zerolog.Ctx(ctx).Warn().Str("gameID", g.Uuid.String).Str("reason", why).
-			Msg("referee-load-fallback")
-	}
-	return ref
-}
 
-var refereeFallbacks atomic.Int64
-
-// RefereeFallbacks is how many loads of a game xwordgame was to decide fell
-// back to macondo, since the process started.
-func RefereeFallbacks() int64 { return refereeFallbacks.Load() }
-
-func (s *DBStore) buildReferee(g models.Game, turnRows [][]byte, entGame *entity.Game) (*entity.Referee, string) {
-	if len(g.LastKnownRacks) != xwordgame.MaxPlayers {
-		return nil, "no last known racks"
-	}
-	hist := entGame.History()
-	spec := xwordbridge.SpecFromHistory(hist)
-	if spec.Lexicon == "" && entGame.GameReq != nil {
-		spec.Lexicon = entGame.GameReq.Lexicon
-	}
 	rules, err := xwordbridge.RulesForLive(s.cfg.MacondoConfig(), spec)
 	if err != nil {
-		return nil, "rules: " + err.Error()
+		return fmt.Errorf("game %s: rules: %w", g.Uuid.String, err)
+	}
+	st, why := fromTurnRows(g, turnRows, hist, rules)
+	source := "turns"
+	if st == nil {
+		// Never seen in production since every live game has had turn rows
+		// (checked 2026-12-13), so it is logged: it means rows went missing.
+		log.Warn().Str("gameID", g.Uuid.String).Str("reason", why).Msg("game-position-from-history")
+		res, err := xwordbridge.ReplayHistory(hist, rules, nil)
+		if err != nil {
+			return fmt.Errorf("game %s: no position (turn rows: %s; history: %w)", g.Uuid.String, why, err)
+		}
+		st, source = res.State, "history"
+	}
+	span.SetAttributes(attribute.String("game.position.source", source))
+	entGame.Referee = &entity.Referee{State: st, Rules: rules}
+	return nil
+}
+
+// fromTurnRows rebuilds a live game's position from its turn rows, or says
+// why it can't.
+func fromTurnRows(g models.Game, turnRows [][]byte, hist *macondopb.GameHistory,
+	rules *xwordgame.Rules) (*xwordgame.State, string) {
+
+	if len(g.LastKnownRacks) != xwordgame.MaxPlayers {
+		return nil, "no last known racks"
 	}
 	events, err := xwordbridge.DecodeTurns(turnRows)
 	if err != nil {
 		return nil, "decoding turns: " + err.Error()
 	}
 	if len(events) != len(hist.Events) {
-		// Expected for games already under way when dual-write began, and
-		// for a read landing between the two commits of a move.
 		return nil, fmt.Sprintf("%d turn rows for %d events", len(events), len(hist.Events))
 	}
 	if xwordbridge.HasTerminalEvent(events) {
@@ -80,25 +95,39 @@ func (s *DBStore) buildReferee(g models.Game, turnRows [][]byte, entGame *entity
 	res, err := xwordbridge.StateFromTurns(xwordbridge.TurnsInput{
 		Events:         events,
 		LastKnownRacks: append([]string(nil), g.LastKnownRacks...),
-		GameEnded:      false,
 	}, rules, nil)
 	if err != nil {
 		return nil, "rebuilding from turns: " + err.Error()
 	}
-	served, err := xwordbridge.StateFromGame(&entGame.Game)
-	if err != nil {
-		return nil, "reading macondo's position: " + err.Error()
+	return res.State, ""
+}
+
+// specFor is a game's rules by name: from its history, then its request for
+// what a history from before a field existed leaves out, then macondo's
+// defaults.
+func specFor(hist *macondopb.GameHistory, req *entity.GameRequest) xwordbridge.RulesSpec {
+	spec := xwordbridge.RulesSpec{
+		Lexicon:            hist.Lexicon,
+		BoardLayout:        hist.BoardLayout,
+		LetterDistribution: hist.LetterDistribution,
+		Variant:            hist.Variant,
+		ChallengeRule:      hist.ChallengeRule,
 	}
-	if divs := xwordbridge.DivergencesVsReconstruction(res.State, served,
-		xwordbridge.ReconstructionOpts{
-			LastEvent:         xwordbridge.LastMeaningfulEvent(events),
-			PlayStateReliable: true,
-		}); len(divs) > 0 {
-		parts := make([]string, len(divs))
-		for i, d := range divs {
-			parts[i] = d.String()
+	if req != nil && req.GameRequest != nil {
+		if spec.Lexicon == "" {
+			spec.Lexicon = req.Lexicon
 		}
-		return nil, "disagrees with macondo: " + strings.Join(parts, "; ")
+		if r := req.Rules; r != nil {
+			if spec.BoardLayout == "" {
+				spec.BoardLayout = r.BoardLayoutName
+			}
+			if spec.LetterDistribution == "" {
+				spec.LetterDistribution = r.LetterDistributionName
+			}
+			if spec.Variant == "" {
+				spec.Variant = r.VariantName
+			}
+		}
 	}
-	return &entity.Referee{State: res.State, Rules: rules}, ""
+	return spec.Defaults()
 }

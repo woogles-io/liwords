@@ -48,10 +48,7 @@ func TestCacheDropsGameWhenSaveFails(t *testing.T) {
 	cache := NewCache(backing)
 
 	play := func(g *entity.Game, coords, word string) {
-		before := len(g.History().Events)
-		_, err := g.PlayScoringMove(coords, word, true)
-		is.NoErr(err)
-		is.NoErr(gstore.StageTurns(g, before, g.History().Events[before:]))
+		playWord(t, gstore, g, coords, word)
 	}
 
 	g, err := cache.Get(ctx, gid)

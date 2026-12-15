@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/domino14/word-golib/tilemapping"
 	"github.com/matryer/is"
 	"go.opentelemetry.io/otel/attribute"
 
@@ -48,7 +47,7 @@ func TestCorrespondenceMovePushesTheTurn(t *testing.T) {
 	ctx := ctxForTests()
 
 	g := gs.reload(t)
-	mover := g.Game.PlayerIDOnTurn()
+	mover := g.PlayerIDOnTurn()
 	var next, moverName string
 	for _, p := range g.History().Players {
 		if p.UserId == mover {
@@ -90,7 +89,7 @@ func turnPush(t *testing.T, c pushCall) turnMsg {
 // deadlineOnTurn is the last moment the player now on turn can move.
 func deadlineOnTurn(t *testing.T, gs *gamesetup) int64 {
 	g := gs.reload(t)
-	return g.Timers.Deadline(g.Game.PlayerOnTurn())
+	return g.Timers.Deadline(g.PlayerOnTurn())
 }
 
 func TestRealTimeMoveDoesNotPush(t *testing.T) {
@@ -102,7 +101,7 @@ func TestRealTimeMoveDoesNotPush(t *testing.T) {
 	ctx := ctxForTests()
 
 	g := gs.reload(t)
-	_, err := gameplay.HandleEvent(ctx, gs.stores, g.Game.PlayerIDOnTurn(), &pb.ClientGameplayEvent{
+	_, err := gameplay.HandleEvent(ctx, gs.stores, g.PlayerIDOnTurn(), &pb.ClientGameplayEvent{
 		Type: pb.ClientGameplayEvent_PASS, GameId: g.GameID()})
 	is.NoErr(err)
 	is.Equal(len(pusher.got()), 0)
@@ -119,12 +118,12 @@ func TestCorrespondenceStartPushesTheFirstTurn(t *testing.T) {
 
 	calls := pusher.got()
 	is.Equal(len(calls), 1)
-	is.Equal(calls[0].user, g.Game.PlayerIDOnTurn())
+	is.Equal(calls[0].user, g.PlayerIDOnTurn())
 	m := turnPush(t, calls[0])
 	is.Equal(m.GameID, g.GameID())
 	loaded, err := stores.GameStore.Get(ctxForTests(), g.GameID())
 	is.NoErr(err)
-	is.Equal(m.Deadline, loaded.Timers.Deadline(loaded.Game.PlayerOnTurn()))
+	is.Equal(m.Deadline, loaded.Timers.Deadline(loaded.PlayerOnTurn()))
 }
 
 func TestRealTimeStartDoesNotPush(t *testing.T) {
@@ -147,15 +146,12 @@ func TestCorrespondenceChallengeKeepingTheTurnPushesNothing(t *testing.T) {
 	ctx := ctxForTests()
 
 	g := gs.reload(t)
-	g.SetChallengeRule(macondopb.ChallengeRule_DOUBLE)
-	racks := []*tilemapping.Rack{
-		tilemapping.RackFromString("AGLSYYZ", g.Alphabet()),
-		tilemapping.RackFromString("AGLSYYZ", g.Alphabet()),
-	}
-	racks[g.Game.PlayerOnTurn()] = tilemapping.RackFromString("ABEJNOR", g.Alphabet())
-	g.SetRacksForBoth(racks)
+	setChallengeRule(t, g, macondopb.ChallengeRule_DOUBLE)
+	racks := []string{"AGLSYYZ", "AGLSYYZ"}
+	racks[g.PlayerOnTurn()] = "ABEJNOR"
+	setRacks(t, g, racks...)
 	is.NoErr(gs.stores.GameStore.Set(ctx, g))
-	mover := g.Game.PlayerIDOnTurn()
+	mover := g.PlayerIDOnTurn()
 	_, err := gameplay.HandleEvent(ctx, gs.stores, mover, &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
 		GameId:         g.GameID(),
@@ -163,7 +159,7 @@ func TestCorrespondenceChallengeKeepingTheTurnPushesNothing(t *testing.T) {
 		MachineLetters: []byte{2, 1, 14, 10, 15, 5, 18}, // BANJOER, a phony
 	})
 	is.NoErr(err)
-	challenger := gs.reload(t).Game.PlayerIDOnTurn()
+	challenger := gs.reload(t).PlayerIDOnTurn()
 	is.True(challenger != mover)
 	is.Equal(len(pusher.got()), 1)
 
@@ -171,6 +167,6 @@ func TestCorrespondenceChallengeKeepingTheTurnPushesNothing(t *testing.T) {
 	_, err = gameplay.HandleEvent(ctx, gs.stores, challenger, &pb.ClientGameplayEvent{
 		Type: pb.ClientGameplayEvent_CHALLENGE_PLAY, GameId: g.GameID()})
 	is.NoErr(err)
-	is.Equal(gs.reload(t).Game.PlayerIDOnTurn(), challenger)
+	is.Equal(gs.reload(t).PlayerIDOnTurn(), challenger)
 	is.Equal(len(pusher.got()), 1)
 }

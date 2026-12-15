@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"lukechampine.com/frand"
 
-	"github.com/domino14/macondo/game"
 	"github.com/domino14/macondo/gen/api/proto/macondo"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -22,6 +21,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/mod"
 	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/tournament"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -204,8 +204,8 @@ func (b *Bus) goHandleBotMove(ctx context.Context, resp *macondo.BotResponse,
 			return
 		}
 		// These should both be the bot:
-		onTurn := g.Game.PlayerOnTurn()
-		userID := g.Game.PlayerIDOnTurn()
+		onTurn := g.PlayerOnTurn()
+		userID := g.PlayerIDOnTurn()
 		// A request can be answered twice (the bot watchdog resends ones it
 		// thinks were lost) or after the game has moved on. Without this a
 		// late answer would be played for whoever is on turn now.
@@ -224,7 +224,13 @@ func (b *Bus) goHandleBotMove(ctx context.Context, resp *macondo.BotResponse,
 		case *macondo.BotResponse_Move:
 			timeRemaining := g.TimeRemaining(onTurn)
 
-			m, err := game.MoveFromEvent(r.Move, g.Alphabet(), g.Board())
+			// A replayed event may record an exchange by its count alone;
+			// a bot's move must name its tiles.
+			if r.Move.Type == macondopb.GameEvent_EXCHANGE && r.Move.Exchanged == "" {
+				log.Error().Str("gid", gid).Msg("bot-exchange-without-tiles")
+				return
+			}
+			m, err := xwordbridge.MoveFromEvent(g.Referee.State, r.Move, g.Alphabet())
 			if err != nil {
 				log.Err(err).Str("gid", gid).Msg("move-from-event-error")
 				return

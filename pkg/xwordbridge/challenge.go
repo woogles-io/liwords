@@ -78,8 +78,7 @@ func PositionBeforeLastPlay(hist *macondopb.GameHistory, r *xwordgame.Rules,
 // play is challenged off the board: the tiles the challengee drew after the
 // phony, which go back to the bag. That is their rack now less what the play
 // left them -- their rack before it (in prev) without the tiles it placed. In
-// machine letter order, so a blank comes first, as gameplay's
-// calculateReturnedTiles has it.
+// machine letter order, so a blank comes first.
 func ReturnedTiles(prev, current *xwordgame.State, challengee int, m *xwordgame.Move,
 	alph *tilemapping.TileMapping) string {
 	var counts [xwordgame.AlphabetSize]int

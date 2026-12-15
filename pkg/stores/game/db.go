@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -25,16 +23,10 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
-	"github.com/woogles-io/liwords/pkg/safego"
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/models"
-	"github.com/woogles-io/liwords/pkg/xwordbridge"
-	"github.com/woogles-io/liwords/pkg/xwordgame"
 
-	macondoconfig "github.com/domino14/macondo/config"
-	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/woogles-io/liwords/pkg/cwgame/board"
 	pkguser "github.com/woogles-io/liwords/pkg/user"
 	gs "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -136,16 +128,10 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	// load landing mid-move would read the row from before the move and the
 	// turns from after it. See the comment on GetGameWithTurns.
 	//
-	// The aggregate is skipped when withTurns is false, so a plain load costs
-	// what it always did.
-	// xwordgame decides a game's moves from its turn rows
-	// (XWORDGAME_REFEREE), so they come with the row whenever it is on for
-	// any kind of game.
-	withTurns := false
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil &&
-		(cfg.ShadowTurnsLoad || cfg.RefereeServes(false) || cfg.RefereeServes(true)) {
-		withTurns = true
-	}
+	// A live game's position is rebuilt from its turn rows, so they always
+	// come with the row. A finished game has none: they are deleted when it is
+	// archived.
+	withTurns := true
 	row, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
 		WithTurns: withTurns,
 		Uuid:      common.ToPGTypeText(id),
@@ -294,538 +280,25 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("game %s has no players", id)
 	}
 
-	if err := rebuildMacondo(ctx, s.cfg.MacondoConfig(), entGame, hist); err != nil {
+	// What macondo filled in for a history that left it out, when it rebuilt
+	// a game from one: an ID (the row's, where macondo made one up) and a
+	// slot per player for their rack.
+	if hist.Uid == "" {
+		hist.Uid = id
+	}
+	if hist.LastKnownRacks == nil {
+		hist.LastKnownRacks = make([]string, len(hist.Players))
+	}
+	entGame.SetHistory(hist)
+	entGame.SetStoredOnTurn(int(g.PlayerOnTurn.Int32))
+	if err := s.buildPosition(ctx, g, row.TurnEvents, entGame); err != nil {
 		span.RecordError(err)
-		log.Err(err).Str("gid", id).Msg("new-from-history-failed")
+		log.Err(err).Str("gid", id).Msg("game-position-failed")
 		return nil, err
 	}
-
 	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
 
-	if withTurns {
-		entGame.Referee = s.refereeFor(ctx, g, row.TurnEvents, entGame)
-		span.SetAttributes(attribute.Bool("game.referee.xwordgame", entGame.Referee != nil))
-	}
-
-	if withTurns {
-		s.spawnShadowLoadFromTurns(ctx, g, row.TurnEvents, entGame)
-	}
-
 	return entGame, nil
-}
-
-// RebuildMacondo replaces g's macondo game with one rebuilt from its own
-// history, as a load does. When xwordgame decides a move (XWORDGAME_REFEREE),
-// it writes the move's events into the history and this brings the macondo
-// copy, which everything else reads, up to date.
-func RebuildMacondo(ctx context.Context, cfg *config.Config, g *entity.Game) error {
-	return rebuildMacondo(ctx, cfg.MacondoConfig(), g, g.History())
-}
-
-// rebuildMacondo builds g's macondo game from hist: its rules from the
-// history and the game request, then a replay of every event.
-func rebuildMacondo(ctx context.Context, mcfg *macondoconfig.Config, entGame *entity.Game,
-	hist *macondopb.GameHistory) error {
-
-	tracer := otel.Tracer("game-store")
-	gamereq := entGame.GameReq
-	lexicon := hist.Lexicon
-	if lexicon == "" {
-		// This can happen for some early games where we didn't migrate this.
-		lexicon = gamereq.Lexicon
-	}
-
-	// Handle cases where Rules might be nil for old games
-	// XXX: this really shouldn't happen but i don't want to crash
-	var boardLayoutName, letterDistributionName, variantName string
-	if gamereq.Rules != nil {
-		boardLayoutName = gamereq.Rules.BoardLayoutName
-		letterDistributionName = gamereq.Rules.LetterDistributionName
-		variantName = gamereq.Rules.VariantName
-	} else {
-		// Use sensible defaults for old games without Rules
-		boardLayoutName = board.CrosswordGameLayout
-		letterDistributionName = "english"
-		variantName = "classic"
-	}
-
-	_, rulesSpan := tracer.Start(ctx, "game.create_rules",
-		trace.WithAttributes(
-			attribute.String("lexicon", lexicon),
-			attribute.String("board_layout", boardLayoutName),
-			attribute.String("letter_dist", letterDistributionName),
-			attribute.String("variant", variantName),
-		),
-	)
-	rules, err := macondogame.NewBasicGameRules(
-		mcfg, lexicon, boardLayoutName,
-		letterDistributionName, macondogame.CrossScoreOnly,
-		macondogame.Variant(variantName))
-	rulesSpan.End()
-	if err != nil {
-		return err
-	}
-
-	// There's a chance the game is over, so we want to get that state before
-	// the following function modifies it.
-	histPlayState := hist.GetPlayState()
-	// We also want to back up the challenge rule.
-	histChallRule := hist.GetChallengeRule()
-	// Temporarily set the challenge rule to SINGLE if it was VOID.
-	// We want to avoid situations where dictionaries may have been mistakenly
-	// updated in place to make some words phonies.
-	// (See RD28, which did not stay constant over time)
-	if histChallRule == macondopb.ChallengeRule_VOID {
-		hist.ChallengeRule = macondopb.ChallengeRule_SINGLE
-	}
-	log.Debug().Interface("old-play-state", histPlayState).Msg("play-state-loading-hist")
-
-	// This function modifies the history. (XXX it probably shouldn't)
-	// It modifies the play state as it plays the game from the beginning.
-	_, historySpan := tracer.Start(ctx, "game.replay_from_history",
-		trace.WithAttributes(
-			attribute.Int("events.count", len(hist.Events)),
-		),
-	)
-	mcg, err := macondogame.NewFromHistory(hist, rules, len(hist.Events))
-	historySpan.End()
-	if err != nil {
-		return err
-	}
-	// XXX: We should probably move this to `NewFromHistory`:
-	mcg.SetBackupMode(macondogame.InteractiveGameplayMode)
-	// Note: we don't need to set the stack length here, as NewFromHistory
-	// above does it.
-
-	entGame.Game = *mcg
-	log.Debug().Interface("history", entGame.History()).Msg("from-state")
-
-	// Finally, restore the play state from the passed-in history. This
-	// might immediately end the game (for example, the game could have timed
-	// out, but the NewFromHistory function doesn't actually handle that).
-	// We could consider changing NewFromHistory, but we want it to be as
-	// flexible as possible for things like analysis mode.
-	entGame.SetPlaying(histPlayState)
-	entGame.History().ChallengeRule = histChallRule
-	entGame.History().PlayState = histPlayState
-
-	return nil
-}
-
-// spawnShadowLoadFromTurns rebuilds this same game from game_turns and diffs
-// the two positions, on the load path, serving neither.
-//
-// The save-path shadow (SpawnShadowCompare) checks that the rows written for a
-// move reproduce that move. This checks the thing that actually has to be true
-// before the turns read path can be switched on: that a game loaded cold, from
-// nothing but its rows and the columns on `games`, is the game we would have
-// served. Those are different claims -- the first can hold on every individual
-// move while the accumulated log still fails to reconstruct the game, if
-// anything was ever written out of order, lost, or duplicated.
-//
-// It also measures the race that disabled this path in the first place, rather
-// than taking it on faith. AppendTurns commits terminal events before Set
-// commits game_end_reason, so a load in between sees an ended log beside a row
-// that says the game is live. That combination cannot occur in a settled
-// database, so it is reported as a torn read and counted -- which turns "we
-// must serialize the writers first" from an assumption into a number.
-func (s *DBStore) spawnShadowLoadFromTurns(ctx context.Context, g models.Game, turnEvents [][]byte, entGame *entity.Game) {
-	work := s.shadowLoadWork(ctx, g, turnEvents, entGame)
-	if work == nil {
-		return
-	}
-	ctx = zerolog.Ctx(ctx).With().Str("gameID", g.Uuid.String).Logger().WithContext(context.WithoutCancel(ctx))
-	safego.Go(ctx, "shadow-load-from-turns", func() { work(ctx) },
-		func(any) { loadShadowCounts.errored.Add(1) })
-}
-
-// shadowLoadWork prepares the comparison and returns it as a closure, or nil if
-// this game is not one to shadow.
-//
-// Split out from the goroutine so a test can run the whole thing -- guards
-// included -- and read the result, rather than racing a background goroutine
-// that only reports through logs.
-func (s *DBStore) shadowLoadWork(ctx context.Context, g models.Game, turnEvents [][]byte, entGame *entity.Game) func(context.Context) {
-	cfg, cfgErr := config.Ctx(ctx)
-	if cfgErr != nil || !cfg.ShadowTurnsLoad {
-		return nil
-	}
-	// Finished games are served from S3 and archived out of game_turns; only
-	// live games would ever be loaded from turns.
-	if pb.GameEndReason(g.GameEndReason.Int32) != pb.GameEndReason_NONE {
-		return nil
-	}
-	if len(g.LastKnownRacks) != xwordgame.MaxPlayers {
-		loadShadowCounts.skipped.Add(1)
-		return nil
-	}
-
-	hist := entGame.History()
-	spec := xwordbridge.SpecFromHistory(hist)
-	if spec.Lexicon == "" && entGame.GameReq != nil {
-		spec.Lexicon = entGame.GameReq.Lexicon
-	}
-	rules, err := xwordbridge.RulesFor(s.cfg.MacondoConfig(), spec)
-	if err != nil {
-		log.Warn().Err(err).Str("gid", g.Uuid.String).Msg("shadow-load-rules-error")
-		loadShadowCounts.skipped.Add(1)
-		return nil
-	}
-	// Snapshot here, not in the goroutine: entGame is about to be handed to a
-	// caller who will play moves into it.
-	want, err := xwordbridge.StateFromGame(&entGame.Game)
-	if err != nil {
-		log.Warn().Err(err).Str("gid", g.Uuid.String).Msg("shadow-load-snapshot-skipped")
-		loadShadowCounts.skipped.Add(1)
-		return nil
-	}
-	racks := append([]string(nil), g.LastKnownRacks...)
-	gid := g.Uuid.String
-	nevents := len(hist.Events)
-
-	return func(ctx context.Context) {
-		s.shadowLoadFromTurns(ctx, gid, turnEvents, rules, want, racks, nevents)
-	}
-}
-
-func (s *DBStore) shadowLoadFromTurns(
-	ctx context.Context,
-	gameID string,
-	turns [][]byte,
-	rules *xwordgame.Rules,
-	want *xwordgame.State,
-	racks []string,
-	wantEventCount int,
-) {
-	log := zerolog.Ctx(ctx)
-
-	// turns came from the same statement as the games row this comparison uses,
-	// so the two cannot be from different moments. Re-reading them here would
-	// put the tear back.
-	if len(turns) == 0 {
-		loadShadowCounts.noTurns.Add(1)
-		return // predates dual-write, or no moves yet
-	}
-
-	events, err := xwordbridge.DecodeTurns(turns)
-	if err != nil {
-		log.Err(err).Str("gid", gameID).Msg("shadow-load-decode-error")
-		loadShadowCounts.errored.Add(1)
-		return
-	}
-
-	// The game row said this game is live. A terminal event in the log
-	// contradicts that, and the only way both can be true at once is a read
-	// landing between the two commits.
-	if xwordbridge.HasTerminalEvent(events) {
-		log.Warn().Str("gid", gameID).Int("turns", len(events)).
-			Msg("shadow-load-torn: terminal event in turns while games row says live")
-		loadShadowCounts.torn.Add(1)
-		return
-	}
-	if len(turns) != wantEventCount {
-		// Also expected mid-write, and separately expected for games that were
-		// in flight when dual-write was switched on.
-		lvl := log.Warn()
-		if len(turns) > wantEventCount {
-			lvl = log.Error()
-			loadShadowCounts.moreRows.Add(1)
-		} else {
-			loadShadowCounts.fewerRows.Add(1)
-		}
-		lvl.Str("gid", gameID).Int("want", wantEventCount).Int("got", len(turns)).
-			Msg("shadow-load-count-mismatch")
-		return
-	}
-
-	res, err := xwordbridge.StateFromTurns(xwordbridge.TurnsInput{
-		Events:         events,
-		LastKnownRacks: racks,
-		GameEnded:      false, // the games row said live, and no terminal event contradicts it
-	}, rules, nil)
-	if err != nil {
-		log.Err(err).Str("gid", gameID).Msg("shadow-load-rebuild-error")
-		loadShadowCounts.errored.Add(1)
-		return
-	}
-
-	// The served side is a macondo history reconstruction, so the fields its
-	// rebuild does not maintain are excluded -- but its play state is not one
-	// of them: DBStore.Get overwrites whatever the rebuild derived with the
-	// stored value, and that is exactly the field worth diffing.
-	divs := xwordbridge.DivergencesVsReconstruction(res.State, want,
-		xwordbridge.ReconstructionOpts{
-			LastEvent:         xwordbridge.LastMeaningfulEvent(events),
-			PlayStateReliable: true,
-		})
-	if len(divs) == 0 {
-		log.Debug().Str("gid", gameID).Int("turns", len(events)).Msg("shadow-load-ok")
-		loadShadowCounts.ok.Add(1)
-		return
-	}
-	loadShadowCounts.mismatch.Add(1)
-	ev := log.Error().Str("gid", gameID).Int("turns", len(events))
-	for _, d := range divs {
-		ev = ev.Str("from_turns."+d.Field, d.Ours).Str("served."+d.Field, d.Theirs)
-	}
-	ev.Msg("shadow-load-mismatch")
-}
-
-// Kept only as the record of what went wrong: this assembled a GameHistory and
-// never set PlayState, so proto3's zero value -- PLAYING -- silently overwrote
-// WAITING_FOR_FINAL_PASS. Do not uncomment it. The replacement is
-// xwordbridge.StateFromTurns, which takes the ending as an explicit input.
-//
-// func (s *DBStore) buildHistoryFromTurns(
-// 	ctx context.Context,
-// 	g models.Game,
-// 	turns []models.GetGameTurnsRow,
-// ) (*macondopb.GameHistory, error) {
-// 	tracer := otel.Tracer("game-store")
-// 	_, span := tracer.Start(ctx, "game.build_from_turns",
-// 		trace.WithAttributes(attribute.Int("turns.count", len(turns))),
-// 	)
-// 	defer span.End()
-//
-// 	events := make([]*macondopb.GameEvent, len(turns))
-// 	for i, t := range turns {
-// 		evt, err := xwordbridge.DecodeTurn(t.Event)
-// 		if err != nil {
-// 			span.RecordError(err)
-// 			return nil, fmt.Errorf("buildHistoryFromTurns: unmarshal turn %d: %w", i, err)
-// 		}
-// 		events[i] = evt
-// 	}
-//
-// 	players := make([]*macondopb.PlayerInfo, len(g.Quickdata.PlayerInfo))
-// 	for i, pi := range g.Quickdata.PlayerInfo {
-// 		players[i] = &macondopb.PlayerInfo{
-// 			Nickname: pi.Nickname,
-// 			UserId:   pi.UserId,
-// 		}
-// 	}
-//
-// 	gamereq := g.GameRequest.GameRequest
-// 	var boardLayoutName, letterDistributionName, variantName string
-// 	if gamereq != nil && gamereq.Rules != nil {
-// 		boardLayoutName = gamereq.Rules.BoardLayoutName
-// 		letterDistributionName = gamereq.Rules.LetterDistributionName
-// 		variantName = gamereq.Rules.VariantName
-// 	} else {
-// 		boardLayoutName = board.CrosswordGameLayout
-// 		letterDistributionName = "english"
-// 		variantName = "classic"
-// 	}
-// 	lexicon := ""
-// 	var challengeRule macondopb.ChallengeRule
-// 	if gamereq != nil {
-// 		lexicon = gamereq.Lexicon
-// 		challengeRule = gamereq.ChallengeRule
-// 	}
-//
-// 	hist := &macondopb.GameHistory{
-// 		Events:             events,
-// 		Players:            players,
-// 		Lexicon:            lexicon,
-// 		ChallengeRule:      challengeRule,
-// 		Variant:            variantName,
-// 		BoardLayout:        boardLayoutName,
-// 		LetterDistribution: letterDistributionName,
-// 		LastKnownRacks:     g.LastKnownRacks,
-// 		Uid:                g.Uuid.String,
-// 		// These match what macondo's newHistory() and assembleHistory() set.
-// 		// NewFromHistory only defaults IdAuth when Uid=="", so we must set them
-// 		// explicitly — otherwise games loaded via the turns path end up with
-// 		// IdAuth="" and Version=0, which causes archive-verify-mismatch on game end.
-// 		IdAuth:      archivedIdAuth,
-// 		Version:     archivedVersion,
-// 		Description: archivedDesc,
-// 	}
-// 	return hist, nil
-// }
-
-// SpawnShadowCompare launches a shadow-compare goroutine using the post-save
-// state of g. Called by Set once the transaction has committed, at which point
-// game_turns and g.History().Events are at the same count for every game type,
-// finished ones included.
-func (s *DBStore) SpawnShadowCompare(ctx context.Context, g *entity.Game) {
-	cfg, cfgErr := config.Ctx(ctx)
-	if cfgErr != nil || !cfg.ShadowTurns {
-		return
-	}
-
-	hist := g.History()
-	spec := xwordbridge.SpecFromHistory(hist)
-	if spec.Lexicon == "" && g.GameReq != nil {
-		spec.Lexicon = g.GameReq.Lexicon
-	}
-	rules, err := xwordbridge.RulesFor(s.cfg.MacondoConfig(), spec)
-	if err != nil {
-		log.Err(err).Str("gameID", g.GameID()).Msg("shadow-spawn-rules-error")
-		turnsShadowCounts.skipped.Add(1)
-		return
-	}
-
-	// Everything the goroutine needs is read here, on the caller's goroutine.
-	// g is about to keep being played; a shadow that reads it later would be
-	// comparing the turns table against a position that has moved on, and would
-	// report that as a divergence.
-	want, err := xwordbridge.StateFromGame(&g.Game)
-	if err != nil {
-		log.Warn().Err(err).Str("gameID", g.GameID()).Msg("shadow-spawn-snapshot-skipped")
-		turnsShadowCounts.skipped.Add(1)
-		return
-	}
-	// The racks come from the live game rather than from games.last_known_racks,
-	// which the production load path will use. Not because the column is
-	// doubted, but because Set has not committed yet at this point in the move
-	// path, so reading it here would compare against the previous move's racks.
-	// What this shadow is testing is the derivation -- board, scores, the
-	// scoreless counter, and above all the play state -- from the events
-	// actually in the table. (Not per-player turn counts; see
-	// shadowCompareTurns.)
-	racks := make([]string, xwordgame.MaxPlayers)
-	for p := range racks {
-		racks[p] = g.Game.RackLettersFor(p)
-	}
-
-	ctx = zerolog.Ctx(ctx).With().Str("gameID", g.GameID()).Logger().WithContext(context.WithoutCancel(ctx))
-	safego.Go(ctx, "shadow-compare-turns", func() {
-		s.shadowCompareTurns(ctx, g.GameID(), rules, want, racks, len(hist.Events))
-	}, func(any) { turnsShadowCounts.errored.Add(1) })
-}
-
-// shadowCompareTurns rebuilds a position from game_turns rows and compares it,
-// field by field, against the position macondo is actually serving.
-//
-// The comparison it replaced went through macondo on both sides and checked
-// only the turn number and the scores -- and explicitly gave up on the play
-// state, because NewFromHistory does not reconstruct it reliably. That is the
-// exact field the May 2026 incident corrupted, so a shadow that cannot see it
-// is not watching for the failure it exists to catch. Driving xwordgame instead
-// makes the play state comparable, along with the board, the bag and the
-// per-player counters.
-//
-// Runs in a goroutine, reads nothing that can still change, and modifies
-// nothing. Every disagreement is logged at ERROR.
-func (s *DBStore) shadowCompareTurns(
-	ctx context.Context,
-	gameID string,
-	rules *xwordgame.Rules,
-	want *xwordgame.State,
-	racks []string,
-	wantEventCount int,
-) {
-	log := zerolog.Ctx(ctx)
-
-	turns, err := s.queries.GetGameTurns(ctx, gameID)
-	if err != nil {
-		log.Err(err).Str("gameID", gameID).Msg("shadow-turns-load-error")
-		turnsShadowCounts.errored.Add(1)
-		return
-	}
-	if len(turns) > wantEventCount {
-		// The game has moved on since the snapshot. This runs in a goroutine, and
-		// the next move can commit its rows before this query runs -- a bot's
-		// reply often does, within milliseconds. Every "more rows than events"
-		// this used to report in production was that: a real-time bot game, one
-		// row over. Rows are only ever inserted while a game is live, so the
-		// first wantEventCount of them are the ones the snapshot was taken
-		// against, and those are what get compared.
-		//
-		// Rows the history genuinely lacks are the load shadow's to catch: it
-		// reads the games row and the turns in one statement, so the game cannot
-		// move on between the two.
-		turns = turns[:wantEventCount]
-	}
-	if len(turns) == 0 {
-		turnsShadowCounts.noTurns.Add(1)
-		return // game predates dual-write or has no moves yet
-	}
-	if len(turns) < wantEventCount {
-		// In-flight at dual-write cutover -- partial rows, tolerated temporarily.
-		log.Warn().Str("gameID", gameID).
-			Int("want", wantEventCount).Int("got", len(turns)).
-			Msg("shadow-turns-skip: in-flight at dual-write cutover")
-		turnsShadowCounts.fewerRows.Add(1)
-		return
-	}
-
-	raw := make([][]byte, len(turns))
-	for i, t := range turns {
-		raw[i] = t.Event
-	}
-	events, err := xwordbridge.DecodeTurns(raw)
-	if err != nil {
-		log.Err(err).Str("gameID", gameID).Msg("shadow-turns-unmarshal-error")
-		turnsShadowCounts.errored.Add(1)
-		return
-	}
-
-	res, err := xwordbridge.StateFromTurns(xwordbridge.TurnsInput{
-		Events:         events,
-		LastKnownRacks: racks,
-		// Taken from the position being compared against rather than assumed:
-		// the caller skips finished games today, but a shadow that quietly
-		// depended on that would break the day it stopped being true.
-		GameEnded: want.PlayState == xwordgame.GameOver,
-	}, rules, nil)
-	if err != nil {
-		log.Err(err).Str("gameID", gameID).Msg("shadow-turns-rebuild-error")
-		turnsShadowCounts.errored.Add(1)
-		return
-	}
-
-	// Two exclusions. First, per-player turn counts. want is often not a game
-	// macondo played live but one it rebuilt from history -- every
-	// correspondence game, and every game once the cache is gone -- and
-	// macondo's replay loses those counts. In v0.13.5 playMove increments
-	// players[i].turns for placements and passes (game/game.go:582, :644),
-	// while PlayTurn, which NewFromHistory replays through, increments it only
-	// for exchanges (:1144). Nothing in liwords reads the count, so diffing it
-	// only buries real mismatches under false ones.
-	//
-	// Second, the last play's words, unless they can still be challenged: the
-	// game isn't over and nothing has happened since the play. Ending a game
-	// drops them here, since nothing can be challenged any more, while macondo
-	// keeps them; Set runs this for the save that ends a game, so without the
-	// exclusion every game ending on a tile play would be reported. And a pass
-	// or an exchange drops them here, while macondo's replay keeps them
-	// (xwordbridge.DivergencesVsReconstruction has the details), so every save
-	// of a game loaded after a pass would be reported. handleChallenge refuses
-	// a challenge in both cases, so macondo's stale words are never used.
-	// Everything else is compared, play state included.
-	wordsChallengeable := events[len(events)-1].Type == macondopb.GameEvent_TILE_PLACEMENT_MOVE &&
-		!(res.State.PlayState == xwordgame.GameOver && want.PlayState == xwordgame.GameOver)
-	divs := withoutReplayNoise(xwordbridge.CompareStates(res.State, want), wordsChallengeable)
-	if len(divs) == 0 {
-		log.Debug().Str("gameID", gameID).Int("turns", len(events)).Msg("shadow-turns-ok")
-		turnsShadowCounts.ok.Add(1)
-		return
-	}
-	turnsShadowCounts.mismatch.Add(1)
-	ev := log.Error().Str("gameID", gameID).Int("turns", len(events))
-	for _, d := range divs {
-		ev = ev.Str("from_turns."+d.Field, d.Ours).Str("live."+d.Field, d.Theirs)
-	}
-	ev.Msg("shadow-turns-mismatch")
-}
-
-// withoutReplayNoise drops the per-player turn-count fields from a comparison,
-// and the last play's words unless they can still be challenged. See
-// shadowCompareTurns for why.
-func withoutReplayNoise(divs []xwordbridge.Divergence, wordsChallengeable bool) []xwordbridge.Divergence {
-	out := divs[:0]
-	for _, d := range divs {
-		if strings.HasPrefix(d.Field, "turns[") {
-			continue
-		}
-		if !wordsChallengeable && d.Field == "lastWordsFormed" {
-			continue
-		}
-		out = append(out, d)
-	}
-	return out
 }
 
 // GetMetadata gets metadata about the game, but does not actually play the game.
@@ -1439,13 +912,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 	// staged, so the next save retries them rather than losing the move.
 	g.ClearPendingTurns(len(pending))
 
-	// Now that the rows are committed, check that they rebuild the game. This
-	// used to run in gameplay right after the events were written, which meant
-	// it had to skip finished games -- the end-of-game events had not been
-	// written yet at that point. Writing everything in one transaction removes
-	// that hole, so the check now covers the end of a game too, which is where
-	// the corruption happened.
-	s.SpawnShadowCompare(ctx, g)
 	return nil
 }
 

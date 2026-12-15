@@ -6,8 +6,8 @@ package xwordbridge
 // in game_turns, every S3 archive and every client's view of a game is a
 // macondo GameEvent; when xwordgame decides moves, these are the events it
 // writes, and they must be the events macondo would have written, field for
-// field, or the history a game is rebuilt from changes meaning. The live
-// shadow (SHADOW_REFEREE) compares them against macondo's on every move.
+// field, or the history a game is rebuilt from changes meaning. The phase 1
+// shadow checked them against macondo's on live traffic.
 //
 // The emitter reads the position before and after the move, because events
 // carry running totals and racks at points in between. When the move drew

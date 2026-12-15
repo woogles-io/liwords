@@ -44,13 +44,7 @@ func playOneMove(t *testing.T, gstore *DBStore, gid, coords, word string) *entit
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := len(entGame.History().Events)
-	if _, err := entGame.PlayScoringMove(coords, word, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := gstore.StageTurns(entGame, before, entGame.History().Events[before:]); err != nil {
-		t.Fatal(err)
-	}
+	playWord(t, gstore, entGame, coords, word)
 	return entGame
 }
 

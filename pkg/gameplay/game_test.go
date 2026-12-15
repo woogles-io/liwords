@@ -9,42 +9,13 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 
 	"github.com/matryer/is"
-	"github.com/woogles-io/liwords/pkg/config"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
-
-func TestCalculateReturnedTiles(t *testing.T) {
-	is := is.New(t)
-	cfg := config.DefaultConfig()
-
-	testcases := []struct {
-		letdist          string
-		playerRack       string
-		lastEventRack    string
-		lastEventTiles   string
-		expectedReturned string
-	}{
-		{"english", "ABCCDEF", "CCDJMUY", "JUM.Y", "ABEF"},
-		{"english", "ZY??YVA", "VYAYNKE", "KA.VYEN", "??AVYZ"},
-		{"english", "BEFITAR", "DANGLES", "GEN..DL.A....S", "ABEFIRT"},
-		// machine letter order puts the cedilla C right after the C, where
-		// the order of the labels' bytes would put it after the Z
-		{"catalan", "ÇAZ?C", "", "", "?ACÇZ"},
-	}
-
-	for _, tc := range testcases {
-		tiles, err := calculateReturnedTiles(cfg, tc.letdist, tc.playerRack, tc.lastEventRack, tc.lastEventTiles)
-		is.NoErr(err)
-		is.Equal(tiles, tc.expectedReturned)
-	}
-
-}
 
 func TestChallengeResultLine(t *testing.T) {
 	is := is.New(t)
 	is.Equal(challengeResultLine(true, ""), "Challenged play was valid")
-	// the tiles stay in calculateReturnedTiles's machine letter order, the
-	// blanks first
+	// the tiles stay in machine letter order, the blanks first
 	is.Equal(challengeResultLine(false, "??AVYZ"), "Play was challenged off the board! Returned tiles: ??AVYZ")
 	// a play that drew nothing, from an empty bag, returns nothing
 	is.Equal(challengeResultLine(false, ""), "Play was challenged off the board!")
