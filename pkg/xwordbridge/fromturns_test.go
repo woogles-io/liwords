@@ -2,16 +2,15 @@ package xwordbridge
 
 // The corpus, driven through the production shape.
 //
-// TestCorpusReplayMatchesMacondo feeds ReplayHistory a GameHistory. Production
-// will feed StateFromTurns a list of game_turns rows plus three columns off the
-// games row. Those are not the same input, and the difference is exactly where
-// the May 2026 bug lived -- so it is worth verifying the shape that will
-// actually run, not the one that is convenient to test.
+// TestCorpusReplay feeds ReplayHistory a GameHistory. Production feeds
+// StateFromTurns a list of game_turns rows plus three columns off the games
+// row. Those are not the same input, and the difference is exactly where
+// the May 2026 bug lived -- so it is worth verifying the shape that
+// actually runs, not the one that is convenient to test.
 
 import (
 	"testing"
 
-	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -66,7 +65,7 @@ func TestCorpusFromTurnsMatchesFromHistory(t *testing.T) {
 	}
 
 	for _, cg := range games {
-		r, _, err := rulesForHistory(t, cg.hist)
+		r, err := rulesForHistory(t, cg.hist)
 		if err != nil {
 			skipped++
 			continue
@@ -82,7 +81,7 @@ func TestCorpusFromTurnsMatchesFromHistory(t *testing.T) {
 			note(reasons, "from-turns: "+truncate(err.Error()), cg.uuid)
 			continue
 		}
-		divs := CompareStates(got.State, want.State)
+		divs := diffStates(got.State, want.State)
 		if len(divs) == 0 {
 			matched++
 			continue
@@ -122,7 +121,7 @@ func TestFromTurnsKeepsWaitingForFinalPass(t *testing.T) {
 		if cg.endReason != 0 {
 			continue // only games still in progress can be waiting
 		}
-		r, _, err := rulesForHistory(t, cg.hist)
+		r, err := rulesForHistory(t, cg.hist)
 		if err != nil {
 			continue
 		}
@@ -139,55 +138,6 @@ func TestFromTurnsKeepsWaitingForFinalPass(t *testing.T) {
 		checked++
 	}
 	t.Logf("%d games waiting for a final pass, all preserved", checked)
-}
-
-// games.player_on_turn is carried as a cross-check on the derivation. If it
-// fires in production the derivation is wrong; if it never fires, the column is
-// redundant and can be dropped.
-//
-// The stand-in for the column here is macondo's reconstruction, since the
-// corpus export does not carry it -- and that stand-in is known to be wrong in
-// one specific way: PlayToTurn advances the player on turn after every event it
-// processes, including a time penalty, which is not a turn. So disagreement is
-// only tolerated on games that are already over, where whose turn it is has no
-// meaning.
-func TestFromTurnsAgreesWithStoredPlayerOnTurn(t *testing.T) {
-	games := loadCorpus(t)
-	disagreed, checked := 0, 0
-
-	for _, cg := range games {
-		r, mrules, err := rulesForHistory(t, cg.hist)
-		if err != nil {
-			continue
-		}
-		// macondo's reconstruction stands in for the games row here, since the
-		// corpus export does not carry player_on_turn.
-		mg, err := macondogame.NewFromHistory(cg.hist, mrules, len(cg.hist.Events))
-		if err != nil {
-			continue
-		}
-		in := asTurnsInput(t, cg)
-		in.PlayerOnTurn = mg.PlayerOnTurn()
-		in.PlayerOnTurnKnown = true
-
-		got, err := StateFromTurns(in, r, nil)
-		if err != nil {
-			continue
-		}
-		checked++
-		if !got.OnTurnDisagreed {
-			continue
-		}
-		disagreed++
-		t.Logf("  %s: derived %d, stored %d, last event %s, playState %s",
-			cg.uuid, got.State.OnTurn, got.StoredOnTurn,
-			cg.hist.Events[len(cg.hist.Events)-1].Type, got.State.PlayState)
-		if got.State.PlayState != xwordgame.GameOver {
-			t.Errorf("%s: player-on-turn disagrees on a game still in progress", cg.uuid)
-		}
-	}
-	t.Logf("%d games checked, %d disagreed on player-on-turn (all on finished games)",
-		checked, disagreed)
 }
 
 // Both encodings have to be readable while the two writes overlap.

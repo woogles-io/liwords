@@ -13,7 +13,8 @@ import (
 // The time penalty event is liwords' own (gameplay's end of game), so this
 // pins it to the fields liwords writes there.
 func TestTimePenaltyEvent(t *testing.T) {
-	_, s, r := newGamePair(t, parityConfigs[0], 1)
+	r := testRules(t, classicEnglish)
+	s := dealtState(t, r, 1)
 	alph := r.LetterDistribution.TileMapping()
 	s.Scores = [xwordgame.MaxPlayers]int32{300, 250}
 	if _, err := s.ApplyTimePenalty(r, 1, 30); err != nil {
@@ -30,7 +31,7 @@ func TestTimePenaltyEvent(t *testing.T) {
 }
 
 func TestFinalResult(t *testing.T) {
-	_, s, _ := newGamePair(t, parityConfigs[0], 1)
+	s := dealtState(t, testRules(t, classicEnglish), 1)
 	for _, c := range []struct {
 		scores  [xwordgame.MaxPlayers]int32
 		decided int8

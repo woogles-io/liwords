@@ -142,14 +142,11 @@ type State struct {
 	// is what returnPhony checks to make sure it is restoring the immediately
 	// preceding position.
 	//
-	// This is deliberately not macondo's Turn(), which is an index into its
-	// event history: it also advances for challenge events and for the
-	// synthetic events written at the end of a game -- one for an end-rack
-	// bonus, two for the scoreless-turn penalties. So the two part company
-	// after any challenge and at the end of every game. Counting log entries in
-	// a field that describes a position is the coupling this package exists to
-	// avoid, so xwordbridge.Compare checks PlayerTurns instead, which does mean
-	// the same thing in both engines.
+	// This is deliberately not an index into the event log, which also
+	// advances for challenge events and for the synthetic events written at
+	// the end of a game -- one for an end-rack bonus, two for the
+	// scoreless-turn penalties. Counting log entries in a field that describes
+	// a position is the coupling this package exists to avoid.
 	TurnNum uint16
 
 	ScorelessTurns uint8

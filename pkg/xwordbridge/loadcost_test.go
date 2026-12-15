@@ -11,9 +11,9 @@ package xwordbridge
 //	go test ./pkg/xwordbridge/ -run XXX -bench BenchmarkLoad -benchmem
 
 import (
-	"math/rand/v2"
 	"testing"
 
+	"github.com/domino14/macondo/gcgio"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -21,46 +21,22 @@ import (
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 )
 
-// playedOutGame drives a full random game through macondo and returns its
-// history, so the event count is whatever a real game produces rather than a
-// number chosen to flatter one side.
+// playedOutGame is a whole game played over the board, read from a GCG, so the
+// event count is whatever a real game produces rather than a number chosen to
+// flatter the replay.
 func playedOutGame(tb testing.TB) (*macondopb.GameHistory, *xwordgame.Rules) {
 	tb.Helper()
-	pc := parityConfigs[0] // classic english CSW21
-	t, ok := tb.(*testing.T)
-	if !ok {
-		// newGamePair wants a *testing.T; benchmarks build the fixture through
-		// a throwaway one.
-		t = &testing.T{}
+	cfg := testConfig(tb)
+	hist, err := gcgio.ParseGCG(cfg, "testdata/r1_mike.gcg")
+	if err != nil {
+		tb.Fatal(err)
 	}
-	g, s, r := newGamePair(t, pc, 1)
-	maxLtr := maxTile(r.LetterDistribution)
-	rng := rand.New(rand.NewPCG(1, 2))
-
-	alph := r.LetterDistribution.TileMapping()
-	for turn := 0; turn < 200 && s.PlayState != xwordgame.GameOver; turn++ {
-		m := randomLegalMove(s, r, rng, maxLtr)
-		mm, err := macondoMove(g, s, m, alph, r.LetterDistribution)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		if _, err := s.ApplyMove(r, rng, m); err != nil {
-			continue
-		}
-		if err := g.PlayMove(mm, true, 0); err != nil {
-			tb.Fatal(err)
-		}
-		theirs, err := StateFromGame(g)
-		if err != nil {
-			tb.Fatal(err)
-		}
-		for p := range xwordgame.MaxPlayers {
-			if err := s.AssignRack(p, theirs.Rack(p)); err != nil {
-				tb.Fatal(err)
-			}
-		}
+	hist.ChallengeRule = macondopb.ChallengeRule_FIVE_POINT
+	r, err := RulesFor(cfg, SpecFromHistory(hist))
+	if err != nil {
+		tb.Fatal(err)
 	}
-	return g.History(), r
+	return hist, r
 }
 
 // BenchmarkLoadByReplay is the cost of rebuilding a position from the event

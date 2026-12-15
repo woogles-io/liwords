@@ -49,3 +49,29 @@ func TestRulesForLiveLoadsTheVariantsLexicon(t *testing.T) {
 		t.Errorf("wordsmog got %T, want the .kad", r.Lexicon)
 	}
 }
+
+func TestChallengeRuleFromMacondo(t *testing.T) {
+	for _, c := range []struct {
+		in   macondopb.ChallengeRule
+		want xwordgame.ChallengeRule
+	}{
+		{macondopb.ChallengeRule_VOID, xwordgame.ChallengeRuleVoid},
+		{macondopb.ChallengeRule_SINGLE, xwordgame.ChallengeRuleSingle},
+		{macondopb.ChallengeRule_DOUBLE, xwordgame.ChallengeRuleDouble},
+		{macondopb.ChallengeRule_FIVE_POINT, xwordgame.ChallengeRuleFivePoint},
+		{macondopb.ChallengeRule_TEN_POINT, xwordgame.ChallengeRuleTenPoint},
+		{macondopb.ChallengeRule_TRIPLE, xwordgame.ChallengeRuleTriple},
+	} {
+		got, err := ChallengeRuleFromMacondo(c.in)
+		if err != nil || got != c.want {
+			t.Errorf("%v: got %v, %v", c.in, got, err)
+		}
+		// The names line up too, or a log line would mislead.
+		if got.String() != c.in.String() {
+			t.Errorf("%v is named %q here", c.in, got.String())
+		}
+	}
+	if _, err := ChallengeRuleFromMacondo(macondopb.ChallengeRule(99)); err == nil {
+		t.Error("an unknown rule converted")
+	}
+}
