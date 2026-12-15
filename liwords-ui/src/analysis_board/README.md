@@ -18,9 +18,11 @@ broadcasts); this folder links to it.
   counts them: Macondo has a turn for each event.
 - It is its own page, `/analysis-board/web.html`, reached by a full page
   load: it needs headers no other page should have.
-- It reads cross-tables' annotated games through Woogles
-  (`CrossTablesService`, `pkg/crosstables`): cross-tables lets no other
-  site's pages read it.
+- It reads cross-tables' annotated games itself, from cross-tables' API
+  (`api.cross-tables.com`) and its `annotatedGcg` function, which any
+  site's pages may read. Boards up to Macondo v1.0.5 read them through
+  Woogles instead (`CrossTablesService`, `pkg/crosstables`, which reads
+  the same API), and it can go once no pinned board does.
 
 ## Trying it locally
 

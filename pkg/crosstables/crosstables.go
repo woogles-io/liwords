@@ -1,20 +1,22 @@
 // Package crosstables talks to cross-tables.com, the North American
-// crossword game ratings and results site: its annotated games for now.
+// crossword game ratings and results site: its annotated games for now,
+// through its JSON API (https://api.cross-tables.com/; the list's filters
+// and annotated.php are those cross-tables' own pages use), and their GCGs,
+// from the function its pages give them by (annotatedGcg).
 //
 // It is a guest there: it says who it is, keeps what it has read for a
-// while rather than asking again, reads only the pages it needs, and caps
-// what it reads.
+// while rather than asking again, reads only what it needs, and caps what
+// it reads.
 package crosstables
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,16 +24,21 @@ import (
 	"github.com/hashicorp/golang-lru/v2/expirable"
 )
 
-// Site is cross-tables' address.
-const Site = "https://www.cross-tables.com/"
+// API is cross-tables' API's address, and Functions its functions', where
+// its games' GCGs are.
+const (
+	API       = "https://api.cross-tables.com/"
+	Functions = "https://us-central1-xt-firebase.cloudfunctions.net/"
+)
 
-// PerPage is how many games a page of cross-tables' annotated games lists.
+// PerPage is how many games a page of cross-tables' annotated games lists
+// (the API gives at most 200 at a time).
 const PerPage = 100
 
 const (
 	userAgent = "Woogles (https://woogles.io)"
-	// The most a page or GCG is read up to: an annotated game's page is
-	// tens of KB, a list of a hundred games a few hundred.
+	// The most an answer or a GCG is read up to: a list of a hundred games
+	// is tens of KB, an annotated game's answer a few.
 	maxBody = 4 << 20
 	// How long a game or a list is kept. An annotated game can be edited,
 	// so not for long; a list gains games as they are posted.
@@ -44,19 +51,22 @@ var ErrNotFound = errors.New("cross-tables has no such game")
 
 // Client reads cross-tables.
 type Client struct {
-	site  string
-	http  *http.Client
-	games *expirable.LRU[int, *Game]
-	lists *expirable.LRU[string, *List]
+	api       string
+	functions string
+	http      *http.Client
+	games     *expirable.LRU[int, *Game]
+	lists     *expirable.LRU[string, *List]
 }
 
-// NewClient reads the site at site (Site, or a test's server).
-func NewClient(site string) *Client {
+// NewClient reads cross-tables' API at api and its functions at functions
+// (API and Functions, or a test's server).
+func NewClient(api, functions string) *Client {
 	return &Client{
-		site:  strings.TrimSuffix(site, "/") + "/",
-		http:  &http.Client{Timeout: 20 * time.Second},
-		games: expirable.NewLRU[int, *Game](500, nil, gameTTL),
-		lists: expirable.NewLRU[string, *List](200, nil, listTTL),
+		api:       strings.TrimSuffix(api, "/") + "/",
+		functions: strings.TrimSuffix(functions, "/") + "/",
+		http:      &http.Client{Timeout: 20 * time.Second},
+		games:     expirable.NewLRU[int, *Game](500, nil, gameTTL),
+		lists:     expirable.NewLRU[string, *List](200, nil, listTTL),
 	}
 }
 
@@ -66,16 +76,16 @@ type Game struct {
 	// GCG is its GCG, as cross-tables has it: often without the lexicon,
 	// and with the players' nicknames.
 	GCG string
-	// Lexicon is the dictionary its page says it's played in ("" if the
-	// page couldn't be read): cross-tables goes by it, whatever the GCG
+	// Lexicon is the dictionary cross-tables says it's played in ("" if
+	// the API couldn't say): cross-tables goes by it, whatever the GCG
 	// says.
 	Lexicon string
-	// Players are the players' names on its page ("" where unknown).
+	// Players are the players' names ("" where unknown).
 	Players [2]string
 }
 
-// Game reads an annotated game: its GCG, and from its page its lexicon and
-// players' names. A page that can't be read leaves those empty.
+// Game reads an annotated game: from the API its lexicon and players'
+// names, and its GCG. An API that can't say leaves those empty.
 func (c *Client) Game(ctx context.Context, id int) (*Game, error) {
 	if id <= 0 {
 		return nil, ErrNotFound
@@ -84,10 +94,27 @@ func (c *Client) Game(ctx context.Context, id int) (*Game, error) {
 		return g, nil
 	}
 	g := &Game{ID: id}
-	if page, err := c.get(ctx, "annotated.php?u="+strconv.Itoa(id)); err == nil {
-		g.Lexicon, g.Players = parseGamePage(page)
+	var info struct {
+		Error   string `json:"error"`
+		Lexicon string `json:"lexicon"`
+		Player1 string `json:"player1name"`
+		Player2 string `json:"player2name"`
+		Classic bool   `json:"classic"`
 	}
-	gcg, err := c.get(ctx, fmt.Sprintf("annotated/selfgcg/%d/anno%d.gcg", id/100, id))
+	if err := c.getJSON(ctx, "annotated.php?annotatedid="+strconv.Itoa(id), &info); err == nil {
+		if strings.Contains(info.Error, "no annotated game") {
+			return nil, ErrNotFound
+		}
+		g.Lexicon = strings.ToUpper(strings.TrimSpace(info.Lexicon))
+		g.Players = [2]string{strings.TrimSpace(info.Player1), strings.TrimSpace(info.Player2)}
+	}
+	// A "classic" game's GCG is asked for as one's, as its page does.
+	q := url.Values{}
+	q.Set("id", strconv.Itoa(id))
+	if info.Classic {
+		q.Set("classic", "1")
+	}
+	gcg, err := c.get(ctx, c.functions+"annotatedGcg?"+q.Encode())
 	if err != nil {
 		return nil, fmt.Errorf("cross-tables game %d: %w", id, err)
 	}
@@ -110,7 +137,7 @@ type ListedGame struct {
 type List struct {
 	Games []ListedGame
 	Page  int
-	// Pages is how many pages there are, as far as the page's links say.
+	// Pages is how many pages there are.
 	Pages int
 }
 
@@ -120,35 +147,58 @@ type List struct {
 func (c *Client) AnnotatedGames(ctx context.Context, player, lexicon string, page int) (*List, error) {
 	page = max(page, 1)
 	q := url.Values{}
-	q.Set("annodictionary", "any")
+	q.Set("maxcount", strconv.Itoa(PerPage))
+	q.Set("offset", strconv.Itoa((page-1)*PerPage))
 	if lexicon = strings.TrimSpace(lexicon); lexicon != "" {
-		q.Set("annodictionary", lexicon)
+		q.Set("lexicon", lexicon)
 	}
 	if player = strings.TrimSpace(player); player != "" {
-		q.Set("player", player)
+		q.Set("playernamefragment", player)
 	}
-	q.Set("offset", strconv.Itoa((page-1)*PerPage+1))
 	key := q.Encode()
 	if l, ok := c.lists.Get(key); ok {
 		return l, nil
 	}
-	body, err := c.get(ctx, "annolistself.php?"+key)
-	if err != nil {
+	var r struct {
+		Anno []struct {
+			ID      string `json:"id"`
+			Player1 string `json:"player1name"`
+			Player2 string `json:"player2name"`
+			Bingos  string `json:"bingos"`
+			Lexicon string `json:"lexicon"`
+			Video   string `json:"videourl"`
+		} `json:"anno"`
+		Count string `json:"overallcount"`
+	}
+	if err := c.getJSON(ctx, "recentanno.php?"+key, &r); err != nil {
 		return nil, fmt.Errorf("cross-tables' annotated games: %w", err)
 	}
-	l := parseList(body)
-	l.Page = page
-	l.Pages = max(l.Pages, page)
-	if len(l.Games) == 0 {
-		l.Pages = min(l.Pages, page)
+	count, _ := strconv.Atoi(r.Count)
+	l := &List{Games: []ListedGame{}, Page: page, Pages: max(1, (count+PerPage-1)/PerPage)}
+	for _, a := range r.Anno {
+		id, err := strconv.Atoi(a.ID)
+		if err != nil {
+			continue
+		}
+		l.Games = append(l.Games, ListedGame{ID: id, Lexicon: a.Lexicon, Players: [2]string{a.Player1, a.Player2},
+			Bingos: a.Bingos, Video: a.Video != ""})
 	}
 	c.lists.Add(key, l)
 	return l, nil
 }
 
-// get reads a page of the site.
-func (c *Client) get(ctx context.Context, path string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.site+path, nil)
+// getJSON reads an answer of the API into out.
+func (c *Client) getJSON(ctx context.Context, path string, out any) error {
+	body, err := c.get(ctx, c.api+path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(body), out)
+}
+
+// get reads what is at url.
+func (c *Client) get(ctx context.Context, url string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return "", err
 	}
@@ -169,76 +219,7 @@ func (c *Client) get(ctx context.Context, path string) (string, error) {
 		return "", err
 	}
 	if len(b) > maxBody {
-		return "", errors.New("the page is too big")
+		return "", errors.New("the answer is too big")
 	}
 	return string(b), nil
-}
-
-var (
-	gameDictRe     = regexp.MustCompile(`Dictionary:\s*<b>\s*([A-Za-z0-9_]+)\s*</b>`)
-	gameSelectedRe = regexp.MustCompile(`(?s)<select name="dictionary"[^>]*>.*?<option value="([A-Za-z0-9_]+)"\s+SELECTED`)
-	gamePlayerRe   = regexp.MustCompile(`([^<>]+?)\s*<a href='anno\.php\?p=\d+' class='showallanno'>`)
-)
-
-// parseGamePage reads an annotated game's page (annotated.php?u=): its
-// "Dictionary:" (or the dictionary its form has selected), and the
-// players' names before their "(games)" links.
-func parseGamePage(page string) (lexicon string, players [2]string) {
-	if m := gameDictRe.FindStringSubmatch(page); m != nil {
-		lexicon = strings.ToUpper(m[1])
-	} else if m := gameSelectedRe.FindStringSubmatch(page); m != nil {
-		lexicon = strings.ToUpper(m[1])
-	}
-	for i, m := range gamePlayerRe.FindAllStringSubmatch(page, 2) {
-		name := strings.TrimSpace(html.UnescapeString(m[1]))
-		players[i] = strings.TrimSpace(strings.TrimPrefix(name, "vs."))
-	}
-	return lexicon, players
-}
-
-var (
-	listRowRe    = regexp.MustCompile(`(?s)<tr class='row\d' id='row\d+'>(.*?)</tr>`)
-	listGameRe   = regexp.MustCompile(`annotated\.php\?u=(\d+)'>View</a>`)
-	listLexRe    = regexp.MustCompile(`View</a></td><td class='tdc nobr'>.*?</td><td class='tdc nobr'>\s*([A-Za-z0-9_]*)`)
-	listNameRe   = regexp.MustCompile(`results\.php\?p=\d+'>([^<]*)</a>`)
-	listBingosRe = regexp.MustCompile(`(?s)<div style="display: none;">(.*?)</div>`)
-	listOffsetRe = regexp.MustCompile(`annolistself\.php\?[^'"]*offset=(\d+)`)
-)
-
-// parseList reads a page of annotated games (annolistself.php): each row's
-// game, lexicon, players, bingos and whether it has a video; and, from the
-// links to the other pages, how many pages there are. A page starts at an
-// offset counted from 1 (1, 101, 201...), but the link to the last page may
-// start a game sooner, so a link's offset counts the page it falls in,
-// rounded up.
-func parseList(page string) *List {
-	l := &List{Games: []ListedGame{}, Pages: 1}
-	for _, row := range listRowRe.FindAllStringSubmatch(page, -1) {
-		r := row[1]
-		m := listGameRe.FindStringSubmatch(r)
-		if m == nil {
-			continue
-		}
-		id, err := strconv.Atoi(m[1])
-		if err != nil {
-			continue
-		}
-		g := ListedGame{ID: id, Video: strings.Contains(r, "youtube.png")}
-		if m := listLexRe.FindStringSubmatch(r); m != nil {
-			g.Lexicon = m[1]
-		}
-		for i, n := range listNameRe.FindAllStringSubmatch(r, 2) {
-			g.Players[i] = strings.TrimSpace(html.UnescapeString(n[1]))
-		}
-		if m := listBingosRe.FindStringSubmatch(r); m != nil {
-			g.Bingos = strings.Join(strings.Fields(html.UnescapeString(m[1])), " ")
-		}
-		l.Games = append(l.Games, g)
-	}
-	for _, m := range listOffsetRe.FindAllStringSubmatch(page, -1) {
-		if o, err := strconv.Atoi(m[1]); err == nil && o > 0 {
-			l.Pages = max(l.Pages, (o-1+PerPage-1)/PerPage+1)
-		}
-	}
-	return l
 }
