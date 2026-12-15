@@ -262,7 +262,9 @@ export const handleKeyPress = (
   const blankIdx = unplacedTiles.findIndex(isRackBlank);
   let existed = false;
   const typedML = getMachineLetterForKey(normalizedKey, alphabet);
-  const wantsBlank = normalizedKey === key; // User typed uppercase (Shift+letter)
+  // User typed uppercase (Shift+letter). Symbols like "[" have no case, so
+  // they don't count: a multi-letter tile's shortcut should use that tile.
+  const wantsBlank = key !== key.toLowerCase() && normalizedKey === key;
 
   // First priority: if user specifically requested a blank (uppercase) AND blank exists, use it
   if (blankIdx !== -1 && wantsBlank && typedML != null) {
