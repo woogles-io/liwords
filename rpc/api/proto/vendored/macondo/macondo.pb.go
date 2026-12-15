@@ -145,6 +145,12 @@ const (
 	PuzzleTag_POWER_TILE          PuzzleTag = 5
 	PuzzleTag_BINGO_NINE_OR_ABOVE PuzzleTag = 6
 	PuzzleTag_CEL_ONLY            PuzzleTag = 7
+	// POINTS fires when the answer is the top-scoring play by at least score_margin points.
+	PuzzleTag_POINTS PuzzleTag = 8
+	// CEL_PLUS_TWOS fires when every word the answer forms is in the common-word
+	// lexicon, or is a two-letter word in the game's lexicon. It is deliberately
+	// separate from CEL_ONLY, whose meaning downstream consumers already depend on.
+	PuzzleTag_CEL_PLUS_TWOS PuzzleTag = 9
 )
 
 // Enum value maps for PuzzleTag.
@@ -158,6 +164,8 @@ var (
 		5: "POWER_TILE",
 		6: "BINGO_NINE_OR_ABOVE",
 		7: "CEL_ONLY",
+		8: "POINTS",
+		9: "CEL_PLUS_TWOS",
 	}
 	PuzzleTag_value = map[string]int32{
 		"EQUITY":              0,
@@ -168,6 +176,8 @@ var (
 		"POWER_TILE":          5,
 		"BINGO_NINE_OR_ABOVE": 6,
 		"CEL_ONLY":            7,
+		"POINTS":              8,
+		"CEL_PLUS_TWOS":       9,
 	}
 )
 
@@ -205,6 +215,7 @@ const (
 	PEGOutcomeType_PEG_OUTCOME_WIN     PEGOutcomeType = 1
 	PEGOutcomeType_PEG_OUTCOME_DRAW    PEGOutcomeType = 2
 	PEGOutcomeType_PEG_OUTCOME_LOSS    PEGOutcomeType = 3
+	PEGOutcomeType_PEG_OUTCOME_MIXED   PEGOutcomeType = 4
 )
 
 // Enum value maps for PEGOutcomeType.
@@ -214,12 +225,14 @@ var (
 		1: "PEG_OUTCOME_WIN",
 		2: "PEG_OUTCOME_DRAW",
 		3: "PEG_OUTCOME_LOSS",
+		4: "PEG_OUTCOME_MIXED",
 	}
 	PEGOutcomeType_value = map[string]int32{
 		"PEG_OUTCOME_UNKNOWN": 0,
 		"PEG_OUTCOME_WIN":     1,
 		"PEG_OUTCOME_DRAW":    2,
 		"PEG_OUTCOME_LOSS":    3,
+		"PEG_OUTCOME_MIXED":   4,
 	}
 )
 
@@ -495,9 +508,25 @@ const (
 	BotRequest_FAST_ML_BOT                 BotRequest_BotCode = 14
 	BotRequest_RANDOM_BOT_WITH_TEMPERATURE BotRequest_BotCode = 15
 	BotRequest_SIMMING_WITH_ML_EVAL_BOT    BotRequest_BotCode = 16
+	// No-endgame variants: sim only, no preendgame or endgame solver.
+	// Used for controlled experiments isolating midgame sim quality.
+	// With the bag empty they play the static best move, or, when autoplay's
+	// -quickendgame is set, the quick N-ply search every non-solving bot uses.
+	BotRequest_SIMMING_BOT_NO_EG       BotRequest_BotCode = 17
+	BotRequest_SIMMING_INFER_BOT_NO_EG BotRequest_BotCode = 18
 	// custom bots can be used to run custom algorithms.
 	// They should be used with the BotSpec below.
 	BotRequest_CUSTOM_BOT BotRequest_BotCode = 20
+	// Plays the best move all of whose words are in the common-word lexicon,
+	// except that any two-letter word from the game's own lexicon is allowed.
+	// Produces boards a casual player can read while still hooking and
+	// overlapping naturally. Used to generate puzzle positions.
+	BotRequest_COMMON_WORD_PLUS_TWOS_BOT BotRequest_BotCode = 21
+	// Weaker than level 1: each beats the level 1 bot of its kind about one
+	// game in seven (the common-word one for English and German lexicons,
+	// the probabilistic one for the others).
+	BotRequest_LEVEL0_COMMON_WORD_BOT BotRequest_BotCode = 22
+	BotRequest_LEVEL0_PROBABILISTIC   BotRequest_BotCode = 23
 	// This should have probably been number 0.
 	BotRequest_UNKNOWN BotRequest_BotCode = 100
 )
@@ -522,7 +551,12 @@ var (
 		14:  "FAST_ML_BOT",
 		15:  "RANDOM_BOT_WITH_TEMPERATURE",
 		16:  "SIMMING_WITH_ML_EVAL_BOT",
+		17:  "SIMMING_BOT_NO_EG",
+		18:  "SIMMING_INFER_BOT_NO_EG",
 		20:  "CUSTOM_BOT",
+		21:  "COMMON_WORD_PLUS_TWOS_BOT",
+		22:  "LEVEL0_COMMON_WORD_BOT",
+		23:  "LEVEL0_PROBABILISTIC",
 		100: "UNKNOWN",
 	}
 	BotRequest_BotCode_value = map[string]int32{
@@ -543,7 +577,12 @@ var (
 		"FAST_ML_BOT":                 14,
 		"RANDOM_BOT_WITH_TEMPERATURE": 15,
 		"SIMMING_WITH_ML_EVAL_BOT":    16,
+		"SIMMING_BOT_NO_EG":           17,
+		"SIMMING_INFER_BOT_NO_EG":     18,
 		"CUSTOM_BOT":                  20,
+		"COMMON_WORD_PLUS_TWOS_BOT":   21,
+		"LEVEL0_COMMON_WORD_BOT":      22,
+		"LEVEL0_PROBABILISTIC":        23,
 		"UNKNOWN":                     100,
 	}
 )
@@ -1060,8 +1099,12 @@ type BotRequest struct {
 	EvaluationRequest *EvaluationRequest     `protobuf:"bytes,2,opt,name=evaluation_request,json=evaluationRequest,proto3" json:"evaluation_request,omitempty"`
 	BotType           BotRequest_BotCode     `protobuf:"varint,3,opt,name=bot_type,json=botType,proto3,enum=macondo.BotRequest_BotCode" json:"bot_type,omitempty"`
 	MillisRemaining   int32                  `protobuf:"varint,4,opt,name=millis_remaining,json=millisRemaining,proto3" json:"millis_remaining,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Echoed in BotResponse.request_id, so the sender can tell which request a
+	// move answers and drop one that arrives after the game has moved on (a
+	// retried request answered twice, or a move that took too long).
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BotRequest) Reset() {
@@ -1120,6 +1163,13 @@ func (x *BotRequest) GetMillisRemaining() int32 {
 		return x.MillisRemaining
 	}
 	return 0
+}
+
+func (x *BotRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
 }
 
 type EvaluationRequest struct {
@@ -1219,8 +1269,11 @@ type SingleEvaluation struct {
 	PossibleStarPlay bool                   `protobuf:"varint,4,opt,name=possible_star_play,json=possibleStarPlay,proto3" json:"possible_star_play,omitempty"`
 	MissedStarPlay   bool                   `protobuf:"varint,5,opt,name=missed_star_play,json=missedStarPlay,proto3" json:"missed_star_play,omitempty"`
 	TopIsBingo       bool                   `protobuf:"varint,6,opt,name=top_is_bingo,json=topIsBingo,proto3" json:"top_is_bingo,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The main word formed by the top (highest-equity) move, with designated
+	// blanks in lowercase. Empty if the top move is not a tile placement.
+	TopMoveWord   string `protobuf:"bytes,7,opt,name=top_move_word,json=topMoveWord,proto3" json:"top_move_word,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SingleEvaluation) Reset() {
@@ -1295,15 +1348,24 @@ func (x *SingleEvaluation) GetTopIsBingo() bool {
 	return false
 }
 
+func (x *SingleEvaluation) GetTopMoveWord() string {
+	if x != nil {
+		return x.TopMoveWord
+	}
+	return ""
+}
+
 type BotResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Response:
 	//
 	//	*BotResponse_Move
 	//	*BotResponse_Error
-	Response      isBotResponse_Response `protobuf_oneof:"response"`
-	Eval          *Evaluation            `protobuf:"bytes,3,opt,name=eval,proto3" json:"eval,omitempty"`
-	GameId        string                 `protobuf:"bytes,4,opt,name=game_id,json=gameId,proto3" json:"game_id,omitempty"`
+	Response isBotResponse_Response `protobuf_oneof:"response"`
+	Eval     *Evaluation            `protobuf:"bytes,3,opt,name=eval,proto3" json:"eval,omitempty"`
+	GameId   string                 `protobuf:"bytes,4,opt,name=game_id,json=gameId,proto3" json:"game_id,omitempty"`
+	// The request_id of the BotRequest this answers.
+	RequestId     string `protobuf:"bytes,5,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1377,6 +1439,13 @@ func (x *BotResponse) GetGameId() string {
 	return ""
 }
 
+func (x *BotResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
 type isBotResponse_Response interface {
 	isBotResponse_Response()
 }
@@ -1393,6 +1462,229 @@ func (*BotResponse_Move) isBotResponse_Response() {}
 
 func (*BotResponse_Error) isBotResponse_Response() {}
 
+// PuzzleStats holds numeric attributes of a puzzle's answer move.
+// These are stored downstream as queryable columns for curriculum filtering
+// (e.g. WHERE words_formed >= 3 AND score >= 30 AND tws_covered >= 1).
+type PuzzleStats struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	WordsFormed     int32                  `protobuf:"varint,1,opt,name=words_formed,json=wordsFormed,proto3" json:"words_formed,omitempty"`
+	MainWordLength  int32                  `protobuf:"varint,2,opt,name=main_word_length,json=mainWordLength,proto3" json:"main_word_length,omitempty"`
+	TilesPlayed     int32                  `protobuf:"varint,3,opt,name=tiles_played,json=tilesPlayed,proto3" json:"tiles_played,omitempty"`
+	Score           int32                  `protobuf:"varint,4,opt,name=score,proto3" json:"score,omitempty"`
+	EquityAdvantage float64                `protobuf:"fixed64,5,opt,name=equity_advantage,json=equityAdvantage,proto3" json:"equity_advantage,omitempty"`
+	// score_advantage: moves[0].Score - best_score_among_rest (negative if answer is not the top scorer)
+	ScoreAdvantage int32 `protobuf:"varint,6,opt,name=score_advantage,json=scoreAdvantage,proto3" json:"score_advantage,omitempty"`
+	// tiles_played of the top-scoring move (7 = bingo); useful for "top score is a bingo but answer isn't"
+	TopScorePlayTilesPlayed int32 `protobuf:"varint,7,opt,name=top_score_play_tiles_played,json=topScorePlayTilesPlayed,proto3" json:"top_score_play_tiles_played,omitempty"`
+	TwsCovered              int32 `protobuf:"varint,8,opt,name=tws_covered,json=twsCovered,proto3" json:"tws_covered,omitempty"`
+	DwsCovered              int32 `protobuf:"varint,9,opt,name=dws_covered,json=dwsCovered,proto3" json:"dws_covered,omitempty"`
+	DlsCovered              int32 `protobuf:"varint,10,opt,name=dls_covered,json=dlsCovered,proto3" json:"dls_covered,omitempty"`
+	TlsCovered              int32 `protobuf:"varint,11,opt,name=tls_covered,json=tlsCovered,proto3" json:"tls_covered,omitempty"`
+	BonusSquaresCovered     int32 `protobuf:"varint,12,opt,name=bonus_squares_covered,json=bonusSquaresCovered,proto3" json:"bonus_squares_covered,omitempty"`
+	MaxCrossWordLength      int32 `protobuf:"varint,13,opt,name=max_cross_word_length,json=maxCrossWordLength,proto3" json:"max_cross_word_length,omitempty"`
+	MinCrossWordLength      int32 `protobuf:"varint,14,opt,name=min_cross_word_length,json=minCrossWordLength,proto3" json:"min_cross_word_length,omitempty"`
+	// longest_hooked_word_length: existing tile count perpendicular to the play at its first or last fresh tile
+	LongestHookedWordLength int32 `protobuf:"varint,15,opt,name=longest_hooked_word_length,json=longestHookedWordLength,proto3" json:"longest_hooked_word_length,omitempty"`
+	// longest_extended_word_length: existing word length at the front or back of the play along the main axis
+	LongestExtendedWordLength int32 `protobuf:"varint,16,opt,name=longest_extended_word_length,json=longestExtendedWordLength,proto3" json:"longest_extended_word_length,omitempty"`
+	MaxPlayedThroughTileScore int32 `protobuf:"varint,17,opt,name=max_played_through_tile_score,json=maxPlayedThroughTileScore,proto3" json:"max_played_through_tile_score,omitempty"`
+	// max_fresh_tile_face_value_on_letter_bonus_with_crossword: "X on DLS forming XI"-type plays
+	MaxFreshTileFaceValueOnLetterBonusWithCrossword int32 `protobuf:"varint,18,opt,name=max_fresh_tile_face_value_on_letter_bonus_with_crossword,json=maxFreshTileFaceValueOnLetterBonusWithCrossword,proto3" json:"max_fresh_tile_face_value_on_letter_bonus_with_crossword,omitempty"`
+	MaxRackTileScore                                int32 `protobuf:"varint,19,opt,name=max_rack_tile_score,json=maxRackTileScore,proto3" json:"max_rack_tile_score,omitempty"`
+	// max_fresh_tile_face_value_on_tls: highest face value of a fresh tile placed on a TLS square
+	MaxFreshTileFaceValueOnTls int32 `protobuf:"varint,20,opt,name=max_fresh_tile_face_value_on_tls,json=maxFreshTileFaceValueOnTls,proto3" json:"max_fresh_tile_face_value_on_tls,omitempty"`
+	// max_fresh_tile_face_value_on_dls: highest face value of a fresh tile placed on a DLS square
+	MaxFreshTileFaceValueOnDls int32 `protobuf:"varint,21,opt,name=max_fresh_tile_face_value_on_dls,json=maxFreshTileFaceValueOnDls,proto3" json:"max_fresh_tile_face_value_on_dls,omitempty"`
+	// total_rack_tile_score: sum of face values of all tiles on the rack
+	TotalRackTileScore int32 `protobuf:"varint,22,opt,name=total_rack_tile_score,json=totalRackTileScore,proto3" json:"total_rack_tile_score,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *PuzzleStats) Reset() {
+	*x = PuzzleStats{}
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PuzzleStats) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PuzzleStats) ProtoMessage() {}
+
+func (x *PuzzleStats) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PuzzleStats.ProtoReflect.Descriptor instead.
+func (*PuzzleStats) Descriptor() ([]byte, []int) {
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *PuzzleStats) GetWordsFormed() int32 {
+	if x != nil {
+		return x.WordsFormed
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMainWordLength() int32 {
+	if x != nil {
+		return x.MainWordLength
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetTilesPlayed() int32 {
+	if x != nil {
+		return x.TilesPlayed
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetScore() int32 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetEquityAdvantage() float64 {
+	if x != nil {
+		return x.EquityAdvantage
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetScoreAdvantage() int32 {
+	if x != nil {
+		return x.ScoreAdvantage
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetTopScorePlayTilesPlayed() int32 {
+	if x != nil {
+		return x.TopScorePlayTilesPlayed
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetTwsCovered() int32 {
+	if x != nil {
+		return x.TwsCovered
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetDwsCovered() int32 {
+	if x != nil {
+		return x.DwsCovered
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetDlsCovered() int32 {
+	if x != nil {
+		return x.DlsCovered
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetTlsCovered() int32 {
+	if x != nil {
+		return x.TlsCovered
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetBonusSquaresCovered() int32 {
+	if x != nil {
+		return x.BonusSquaresCovered
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxCrossWordLength() int32 {
+	if x != nil {
+		return x.MaxCrossWordLength
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMinCrossWordLength() int32 {
+	if x != nil {
+		return x.MinCrossWordLength
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetLongestHookedWordLength() int32 {
+	if x != nil {
+		return x.LongestHookedWordLength
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetLongestExtendedWordLength() int32 {
+	if x != nil {
+		return x.LongestExtendedWordLength
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxPlayedThroughTileScore() int32 {
+	if x != nil {
+		return x.MaxPlayedThroughTileScore
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxFreshTileFaceValueOnLetterBonusWithCrossword() int32 {
+	if x != nil {
+		return x.MaxFreshTileFaceValueOnLetterBonusWithCrossword
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxRackTileScore() int32 {
+	if x != nil {
+		return x.MaxRackTileScore
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxFreshTileFaceValueOnTls() int32 {
+	if x != nil {
+		return x.MaxFreshTileFaceValueOnTls
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetMaxFreshTileFaceValueOnDls() int32 {
+	if x != nil {
+		return x.MaxFreshTileFaceValueOnDls
+	}
+	return 0
+}
+
+func (x *PuzzleStats) GetTotalRackTileScore() int32 {
+	if x != nil {
+		return x.TotalRackTileScore
+	}
+	return 0
+}
+
 type PuzzleCreationResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	GameId        string                 `protobuf:"bytes,1,opt,name=game_id,json=gameId,proto3" json:"game_id,omitempty"`
@@ -1400,13 +1692,14 @@ type PuzzleCreationResponse struct {
 	Answer        *GameEvent             `protobuf:"bytes,3,opt,name=answer,proto3" json:"answer,omitempty"`
 	Tags          []PuzzleTag            `protobuf:"varint,4,rep,packed,name=tags,proto3,enum=macondo.PuzzleTag" json:"tags,omitempty"`
 	BucketIndex   int32                  `protobuf:"varint,5,opt,name=bucket_index,json=bucketIndex,proto3" json:"bucket_index,omitempty"`
+	Stats         *PuzzleStats           `protobuf:"bytes,6,opt,name=stats,proto3" json:"stats,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PuzzleCreationResponse) Reset() {
 	*x = PuzzleCreationResponse{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[8]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1418,7 +1711,7 @@ func (x *PuzzleCreationResponse) String() string {
 func (*PuzzleCreationResponse) ProtoMessage() {}
 
 func (x *PuzzleCreationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[8]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1431,7 +1724,7 @@ func (x *PuzzleCreationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PuzzleCreationResponse.ProtoReflect.Descriptor instead.
 func (*PuzzleCreationResponse) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{8}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PuzzleCreationResponse) GetGameId() string {
@@ -1469,6 +1762,13 @@ func (x *PuzzleCreationResponse) GetBucketIndex() int32 {
 	return 0
 }
 
+func (x *PuzzleCreationResponse) GetStats() *PuzzleStats {
+	if x != nil {
+		return x.Stats
+	}
+	return nil
+}
+
 type PuzzleBucket struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Index         int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
@@ -1481,7 +1781,7 @@ type PuzzleBucket struct {
 
 func (x *PuzzleBucket) Reset() {
 	*x = PuzzleBucket{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[9]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +1793,7 @@ func (x *PuzzleBucket) String() string {
 func (*PuzzleBucket) ProtoMessage() {}
 
 func (x *PuzzleBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[9]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,7 +1806,7 @@ func (x *PuzzleBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PuzzleBucket.ProtoReflect.Descriptor instead.
 func (*PuzzleBucket) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{9}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PuzzleBucket) GetIndex() int32 {
@@ -1538,15 +1838,19 @@ func (x *PuzzleBucket) GetExcludes() []PuzzleTag {
 }
 
 type PuzzleGenerationRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Buckets       []*PuzzleBucket        `protobuf:"bytes,1,rep,name=buckets,proto3" json:"buckets,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Buckets []*PuzzleBucket        `protobuf:"bytes,1,rep,name=buckets,proto3" json:"buckets,omitempty"`
+	// equity_margin: minimum equity gap for the EQUITY tag. Defaults to 10 when 0.
+	EquityMargin float64 `protobuf:"fixed64,2,opt,name=equity_margin,json=equityMargin,proto3" json:"equity_margin,omitempty"`
+	// score_margin: minimum score gap for the POINTS tag. Defaults to 10 when 0.
+	ScoreMargin   float64 `protobuf:"fixed64,3,opt,name=score_margin,json=scoreMargin,proto3" json:"score_margin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PuzzleGenerationRequest) Reset() {
 	*x = PuzzleGenerationRequest{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[10]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1558,7 +1862,7 @@ func (x *PuzzleGenerationRequest) String() string {
 func (*PuzzleGenerationRequest) ProtoMessage() {}
 
 func (x *PuzzleGenerationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[10]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1571,7 +1875,7 @@ func (x *PuzzleGenerationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PuzzleGenerationRequest.ProtoReflect.Descriptor instead.
 func (*PuzzleGenerationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{10}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *PuzzleGenerationRequest) GetBuckets() []*PuzzleBucket {
@@ -1579,6 +1883,20 @@ func (x *PuzzleGenerationRequest) GetBuckets() []*PuzzleBucket {
 		return x.Buckets
 	}
 	return nil
+}
+
+func (x *PuzzleGenerationRequest) GetEquityMargin() float64 {
+	if x != nil {
+		return x.EquityMargin
+	}
+	return 0
+}
+
+func (x *PuzzleGenerationRequest) GetScoreMargin() float64 {
+	if x != nil {
+		return x.ScoreMargin
+	}
+	return 0
 }
 
 // SimmedPlayInfo holds per-play statistics from Monte Carlo simulation
@@ -1602,14 +1920,25 @@ type SimmedPlayInfo struct {
 	EndgameWinProb  float64 `protobuf:"fixed64,14,opt,name=endgame_win_prob,json=endgameWinProb,proto3" json:"endgame_win_prob,omitempty"`
 	// The time its rollouts took, in milliseconds, added up over the sim's
 	// threads (rollout_ms / iterations is the time a rollout took).
-	RolloutMs     float64 `protobuf:"fixed64,15,opt,name=rollout_ms,json=rolloutMs,proto3" json:"rollout_ms,omitempty"`
+	RolloutMs float64 `protobuf:"fixed64,15,opt,name=rollout_ms,json=rolloutMs,proto3" json:"rollout_ms,omitempty"`
+	// exact: the play empties the bag and was scored by solving every endgame
+	// it can lead to (each deal of the unseen tiles), not by rollouts, so its
+	// win_prob and equity have no sampling error. Of those endgames: how many,
+	// how many it loses and ties, and the chance (0-1) the deal leads to a
+	// loss or a tie (the endgames are weighted by how likely their deal is).
+	Exact         bool    `protobuf:"varint,16,opt,name=exact,proto3" json:"exact,omitempty"`
+	ExactEndgames int32   `protobuf:"varint,17,opt,name=exact_endgames,json=exactEndgames,proto3" json:"exact_endgames,omitempty"`
+	ExactLost     int32   `protobuf:"varint,18,opt,name=exact_lost,json=exactLost,proto3" json:"exact_lost,omitempty"`
+	ExactTied     int32   `protobuf:"varint,19,opt,name=exact_tied,json=exactTied,proto3" json:"exact_tied,omitempty"`
+	ExactLossProb float64 `protobuf:"fixed64,20,opt,name=exact_loss_prob,json=exactLossProb,proto3" json:"exact_loss_prob,omitempty"`
+	ExactTieProb  float64 `protobuf:"fixed64,21,opt,name=exact_tie_prob,json=exactTieProb,proto3" json:"exact_tie_prob,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SimmedPlayInfo) Reset() {
 	*x = SimmedPlayInfo{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[11]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1621,7 +1950,7 @@ func (x *SimmedPlayInfo) String() string {
 func (*SimmedPlayInfo) ProtoMessage() {}
 
 func (x *SimmedPlayInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[11]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1634,7 +1963,7 @@ func (x *SimmedPlayInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SimmedPlayInfo.ProtoReflect.Descriptor instead.
 func (*SimmedPlayInfo) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{11}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SimmedPlayInfo) GetMoveDescription() string {
@@ -1742,6 +2071,48 @@ func (x *SimmedPlayInfo) GetRolloutMs() float64 {
 	return 0
 }
 
+func (x *SimmedPlayInfo) GetExact() bool {
+	if x != nil {
+		return x.Exact
+	}
+	return false
+}
+
+func (x *SimmedPlayInfo) GetExactEndgames() int32 {
+	if x != nil {
+		return x.ExactEndgames
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetExactLost() int32 {
+	if x != nil {
+		return x.ExactLost
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetExactTied() int32 {
+	if x != nil {
+		return x.ExactTied
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetExactLossProb() float64 {
+	if x != nil {
+		return x.ExactLossProb
+	}
+	return 0
+}
+
+func (x *SimmedPlayInfo) GetExactTieProb() float64 {
+	if x != nil {
+		return x.ExactTieProb
+	}
+	return 0
+}
+
 // PlyStats holds per-ply score and bingo statistics for a simmed play
 type PlyStats struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
@@ -1758,7 +2129,7 @@ type PlyStats struct {
 
 func (x *PlyStats) Reset() {
 	*x = PlyStats{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[12]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1770,7 +2141,7 @@ func (x *PlyStats) String() string {
 func (*PlyStats) ProtoMessage() {}
 
 func (x *PlyStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[12]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1783,7 +2154,7 @@ func (x *PlyStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlyStats.ProtoReflect.Descriptor instead.
 func (*PlyStats) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{12}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PlyStats) GetPly() int32 {
@@ -1834,13 +2205,18 @@ type PEGPlayInfo struct {
 	AvgSpread       float64                `protobuf:"fixed64,8,opt,name=avg_spread,json=avgSpread,proto3" json:"avg_spread,omitempty"`
 	IsPlayedMove    bool                   `protobuf:"varint,9,opt,name=is_played_move,json=isPlayedMove,proto3" json:"is_played_move,omitempty"`
 	IsIgnored       bool                   `protobuf:"varint,10,opt,name=is_ignored,json=isIgnored,proto3" json:"is_ignored,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The orderings of the bag it won, drew and lost: whole, or with the
+	// practical model sums of chances.
+	Wins          float64 `protobuf:"fixed64,11,opt,name=wins,proto3" json:"wins,omitempty"`
+	Draws         float64 `protobuf:"fixed64,12,opt,name=draws,proto3" json:"draws,omitempty"`
+	Losses        float64 `protobuf:"fixed64,13,opt,name=losses,proto3" json:"losses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PEGPlayInfo) Reset() {
 	*x = PEGPlayInfo{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[13]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1852,7 +2228,7 @@ func (x *PEGPlayInfo) String() string {
 func (*PEGPlayInfo) ProtoMessage() {}
 
 func (x *PEGPlayInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[13]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1865,7 +2241,7 @@ func (x *PEGPlayInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PEGPlayInfo.ProtoReflect.Descriptor instead.
 func (*PEGPlayInfo) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{13}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *PEGPlayInfo) GetMoveDescription() string {
@@ -1938,19 +2314,47 @@ func (x *PEGPlayInfo) GetIsIgnored() bool {
 	return false
 }
 
-// PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis
+func (x *PEGPlayInfo) GetWins() float64 {
+	if x != nil {
+		return x.Wins
+	}
+	return 0
+}
+
+func (x *PEGPlayInfo) GetDraws() float64 {
+	if x != nil {
+		return x.Draws
+	}
+	return 0
+}
+
+func (x *PEGPlayInfo) GetLosses() float64 {
+	if x != nil {
+		return x.Losses
+	}
+	return 0
+}
+
+// PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis:
+// the tiles in the order they are drawn, and how many orderings it stands
+// for. A mixed outcome (the practical model: it hangs on which of the
+// players' tied plays is made) has the chances of each result, win, draw
+// and loss.
 type PEGOutcomeInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tiles         string                 `protobuf:"bytes,1,opt,name=tiles,proto3" json:"tiles,omitempty"`
 	Outcome       PEGOutcomeType         `protobuf:"varint,2,opt,name=outcome,proto3,enum=macondo.PEGOutcomeType" json:"outcome,omitempty"`
 	Count         int32                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
+	Win           float64                `protobuf:"fixed64,4,opt,name=win,proto3" json:"win,omitempty"`
+	Draw          float64                `protobuf:"fixed64,5,opt,name=draw,proto3" json:"draw,omitempty"`
+	Loss          float64                `protobuf:"fixed64,6,opt,name=loss,proto3" json:"loss,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PEGOutcomeInfo) Reset() {
 	*x = PEGOutcomeInfo{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[14]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1962,7 +2366,7 @@ func (x *PEGOutcomeInfo) String() string {
 func (*PEGOutcomeInfo) ProtoMessage() {}
 
 func (x *PEGOutcomeInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[14]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1975,7 +2379,7 @@ func (x *PEGOutcomeInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PEGOutcomeInfo.ProtoReflect.Descriptor instead.
 func (*PEGOutcomeInfo) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{14}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PEGOutcomeInfo) GetTiles() string {
@@ -1999,6 +2403,27 @@ func (x *PEGOutcomeInfo) GetCount() int32 {
 	return 0
 }
 
+func (x *PEGOutcomeInfo) GetWin() float64 {
+	if x != nil {
+		return x.Win
+	}
+	return 0
+}
+
+func (x *PEGOutcomeInfo) GetDraw() float64 {
+	if x != nil {
+		return x.Draw
+	}
+	return 0
+}
+
+func (x *PEGOutcomeInfo) GetLoss() float64 {
+	if x != nil {
+		return x.Loss
+	}
+	return 0
+}
+
 // EndgameVariation holds a move sequence from endgame analysis
 type EndgameVariation struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2010,7 +2435,7 @@ type EndgameVariation struct {
 
 func (x *EndgameVariation) Reset() {
 	*x = EndgameVariation{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[15]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2022,7 +2447,7 @@ func (x *EndgameVariation) String() string {
 func (*EndgameVariation) ProtoMessage() {}
 
 func (x *EndgameVariation) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[15]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2035,7 +2460,7 @@ func (x *EndgameVariation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndgameVariation.ProtoReflect.Descriptor instead.
 func (*EndgameVariation) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{15}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *EndgameVariation) GetMoves() []*EndgameMove {
@@ -2070,7 +2495,7 @@ type EndgameMove struct {
 
 func (x *EndgameMove) Reset() {
 	*x = EndgameMove{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[16]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2082,7 +2507,7 @@ func (x *EndgameMove) String() string {
 func (*EndgameMove) ProtoMessage() {}
 
 func (x *EndgameMove) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[16]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2095,7 +2520,7 @@ func (x *EndgameMove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndgameMove.ProtoReflect.Descriptor instead.
 func (*EndgameMove) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{16}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *EndgameMove) GetMoveDescription() string {
@@ -2133,13 +2558,18 @@ type GameAnalysisResult struct {
 	PlayerSummaries []*PlayerSummary       `protobuf:"bytes,2,rep,name=player_summaries,json=playerSummaries,proto3" json:"player_summaries,omitempty"`
 	AnalysisVersion int32                  `protobuf:"varint,3,opt,name=analysis_version,json=analysisVersion,proto3" json:"analysis_version,omitempty"`
 	AnalyzerVersion string                 `protobuf:"bytes,4,opt,name=analyzer_version,json=analyzerVersion,proto3" json:"analyzer_version,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// read_budget, if positive, is the mini-sims each sim of the analysis
+	// read the opponent's leave from their last play with before simming,
+	// dealing their racks from the read (0: their racks at random). Each
+	// turn says what its read found (sim_read).
+	ReadBudget    int32 `protobuf:"varint,5,opt,name=read_budget,json=readBudget,proto3" json:"read_budget,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GameAnalysisResult) Reset() {
 	*x = GameAnalysisResult{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[17]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2151,7 +2581,7 @@ func (x *GameAnalysisResult) String() string {
 func (*GameAnalysisResult) ProtoMessage() {}
 
 func (x *GameAnalysisResult) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[17]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2164,7 +2594,7 @@ func (x *GameAnalysisResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GameAnalysisResult.ProtoReflect.Descriptor instead.
 func (*GameAnalysisResult) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{17}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GameAnalysisResult) GetTurns() []*TurnAnalysis {
@@ -2193,6 +2623,13 @@ func (x *GameAnalysisResult) GetAnalyzerVersion() string {
 		return x.AnalyzerVersion
 	}
 	return ""
+}
+
+func (x *GameAnalysisResult) GetReadBudget() int32 {
+	if x != nil {
+		return x.ReadBudget
+	}
+	return 0
 }
 
 // TurnAnalysis contains analysis for a single turn
@@ -2239,13 +2676,34 @@ type TurnAnalysis struct {
 	SimMs           int64 `protobuf:"varint,29,opt,name=sim_ms,json=simMs,proto3" json:"sim_ms,omitempty"`
 	SimThreads      int32 `protobuf:"varint,30,opt,name=sim_threads,json=simThreads,proto3" json:"sim_threads,omitempty"`
 	SimEndgamePlies int32 `protobuf:"varint,31,opt,name=sim_endgame_plies,json=simEndgamePlies,proto3" json:"sim_endgame_plies,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The read (an analysis with a read_budget, sim phases): sim_read if the
+	// sim's racks for the opponent were dealt from a read of their last
+	// play; its leaves and how far it moved from the tile counts alone, in
+	// bits. read_skipped, if the sim read none, says why (the engine's
+	// reason: no play to read, as on the first move or after a pass).
+	SimRead     bool    `protobuf:"varint,32,opt,name=sim_read,json=simRead,proto3" json:"sim_read,omitempty"`
+	ReadLeaves  int32   `protobuf:"varint,33,opt,name=read_leaves,json=readLeaves,proto3" json:"read_leaves,omitempty"`
+	ReadBits    float64 `protobuf:"fixed64,34,opt,name=read_bits,json=readBits,proto3" json:"read_bits,omitempty"`
+	ReadSkipped string  `protobuf:"bytes,35,opt,name=read_skipped,json=readSkipped,proto3" json:"read_skipped,omitempty"`
+	// The pre-endgame (its phase): the depth of its endgames it finished and
+	// the depth asked for, how it ended (done, or movetime: its time ran out
+	// with that depth finished), the endgames it solved, its wall time in
+	// milliseconds, the orderings of the bag each play is valued over, and
+	// how it played the later turns (pessimistic or practical).
+	PegDepth      int32  `protobuf:"varint,36,opt,name=peg_depth,json=pegDepth,proto3" json:"peg_depth,omitempty"`
+	PegPlies      int32  `protobuf:"varint,37,opt,name=peg_plies,json=pegPlies,proto3" json:"peg_plies,omitempty"`
+	PegStatus     string `protobuf:"bytes,38,opt,name=peg_status,json=pegStatus,proto3" json:"peg_status,omitempty"`
+	PegEndgames   int64  `protobuf:"varint,39,opt,name=peg_endgames,json=pegEndgames,proto3" json:"peg_endgames,omitempty"`
+	PegMs         int64  `protobuf:"varint,40,opt,name=peg_ms,json=pegMs,proto3" json:"peg_ms,omitempty"`
+	PegOrderings  int32  `protobuf:"varint,41,opt,name=peg_orderings,json=pegOrderings,proto3" json:"peg_orderings,omitempty"`
+	PegModel      string `protobuf:"bytes,42,opt,name=peg_model,json=pegModel,proto3" json:"peg_model,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TurnAnalysis) Reset() {
 	*x = TurnAnalysis{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[18]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2257,7 +2715,7 @@ func (x *TurnAnalysis) String() string {
 func (*TurnAnalysis) ProtoMessage() {}
 
 func (x *TurnAnalysis) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[18]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2270,7 +2728,7 @@ func (x *TurnAnalysis) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnAnalysis.ProtoReflect.Descriptor instead.
 func (*TurnAnalysis) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{18}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TurnAnalysis) GetTurnNumber() int32 {
@@ -2483,6 +2941,83 @@ func (x *TurnAnalysis) GetSimEndgamePlies() int32 {
 	return 0
 }
 
+func (x *TurnAnalysis) GetSimRead() bool {
+	if x != nil {
+		return x.SimRead
+	}
+	return false
+}
+
+func (x *TurnAnalysis) GetReadLeaves() int32 {
+	if x != nil {
+		return x.ReadLeaves
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetReadBits() float64 {
+	if x != nil {
+		return x.ReadBits
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetReadSkipped() string {
+	if x != nil {
+		return x.ReadSkipped
+	}
+	return ""
+}
+
+func (x *TurnAnalysis) GetPegDepth() int32 {
+	if x != nil {
+		return x.PegDepth
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetPegPlies() int32 {
+	if x != nil {
+		return x.PegPlies
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetPegStatus() string {
+	if x != nil {
+		return x.PegStatus
+	}
+	return ""
+}
+
+func (x *TurnAnalysis) GetPegEndgames() int64 {
+	if x != nil {
+		return x.PegEndgames
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetPegMs() int64 {
+	if x != nil {
+		return x.PegMs
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetPegOrderings() int32 {
+	if x != nil {
+		return x.PegOrderings
+	}
+	return 0
+}
+
+func (x *TurnAnalysis) GetPegModel() string {
+	if x != nil {
+		return x.PegModel
+	}
+	return ""
+}
+
 // PlayerSummary contains aggregate statistics for one player
 type PlayerSummary struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
@@ -2507,7 +3042,7 @@ type PlayerSummary struct {
 
 func (x *PlayerSummary) Reset() {
 	*x = PlayerSummary{}
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[19]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2519,7 +3054,7 @@ func (x *PlayerSummary) String() string {
 func (*PlayerSummary) ProtoMessage() {}
 
 func (x *PlayerSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[19]
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2532,7 +3067,7 @@ func (x *PlayerSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerSummary.ProtoReflect.Descriptor instead.
 func (*PlayerSummary) Descriptor() ([]byte, []int) {
-	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{19}
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PlayerSummary) GetPlayerName() string {
@@ -2612,6 +3147,460 @@ func (x *PlayerSummary) GetMissedBingos() int32 {
 	return 0
 }
 
+// AutoplayPlayerConfig configures one player in an autoplay experiment.
+type AutoplayPlayerConfig struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	BotCode     BotRequest_BotCode     `protobuf:"varint,1,opt,name=bot_code,json=botCode,proto3,enum=macondo.BotRequest_BotCode" json:"bot_code,omitempty"`
+	LeaveFile   string                 `protobuf:"bytes,2,opt,name=leave_file,json=leaveFile,proto3" json:"leave_file,omitempty"`
+	PegFile     string                 `protobuf:"bytes,3,opt,name=peg_file,json=pegFile,proto3" json:"peg_file,omitempty"`
+	MinSimPlies int32                  `protobuf:"varint,4,opt,name=min_sim_plies,json=minSimPlies,proto3" json:"min_sim_plies,omitempty"`
+	// inference_tau is the softmax temperature for P(play|leave) in inference.
+	// If 0, the default SoftmaxTemperature constant is used.
+	InferenceTau float64 `protobuf:"fixed64,7,opt,name=inference_tau,json=inferenceTau,proto3" json:"inference_tau,omitempty"`
+	// inference_sim_iters is the max mini-sim iterations per rack candidate.
+	// If 0, defaults to 200. Lower values trade weight accuracy for more
+	// rack coverage in the same time budget.
+	InferenceSimIters int32 `protobuf:"varint,9,opt,name=inference_sim_iters,json=inferenceSimIters,proto3" json:"inference_sim_iters,omitempty"`
+	// oracle_inference skips the Bayesian inference loop and instead passes
+	// the opponent's true leave (from the game history) directly to the simmer.
+	// This establishes an upper bound on how much perfect inference could help.
+	OracleInference bool `protobuf:"varint,10,opt,name=oracle_inference,json=oracleInference,proto3" json:"oracle_inference,omitempty"`
+	// inference_budget is how many leaves inference may evaluate, one mini-sim
+	// each, so the same position always produces the same posterior. If 0, 200.
+	InferenceBudget int32 `protobuf:"varint,12,opt,name=inference_budget,json=inferenceBudget,proto3" json:"inference_budget,omitempty"`
+	// quick_endgame_plies > 0 makes any non-solving bot play close endgames
+	// (bag empty, |spread| <= quick_endgame_margin, 0 = no gate) with a
+	// quick N-ply endgame search, greedy playout at the leaves, bounded by its
+	// depth (no time cap, no pruned word graph). Makes game results accurate
+	// where greedy play gets them wrong, at a few solves per close game.
+	QuickEndgamePlies  int32 `protobuf:"varint,13,opt,name=quick_endgame_plies,json=quickEndgamePlies,proto3" json:"quick_endgame_plies,omitempty"`
+	QuickEndgameMargin int32 `protobuf:"varint,14,opt,name=quick_endgame_margin,json=quickEndgameMargin,proto3" json:"quick_endgame_margin,omitempty"`
+	// fixed_sim_plies, when positive, makes every sim exactly this many plies
+	// deep whenever tiles are left in the bag. Without it a simming bot sims
+	// min_sim_plies in the midgame but `unseen` plies (9..14) once the bag is
+	// down to 2..7 tiles, and a no-endgame bot plays statically with one tile
+	// in the bag. For benchmarks where "N-ply" must mean N plies throughout.
+	FixedSimPlies int32 `protobuf:"varint,16,opt,name=fixed_sim_plies,json=fixedSimPlies,proto3" json:"fixed_sim_plies,omitempty"`
+	// triton_model, when set, makes this player's ML bot query that Triton
+	// model (version 1) instead of the global triton-model-name, so two ML
+	// bots with different nets can play each other. Needs Triton enabled.
+	TritonModel string `protobuf:"bytes,17,opt,name=triton_model,json=tritonModel,proto3" json:"triton_model,omitempty"`
+	// external_engine_binary is the path to the external engine binary.
+	// Only used when bot_code == CUSTOM_BOT.
+	ExternalEngineBinary string `protobuf:"bytes,20,opt,name=external_engine_binary,json=externalEngineBinary,proto3" json:"external_engine_binary,omitempty"`
+	// external_engine_args are optional extra arguments prepended before the
+	// standard --gcg/--lexicon/--rack flags.
+	ExternalEngineArgs []string `protobuf:"bytes,21,rep,name=external_engine_args,json=externalEngineArgs,proto3" json:"external_engine_args,omitempty"`
+	// sim_plays, when positive, is how many of the top plays by static equity
+	// a simming bot starts its sim from (default 100). Lets a sim bot consider
+	// as many plays as FastMlBot ranks.
+	SimPlays int32 `protobuf:"varint,24,opt,name=sim_plays,json=simPlays,proto3" json:"sim_plays,omitempty"`
+	// sim_stop_cap, when positive, is the most rollouts a sim makes, as an
+	// average per candidate play (default 1,000).
+	SimStopCap int32 `protobuf:"varint,28,opt,name=sim_stop_cap,json=simStopCap,proto3" json:"sim_stop_cap,omitempty"`
+	// sim_play_cap stops a bai sim once its leading play has been rolled out
+	// this many times, told apart from the rest or not. 0 = the bot's default
+	// (10,000), negative = no such stop.
+	SimPlayCap int32 `protobuf:"varint,29,opt,name=sim_play_cap,json=simPlayCap,proto3" json:"sim_play_cap,omitempty"`
+	// inference_tau_cap caps the inference temperature, pinned or scheduled.
+	// The fitted schedule is very flat late in the game (2.5 at bag 2); a cap
+	// keeps its early values and sharpens only the late reads. 0 = the bot's
+	// default cap (0.1), negative = no cap.
+	InferenceTauCap float64 `protobuf:"fixed64,25,opt,name=inference_tau_cap,json=inferenceTauCap,proto3" json:"inference_tau_cap,omitempty"`
+	// no_sim_endgame_leaves makes a simming bot's sims play endgames out with
+	// static moves. By default a sim of a position with one or two tiles in the
+	// bag searches each endgame its rollouts reach (a quick 2-ply result-only
+	// search, cached per sim) instead.
+	NoSimEndgameLeaves bool `protobuf:"varint,26,opt,name=no_sim_endgame_leaves,json=noSimEndgameLeaves,proto3" json:"no_sim_endgame_leaves,omitempty"`
+	// sim_leaf_bag, when positive, is how full the bag may be for a simming
+	// bot's sims to search the endgames their rollouts reach (the engine's
+	// leafbag; 0 = the engine's 2). 7 is what game analysis uses: right about
+	// 99 times in 100 against exact solves, but each sim there takes about 17
+	// times as long.
+	SimLeafBag int32 `protobuf:"varint,31,opt,name=sim_leaf_bag,json=simLeafBag,proto3" json:"sim_leaf_bag,omitempty"`
+	// engine is the player as the Zig engine's `autoplayer` takes it ("gen
+	// random 1 60", "auto sim 1 depth 3 cap 500"), passed on as written for the
+	// engine to check; bot_code and the other fields are then not read.
+	Engine        string `protobuf:"bytes,30,opt,name=engine,proto3" json:"engine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AutoplayPlayerConfig) Reset() {
+	*x = AutoplayPlayerConfig{}
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AutoplayPlayerConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AutoplayPlayerConfig) ProtoMessage() {}
+
+func (x *AutoplayPlayerConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AutoplayPlayerConfig.ProtoReflect.Descriptor instead.
+func (*AutoplayPlayerConfig) Descriptor() ([]byte, []int) {
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *AutoplayPlayerConfig) GetBotCode() BotRequest_BotCode {
+	if x != nil {
+		return x.BotCode
+	}
+	return BotRequest_HASTY_BOT
+}
+
+func (x *AutoplayPlayerConfig) GetLeaveFile() string {
+	if x != nil {
+		return x.LeaveFile
+	}
+	return ""
+}
+
+func (x *AutoplayPlayerConfig) GetPegFile() string {
+	if x != nil {
+		return x.PegFile
+	}
+	return ""
+}
+
+func (x *AutoplayPlayerConfig) GetMinSimPlies() int32 {
+	if x != nil {
+		return x.MinSimPlies
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetInferenceTau() float64 {
+	if x != nil {
+		return x.InferenceTau
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetInferenceSimIters() int32 {
+	if x != nil {
+		return x.InferenceSimIters
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetOracleInference() bool {
+	if x != nil {
+		return x.OracleInference
+	}
+	return false
+}
+
+func (x *AutoplayPlayerConfig) GetInferenceBudget() int32 {
+	if x != nil {
+		return x.InferenceBudget
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetQuickEndgamePlies() int32 {
+	if x != nil {
+		return x.QuickEndgamePlies
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetQuickEndgameMargin() int32 {
+	if x != nil {
+		return x.QuickEndgameMargin
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetFixedSimPlies() int32 {
+	if x != nil {
+		return x.FixedSimPlies
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetTritonModel() string {
+	if x != nil {
+		return x.TritonModel
+	}
+	return ""
+}
+
+func (x *AutoplayPlayerConfig) GetExternalEngineBinary() string {
+	if x != nil {
+		return x.ExternalEngineBinary
+	}
+	return ""
+}
+
+func (x *AutoplayPlayerConfig) GetExternalEngineArgs() []string {
+	if x != nil {
+		return x.ExternalEngineArgs
+	}
+	return nil
+}
+
+func (x *AutoplayPlayerConfig) GetSimPlays() int32 {
+	if x != nil {
+		return x.SimPlays
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetSimStopCap() int32 {
+	if x != nil {
+		return x.SimStopCap
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetSimPlayCap() int32 {
+	if x != nil {
+		return x.SimPlayCap
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetInferenceTauCap() float64 {
+	if x != nil {
+		return x.InferenceTauCap
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetNoSimEndgameLeaves() bool {
+	if x != nil {
+		return x.NoSimEndgameLeaves
+	}
+	return false
+}
+
+func (x *AutoplayPlayerConfig) GetSimLeafBag() int32 {
+	if x != nil {
+		return x.SimLeafBag
+	}
+	return 0
+}
+
+func (x *AutoplayPlayerConfig) GetEngine() string {
+	if x != nil {
+		return x.Engine
+	}
+	return ""
+}
+
+// AutoplayConfig defines a complete autoplay experiment.
+type AutoplayConfig struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Human-readable description of the experiment.
+	Description string `protobuf:"bytes,1,opt,name=description,proto3" json:"description,omitempty"`
+	// Unique experiment identifier used for naming output files.
+	// If empty, one is auto-generated from the current timestamp.
+	ExperimentId       string `protobuf:"bytes,2,opt,name=experiment_id,json=experimentId,proto3" json:"experiment_id,omitempty"`
+	Lexicon            string `protobuf:"bytes,3,opt,name=lexicon,proto3" json:"lexicon,omitempty"`
+	LetterDistribution string `protobuf:"bytes,4,opt,name=letter_distribution,json=letterDistribution,proto3" json:"letter_distribution,omitempty"`
+	NumGames           int32  `protobuf:"varint,5,opt,name=num_games,json=numGames,proto3" json:"num_games,omitempty"`
+	// Number of parallel game threads.
+	Threads int32 `protobuf:"varint,6,opt,name=threads,proto3" json:"threads,omitempty"`
+	// Directory where output files are written. Defaults to current directory.
+	OutputDir string                `protobuf:"bytes,7,opt,name=output_dir,json=outputDir,proto3" json:"output_dir,omitempty"`
+	Player1   *AutoplayPlayerConfig `protobuf:"bytes,8,opt,name=player1,proto3" json:"player1,omitempty"`
+	Player2   *AutoplayPlayerConfig `protobuf:"bytes,9,opt,name=player2,proto3" json:"player2,omitempty"`
+	// If true, block until all games complete before returning.
+	Block bool `protobuf:"varint,10,opt,name=block,proto3" json:"block,omitempty"`
+	// If true, play every game twice: same seed, same tile order, with the two
+	// bots swapping who moves first. num_games counts pairs, so the run plays
+	// 2 * num_games games. Pairing cancels out draw luck, which is what lets a
+	// small strategy improvement show up without being buried in variance.
+	GamePairs bool `protobuf:"varint,14,opt,name=game_pairs,json=gamePairs,proto3" json:"game_pairs,omitempty"`
+	// Master seed for the run. Each game (or pair) derives its own seed from
+	// this, so the same value replays the same experiment. If 0, one is picked
+	// and logged.
+	Seed uint64 `protobuf:"varint,15,opt,name=seed,proto3" json:"seed,omitempty"`
+	// Random openings (both seats, any bot type). Each game's first K plies
+	// are sampled instead of played by the bots, with K drawn per game from a
+	// rounded exponential of this mean (0 = off). A sampled ply is a softmax
+	// over static equity (opening_temperature, in points) across the top
+	// opening_top_n plays, or with probability opening_uniform_prob a uniform
+	// draw over every legal play and exchange. The per-turn log gains an
+	// `openingplies` column carrying K, so a training consumer can start its
+	// eligible positions at the last sampled ply: everything after it is
+	// ordinary bot play, so no outcome label is decided by a sampled move.
+	OpeningPliesMean   float64 `protobuf:"fixed64,16,opt,name=opening_plies_mean,json=openingPliesMean,proto3" json:"opening_plies_mean,omitempty"`
+	OpeningTemperature float64 `protobuf:"fixed64,17,opt,name=opening_temperature,json=openingTemperature,proto3" json:"opening_temperature,omitempty"`
+	OpeningTopN        int32   `protobuf:"varint,18,opt,name=opening_top_n,json=openingTopN,proto3" json:"opening_top_n,omitempty"`
+	OpeningUniformProb float64 `protobuf:"fixed64,19,opt,name=opening_uniform_prob,json=openingUniformProb,proto3" json:"opening_uniform_prob,omitempty"`
+	// Each game's endgame table, in MB, when the engine plays the run (its
+	// searching bots' endgames, pre-endgames and sims' endgame leaves). 0 is
+	// the engine's default, 256 MB, the least it makes.
+	EndgameHashMb int32 `protobuf:"varint,20,opt,name=endgame_hash_mb,json=endgameHashMb,proto3" json:"endgame_hash_mb,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AutoplayConfig) Reset() {
+	*x = AutoplayConfig{}
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AutoplayConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AutoplayConfig) ProtoMessage() {}
+
+func (x *AutoplayConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_vendored_macondo_macondo_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AutoplayConfig.ProtoReflect.Descriptor instead.
+func (*AutoplayConfig) Descriptor() ([]byte, []int) {
+	return file_proto_vendored_macondo_macondo_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *AutoplayConfig) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *AutoplayConfig) GetExperimentId() string {
+	if x != nil {
+		return x.ExperimentId
+	}
+	return ""
+}
+
+func (x *AutoplayConfig) GetLexicon() string {
+	if x != nil {
+		return x.Lexicon
+	}
+	return ""
+}
+
+func (x *AutoplayConfig) GetLetterDistribution() string {
+	if x != nil {
+		return x.LetterDistribution
+	}
+	return ""
+}
+
+func (x *AutoplayConfig) GetNumGames() int32 {
+	if x != nil {
+		return x.NumGames
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetThreads() int32 {
+	if x != nil {
+		return x.Threads
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetOutputDir() string {
+	if x != nil {
+		return x.OutputDir
+	}
+	return ""
+}
+
+func (x *AutoplayConfig) GetPlayer1() *AutoplayPlayerConfig {
+	if x != nil {
+		return x.Player1
+	}
+	return nil
+}
+
+func (x *AutoplayConfig) GetPlayer2() *AutoplayPlayerConfig {
+	if x != nil {
+		return x.Player2
+	}
+	return nil
+}
+
+func (x *AutoplayConfig) GetBlock() bool {
+	if x != nil {
+		return x.Block
+	}
+	return false
+}
+
+func (x *AutoplayConfig) GetGamePairs() bool {
+	if x != nil {
+		return x.GamePairs
+	}
+	return false
+}
+
+func (x *AutoplayConfig) GetSeed() uint64 {
+	if x != nil {
+		return x.Seed
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetOpeningPliesMean() float64 {
+	if x != nil {
+		return x.OpeningPliesMean
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetOpeningTemperature() float64 {
+	if x != nil {
+		return x.OpeningTemperature
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetOpeningTopN() int32 {
+	if x != nil {
+		return x.OpeningTopN
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetOpeningUniformProb() float64 {
+	if x != nil {
+		return x.OpeningUniformProb
+	}
+	return 0
+}
+
+func (x *AutoplayConfig) GetEndgameHashMb() int32 {
+	if x != nil {
+		return x.EndgameHashMb
+	}
+	return 0
+}
+
 var File_proto_vendored_macondo_macondo_proto protoreflect.FileDescriptor
 
 const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
@@ -2683,13 +3672,15 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"PlayerInfo\x12\x1a\n" +
 	"\bnickname\x18\x01 \x01(\tR\bnickname\x12\x1b\n" +
 	"\treal_name\x18\x02 \x01(\tR\brealName\x12\x17\n" +
-	"\auser_id\x18\x03 \x01(\tR\x06userId\"\xc3\x05\n" +
+	"\auser_id\x18\x03 \x01(\tR\x06userId\"\xeb\x06\n" +
 	"\n" +
 	"BotRequest\x127\n" +
 	"\fgame_history\x18\x01 \x01(\v2\x14.macondo.GameHistoryR\vgameHistory\x12I\n" +
 	"\x12evaluation_request\x18\x02 \x01(\v2\x1a.macondo.EvaluationRequestR\x11evaluationRequest\x126\n" +
 	"\bbot_type\x18\x03 \x01(\x0e2\x1b.macondo.BotRequest.BotCodeR\abotType\x12)\n" +
-	"\x10millis_remaining\x18\x04 \x01(\x05R\x0fmillisRemaining\"\xcd\x03\n" +
+	"\x10millis_remaining\x18\x04 \x01(\x05R\x0fmillisRemaining\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x05 \x01(\tR\trequestId\"\xd6\x04\n" +
 	"\aBotCode\x12\r\n" +
 	"\tHASTY_BOT\x10\x00\x12\x1a\n" +
 	"\x16LEVEL1_COMMON_WORD_BOT\x10\x01\x12\x1a\n" +
@@ -2708,15 +3699,20 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x11SIMMING_INFER_BOT\x10\r\x12\x0f\n" +
 	"\vFAST_ML_BOT\x10\x0e\x12\x1f\n" +
 	"\x1bRANDOM_BOT_WITH_TEMPERATURE\x10\x0f\x12\x1c\n" +
-	"\x18SIMMING_WITH_ML_EVAL_BOT\x10\x10\x12\x0e\n" +
+	"\x18SIMMING_WITH_ML_EVAL_BOT\x10\x10\x12\x15\n" +
+	"\x11SIMMING_BOT_NO_EG\x10\x11\x12\x1b\n" +
+	"\x17SIMMING_INFER_BOT_NO_EG\x10\x12\x12\x0e\n" +
 	"\n" +
-	"CUSTOM_BOT\x10\x14\x12\v\n" +
+	"CUSTOM_BOT\x10\x14\x12\x1d\n" +
+	"\x19COMMON_WORD_PLUS_TWOS_BOT\x10\x15\x12\x1a\n" +
+	"\x16LEVEL0_COMMON_WORD_BOT\x10\x16\x12\x18\n" +
+	"\x14LEVEL0_PROBABILISTIC\x10\x17\x12\v\n" +
 	"\aUNKNOWN\x10d\"'\n" +
 	"\x11EvaluationRequest\x12\x12\n" +
 	"\x04user\x18\x01 \x01(\tR\x04user\"D\n" +
 	"\n" +
 	"Evaluation\x126\n" +
-	"\tplay_eval\x18\x01 \x03(\v2\x19.macondo.SingleEvaluationR\bplayEval\"\xf2\x01\n" +
+	"\tplay_eval\x18\x01 \x03(\v2\x19.macondo.SingleEvaluationR\bplayEval\"\x96\x02\n" +
 	"\x10SingleEvaluation\x12\x1f\n" +
 	"\vequity_loss\x18\x01 \x01(\x01R\n" +
 	"equityLoss\x12 \n" +
@@ -2726,28 +3722,62 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x12possible_star_play\x18\x04 \x01(\bR\x10possibleStarPlay\x12(\n" +
 	"\x10missed_star_play\x18\x05 \x01(\bR\x0emissedStarPlay\x12 \n" +
 	"\ftop_is_bingo\x18\x06 \x01(\bR\n" +
-	"topIsBingo\"\x9d\x01\n" +
+	"topIsBingo\x12\"\n" +
+	"\rtop_move_word\x18\a \x01(\tR\vtopMoveWord\"\xbc\x01\n" +
 	"\vBotResponse\x12(\n" +
 	"\x04move\x18\x01 \x01(\v2\x12.macondo.GameEventH\x00R\x04move\x12\x16\n" +
 	"\x05error\x18\x02 \x01(\tH\x00R\x05error\x12'\n" +
 	"\x04eval\x18\x03 \x01(\v2\x13.macondo.EvaluationR\x04eval\x12\x17\n" +
-	"\agame_id\x18\x04 \x01(\tR\x06gameIdB\n" +
+	"\agame_id\x18\x04 \x01(\tR\x06gameId\x12\x1d\n" +
 	"\n" +
-	"\bresponse\"\xc9\x01\n" +
+	"request_id\x18\x05 \x01(\tR\trequestIdB\n" +
+	"\n" +
+	"\bresponse\"\xe4\b\n" +
+	"\vPuzzleStats\x12!\n" +
+	"\fwords_formed\x18\x01 \x01(\x05R\vwordsFormed\x12(\n" +
+	"\x10main_word_length\x18\x02 \x01(\x05R\x0emainWordLength\x12!\n" +
+	"\ftiles_played\x18\x03 \x01(\x05R\vtilesPlayed\x12\x14\n" +
+	"\x05score\x18\x04 \x01(\x05R\x05score\x12)\n" +
+	"\x10equity_advantage\x18\x05 \x01(\x01R\x0fequityAdvantage\x12'\n" +
+	"\x0fscore_advantage\x18\x06 \x01(\x05R\x0escoreAdvantage\x12<\n" +
+	"\x1btop_score_play_tiles_played\x18\a \x01(\x05R\x17topScorePlayTilesPlayed\x12\x1f\n" +
+	"\vtws_covered\x18\b \x01(\x05R\n" +
+	"twsCovered\x12\x1f\n" +
+	"\vdws_covered\x18\t \x01(\x05R\n" +
+	"dwsCovered\x12\x1f\n" +
+	"\vdls_covered\x18\n" +
+	" \x01(\x05R\n" +
+	"dlsCovered\x12\x1f\n" +
+	"\vtls_covered\x18\v \x01(\x05R\n" +
+	"tlsCovered\x122\n" +
+	"\x15bonus_squares_covered\x18\f \x01(\x05R\x13bonusSquaresCovered\x121\n" +
+	"\x15max_cross_word_length\x18\r \x01(\x05R\x12maxCrossWordLength\x121\n" +
+	"\x15min_cross_word_length\x18\x0e \x01(\x05R\x12minCrossWordLength\x12;\n" +
+	"\x1alongest_hooked_word_length\x18\x0f \x01(\x05R\x17longestHookedWordLength\x12?\n" +
+	"\x1clongest_extended_word_length\x18\x10 \x01(\x05R\x19longestExtendedWordLength\x12@\n" +
+	"\x1dmax_played_through_tile_score\x18\x11 \x01(\x05R\x19maxPlayedThroughTileScore\x12q\n" +
+	"8max_fresh_tile_face_value_on_letter_bonus_with_crossword\x18\x12 \x01(\x05R/maxFreshTileFaceValueOnLetterBonusWithCrossword\x12-\n" +
+	"\x13max_rack_tile_score\x18\x13 \x01(\x05R\x10maxRackTileScore\x12D\n" +
+	" max_fresh_tile_face_value_on_tls\x18\x14 \x01(\x05R\x1amaxFreshTileFaceValueOnTls\x12D\n" +
+	" max_fresh_tile_face_value_on_dls\x18\x15 \x01(\x05R\x1amaxFreshTileFaceValueOnDls\x121\n" +
+	"\x15total_rack_tile_score\x18\x16 \x01(\x05R\x12totalRackTileScore\"\xf5\x01\n" +
 	"\x16PuzzleCreationResponse\x12\x17\n" +
 	"\agame_id\x18\x01 \x01(\tR\x06gameId\x12\x1f\n" +
 	"\vturn_number\x18\x02 \x01(\x05R\n" +
 	"turnNumber\x12*\n" +
 	"\x06answer\x18\x03 \x01(\v2\x12.macondo.GameEventR\x06answer\x12&\n" +
 	"\x04tags\x18\x04 \x03(\x0e2\x12.macondo.PuzzleTagR\x04tags\x12!\n" +
-	"\fbucket_index\x18\x05 \x01(\x05R\vbucketIndex\"\x98\x01\n" +
+	"\fbucket_index\x18\x05 \x01(\x05R\vbucketIndex\x12*\n" +
+	"\x05stats\x18\x06 \x01(\v2\x14.macondo.PuzzleStatsR\x05stats\"\x98\x01\n" +
 	"\fPuzzleBucket\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x05R\x04size\x12.\n" +
 	"\bincludes\x18\x03 \x03(\x0e2\x12.macondo.PuzzleTagR\bincludes\x12.\n" +
-	"\bexcludes\x18\x04 \x03(\x0e2\x12.macondo.PuzzleTagR\bexcludes\"J\n" +
+	"\bexcludes\x18\x04 \x03(\x0e2\x12.macondo.PuzzleTagR\bexcludes\"\x92\x01\n" +
 	"\x17PuzzleGenerationRequest\x12/\n" +
-	"\abuckets\x18\x01 \x03(\v2\x15.macondo.PuzzleBucketR\abuckets\"\x8b\x04\n" +
+	"\abuckets\x18\x01 \x03(\v2\x15.macondo.PuzzleBucketR\abuckets\x12#\n" +
+	"\requity_margin\x18\x02 \x01(\x01R\fequityMargin\x12!\n" +
+	"\fscore_margin\x18\x03 \x01(\x01R\vscoreMargin\"\xd4\x05\n" +
 	"\x0eSimmedPlayInfo\x12)\n" +
 	"\x10move_description\x18\x01 \x01(\tR\x0fmoveDescription\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n" +
@@ -2768,7 +3798,15 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x10endgame_rollouts\x18\r \x01(\x05R\x0fendgameRollouts\x12(\n" +
 	"\x10endgame_win_prob\x18\x0e \x01(\x01R\x0eendgameWinProb\x12\x1d\n" +
 	"\n" +
-	"rollout_ms\x18\x0f \x01(\x01R\trolloutMs\"\x95\x01\n" +
+	"rollout_ms\x18\x0f \x01(\x01R\trolloutMs\x12\x14\n" +
+	"\x05exact\x18\x10 \x01(\bR\x05exact\x12%\n" +
+	"\x0eexact_endgames\x18\x11 \x01(\x05R\rexactEndgames\x12\x1d\n" +
+	"\n" +
+	"exact_lost\x18\x12 \x01(\x05R\texactLost\x12\x1d\n" +
+	"\n" +
+	"exact_tied\x18\x13 \x01(\x05R\texactTied\x12&\n" +
+	"\x0fexact_loss_prob\x18\x14 \x01(\x01R\rexactLossProb\x12$\n" +
+	"\x0eexact_tie_prob\x18\x15 \x01(\x01R\fexactTieProb\"\x95\x01\n" +
 	"\bPlyStats\x12\x10\n" +
 	"\x03ply\x18\x01 \x01(\x05R\x03ply\x12\x1d\n" +
 	"\n" +
@@ -2776,7 +3814,7 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\vscore_stdev\x18\x03 \x01(\x01R\n" +
 	"scoreStdev\x12\x1b\n" +
 	"\tbingo_pct\x18\x04 \x01(\x01R\bbingoPct\x12\x1a\n" +
-	"\brollouts\x18\x05 \x01(\x05R\brollouts\"\xd2\x02\n" +
+	"\brollouts\x18\x05 \x01(\x05R\brollouts\"\x94\x03\n" +
 	"\vPEGPlayInfo\x12)\n" +
 	"\x10move_description\x18\x01 \x01(\tR\x0fmoveDescription\x12\x14\n" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x14\n" +
@@ -2791,11 +3829,17 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x0eis_played_move\x18\t \x01(\bR\fisPlayedMove\x12\x1d\n" +
 	"\n" +
 	"is_ignored\x18\n" +
-	" \x01(\bR\tisIgnored\"o\n" +
+	" \x01(\bR\tisIgnored\x12\x12\n" +
+	"\x04wins\x18\v \x01(\x01R\x04wins\x12\x14\n" +
+	"\x05draws\x18\f \x01(\x01R\x05draws\x12\x16\n" +
+	"\x06losses\x18\r \x01(\x01R\x06losses\"\xa9\x01\n" +
 	"\x0ePEGOutcomeInfo\x12\x14\n" +
 	"\x05tiles\x18\x01 \x01(\tR\x05tiles\x121\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2\x17.macondo.PEGOutcomeTypeR\aoutcome\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x05R\x05count\"a\n" +
+	"\x05count\x18\x03 \x01(\x05R\x05count\x12\x10\n" +
+	"\x03win\x18\x04 \x01(\x01R\x03win\x12\x12\n" +
+	"\x04draw\x18\x05 \x01(\x01R\x04draw\x12\x12\n" +
+	"\x04loss\x18\x06 \x01(\x01R\x04loss\"a\n" +
 	"\x10EndgameVariation\x12*\n" +
 	"\x05moves\x18\x01 \x03(\v2\x14.macondo.EndgameMoveR\x05moves\x12!\n" +
 	"\ffinal_spread\x18\x02 \x01(\x05R\vfinalSpread\"\x92\x01\n" +
@@ -2804,12 +3848,14 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x05score\x18\x02 \x01(\x05R\x05score\x12\x1f\n" +
 	"\vmove_number\x18\x03 \x01(\x05R\n" +
 	"moveNumber\x12!\n" +
-	"\fis_estimated\x18\x04 \x01(\bR\visEstimated\"\xda\x01\n" +
+	"\fis_estimated\x18\x04 \x01(\bR\visEstimated\"\xfb\x01\n" +
 	"\x12GameAnalysisResult\x12+\n" +
 	"\x05turns\x18\x01 \x03(\v2\x15.macondo.TurnAnalysisR\x05turns\x12A\n" +
 	"\x10player_summaries\x18\x02 \x03(\v2\x16.macondo.PlayerSummaryR\x0fplayerSummaries\x12)\n" +
 	"\x10analysis_version\x18\x03 \x01(\x05R\x0fanalysisVersion\x12)\n" +
-	"\x10analyzer_version\x18\x04 \x01(\tR\x0fanalyzerVersion\"\xbf\t\n" +
+	"\x10analyzer_version\x18\x04 \x01(\tR\x0fanalyzerVersion\x12\x1f\n" +
+	"\vread_budget\x18\x05 \x01(\x05R\n" +
+	"readBudget\"\x90\f\n" +
 	"\fTurnAnalysis\x12\x1f\n" +
 	"\vturn_number\x18\x01 \x01(\x05R\n" +
 	"turnNumber\x12!\n" +
@@ -2848,7 +3894,20 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\x06sim_ms\x18\x1d \x01(\x03R\x05simMs\x12\x1f\n" +
 	"\vsim_threads\x18\x1e \x01(\x05R\n" +
 	"simThreads\x12*\n" +
-	"\x11sim_endgame_plies\x18\x1f \x01(\x05R\x0fsimEndgamePlies\"\xb4\x03\n" +
+	"\x11sim_endgame_plies\x18\x1f \x01(\x05R\x0fsimEndgamePlies\x12\x19\n" +
+	"\bsim_read\x18  \x01(\bR\asimRead\x12\x1f\n" +
+	"\vread_leaves\x18! \x01(\x05R\n" +
+	"readLeaves\x12\x1b\n" +
+	"\tread_bits\x18\" \x01(\x01R\breadBits\x12!\n" +
+	"\fread_skipped\x18# \x01(\tR\vreadSkipped\x12\x1b\n" +
+	"\tpeg_depth\x18$ \x01(\x05R\bpegDepth\x12\x1b\n" +
+	"\tpeg_plies\x18% \x01(\x05R\bpegPlies\x12\x1d\n" +
+	"\n" +
+	"peg_status\x18& \x01(\tR\tpegStatus\x12!\n" +
+	"\fpeg_endgames\x18' \x01(\x03R\vpegEndgames\x12\x15\n" +
+	"\x06peg_ms\x18( \x01(\x03R\x05pegMs\x12#\n" +
+	"\rpeg_orderings\x18) \x01(\x05R\fpegOrderings\x12\x1b\n" +
+	"\tpeg_model\x18* \x01(\tR\bpegModel\"\xb4\x03\n" +
 	"\rPlayerSummary\x12\x1f\n" +
 	"\vplayer_name\x18\x01 \x01(\tR\n" +
 	"playerName\x12!\n" +
@@ -2862,7 +3921,55 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\restimated_elo\x18\n" +
 	" \x01(\x01R\festimatedElo\x12)\n" +
 	"\x10available_bingos\x18\v \x01(\x05R\x0favailableBingos\x12#\n" +
-	"\rmissed_bingos\x18\f \x01(\x05R\fmissedBingos*C\n" +
+	"\rmissed_bingos\x18\f \x01(\x05R\fmissedBingos\"\xed\b\n" +
+	"\x14AutoplayPlayerConfig\x126\n" +
+	"\bbot_code\x18\x01 \x01(\x0e2\x1b.macondo.BotRequest.BotCodeR\abotCode\x12\x1d\n" +
+	"\n" +
+	"leave_file\x18\x02 \x01(\tR\tleaveFile\x12\x19\n" +
+	"\bpeg_file\x18\x03 \x01(\tR\apegFile\x12\"\n" +
+	"\rmin_sim_plies\x18\x04 \x01(\x05R\vminSimPlies\x12#\n" +
+	"\rinference_tau\x18\a \x01(\x01R\finferenceTau\x12.\n" +
+	"\x13inference_sim_iters\x18\t \x01(\x05R\x11inferenceSimIters\x12)\n" +
+	"\x10oracle_inference\x18\n" +
+	" \x01(\bR\x0foracleInference\x12)\n" +
+	"\x10inference_budget\x18\f \x01(\x05R\x0finferenceBudget\x12.\n" +
+	"\x13quick_endgame_plies\x18\r \x01(\x05R\x11quickEndgamePlies\x120\n" +
+	"\x14quick_endgame_margin\x18\x0e \x01(\x05R\x12quickEndgameMargin\x12&\n" +
+	"\x0ffixed_sim_plies\x18\x10 \x01(\x05R\rfixedSimPlies\x12!\n" +
+	"\ftriton_model\x18\x11 \x01(\tR\vtritonModel\x124\n" +
+	"\x16external_engine_binary\x18\x14 \x01(\tR\x14externalEngineBinary\x120\n" +
+	"\x14external_engine_args\x18\x15 \x03(\tR\x12externalEngineArgs\x12\x1b\n" +
+	"\tsim_plays\x18\x18 \x01(\x05R\bsimPlays\x12 \n" +
+	"\fsim_stop_cap\x18\x1c \x01(\x05R\n" +
+	"simStopCap\x12 \n" +
+	"\fsim_play_cap\x18\x1d \x01(\x05R\n" +
+	"simPlayCap\x12*\n" +
+	"\x11inference_tau_cap\x18\x19 \x01(\x01R\x0finferenceTauCap\x121\n" +
+	"\x15no_sim_endgame_leaves\x18\x1a \x01(\bR\x12noSimEndgameLeaves\x12 \n" +
+	"\fsim_leaf_bag\x18\x1f \x01(\x05R\n" +
+	"simLeafBag\x12\x16\n" +
+	"\x06engine\x18\x1e \x01(\tR\x06engineJ\x04\b\x05\x10\x06J\x04\b\x06\x10\aJ\x04\b\b\x10\tJ\x04\b\v\x10\fJ\x04\b\x16\x10\x17J\x04\b\x17\x10\x18J\x04\b\x1b\x10\x1cJ\x04\b\x0f\x10\x10J\x04\b\x13\x10\x14J\x04\b\x12\x10\x13R\vsim_threadsR\x16stochastic_static_evalR\x13inference_time_secsR\x1finference_max_enumerated_leavesR\x0fendgame_threadsR\x12preendgame_threadsR\rsim_stop_ruleR\x14quick_endgame_cap_msR\x16quick_endgame_no_pruneR\fsim_leaf_win\"\xcc\x05\n" +
+	"\x0eAutoplayConfig\x12 \n" +
+	"\vdescription\x18\x01 \x01(\tR\vdescription\x12#\n" +
+	"\rexperiment_id\x18\x02 \x01(\tR\fexperimentId\x12\x18\n" +
+	"\alexicon\x18\x03 \x01(\tR\alexicon\x12/\n" +
+	"\x13letter_distribution\x18\x04 \x01(\tR\x12letterDistribution\x12\x1b\n" +
+	"\tnum_games\x18\x05 \x01(\x05R\bnumGames\x12\x18\n" +
+	"\athreads\x18\x06 \x01(\x05R\athreads\x12\x1d\n" +
+	"\n" +
+	"output_dir\x18\a \x01(\tR\toutputDir\x127\n" +
+	"\aplayer1\x18\b \x01(\v2\x1d.macondo.AutoplayPlayerConfigR\aplayer1\x127\n" +
+	"\aplayer2\x18\t \x01(\v2\x1d.macondo.AutoplayPlayerConfigR\aplayer2\x12\x14\n" +
+	"\x05block\x18\n" +
+	" \x01(\bR\x05block\x12\x1d\n" +
+	"\n" +
+	"game_pairs\x18\x0e \x01(\bR\tgamePairs\x12\x12\n" +
+	"\x04seed\x18\x0f \x01(\x04R\x04seed\x12,\n" +
+	"\x12opening_plies_mean\x18\x10 \x01(\x01R\x10openingPliesMean\x12/\n" +
+	"\x13opening_temperature\x18\x11 \x01(\x01R\x12openingTemperature\x12\"\n" +
+	"\ropening_top_n\x18\x12 \x01(\x05R\vopeningTopN\x120\n" +
+	"\x14opening_uniform_prob\x18\x13 \x01(\x01R\x12openingUniformProb\x12&\n" +
+	"\x0fendgame_hash_mb\x18\x14 \x01(\x05R\rendgameHashMbJ\x04\b\v\x10\fJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\tseed_fileR\x0egenerate_seedsR\rdeterministic*C\n" +
 	"\tPlayState\x12\v\n" +
 	"\aPLAYING\x10\x00\x12\x1a\n" +
 	"\x16WAITING_FOR_FINAL_PASS\x10\x01\x12\r\n" +
@@ -2877,7 +3984,7 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"FIVE_POINT\x10\x03\x12\r\n" +
 	"\tTEN_POINT\x10\x04\x12\n" +
 	"\n" +
-	"\x06TRIPLE\x10\x05*\x89\x01\n" +
+	"\x06TRIPLE\x10\x05*\xa8\x01\n" +
 	"\tPuzzleTag\x12\n" +
 	"\n" +
 	"\x06EQUITY\x10\x00\x12\t\n" +
@@ -2889,12 +3996,16 @@ const file_proto_vendored_macondo_macondo_proto_rawDesc = "" +
 	"\n" +
 	"POWER_TILE\x10\x05\x12\x17\n" +
 	"\x13BINGO_NINE_OR_ABOVE\x10\x06\x12\f\n" +
-	"\bCEL_ONLY\x10\a*j\n" +
+	"\bCEL_ONLY\x10\a\x12\n" +
+	"\n" +
+	"\x06POINTS\x10\b\x12\x11\n" +
+	"\rCEL_PLUS_TWOS\x10\t*\x81\x01\n" +
 	"\x0ePEGOutcomeType\x12\x17\n" +
 	"\x13PEG_OUTCOME_UNKNOWN\x10\x00\x12\x13\n" +
 	"\x0fPEG_OUTCOME_WIN\x10\x01\x12\x14\n" +
 	"\x10PEG_OUTCOME_DRAW\x10\x02\x12\x14\n" +
-	"\x10PEG_OUTCOME_LOSS\x10\x03*e\n" +
+	"\x10PEG_OUTCOME_LOSS\x10\x03\x12\x15\n" +
+	"\x11PEG_OUTCOME_MIXED\x10\x04*e\n" +
 	"\tGamePhase\x12\x13\n" +
 	"\x0fPHASE_EARLY_MID\x10\x00\x12\x1a\n" +
 	"\x16PHASE_EARLY_PREENDGAME\x10\x01\x12\x14\n" +
@@ -2921,7 +4032,7 @@ func file_proto_vendored_macondo_macondo_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_vendored_macondo_macondo_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_proto_vendored_macondo_macondo_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_proto_vendored_macondo_macondo_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_proto_vendored_macondo_macondo_proto_goTypes = []any{
 	(PlayState)(0),                  // 0: macondo.PlayState
 	(ChallengeRule)(0),              // 1: macondo.ChallengeRule
@@ -2940,18 +4051,21 @@ var file_proto_vendored_macondo_macondo_proto_goTypes = []any{
 	(*Evaluation)(nil),              // 14: macondo.Evaluation
 	(*SingleEvaluation)(nil),        // 15: macondo.SingleEvaluation
 	(*BotResponse)(nil),             // 16: macondo.BotResponse
-	(*PuzzleCreationResponse)(nil),  // 17: macondo.PuzzleCreationResponse
-	(*PuzzleBucket)(nil),            // 18: macondo.PuzzleBucket
-	(*PuzzleGenerationRequest)(nil), // 19: macondo.PuzzleGenerationRequest
-	(*SimmedPlayInfo)(nil),          // 20: macondo.SimmedPlayInfo
-	(*PlyStats)(nil),                // 21: macondo.PlyStats
-	(*PEGPlayInfo)(nil),             // 22: macondo.PEGPlayInfo
-	(*PEGOutcomeInfo)(nil),          // 23: macondo.PEGOutcomeInfo
-	(*EndgameVariation)(nil),        // 24: macondo.EndgameVariation
-	(*EndgameMove)(nil),             // 25: macondo.EndgameMove
-	(*GameAnalysisResult)(nil),      // 26: macondo.GameAnalysisResult
-	(*TurnAnalysis)(nil),            // 27: macondo.TurnAnalysis
-	(*PlayerSummary)(nil),           // 28: macondo.PlayerSummary
+	(*PuzzleStats)(nil),             // 17: macondo.PuzzleStats
+	(*PuzzleCreationResponse)(nil),  // 18: macondo.PuzzleCreationResponse
+	(*PuzzleBucket)(nil),            // 19: macondo.PuzzleBucket
+	(*PuzzleGenerationRequest)(nil), // 20: macondo.PuzzleGenerationRequest
+	(*SimmedPlayInfo)(nil),          // 21: macondo.SimmedPlayInfo
+	(*PlyStats)(nil),                // 22: macondo.PlyStats
+	(*PEGPlayInfo)(nil),             // 23: macondo.PEGPlayInfo
+	(*PEGOutcomeInfo)(nil),          // 24: macondo.PEGOutcomeInfo
+	(*EndgameVariation)(nil),        // 25: macondo.EndgameVariation
+	(*EndgameMove)(nil),             // 26: macondo.EndgameMove
+	(*GameAnalysisResult)(nil),      // 27: macondo.GameAnalysisResult
+	(*TurnAnalysis)(nil),            // 28: macondo.TurnAnalysis
+	(*PlayerSummary)(nil),           // 29: macondo.PlayerSummary
+	(*AutoplayPlayerConfig)(nil),    // 30: macondo.AutoplayPlayerConfig
+	(*AutoplayConfig)(nil),          // 31: macondo.AutoplayConfig
 }
 var file_proto_vendored_macondo_macondo_proto_depIdxs = []int32{
 	10, // 0: macondo.GameHistory.events:type_name -> macondo.GameEvent
@@ -2968,26 +4082,30 @@ var file_proto_vendored_macondo_macondo_proto_depIdxs = []int32{
 	14, // 11: macondo.BotResponse.eval:type_name -> macondo.Evaluation
 	10, // 12: macondo.PuzzleCreationResponse.answer:type_name -> macondo.GameEvent
 	2,  // 13: macondo.PuzzleCreationResponse.tags:type_name -> macondo.PuzzleTag
-	2,  // 14: macondo.PuzzleBucket.includes:type_name -> macondo.PuzzleTag
-	2,  // 15: macondo.PuzzleBucket.excludes:type_name -> macondo.PuzzleTag
-	18, // 16: macondo.PuzzleGenerationRequest.buckets:type_name -> macondo.PuzzleBucket
-	21, // 17: macondo.SimmedPlayInfo.ply_stats:type_name -> macondo.PlyStats
-	23, // 18: macondo.PEGPlayInfo.outcomes:type_name -> macondo.PEGOutcomeInfo
-	3,  // 19: macondo.PEGOutcomeInfo.outcome:type_name -> macondo.PEGOutcomeType
-	25, // 20: macondo.EndgameVariation.moves:type_name -> macondo.EndgameMove
-	27, // 21: macondo.GameAnalysisResult.turns:type_name -> macondo.TurnAnalysis
-	28, // 22: macondo.GameAnalysisResult.player_summaries:type_name -> macondo.PlayerSummary
-	4,  // 23: macondo.TurnAnalysis.phase:type_name -> macondo.GamePhase
-	5,  // 24: macondo.TurnAnalysis.mistake_size:type_name -> macondo.MistakeSize
-	20, // 25: macondo.TurnAnalysis.top_sim_plays:type_name -> macondo.SimmedPlayInfo
-	22, // 26: macondo.TurnAnalysis.top_peg_plays:type_name -> macondo.PEGPlayInfo
-	24, // 27: macondo.TurnAnalysis.principal_variation:type_name -> macondo.EndgameVariation
-	24, // 28: macondo.TurnAnalysis.other_variations:type_name -> macondo.EndgameVariation
-	29, // [29:29] is the sub-list for method output_type
-	29, // [29:29] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	17, // 14: macondo.PuzzleCreationResponse.stats:type_name -> macondo.PuzzleStats
+	2,  // 15: macondo.PuzzleBucket.includes:type_name -> macondo.PuzzleTag
+	2,  // 16: macondo.PuzzleBucket.excludes:type_name -> macondo.PuzzleTag
+	19, // 17: macondo.PuzzleGenerationRequest.buckets:type_name -> macondo.PuzzleBucket
+	22, // 18: macondo.SimmedPlayInfo.ply_stats:type_name -> macondo.PlyStats
+	24, // 19: macondo.PEGPlayInfo.outcomes:type_name -> macondo.PEGOutcomeInfo
+	3,  // 20: macondo.PEGOutcomeInfo.outcome:type_name -> macondo.PEGOutcomeType
+	26, // 21: macondo.EndgameVariation.moves:type_name -> macondo.EndgameMove
+	28, // 22: macondo.GameAnalysisResult.turns:type_name -> macondo.TurnAnalysis
+	29, // 23: macondo.GameAnalysisResult.player_summaries:type_name -> macondo.PlayerSummary
+	4,  // 24: macondo.TurnAnalysis.phase:type_name -> macondo.GamePhase
+	5,  // 25: macondo.TurnAnalysis.mistake_size:type_name -> macondo.MistakeSize
+	21, // 26: macondo.TurnAnalysis.top_sim_plays:type_name -> macondo.SimmedPlayInfo
+	23, // 27: macondo.TurnAnalysis.top_peg_plays:type_name -> macondo.PEGPlayInfo
+	25, // 28: macondo.TurnAnalysis.principal_variation:type_name -> macondo.EndgameVariation
+	25, // 29: macondo.TurnAnalysis.other_variations:type_name -> macondo.EndgameVariation
+	8,  // 30: macondo.AutoplayPlayerConfig.bot_code:type_name -> macondo.BotRequest.BotCode
+	30, // 31: macondo.AutoplayConfig.player1:type_name -> macondo.AutoplayPlayerConfig
+	30, // 32: macondo.AutoplayConfig.player2:type_name -> macondo.AutoplayPlayerConfig
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_proto_vendored_macondo_macondo_proto_init() }
@@ -3005,7 +4123,7 @@ func file_proto_vendored_macondo_macondo_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_vendored_macondo_macondo_proto_rawDesc), len(file_proto_vendored_macondo_macondo_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   20,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

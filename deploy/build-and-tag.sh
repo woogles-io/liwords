@@ -25,6 +25,8 @@ CGO_ENABLED=0 go build \
   -o "$CTX/" \
   ./cmd/liwords-api ./cmd/puzzlegen ./cmd/socketsrv
 cp -r db "$CTX/db"
+# Macondo's engine, which the puzzle generator runs (beside it in the image).
+./deploy/build-macondo-engine.sh "$CTX"
 
 build() { # image dockerfile
   docker build -t "ghcr.io/woogles-io/$1:${TAG}" -f "deploy/$2" "$CTX"

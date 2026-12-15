@@ -56,7 +56,7 @@ func TestTileProgressRealGame(t *testing.T) {
 	hist, err := gcgio.ParseGCGFromReader(mcfg, f)
 	is.NoErr(err)
 	rules, err := macondogame.NewBasicGameRules(mcfg, "CSW21", board.CrosswordGameLayout,
-		"english", macondogame.CrossScoreOnly, macondogame.VarClassic)
+		"english", macondogame.VarClassic)
 	is.NoErr(err)
 
 	// A live game's history ends at its current turn. Through cesar's

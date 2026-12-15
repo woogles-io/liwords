@@ -97,7 +97,7 @@ const ctxKeyword ctxKey = ctxKey("config")
 // Load loads the configs from the given arguments
 func (c *Config) Load(args []string) error {
 	c.macondoConfig = &macondoconfig.Config{}
-	err := c.macondoConfig.Load(nil)
+	err := c.macondoConfig.Load()
 	if err != nil {
 		return err
 	}

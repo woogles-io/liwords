@@ -2,6 +2,8 @@
 ### This Dockerfile is for an ECS task that generates puzzles.
 FROM debian:latest
 COPY puzzlegen /opt/puzzle-generator
+# Macondo's engine: the generator finds it beside itself.
+COPY macondo-zig /opt/macondo-zig
 WORKDIR /opt
 CMD ["/opt/puzzle-generator"]
 

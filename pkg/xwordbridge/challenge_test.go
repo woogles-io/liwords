@@ -104,7 +104,6 @@ func challengeGame(t *testing.T, pc parityConfig, seed int, c *challengeCounts) 
 	// As liwords runs every game it loads: macondo takes a phony back by
 	// restoring a backup.
 	g.SetBackupMode(macondogame.InteractiveGameplayMode)
-	g.SetStateStackLength(1)
 	maxLtr := maxTile(r.LetterDistribution)
 
 	for turn := 0; turn < 200 && s.PlayState != xwordgame.GameOver; turn++ {

@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file proto/vendored/macondo/macondo.proto.
  */
 export const file_proto_vendored_macondo_macondo: GenFile = /*@__PURE__*/
-  fileDesc("CiRwcm90by92ZW5kb3JlZC9tYWNvbmRvL21hY29uZG8ucHJvdG8SB21hY29uZG8i4gMKC0dhbWVIaXN0b3J5EiIKBmV2ZW50cxgBIAMoCzISLm1hY29uZG8uR2FtZUV2ZW50EiQKB3BsYXllcnMYAiADKAsyEy5tYWNvbmRvLlBsYXllckluZm8SDwoHdmVyc2lvbhgDIAEoBRIUCgxvcmlnaW5hbF9nY2cYBCABKAkSDwoHbGV4aWNvbhgFIAEoCRIPCgdpZF9hdXRoGAYgASgJEgsKA3VpZBgHIAEoCRINCgV0aXRsZRgIIAEoCRITCgtkZXNjcmlwdGlvbhgJIAEoCRIYChBsYXN0X2tub3duX3JhY2tzGAogAygJEh0KEXNlY29uZF93ZW50X2ZpcnN0GAsgASgIQgIYARIuCg5jaGFsbGVuZ2VfcnVsZRgMIAEoDjIWLm1hY29uZG8uQ2hhbGxlbmdlUnVsZRImCgpwbGF5X3N0YXRlGA0gASgOMhIubWFjb25kby5QbGF5U3RhdGUSFAoMZmluYWxfc2NvcmVzGA4gAygFEg8KB3ZhcmlhbnQYDyABKAkSDgoGd2lubmVyGBAgASgFEhQKDGJvYXJkX2xheW91dBgRIAEoCRIbChNsZXR0ZXJfZGlzdHJpYnV0aW9uGBIgASgJEhQKDHN0YXJ0aW5nX2NncBgTIAEoCSLEBQoJR2FtZUV2ZW50EhQKCG5pY2tuYW1lGAEgASgJQgIYARIMCgRub3RlGAIgASgJEgwKBHJhY2sYAyABKAkSJQoEdHlwZRgEIAEoDjIXLm1hY29uZG8uR2FtZUV2ZW50LlR5cGUSEgoKY3VtdWxhdGl2ZRgFIAEoBRILCgNyb3cYBiABKAUSDgoGY29sdW1uGAcgASgFEi8KCWRpcmVjdGlvbhgIIAEoDjIcLm1hY29uZG8uR2FtZUV2ZW50LkRpcmVjdGlvbhIQCghwb3NpdGlvbhgJIAEoCRIUCgxwbGF5ZWRfdGlsZXMYCiABKAkSEQoJZXhjaGFuZ2VkGAsgASgJEg0KBXNjb3JlGAwgASgFEg0KBWJvbnVzGA0gASgFEhcKD2VuZF9yYWNrX3BvaW50cxgOIAEoBRISCgpsb3N0X3Njb3JlGA8gASgFEhAKCGlzX2JpbmdvGBAgASgIEhQKDHdvcmRzX2Zvcm1lZBgRIAMoCRIYChBtaWxsaXNfcmVtYWluaW5nGBIgASgFEhQKDHBsYXllcl9pbmRleBgTIAEoDRIbChNudW1fdGlsZXNfZnJvbV9yYWNrGBQgASgNItUBCgRUeXBlEhcKE1RJTEVfUExBQ0VNRU5UX01PVkUQABIYChRQSE9OWV9USUxFU19SRVRVUk5FRBABEggKBFBBU1MQAhITCg9DSEFMTEVOR0VfQk9OVVMQAxIMCghFWENIQU5HRRAEEhAKDEVORF9SQUNLX1BUUxAFEhAKDFRJTUVfUEVOQUxUWRAGEhQKEEVORF9SQUNLX1BFTkFMVFkQBxIkCiBVTlNVQ0NFU1NGVUxfQ0hBTExFTkdFX1RVUk5fTE9TUxAIEg0KCUNIQUxMRU5HRRAJIikKCURpcmVjdGlvbhIOCgpIT1JJWk9OVEFMEAASDAoIVkVSVElDQUwQASJCCgpQbGF5ZXJJbmZvEhAKCG5pY2tuYW1lGAEgASgJEhEKCXJlYWxfbmFtZRgCIAEoCRIPCgd1c2VyX2lkGAMgASgJIokFCgpCb3RSZXF1ZXN0EioKDGdhbWVfaGlzdG9yeRgBIAEoCzIULm1hY29uZG8uR2FtZUhpc3RvcnkSNgoSZXZhbHVhdGlvbl9yZXF1ZXN0GAIgASgLMhoubWFjb25kby5FdmFsdWF0aW9uUmVxdWVzdBItCghib3RfdHlwZRgDIAEoDjIbLm1hY29uZG8uQm90UmVxdWVzdC5Cb3RDb2RlEhgKEG1pbGxpc19yZW1haW5pbmcYBCABKAUizQMKB0JvdENvZGUSDQoJSEFTVFlfQk9UEAASGgoWTEVWRUwxX0NPTU1PTl9XT1JEX0JPVBABEhoKFkxFVkVMMl9DT01NT05fV09SRF9CT1QQAhIaChZMRVZFTDNfQ09NTU9OX1dPUkRfQk9UEAMSGgoWTEVWRUw0X0NPTU1PTl9XT1JEX0JPVBAEEhgKFExFVkVMMV9QUk9CQUJJTElTVElDEAUSGAoUTEVWRUwyX1BST0JBQklMSVNUSUMQBhIYChRMRVZFTDNfUFJPQkFCSUxJU1RJQxAHEhgKFExFVkVMNF9QUk9CQUJJTElTVElDEAgSGAoUTEVWRUw1X1BST0JBQklMSVNUSUMQCRIQCgxOT19MRUFWRV9CT1QQChIPCgtTSU1NSU5HX0JPVBALEhoKFkhBU1RZX1BMVVNfRU5ER0FNRV9CT1QQDBIVChFTSU1NSU5HX0lORkVSX0JPVBANEg8KC0ZBU1RfTUxfQk9UEA4SHwobUkFORE9NX0JPVF9XSVRIX1RFTVBFUkFUVVJFEA8SHAoYU0lNTUlOR19XSVRIX01MX0VWQUxfQk9UEBASDgoKQ1VTVE9NX0JPVBAUEgsKB1VOS05PV04QZCIhChFFdmFsdWF0aW9uUmVxdWVzdBIMCgR1c2VyGAEgASgJIjoKCkV2YWx1YXRpb24SLAoJcGxheV9ldmFsGAEgAygLMhkubWFjb25kby5TaW5nbGVFdmFsdWF0aW9uIp8BChBTaW5nbGVFdmFsdWF0aW9uEhMKC2VxdWl0eV9sb3NzGAEgASgBEhQKDHdpbl9wY3RfbG9zcxgCIAEoARIUCgxtaXNzZWRfYmluZ28YAyABKAgSGgoScG9zc2libGVfc3Rhcl9wbGF5GAQgASgIEhgKEG1pc3NlZF9zdGFyX3BsYXkYBSABKAgSFAoMdG9wX2lzX2JpbmdvGAYgASgIIoIBCgtCb3RSZXNwb25zZRIiCgRtb3ZlGAEgASgLMhIubWFjb25kby5HYW1lRXZlbnRIABIPCgVlcnJvchgCIAEoCUgAEiEKBGV2YWwYAyABKAsyEy5tYWNvbmRvLkV2YWx1YXRpb24SDwoHZ2FtZV9pZBgEIAEoCUIKCghyZXNwb25zZSKaAQoWUHV6emxlQ3JlYXRpb25SZXNwb25zZRIPCgdnYW1lX2lkGAEgASgJEhMKC3R1cm5fbnVtYmVyGAIgASgFEiIKBmFuc3dlchgDIAEoCzISLm1hY29uZG8uR2FtZUV2ZW50EiAKBHRhZ3MYBCADKA4yEi5tYWNvbmRvLlB1enpsZVRhZxIUCgxidWNrZXRfaW5kZXgYBSABKAUidwoMUHV6emxlQnVja2V0Eg0KBWluZGV4GAEgASgFEgwKBHNpemUYAiABKAUSJAoIaW5jbHVkZXMYAyADKA4yEi5tYWNvbmRvLlB1enpsZVRhZxIkCghleGNsdWRlcxgEIAMoDjISLm1hY29uZG8uUHV6emxlVGFnIkEKF1B1enpsZUdlbmVyYXRpb25SZXF1ZXN0EiYKB2J1Y2tldHMYASADKAsyFS5tYWNvbmRvLlB1enpsZUJ1Y2tldCLaAgoOU2ltbWVkUGxheUluZm8SGAoQbW92ZV9kZXNjcmlwdGlvbhgBIAEoCRINCgVzY29yZRgCIAEoBRINCgVsZWF2ZRgDIAEoCRIQCghpc19iaW5nbxgEIAEoCBIQCgh3aW5fcHJvYhgFIAEoARIXCg93aW5fcHJvYl9zdGRlcnIYBiABKAESDgoGZXF1aXR5GAcgASgBEhUKDWVxdWl0eV9zdGRlcnIYCCABKAESJAoJcGx5X3N0YXRzGAkgAygLMhEubWFjb25kby5QbHlTdGF0cxIWCg5pc19wbGF5ZWRfbW92ZRgKIAEoCBISCgppdGVyYXRpb25zGAsgASgFEhIKCmlzX2lnbm9yZWQYDCABKAgSGAoQZW5kZ2FtZV9yb2xsb3V0cxgNIAEoBRIYChBlbmRnYW1lX3dpbl9wcm9iGA4gASgBEhIKCnJvbGxvdXRfbXMYDyABKAEiZQoIUGx5U3RhdHMSCwoDcGx5GAEgASgFEhIKCnNjb3JlX21lYW4YAiABKAESEwoLc2NvcmVfc3RkZXYYAyABKAESEQoJYmluZ29fcGN0GAQgASgBEhAKCHJvbGxvdXRzGAUgASgFIugBCgtQRUdQbGF5SW5mbxIYChBtb3ZlX2Rlc2NyaXB0aW9uGAEgASgJEg0KBXNjb3JlGAIgASgFEg0KBWxlYXZlGAMgASgJEhAKCGlzX2JpbmdvGAQgASgIEhAKCHdpbl9wcm9iGAUgASgBEikKCG91dGNvbWVzGAYgAygLMhcubWFjb25kby5QRUdPdXRjb21lSW5mbxISCgpoYXNfc3ByZWFkGAcgASgIEhIKCmF2Z19zcHJlYWQYCCABKAESFgoOaXNfcGxheWVkX21vdmUYCSABKAgSEgoKaXNfaWdub3JlZBgKIAEoCCJYCg5QRUdPdXRjb21lSW5mbxINCgV0aWxlcxgBIAEoCRIoCgdvdXRjb21lGAIgASgOMhcubWFjb25kby5QRUdPdXRjb21lVHlwZRINCgVjb3VudBgDIAEoBSJNChBFbmRnYW1lVmFyaWF0aW9uEiMKBW1vdmVzGAEgAygLMhQubWFjb25kby5FbmRnYW1lTW92ZRIUCgxmaW5hbF9zcHJlYWQYAiABKAUiYQoLRW5kZ2FtZU1vdmUSGAoQbW92ZV9kZXNjcmlwdGlvbhgBIAEoCRINCgVzY29yZRgCIAEoBRITCgttb3ZlX251bWJlchgDIAEoBRIUCgxpc19lc3RpbWF0ZWQYBCABKAgioAEKEkdhbWVBbmFseXNpc1Jlc3VsdBIkCgV0dXJucxgBIAMoCzIVLm1hY29uZG8uVHVybkFuYWx5c2lzEjAKEHBsYXllcl9zdW1tYXJpZXMYAiADKAsyFi5tYWNvbmRvLlBsYXllclN1bW1hcnkSGAoQYW5hbHlzaXNfdmVyc2lvbhgDIAEoBRIYChBhbmFseXplcl92ZXJzaW9uGAQgASgJIrgGCgxUdXJuQW5hbHlzaXMSEwoLdHVybl9udW1iZXIYASABKAUSFAoMcGxheWVyX2luZGV4GAIgASgFEhMKC3BsYXllcl9uYW1lGAMgASgJEgwKBHJhY2sYBCABKAkSIQoFcGhhc2UYBSABKA4yEi5tYWNvbmRvLkdhbWVQaGFzZRIUCgx0aWxlc19pbl9iYWcYBiABKAUSEwoLcGxheWVkX21vdmUYByABKAkSFAoMcGxheWVkX3Njb3JlGAggASgFEhQKDG9wdGltYWxfbW92ZRgJIAEoCRIVCg1vcHRpbWFsX3Njb3JlGAogASgFEhUKDXdpbl9wcm9iX2xvc3MYCyABKAESEwoLc3ByZWFkX2xvc3MYDCABKAUSEwoLd2FzX29wdGltYWwYDSABKAgSKgoMbWlzdGFrZV9zaXplGA4gASgOMhQubWFjb25kby5NaXN0YWtlU2l6ZRIVCg1ibG93bl9lbmRnYW1lGA8gASgIEhAKCGlzX3Bob255GBAgASgIEhgKEHBob255X2NoYWxsZW5nZWQYESABKAgSGAoQbWlzc2VkX2NoYWxsZW5nZRgSIAEoCBIYChBvcHRpbWFsX2lzX2JpbmdvGBMgASgIEhcKD3BsYXllZF9pc19iaW5nbxgUIAEoCBIUCgxtaXNzZWRfYmluZ28YFSABKAgSLgoNdG9wX3NpbV9wbGF5cxgWIAMoCzIXLm1hY29uZG8uU2ltbWVkUGxheUluZm8SKwoNdG9wX3BlZ19wbGF5cxgXIAMoCzIULm1hY29uZG8uUEVHUGxheUluZm8SNgoTcHJpbmNpcGFsX3ZhcmlhdGlvbhgYIAEoCzIZLm1hY29uZG8uRW5kZ2FtZVZhcmlhdGlvbhIzChBvdGhlcl92YXJpYXRpb25zGBkgAygLMhkubWFjb25kby5FbmRnYW1lVmFyaWF0aW9uEhYKDmtub3duX29wcF9yYWNrGBsgASgJEhQKDHNpbV9yb2xsb3V0cxgcIAEoAxIOCgZzaW1fbXMYHSABKAMSEwoLc2ltX3RocmVhZHMYHiABKAUSGQoRc2ltX2VuZGdhbWVfcGxpZXMYHyABKAUilAIKDVBsYXllclN1bW1hcnkSEwoLcGxheWVyX25hbWUYASABKAkSFAoMdHVybnNfcGxheWVkGAIgASgFEhUKDW9wdGltYWxfbW92ZXMYAyABKAUSGQoRYXZnX3dpbl9wcm9iX2xvc3MYBCABKAESFgoOc21hbGxfbWlzdGFrZXMYBiABKAUSFwoPbWVkaXVtX21pc3Rha2VzGAcgASgFEhYKDmxhcmdlX21pc3Rha2VzGAggASgFEhUKDW1pc3Rha2VfaW5kZXgYCSABKAESFQoNZXN0aW1hdGVkX2VsbxgKIAEoARIYChBhdmFpbGFibGVfYmluZ29zGAsgASgFEhUKDW1pc3NlZF9iaW5nb3MYDCABKAUqQwoJUGxheVN0YXRlEgsKB1BMQVlJTkcQABIaChZXQUlUSU5HX0ZPUl9GSU5BTF9QQVNTEAESDQoJR0FNRV9PVkVSEAIqXAoNQ2hhbGxlbmdlUnVsZRIICgRWT0lEEAASCgoGU0lOR0xFEAESCgoGRE9VQkxFEAISDgoKRklWRV9QT0lOVBADEg0KCVRFTl9QT0lOVBAEEgoKBlRSSVBMRRAFKokBCglQdXp6bGVUYWcSCgoGRVFVSVRZEAASCQoFQklOR08QARIOCgpPTkxZX0JJTkdPEAISDwoLQkxBTktfQklOR08QAxINCglOT05fQklOR08QBBIOCgpQT1dFUl9USUxFEAUSFwoTQklOR09fTklORV9PUl9BQk9WRRAGEgwKCENFTF9PTkxZEAcqagoOUEVHT3V0Y29tZVR5cGUSFwoTUEVHX09VVENPTUVfVU5LTk9XThAAEhMKD1BFR19PVVRDT01FX1dJThABEhQKEFBFR19PVVRDT01FX0RSQVcQAhIUChBQRUdfT1VUQ09NRV9MT1NTEAMqZQoJR2FtZVBoYXNlEhMKD1BIQVNFX0VBUkxZX01JRBAAEhoKFlBIQVNFX0VBUkxZX1BSRUVOREdBTUUQARIUChBQSEFTRV9QUkVFTkRHQU1FEAISEQoNUEhBU0VfRU5ER0FNRRADKj8KC01pc3Rha2VTaXplEg4KCk5PX01JU1RBS0UQABIJCgVTTUFMTBABEgoKBk1FRElVTRACEgkKBUxBUkdFEANCM1oxZ2l0aHViLmNvbS9kb21pbm8xNC9tYWNvbmRvL2dlbi9hcGkvcHJvdG8vbWFjb25kb2IGcHJvdG8z");
+  fileDesc("CiRwcm90by92ZW5kb3JlZC9tYWNvbmRvL21hY29uZG8ucHJvdG8SB21hY29uZG8i4gMKC0dhbWVIaXN0b3J5EiIKBmV2ZW50cxgBIAMoCzISLm1hY29uZG8uR2FtZUV2ZW50EiQKB3BsYXllcnMYAiADKAsyEy5tYWNvbmRvLlBsYXllckluZm8SDwoHdmVyc2lvbhgDIAEoBRIUCgxvcmlnaW5hbF9nY2cYBCABKAkSDwoHbGV4aWNvbhgFIAEoCRIPCgdpZF9hdXRoGAYgASgJEgsKA3VpZBgHIAEoCRINCgV0aXRsZRgIIAEoCRITCgtkZXNjcmlwdGlvbhgJIAEoCRIYChBsYXN0X2tub3duX3JhY2tzGAogAygJEh0KEXNlY29uZF93ZW50X2ZpcnN0GAsgASgIQgIYARIuCg5jaGFsbGVuZ2VfcnVsZRgMIAEoDjIWLm1hY29uZG8uQ2hhbGxlbmdlUnVsZRImCgpwbGF5X3N0YXRlGA0gASgOMhIubWFjb25kby5QbGF5U3RhdGUSFAoMZmluYWxfc2NvcmVzGA4gAygFEg8KB3ZhcmlhbnQYDyABKAkSDgoGd2lubmVyGBAgASgFEhQKDGJvYXJkX2xheW91dBgRIAEoCRIbChNsZXR0ZXJfZGlzdHJpYnV0aW9uGBIgASgJEhQKDHN0YXJ0aW5nX2NncBgTIAEoCSLEBQoJR2FtZUV2ZW50EhQKCG5pY2tuYW1lGAEgASgJQgIYARIMCgRub3RlGAIgASgJEgwKBHJhY2sYAyABKAkSJQoEdHlwZRgEIAEoDjIXLm1hY29uZG8uR2FtZUV2ZW50LlR5cGUSEgoKY3VtdWxhdGl2ZRgFIAEoBRILCgNyb3cYBiABKAUSDgoGY29sdW1uGAcgASgFEi8KCWRpcmVjdGlvbhgIIAEoDjIcLm1hY29uZG8uR2FtZUV2ZW50LkRpcmVjdGlvbhIQCghwb3NpdGlvbhgJIAEoCRIUCgxwbGF5ZWRfdGlsZXMYCiABKAkSEQoJZXhjaGFuZ2VkGAsgASgJEg0KBXNjb3JlGAwgASgFEg0KBWJvbnVzGA0gASgFEhcKD2VuZF9yYWNrX3BvaW50cxgOIAEoBRISCgpsb3N0X3Njb3JlGA8gASgFEhAKCGlzX2JpbmdvGBAgASgIEhQKDHdvcmRzX2Zvcm1lZBgRIAMoCRIYChBtaWxsaXNfcmVtYWluaW5nGBIgASgFEhQKDHBsYXllcl9pbmRleBgTIAEoDRIbChNudW1fdGlsZXNfZnJvbV9yYWNrGBQgASgNItUBCgRUeXBlEhcKE1RJTEVfUExBQ0VNRU5UX01PVkUQABIYChRQSE9OWV9USUxFU19SRVRVUk5FRBABEggKBFBBU1MQAhITCg9DSEFMTEVOR0VfQk9OVVMQAxIMCghFWENIQU5HRRAEEhAKDEVORF9SQUNLX1BUUxAFEhAKDFRJTUVfUEVOQUxUWRAGEhQKEEVORF9SQUNLX1BFTkFMVFkQBxIkCiBVTlNVQ0NFU1NGVUxfQ0hBTExFTkdFX1RVUk5fTE9TUxAIEg0KCUNIQUxMRU5HRRAJIikKCURpcmVjdGlvbhIOCgpIT1JJWk9OVEFMEAASDAoIVkVSVElDQUwQASJCCgpQbGF5ZXJJbmZvEhAKCG5pY2tuYW1lGAEgASgJEhEKCXJlYWxfbmFtZRgCIAEoCRIPCgd1c2VyX2lkGAMgASgJIqYGCgpCb3RSZXF1ZXN0EioKDGdhbWVfaGlzdG9yeRgBIAEoCzIULm1hY29uZG8uR2FtZUhpc3RvcnkSNgoSZXZhbHVhdGlvbl9yZXF1ZXN0GAIgASgLMhoubWFjb25kby5FdmFsdWF0aW9uUmVxdWVzdBItCghib3RfdHlwZRgDIAEoDjIbLm1hY29uZG8uQm90UmVxdWVzdC5Cb3RDb2RlEhgKEG1pbGxpc19yZW1haW5pbmcYBCABKAUSEgoKcmVxdWVzdF9pZBgFIAEoCSLWBAoHQm90Q29kZRINCglIQVNUWV9CT1QQABIaChZMRVZFTDFfQ09NTU9OX1dPUkRfQk9UEAESGgoWTEVWRUwyX0NPTU1PTl9XT1JEX0JPVBACEhoKFkxFVkVMM19DT01NT05fV09SRF9CT1QQAxIaChZMRVZFTDRfQ09NTU9OX1dPUkRfQk9UEAQSGAoUTEVWRUwxX1BST0JBQklMSVNUSUMQBRIYChRMRVZFTDJfUFJPQkFCSUxJU1RJQxAGEhgKFExFVkVMM19QUk9CQUJJTElTVElDEAcSGAoUTEVWRUw0X1BST0JBQklMSVNUSUMQCBIYChRMRVZFTDVfUFJPQkFCSUxJU1RJQxAJEhAKDE5PX0xFQVZFX0JPVBAKEg8KC1NJTU1JTkdfQk9UEAsSGgoWSEFTVFlfUExVU19FTkRHQU1FX0JPVBAMEhUKEVNJTU1JTkdfSU5GRVJfQk9UEA0SDwoLRkFTVF9NTF9CT1QQDhIfChtSQU5ET01fQk9UX1dJVEhfVEVNUEVSQVRVUkUQDxIcChhTSU1NSU5HX1dJVEhfTUxfRVZBTF9CT1QQEBIVChFTSU1NSU5HX0JPVF9OT19FRxAREhsKF1NJTU1JTkdfSU5GRVJfQk9UX05PX0VHEBISDgoKQ1VTVE9NX0JPVBAUEh0KGUNPTU1PTl9XT1JEX1BMVVNfVFdPU19CT1QQFRIaChZMRVZFTDBfQ09NTU9OX1dPUkRfQk9UEBYSGAoUTEVWRUwwX1BST0JBQklMSVNUSUMQFxILCgdVTktOT1dOEGQiIQoRRXZhbHVhdGlvblJlcXVlc3QSDAoEdXNlchgBIAEoCSI6CgpFdmFsdWF0aW9uEiwKCXBsYXlfZXZhbBgBIAMoCzIZLm1hY29uZG8uU2luZ2xlRXZhbHVhdGlvbiK2AQoQU2luZ2xlRXZhbHVhdGlvbhITCgtlcXVpdHlfbG9zcxgBIAEoARIUCgx3aW5fcGN0X2xvc3MYAiABKAESFAoMbWlzc2VkX2JpbmdvGAMgASgIEhoKEnBvc3NpYmxlX3N0YXJfcGxheRgEIAEoCBIYChBtaXNzZWRfc3Rhcl9wbGF5GAUgASgIEhQKDHRvcF9pc19iaW5nbxgGIAEoCBIVCg10b3BfbW92ZV93b3JkGAcgASgJIpYBCgtCb3RSZXNwb25zZRIiCgRtb3ZlGAEgASgLMhIubWFjb25kby5HYW1lRXZlbnRIABIPCgVlcnJvchgCIAEoCUgAEiEKBGV2YWwYAyABKAsyEy5tYWNvbmRvLkV2YWx1YXRpb24SDwoHZ2FtZV9pZBgEIAEoCRISCgpyZXF1ZXN0X2lkGAUgASgJQgoKCHJlc3BvbnNlIq4FCgtQdXp6bGVTdGF0cxIUCgx3b3Jkc19mb3JtZWQYASABKAUSGAoQbWFpbl93b3JkX2xlbmd0aBgCIAEoBRIUCgx0aWxlc19wbGF5ZWQYAyABKAUSDQoFc2NvcmUYBCABKAUSGAoQZXF1aXR5X2FkdmFudGFnZRgFIAEoARIXCg9zY29yZV9hZHZhbnRhZ2UYBiABKAUSIwobdG9wX3Njb3JlX3BsYXlfdGlsZXNfcGxheWVkGAcgASgFEhMKC3R3c19jb3ZlcmVkGAggASgFEhMKC2R3c19jb3ZlcmVkGAkgASgFEhMKC2Rsc19jb3ZlcmVkGAogASgFEhMKC3Rsc19jb3ZlcmVkGAsgASgFEh0KFWJvbnVzX3NxdWFyZXNfY292ZXJlZBgMIAEoBRIdChVtYXhfY3Jvc3Nfd29yZF9sZW5ndGgYDSABKAUSHQoVbWluX2Nyb3NzX3dvcmRfbGVuZ3RoGA4gASgFEiIKGmxvbmdlc3RfaG9va2VkX3dvcmRfbGVuZ3RoGA8gASgFEiQKHGxvbmdlc3RfZXh0ZW5kZWRfd29yZF9sZW5ndGgYECABKAUSJQodbWF4X3BsYXllZF90aHJvdWdoX3RpbGVfc2NvcmUYESABKAUSQAo4bWF4X2ZyZXNoX3RpbGVfZmFjZV92YWx1ZV9vbl9sZXR0ZXJfYm9udXNfd2l0aF9jcm9zc3dvcmQYEiABKAUSGwoTbWF4X3JhY2tfdGlsZV9zY29yZRgTIAEoBRIoCiBtYXhfZnJlc2hfdGlsZV9mYWNlX3ZhbHVlX29uX3RscxgUIAEoBRIoCiBtYXhfZnJlc2hfdGlsZV9mYWNlX3ZhbHVlX29uX2RscxgVIAEoBRIdChV0b3RhbF9yYWNrX3RpbGVfc2NvcmUYFiABKAUivwEKFlB1enpsZUNyZWF0aW9uUmVzcG9uc2USDwoHZ2FtZV9pZBgBIAEoCRITCgt0dXJuX251bWJlchgCIAEoBRIiCgZhbnN3ZXIYAyABKAsyEi5tYWNvbmRvLkdhbWVFdmVudBIgCgR0YWdzGAQgAygOMhIubWFjb25kby5QdXp6bGVUYWcSFAoMYnVja2V0X2luZGV4GAUgASgFEiMKBXN0YXRzGAYgASgLMhQubWFjb25kby5QdXp6bGVTdGF0cyJ3CgxQdXp6bGVCdWNrZXQSDQoFaW5kZXgYASABKAUSDAoEc2l6ZRgCIAEoBRIkCghpbmNsdWRlcxgDIAMoDjISLm1hY29uZG8uUHV6emxlVGFnEiQKCGV4Y2x1ZGVzGAQgAygOMhIubWFjb25kby5QdXp6bGVUYWcibgoXUHV6emxlR2VuZXJhdGlvblJlcXVlc3QSJgoHYnVja2V0cxgBIAMoCzIVLm1hY29uZG8uUHV6emxlQnVja2V0EhUKDWVxdWl0eV9tYXJnaW4YAiABKAESFAoMc2NvcmVfbWFyZ2luGAMgASgBItoDCg5TaW1tZWRQbGF5SW5mbxIYChBtb3ZlX2Rlc2NyaXB0aW9uGAEgASgJEg0KBXNjb3JlGAIgASgFEg0KBWxlYXZlGAMgASgJEhAKCGlzX2JpbmdvGAQgASgIEhAKCHdpbl9wcm9iGAUgASgBEhcKD3dpbl9wcm9iX3N0ZGVychgGIAEoARIOCgZlcXVpdHkYByABKAESFQoNZXF1aXR5X3N0ZGVychgIIAEoARIkCglwbHlfc3RhdHMYCSADKAsyES5tYWNvbmRvLlBseVN0YXRzEhYKDmlzX3BsYXllZF9tb3ZlGAogASgIEhIKCml0ZXJhdGlvbnMYCyABKAUSEgoKaXNfaWdub3JlZBgMIAEoCBIYChBlbmRnYW1lX3JvbGxvdXRzGA0gASgFEhgKEGVuZGdhbWVfd2luX3Byb2IYDiABKAESEgoKcm9sbG91dF9tcxgPIAEoARINCgVleGFjdBgQIAEoCBIWCg5leGFjdF9lbmRnYW1lcxgRIAEoBRISCgpleGFjdF9sb3N0GBIgASgFEhIKCmV4YWN0X3RpZWQYEyABKAUSFwoPZXhhY3RfbG9zc19wcm9iGBQgASgBEhYKDmV4YWN0X3RpZV9wcm9iGBUgASgBImUKCFBseVN0YXRzEgsKA3BseRgBIAEoBRISCgpzY29yZV9tZWFuGAIgASgBEhMKC3Njb3JlX3N0ZGV2GAMgASgBEhEKCWJpbmdvX3BjdBgEIAEoARIQCghyb2xsb3V0cxgFIAEoBSKVAgoLUEVHUGxheUluZm8SGAoQbW92ZV9kZXNjcmlwdGlvbhgBIAEoCRINCgVzY29yZRgCIAEoBRINCgVsZWF2ZRgDIAEoCRIQCghpc19iaW5nbxgEIAEoCBIQCgh3aW5fcHJvYhgFIAEoARIpCghvdXRjb21lcxgGIAMoCzIXLm1hY29uZG8uUEVHT3V0Y29tZUluZm8SEgoKaGFzX3NwcmVhZBgHIAEoCBISCgphdmdfc3ByZWFkGAggASgBEhYKDmlzX3BsYXllZF9tb3ZlGAkgASgIEhIKCmlzX2lnbm9yZWQYCiABKAgSDAoEd2lucxgLIAEoARINCgVkcmF3cxgMIAEoARIOCgZsb3NzZXMYDSABKAEigQEKDlBFR091dGNvbWVJbmZvEg0KBXRpbGVzGAEgASgJEigKB291dGNvbWUYAiABKA4yFy5tYWNvbmRvLlBFR091dGNvbWVUeXBlEg0KBWNvdW50GAMgASgFEgsKA3dpbhgEIAEoARIMCgRkcmF3GAUgASgBEgwKBGxvc3MYBiABKAEiTQoQRW5kZ2FtZVZhcmlhdGlvbhIjCgVtb3ZlcxgBIAMoCzIULm1hY29uZG8uRW5kZ2FtZU1vdmUSFAoMZmluYWxfc3ByZWFkGAIgASgFImEKC0VuZGdhbWVNb3ZlEhgKEG1vdmVfZGVzY3JpcHRpb24YASABKAkSDQoFc2NvcmUYAiABKAUSEwoLbW92ZV9udW1iZXIYAyABKAUSFAoMaXNfZXN0aW1hdGVkGAQgASgIIrUBChJHYW1lQW5hbHlzaXNSZXN1bHQSJAoFdHVybnMYASADKAsyFS5tYWNvbmRvLlR1cm5BbmFseXNpcxIwChBwbGF5ZXJfc3VtbWFyaWVzGAIgAygLMhYubWFjb25kby5QbGF5ZXJTdW1tYXJ5EhgKEGFuYWx5c2lzX3ZlcnNpb24YAyABKAUSGAoQYW5hbHl6ZXJfdmVyc2lvbhgEIAEoCRITCgtyZWFkX2J1ZGdldBgFIAEoBSKSCAoMVHVybkFuYWx5c2lzEhMKC3R1cm5fbnVtYmVyGAEgASgFEhQKDHBsYXllcl9pbmRleBgCIAEoBRITCgtwbGF5ZXJfbmFtZRgDIAEoCRIMCgRyYWNrGAQgASgJEiEKBXBoYXNlGAUgASgOMhIubWFjb25kby5HYW1lUGhhc2USFAoMdGlsZXNfaW5fYmFnGAYgASgFEhMKC3BsYXllZF9tb3ZlGAcgASgJEhQKDHBsYXllZF9zY29yZRgIIAEoBRIUCgxvcHRpbWFsX21vdmUYCSABKAkSFQoNb3B0aW1hbF9zY29yZRgKIAEoBRIVCg13aW5fcHJvYl9sb3NzGAsgASgBEhMKC3NwcmVhZF9sb3NzGAwgASgFEhMKC3dhc19vcHRpbWFsGA0gASgIEioKDG1pc3Rha2Vfc2l6ZRgOIAEoDjIULm1hY29uZG8uTWlzdGFrZVNpemUSFQoNYmxvd25fZW5kZ2FtZRgPIAEoCBIQCghpc19waG9ueRgQIAEoCBIYChBwaG9ueV9jaGFsbGVuZ2VkGBEgASgIEhgKEG1pc3NlZF9jaGFsbGVuZ2UYEiABKAgSGAoQb3B0aW1hbF9pc19iaW5nbxgTIAEoCBIXCg9wbGF5ZWRfaXNfYmluZ28YFCABKAgSFAoMbWlzc2VkX2JpbmdvGBUgASgIEi4KDXRvcF9zaW1fcGxheXMYFiADKAsyFy5tYWNvbmRvLlNpbW1lZFBsYXlJbmZvEisKDXRvcF9wZWdfcGxheXMYFyADKAsyFC5tYWNvbmRvLlBFR1BsYXlJbmZvEjYKE3ByaW5jaXBhbF92YXJpYXRpb24YGCABKAsyGS5tYWNvbmRvLkVuZGdhbWVWYXJpYXRpb24SMwoQb3RoZXJfdmFyaWF0aW9ucxgZIAMoCzIZLm1hY29uZG8uRW5kZ2FtZVZhcmlhdGlvbhIWCg5rbm93bl9vcHBfcmFjaxgbIAEoCRIUCgxzaW1fcm9sbG91dHMYHCABKAMSDgoGc2ltX21zGB0gASgDEhMKC3NpbV90aHJlYWRzGB4gASgFEhkKEXNpbV9lbmRnYW1lX3BsaWVzGB8gASgFEhAKCHNpbV9yZWFkGCAgASgIEhMKC3JlYWRfbGVhdmVzGCEgASgFEhEKCXJlYWRfYml0cxgiIAEoARIUCgxyZWFkX3NraXBwZWQYIyABKAkSEQoJcGVnX2RlcHRoGCQgASgFEhEKCXBlZ19wbGllcxglIAEoBRISCgpwZWdfc3RhdHVzGCYgASgJEhQKDHBlZ19lbmRnYW1lcxgnIAEoAxIOCgZwZWdfbXMYKCABKAMSFQoNcGVnX29yZGVyaW5ncxgpIAEoBRIRCglwZWdfbW9kZWwYKiABKAkilAIKDVBsYXllclN1bW1hcnkSEwoLcGxheWVyX25hbWUYASABKAkSFAoMdHVybnNfcGxheWVkGAIgASgFEhUKDW9wdGltYWxfbW92ZXMYAyABKAUSGQoRYXZnX3dpbl9wcm9iX2xvc3MYBCABKAESFgoOc21hbGxfbWlzdGFrZXMYBiABKAUSFwoPbWVkaXVtX21pc3Rha2VzGAcgASgFEhYKDmxhcmdlX21pc3Rha2VzGAggASgFEhUKDW1pc3Rha2VfaW5kZXgYCSABKAESFQoNZXN0aW1hdGVkX2VsbxgKIAEoARIYChBhdmFpbGFibGVfYmluZ29zGAsgASgFEhUKDW1pc3NlZF9iaW5nb3MYDCABKAUiuAYKFEF1dG9wbGF5UGxheWVyQ29uZmlnEi0KCGJvdF9jb2RlGAEgASgOMhsubWFjb25kby5Cb3RSZXF1ZXN0LkJvdENvZGUSEgoKbGVhdmVfZmlsZRgCIAEoCRIQCghwZWdfZmlsZRgDIAEoCRIVCg1taW5fc2ltX3BsaWVzGAQgASgFEhUKDWluZmVyZW5jZV90YXUYByABKAESGwoTaW5mZXJlbmNlX3NpbV9pdGVycxgJIAEoBRIYChBvcmFjbGVfaW5mZXJlbmNlGAogASgIEhgKEGluZmVyZW5jZV9idWRnZXQYDCABKAUSGwoTcXVpY2tfZW5kZ2FtZV9wbGllcxgNIAEoBRIcChRxdWlja19lbmRnYW1lX21hcmdpbhgOIAEoBRIXCg9maXhlZF9zaW1fcGxpZXMYECABKAUSFAoMdHJpdG9uX21vZGVsGBEgASgJEh4KFmV4dGVybmFsX2VuZ2luZV9iaW5hcnkYFCABKAkSHAoUZXh0ZXJuYWxfZW5naW5lX2FyZ3MYFSADKAkSEQoJc2ltX3BsYXlzGBggASgFEhQKDHNpbV9zdG9wX2NhcBgcIAEoBRIUCgxzaW1fcGxheV9jYXAYHSABKAUSGQoRaW5mZXJlbmNlX3RhdV9jYXAYGSABKAESHQoVbm9fc2ltX2VuZGdhbWVfbGVhdmVzGBogASgIEhQKDHNpbV9sZWFmX2JhZxgfIAEoBRIOCgZlbmdpbmUYHiABKAlKBAgFEAZKBAgGEAdKBAgIEAlKBAgLEAxKBAgWEBdKBAgXEBhKBAgbEBxKBAgPEBBKBAgTEBRKBAgSEBNSC3NpbV90aHJlYWRzUhZzdG9jaGFzdGljX3N0YXRpY19ldmFsUhNpbmZlcmVuY2VfdGltZV9zZWNzUh9pbmZlcmVuY2VfbWF4X2VudW1lcmF0ZWRfbGVhdmVzUg9lbmRnYW1lX3RocmVhZHNSEnByZWVuZGdhbWVfdGhyZWFkc1INc2ltX3N0b3BfcnVsZVIUcXVpY2tfZW5kZ2FtZV9jYXBfbXNSFnF1aWNrX2VuZGdhbWVfbm9fcHJ1bmVSDHNpbV9sZWFmX3dpbiL2AwoOQXV0b3BsYXlDb25maWcSEwoLZGVzY3JpcHRpb24YASABKAkSFQoNZXhwZXJpbWVudF9pZBgCIAEoCRIPCgdsZXhpY29uGAMgASgJEhsKE2xldHRlcl9kaXN0cmlidXRpb24YBCABKAkSEQoJbnVtX2dhbWVzGAUgASgFEg8KB3RocmVhZHMYBiABKAUSEgoKb3V0cHV0X2RpchgHIAEoCRIuCgdwbGF5ZXIxGAggASgLMh0ubWFjb25kby5BdXRvcGxheVBsYXllckNvbmZpZxIuCgdwbGF5ZXIyGAkgASgLMh0ubWFjb25kby5BdXRvcGxheVBsYXllckNvbmZpZxINCgVibG9jaxgKIAEoCBISCgpnYW1lX3BhaXJzGA4gASgIEgwKBHNlZWQYDyABKAQSGgoSb3BlbmluZ19wbGllc19tZWFuGBAgASgBEhsKE29wZW5pbmdfdGVtcGVyYXR1cmUYESABKAESFQoNb3BlbmluZ190b3BfbhgSIAEoBRIcChRvcGVuaW5nX3VuaWZvcm1fcHJvYhgTIAEoARIXCg9lbmRnYW1lX2hhc2hfbWIYFCABKAVKBAgLEAxKBAgMEA1KBAgNEA5SCXNlZWRfZmlsZVIOZ2VuZXJhdGVfc2VlZHNSDWRldGVybWluaXN0aWMqQwoJUGxheVN0YXRlEgsKB1BMQVlJTkcQABIaChZXQUlUSU5HX0ZPUl9GSU5BTF9QQVNTEAESDQoJR0FNRV9PVkVSEAIqXAoNQ2hhbGxlbmdlUnVsZRIICgRWT0lEEAASCgoGU0lOR0xFEAESCgoGRE9VQkxFEAISDgoKRklWRV9QT0lOVBADEg0KCVRFTl9QT0lOVBAEEgoKBlRSSVBMRRAFKqgBCglQdXp6bGVUYWcSCgoGRVFVSVRZEAASCQoFQklOR08QARIOCgpPTkxZX0JJTkdPEAISDwoLQkxBTktfQklOR08QAxINCglOT05fQklOR08QBBIOCgpQT1dFUl9USUxFEAUSFwoTQklOR09fTklORV9PUl9BQk9WRRAGEgwKCENFTF9PTkxZEAcSCgoGUE9JTlRTEAgSEQoNQ0VMX1BMVVNfVFdPUxAJKoEBCg5QRUdPdXRjb21lVHlwZRIXChNQRUdfT1VUQ09NRV9VTktOT1dOEAASEwoPUEVHX09VVENPTUVfV0lOEAESFAoQUEVHX09VVENPTUVfRFJBVxACEhQKEFBFR19PVVRDT01FX0xPU1MQAxIVChFQRUdfT1VUQ09NRV9NSVhFRBAEKmUKCUdhbWVQaGFzZRITCg9QSEFTRV9FQVJMWV9NSUQQABIaChZQSEFTRV9FQVJMWV9QUkVFTkRHQU1FEAESFAoQUEhBU0VfUFJFRU5ER0FNRRACEhEKDVBIQVNFX0VOREdBTUUQAyo/CgtNaXN0YWtlU2l6ZRIOCgpOT19NSVNUQUtFEAASCQoFU01BTEwQARIKCgZNRURJVU0QAhIJCgVMQVJHRRADQjNaMWdpdGh1Yi5jb20vZG9taW5vMTQvbWFjb25kby9nZW4vYXBpL3Byb3RvL21hY29uZG9iBnByb3RvMw");
 
 /**
  * GameHistory encodes a whole history of a game, and it should also encode
@@ -424,6 +424,15 @@ export type BotRequest = Message<"macondo.BotRequest"> & {
    * @generated from field: int32 millis_remaining = 4;
    */
   millisRemaining: number;
+
+  /**
+   * Echoed in BotResponse.request_id, so the sender can tell which request a
+   * move answers and drop one that arrives after the game has moved on (a
+   * retried request answered twice, or a move that took too long).
+   *
+   * @generated from field: string request_id = 5;
+   */
+  requestId: string;
 };
 
 /**
@@ -525,12 +534,51 @@ export enum BotRequest_BotCode {
   SIMMING_WITH_ML_EVAL_BOT = 16,
 
   /**
+   * No-endgame variants: sim only, no preendgame or endgame solver.
+   * Used for controlled experiments isolating midgame sim quality.
+   * With the bag empty they play the static best move, or, when autoplay's
+   * -quickendgame is set, the quick N-ply search every non-solving bot uses.
+   *
+   * @generated from enum value: SIMMING_BOT_NO_EG = 17;
+   */
+  SIMMING_BOT_NO_EG = 17,
+
+  /**
+   * @generated from enum value: SIMMING_INFER_BOT_NO_EG = 18;
+   */
+  SIMMING_INFER_BOT_NO_EG = 18,
+
+  /**
    * custom bots can be used to run custom algorithms.
    * They should be used with the BotSpec below.
    *
    * @generated from enum value: CUSTOM_BOT = 20;
    */
   CUSTOM_BOT = 20,
+
+  /**
+   * Plays the best move all of whose words are in the common-word lexicon,
+   * except that any two-letter word from the game's own lexicon is allowed.
+   * Produces boards a casual player can read while still hooking and
+   * overlapping naturally. Used to generate puzzle positions.
+   *
+   * @generated from enum value: COMMON_WORD_PLUS_TWOS_BOT = 21;
+   */
+  COMMON_WORD_PLUS_TWOS_BOT = 21,
+
+  /**
+   * Weaker than level 1: each beats the level 1 bot of its kind about one
+   * game in seven (the common-word one for English and German lexicons,
+   * the probabilistic one for the others).
+   *
+   * @generated from enum value: LEVEL0_COMMON_WORD_BOT = 22;
+   */
+  LEVEL0_COMMON_WORD_BOT = 22,
+
+  /**
+   * @generated from enum value: LEVEL0_PROBABILISTIC = 23;
+   */
+  LEVEL0_PROBABILISTIC = 23,
 
   /**
    * This should have probably been number 0.
@@ -617,6 +665,14 @@ export type SingleEvaluation = Message<"macondo.SingleEvaluation"> & {
    * @generated from field: bool top_is_bingo = 6;
    */
   topIsBingo: boolean;
+
+  /**
+   * The main word formed by the top (highest-equity) move, with designated
+   * blanks in lowercase. Empty if the top move is not a tile placement.
+   *
+   * @generated from field: string top_move_word = 7;
+   */
+  topMoveWord: string;
 };
 
 /**
@@ -656,6 +712,13 @@ export type BotResponse = Message<"macondo.BotResponse"> & {
    * @generated from field: string game_id = 4;
    */
   gameId: string;
+
+  /**
+   * The request_id of the BotRequest this answers.
+   *
+   * @generated from field: string request_id = 5;
+   */
+  requestId: string;
 };
 
 /**
@@ -664,6 +727,148 @@ export type BotResponse = Message<"macondo.BotResponse"> & {
  */
 export const BotResponseSchema: GenMessage<BotResponse> = /*@__PURE__*/
   messageDesc(file_proto_vendored_macondo_macondo, 7);
+
+/**
+ * PuzzleStats holds numeric attributes of a puzzle's answer move.
+ * These are stored downstream as queryable columns for curriculum filtering
+ * (e.g. WHERE words_formed >= 3 AND score >= 30 AND tws_covered >= 1).
+ *
+ * @generated from message macondo.PuzzleStats
+ */
+export type PuzzleStats = Message<"macondo.PuzzleStats"> & {
+  /**
+   * @generated from field: int32 words_formed = 1;
+   */
+  wordsFormed: number;
+
+  /**
+   * @generated from field: int32 main_word_length = 2;
+   */
+  mainWordLength: number;
+
+  /**
+   * @generated from field: int32 tiles_played = 3;
+   */
+  tilesPlayed: number;
+
+  /**
+   * @generated from field: int32 score = 4;
+   */
+  score: number;
+
+  /**
+   * @generated from field: double equity_advantage = 5;
+   */
+  equityAdvantage: number;
+
+  /**
+   * score_advantage: moves[0].Score - best_score_among_rest (negative if answer is not the top scorer)
+   *
+   * @generated from field: int32 score_advantage = 6;
+   */
+  scoreAdvantage: number;
+
+  /**
+   * tiles_played of the top-scoring move (7 = bingo); useful for "top score is a bingo but answer isn't"
+   *
+   * @generated from field: int32 top_score_play_tiles_played = 7;
+   */
+  topScorePlayTilesPlayed: number;
+
+  /**
+   * @generated from field: int32 tws_covered = 8;
+   */
+  twsCovered: number;
+
+  /**
+   * @generated from field: int32 dws_covered = 9;
+   */
+  dwsCovered: number;
+
+  /**
+   * @generated from field: int32 dls_covered = 10;
+   */
+  dlsCovered: number;
+
+  /**
+   * @generated from field: int32 tls_covered = 11;
+   */
+  tlsCovered: number;
+
+  /**
+   * @generated from field: int32 bonus_squares_covered = 12;
+   */
+  bonusSquaresCovered: number;
+
+  /**
+   * @generated from field: int32 max_cross_word_length = 13;
+   */
+  maxCrossWordLength: number;
+
+  /**
+   * @generated from field: int32 min_cross_word_length = 14;
+   */
+  minCrossWordLength: number;
+
+  /**
+   * longest_hooked_word_length: existing tile count perpendicular to the play at its first or last fresh tile
+   *
+   * @generated from field: int32 longest_hooked_word_length = 15;
+   */
+  longestHookedWordLength: number;
+
+  /**
+   * longest_extended_word_length: existing word length at the front or back of the play along the main axis
+   *
+   * @generated from field: int32 longest_extended_word_length = 16;
+   */
+  longestExtendedWordLength: number;
+
+  /**
+   * @generated from field: int32 max_played_through_tile_score = 17;
+   */
+  maxPlayedThroughTileScore: number;
+
+  /**
+   * max_fresh_tile_face_value_on_letter_bonus_with_crossword: "X on DLS forming XI"-type plays
+   *
+   * @generated from field: int32 max_fresh_tile_face_value_on_letter_bonus_with_crossword = 18;
+   */
+  maxFreshTileFaceValueOnLetterBonusWithCrossword: number;
+
+  /**
+   * @generated from field: int32 max_rack_tile_score = 19;
+   */
+  maxRackTileScore: number;
+
+  /**
+   * max_fresh_tile_face_value_on_tls: highest face value of a fresh tile placed on a TLS square
+   *
+   * @generated from field: int32 max_fresh_tile_face_value_on_tls = 20;
+   */
+  maxFreshTileFaceValueOnTls: number;
+
+  /**
+   * max_fresh_tile_face_value_on_dls: highest face value of a fresh tile placed on a DLS square
+   *
+   * @generated from field: int32 max_fresh_tile_face_value_on_dls = 21;
+   */
+  maxFreshTileFaceValueOnDls: number;
+
+  /**
+   * total_rack_tile_score: sum of face values of all tiles on the rack
+   *
+   * @generated from field: int32 total_rack_tile_score = 22;
+   */
+  totalRackTileScore: number;
+};
+
+/**
+ * Describes the message macondo.PuzzleStats.
+ * Use `create(PuzzleStatsSchema)` to create a new message.
+ */
+export const PuzzleStatsSchema: GenMessage<PuzzleStats> = /*@__PURE__*/
+  messageDesc(file_proto_vendored_macondo_macondo, 8);
 
 /**
  * @generated from message macondo.PuzzleCreationResponse
@@ -693,6 +898,11 @@ export type PuzzleCreationResponse = Message<"macondo.PuzzleCreationResponse"> &
    * @generated from field: int32 bucket_index = 5;
    */
   bucketIndex: number;
+
+  /**
+   * @generated from field: macondo.PuzzleStats stats = 6;
+   */
+  stats?: PuzzleStats | undefined;
 };
 
 /**
@@ -700,7 +910,7 @@ export type PuzzleCreationResponse = Message<"macondo.PuzzleCreationResponse"> &
  * Use `create(PuzzleCreationResponseSchema)` to create a new message.
  */
 export const PuzzleCreationResponseSchema: GenMessage<PuzzleCreationResponse> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 8);
+  messageDesc(file_proto_vendored_macondo_macondo, 9);
 
 /**
  * @generated from message macondo.PuzzleBucket
@@ -732,7 +942,7 @@ export type PuzzleBucket = Message<"macondo.PuzzleBucket"> & {
  * Use `create(PuzzleBucketSchema)` to create a new message.
  */
 export const PuzzleBucketSchema: GenMessage<PuzzleBucket> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 9);
+  messageDesc(file_proto_vendored_macondo_macondo, 10);
 
 /**
  * @generated from message macondo.PuzzleGenerationRequest
@@ -742,6 +952,20 @@ export type PuzzleGenerationRequest = Message<"macondo.PuzzleGenerationRequest">
    * @generated from field: repeated macondo.PuzzleBucket buckets = 1;
    */
   buckets: PuzzleBucket[];
+
+  /**
+   * equity_margin: minimum equity gap for the EQUITY tag. Defaults to 10 when 0.
+   *
+   * @generated from field: double equity_margin = 2;
+   */
+  equityMargin: number;
+
+  /**
+   * score_margin: minimum score gap for the POINTS tag. Defaults to 10 when 0.
+   *
+   * @generated from field: double score_margin = 3;
+   */
+  scoreMargin: number;
 };
 
 /**
@@ -749,7 +973,7 @@ export type PuzzleGenerationRequest = Message<"macondo.PuzzleGenerationRequest">
  * Use `create(PuzzleGenerationRequestSchema)` to create a new message.
  */
 export const PuzzleGenerationRequestSchema: GenMessage<PuzzleGenerationRequest> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 10);
+  messageDesc(file_proto_vendored_macondo_macondo, 11);
 
 /**
  * SimmedPlayInfo holds per-play statistics from Monte Carlo simulation
@@ -837,6 +1061,42 @@ export type SimmedPlayInfo = Message<"macondo.SimmedPlayInfo"> & {
    * @generated from field: double rollout_ms = 15;
    */
   rolloutMs: number;
+
+  /**
+   * exact: the play empties the bag and was scored by solving every endgame
+   * it can lead to (each deal of the unseen tiles), not by rollouts, so its
+   * win_prob and equity have no sampling error. Of those endgames: how many,
+   * how many it loses and ties, and the chance (0-1) the deal leads to a
+   * loss or a tie (the endgames are weighted by how likely their deal is).
+   *
+   * @generated from field: bool exact = 16;
+   */
+  exact: boolean;
+
+  /**
+   * @generated from field: int32 exact_endgames = 17;
+   */
+  exactEndgames: number;
+
+  /**
+   * @generated from field: int32 exact_lost = 18;
+   */
+  exactLost: number;
+
+  /**
+   * @generated from field: int32 exact_tied = 19;
+   */
+  exactTied: number;
+
+  /**
+   * @generated from field: double exact_loss_prob = 20;
+   */
+  exactLossProb: number;
+
+  /**
+   * @generated from field: double exact_tie_prob = 21;
+   */
+  exactTieProb: number;
 };
 
 /**
@@ -844,7 +1104,7 @@ export type SimmedPlayInfo = Message<"macondo.SimmedPlayInfo"> & {
  * Use `create(SimmedPlayInfoSchema)` to create a new message.
  */
 export const SimmedPlayInfoSchema: GenMessage<SimmedPlayInfo> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 11);
+  messageDesc(file_proto_vendored_macondo_macondo, 12);
 
 /**
  * PlyStats holds per-ply score and bingo statistics for a simmed play
@@ -886,7 +1146,7 @@ export type PlyStats = Message<"macondo.PlyStats"> & {
  * Use `create(PlyStatsSchema)` to create a new message.
  */
 export const PlyStatsSchema: GenMessage<PlyStats> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 12);
+  messageDesc(file_proto_vendored_macondo_macondo, 13);
 
 /**
  * PEGPlayInfo holds per-play statistics from the pre-endgame solver
@@ -943,6 +1203,24 @@ export type PEGPlayInfo = Message<"macondo.PEGPlayInfo"> & {
    * @generated from field: bool is_ignored = 10;
    */
   isIgnored: boolean;
+
+  /**
+   * The orderings of the bag it won, drew and lost: whole, or with the
+   * practical model sums of chances.
+   *
+   * @generated from field: double wins = 11;
+   */
+  wins: number;
+
+  /**
+   * @generated from field: double draws = 12;
+   */
+  draws: number;
+
+  /**
+   * @generated from field: double losses = 13;
+   */
+  losses: number;
 };
 
 /**
@@ -950,10 +1228,14 @@ export type PEGPlayInfo = Message<"macondo.PEGPlayInfo"> & {
  * Use `create(PEGPlayInfoSchema)` to create a new message.
  */
 export const PEGPlayInfoSchema: GenMessage<PEGPlayInfo> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 13);
+  messageDesc(file_proto_vendored_macondo_macondo, 14);
 
 /**
- * PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis
+ * PEGOutcomeInfo holds the outcome for a specific tile draw in PEG analysis:
+ * the tiles in the order they are drawn, and how many orderings it stands
+ * for. A mixed outcome (the practical model: it hangs on which of the
+ * players' tied plays is made) has the chances of each result, win, draw
+ * and loss.
  *
  * @generated from message macondo.PEGOutcomeInfo
  */
@@ -972,6 +1254,21 @@ export type PEGOutcomeInfo = Message<"macondo.PEGOutcomeInfo"> & {
    * @generated from field: int32 count = 3;
    */
   count: number;
+
+  /**
+   * @generated from field: double win = 4;
+   */
+  win: number;
+
+  /**
+   * @generated from field: double draw = 5;
+   */
+  draw: number;
+
+  /**
+   * @generated from field: double loss = 6;
+   */
+  loss: number;
 };
 
 /**
@@ -979,7 +1276,7 @@ export type PEGOutcomeInfo = Message<"macondo.PEGOutcomeInfo"> & {
  * Use `create(PEGOutcomeInfoSchema)` to create a new message.
  */
 export const PEGOutcomeInfoSchema: GenMessage<PEGOutcomeInfo> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 14);
+  messageDesc(file_proto_vendored_macondo_macondo, 15);
 
 /**
  * EndgameVariation holds a move sequence from endgame analysis
@@ -1003,7 +1300,7 @@ export type EndgameVariation = Message<"macondo.EndgameVariation"> & {
  * Use `create(EndgameVariationSchema)` to create a new message.
  */
 export const EndgameVariationSchema: GenMessage<EndgameVariation> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 15);
+  messageDesc(file_proto_vendored_macondo_macondo, 16);
 
 /**
  * EndgameMove is a single move within an endgame variation
@@ -1043,7 +1340,7 @@ export type EndgameMove = Message<"macondo.EndgameMove"> & {
  * Use `create(EndgameMoveSchema)` to create a new message.
  */
 export const EndgameMoveSchema: GenMessage<EndgameMove> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 16);
+  messageDesc(file_proto_vendored_macondo_macondo, 17);
 
 /**
  * GameAnalysisResult contains analysis results for a completed game
@@ -1070,6 +1367,16 @@ export type GameAnalysisResult = Message<"macondo.GameAnalysisResult"> & {
    * @generated from field: string analyzer_version = 4;
    */
   analyzerVersion: string;
+
+  /**
+   * read_budget, if positive, is the mini-sims each sim of the analysis
+   * read the opponent's leave from their last play with before simming,
+   * dealing their racks from the read (0: their racks at random). Each
+   * turn says what its read found (sim_read).
+   *
+   * @generated from field: int32 read_budget = 5;
+   */
+  readBudget: number;
 };
 
 /**
@@ -1077,7 +1384,7 @@ export type GameAnalysisResult = Message<"macondo.GameAnalysisResult"> & {
  * Use `create(GameAnalysisResultSchema)` to create a new message.
  */
 export const GameAnalysisResultSchema: GenMessage<GameAnalysisResult> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 17);
+  messageDesc(file_proto_vendored_macondo_macondo, 18);
 
 /**
  * TurnAnalysis contains analysis for a single turn
@@ -1262,6 +1569,73 @@ export type TurnAnalysis = Message<"macondo.TurnAnalysis"> & {
    * @generated from field: int32 sim_endgame_plies = 31;
    */
   simEndgamePlies: number;
+
+  /**
+   * The read (an analysis with a read_budget, sim phases): sim_read if the
+   * sim's racks for the opponent were dealt from a read of their last
+   * play; its leaves and how far it moved from the tile counts alone, in
+   * bits. read_skipped, if the sim read none, says why (the engine's
+   * reason: no play to read, as on the first move or after a pass).
+   *
+   * @generated from field: bool sim_read = 32;
+   */
+  simRead: boolean;
+
+  /**
+   * @generated from field: int32 read_leaves = 33;
+   */
+  readLeaves: number;
+
+  /**
+   * @generated from field: double read_bits = 34;
+   */
+  readBits: number;
+
+  /**
+   * @generated from field: string read_skipped = 35;
+   */
+  readSkipped: string;
+
+  /**
+   * The pre-endgame (its phase): the depth of its endgames it finished and
+   * the depth asked for, how it ended (done, or movetime: its time ran out
+   * with that depth finished), the endgames it solved, its wall time in
+   * milliseconds, the orderings of the bag each play is valued over, and
+   * how it played the later turns (pessimistic or practical).
+   *
+   * @generated from field: int32 peg_depth = 36;
+   */
+  pegDepth: number;
+
+  /**
+   * @generated from field: int32 peg_plies = 37;
+   */
+  pegPlies: number;
+
+  /**
+   * @generated from field: string peg_status = 38;
+   */
+  pegStatus: string;
+
+  /**
+   * @generated from field: int64 peg_endgames = 39;
+   */
+  pegEndgames: bigint;
+
+  /**
+   * @generated from field: int64 peg_ms = 40;
+   */
+  pegMs: bigint;
+
+  /**
+   * @generated from field: int32 peg_orderings = 41;
+   */
+  pegOrderings: number;
+
+  /**
+   * @generated from field: string peg_model = 42;
+   */
+  pegModel: string;
 };
 
 /**
@@ -1269,7 +1643,7 @@ export type TurnAnalysis = Message<"macondo.TurnAnalysis"> & {
  * Use `create(TurnAnalysisSchema)` to create a new message.
  */
 export const TurnAnalysisSchema: GenMessage<TurnAnalysis> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 18);
+  messageDesc(file_proto_vendored_macondo_macondo, 19);
 
 /**
  * PlayerSummary contains aggregate statistics for one player
@@ -1346,7 +1720,326 @@ export type PlayerSummary = Message<"macondo.PlayerSummary"> & {
  * Use `create(PlayerSummarySchema)` to create a new message.
  */
 export const PlayerSummarySchema: GenMessage<PlayerSummary> = /*@__PURE__*/
-  messageDesc(file_proto_vendored_macondo_macondo, 19);
+  messageDesc(file_proto_vendored_macondo_macondo, 20);
+
+/**
+ * AutoplayPlayerConfig configures one player in an autoplay experiment.
+ *
+ * @generated from message macondo.AutoplayPlayerConfig
+ */
+export type AutoplayPlayerConfig = Message<"macondo.AutoplayPlayerConfig"> & {
+  /**
+   * @generated from field: macondo.BotRequest.BotCode bot_code = 1;
+   */
+  botCode: BotRequest_BotCode;
+
+  /**
+   * @generated from field: string leave_file = 2;
+   */
+  leaveFile: string;
+
+  /**
+   * @generated from field: string peg_file = 3;
+   */
+  pegFile: string;
+
+  /**
+   * @generated from field: int32 min_sim_plies = 4;
+   */
+  minSimPlies: number;
+
+  /**
+   * inference_tau is the softmax temperature for P(play|leave) in inference.
+   * If 0, the default SoftmaxTemperature constant is used.
+   *
+   * @generated from field: double inference_tau = 7;
+   */
+  inferenceTau: number;
+
+  /**
+   * inference_sim_iters is the max mini-sim iterations per rack candidate.
+   * If 0, defaults to 200. Lower values trade weight accuracy for more
+   * rack coverage in the same time budget.
+   *
+   * @generated from field: int32 inference_sim_iters = 9;
+   */
+  inferenceSimIters: number;
+
+  /**
+   * oracle_inference skips the Bayesian inference loop and instead passes
+   * the opponent's true leave (from the game history) directly to the simmer.
+   * This establishes an upper bound on how much perfect inference could help.
+   *
+   * @generated from field: bool oracle_inference = 10;
+   */
+  oracleInference: boolean;
+
+  /**
+   * inference_budget is how many leaves inference may evaluate, one mini-sim
+   * each, so the same position always produces the same posterior. If 0, 200.
+   *
+   * @generated from field: int32 inference_budget = 12;
+   */
+  inferenceBudget: number;
+
+  /**
+   * quick_endgame_plies > 0 makes any non-solving bot play close endgames
+   * (bag empty, |spread| <= quick_endgame_margin, 0 = no gate) with a
+   * quick N-ply endgame search, greedy playout at the leaves, bounded by its
+   * depth (no time cap, no pruned word graph). Makes game results accurate
+   * where greedy play gets them wrong, at a few solves per close game.
+   *
+   * @generated from field: int32 quick_endgame_plies = 13;
+   */
+  quickEndgamePlies: number;
+
+  /**
+   * @generated from field: int32 quick_endgame_margin = 14;
+   */
+  quickEndgameMargin: number;
+
+  /**
+   * fixed_sim_plies, when positive, makes every sim exactly this many plies
+   * deep whenever tiles are left in the bag. Without it a simming bot sims
+   * min_sim_plies in the midgame but `unseen` plies (9..14) once the bag is
+   * down to 2..7 tiles, and a no-endgame bot plays statically with one tile
+   * in the bag. For benchmarks where "N-ply" must mean N plies throughout.
+   *
+   * @generated from field: int32 fixed_sim_plies = 16;
+   */
+  fixedSimPlies: number;
+
+  /**
+   * triton_model, when set, makes this player's ML bot query that Triton
+   * model (version 1) instead of the global triton-model-name, so two ML
+   * bots with different nets can play each other. Needs Triton enabled.
+   *
+   * @generated from field: string triton_model = 17;
+   */
+  tritonModel: string;
+
+  /**
+   * external_engine_binary is the path to the external engine binary.
+   * Only used when bot_code == CUSTOM_BOT.
+   *
+   * @generated from field: string external_engine_binary = 20;
+   */
+  externalEngineBinary: string;
+
+  /**
+   * external_engine_args are optional extra arguments prepended before the
+   * standard --gcg/--lexicon/--rack flags.
+   *
+   * @generated from field: repeated string external_engine_args = 21;
+   */
+  externalEngineArgs: string[];
+
+  /**
+   * sim_plays, when positive, is how many of the top plays by static equity
+   * a simming bot starts its sim from (default 100). Lets a sim bot consider
+   * as many plays as FastMlBot ranks.
+   *
+   * @generated from field: int32 sim_plays = 24;
+   */
+  simPlays: number;
+
+  /**
+   * sim_stop_cap, when positive, is the most rollouts a sim makes, as an
+   * average per candidate play (default 1,000).
+   *
+   * @generated from field: int32 sim_stop_cap = 28;
+   */
+  simStopCap: number;
+
+  /**
+   * sim_play_cap stops a bai sim once its leading play has been rolled out
+   * this many times, told apart from the rest or not. 0 = the bot's default
+   * (10,000), negative = no such stop.
+   *
+   * @generated from field: int32 sim_play_cap = 29;
+   */
+  simPlayCap: number;
+
+  /**
+   * inference_tau_cap caps the inference temperature, pinned or scheduled.
+   * The fitted schedule is very flat late in the game (2.5 at bag 2); a cap
+   * keeps its early values and sharpens only the late reads. 0 = the bot's
+   * default cap (0.1), negative = no cap.
+   *
+   * @generated from field: double inference_tau_cap = 25;
+   */
+  inferenceTauCap: number;
+
+  /**
+   * no_sim_endgame_leaves makes a simming bot's sims play endgames out with
+   * static moves. By default a sim of a position with one or two tiles in the
+   * bag searches each endgame its rollouts reach (a quick 2-ply result-only
+   * search, cached per sim) instead.
+   *
+   * @generated from field: bool no_sim_endgame_leaves = 26;
+   */
+  noSimEndgameLeaves: boolean;
+
+  /**
+   * sim_leaf_bag, when positive, is how full the bag may be for a simming
+   * bot's sims to search the endgames their rollouts reach (the engine's
+   * leafbag; 0 = the engine's 2). 7 is what game analysis uses: right about
+   * 99 times in 100 against exact solves, but each sim there takes about 17
+   * times as long.
+   *
+   * @generated from field: int32 sim_leaf_bag = 31;
+   */
+  simLeafBag: number;
+
+  /**
+   * engine is the player as the Zig engine's `autoplayer` takes it ("gen
+   * random 1 60", "auto sim 1 depth 3 cap 500"), passed on as written for the
+   * engine to check; bot_code and the other fields are then not read.
+   *
+   * @generated from field: string engine = 30;
+   */
+  engine: string;
+};
+
+/**
+ * Describes the message macondo.AutoplayPlayerConfig.
+ * Use `create(AutoplayPlayerConfigSchema)` to create a new message.
+ */
+export const AutoplayPlayerConfigSchema: GenMessage<AutoplayPlayerConfig> = /*@__PURE__*/
+  messageDesc(file_proto_vendored_macondo_macondo, 21);
+
+/**
+ * AutoplayConfig defines a complete autoplay experiment.
+ *
+ * @generated from message macondo.AutoplayConfig
+ */
+export type AutoplayConfig = Message<"macondo.AutoplayConfig"> & {
+  /**
+   * Human-readable description of the experiment.
+   *
+   * @generated from field: string description = 1;
+   */
+  description: string;
+
+  /**
+   * Unique experiment identifier used for naming output files.
+   * If empty, one is auto-generated from the current timestamp.
+   *
+   * @generated from field: string experiment_id = 2;
+   */
+  experimentId: string;
+
+  /**
+   * @generated from field: string lexicon = 3;
+   */
+  lexicon: string;
+
+  /**
+   * @generated from field: string letter_distribution = 4;
+   */
+  letterDistribution: string;
+
+  /**
+   * @generated from field: int32 num_games = 5;
+   */
+  numGames: number;
+
+  /**
+   * Number of parallel game threads.
+   *
+   * @generated from field: int32 threads = 6;
+   */
+  threads: number;
+
+  /**
+   * Directory where output files are written. Defaults to current directory.
+   *
+   * @generated from field: string output_dir = 7;
+   */
+  outputDir: string;
+
+  /**
+   * @generated from field: macondo.AutoplayPlayerConfig player1 = 8;
+   */
+  player1?: AutoplayPlayerConfig | undefined;
+
+  /**
+   * @generated from field: macondo.AutoplayPlayerConfig player2 = 9;
+   */
+  player2?: AutoplayPlayerConfig | undefined;
+
+  /**
+   * If true, block until all games complete before returning.
+   *
+   * @generated from field: bool block = 10;
+   */
+  block: boolean;
+
+  /**
+   * If true, play every game twice: same seed, same tile order, with the two
+   * bots swapping who moves first. num_games counts pairs, so the run plays
+   * 2 * num_games games. Pairing cancels out draw luck, which is what lets a
+   * small strategy improvement show up without being buried in variance.
+   *
+   * @generated from field: bool game_pairs = 14;
+   */
+  gamePairs: boolean;
+
+  /**
+   * Master seed for the run. Each game (or pair) derives its own seed from
+   * this, so the same value replays the same experiment. If 0, one is picked
+   * and logged.
+   *
+   * @generated from field: uint64 seed = 15;
+   */
+  seed: bigint;
+
+  /**
+   * Random openings (both seats, any bot type). Each game's first K plies
+   * are sampled instead of played by the bots, with K drawn per game from a
+   * rounded exponential of this mean (0 = off). A sampled ply is a softmax
+   * over static equity (opening_temperature, in points) across the top
+   * opening_top_n plays, or with probability opening_uniform_prob a uniform
+   * draw over every legal play and exchange. The per-turn log gains an
+   * `openingplies` column carrying K, so a training consumer can start its
+   * eligible positions at the last sampled ply: everything after it is
+   * ordinary bot play, so no outcome label is decided by a sampled move.
+   *
+   * @generated from field: double opening_plies_mean = 16;
+   */
+  openingPliesMean: number;
+
+  /**
+   * @generated from field: double opening_temperature = 17;
+   */
+  openingTemperature: number;
+
+  /**
+   * @generated from field: int32 opening_top_n = 18;
+   */
+  openingTopN: number;
+
+  /**
+   * @generated from field: double opening_uniform_prob = 19;
+   */
+  openingUniformProb: number;
+
+  /**
+   * Each game's endgame table, in MB, when the engine plays the run (its
+   * searching bots' endgames, pre-endgames and sims' endgame leaves). 0 is
+   * the engine's default, 256 MB, the least it makes.
+   *
+   * @generated from field: int32 endgame_hash_mb = 20;
+   */
+  endgameHashMb: number;
+};
+
+/**
+ * Describes the message macondo.AutoplayConfig.
+ * Use `create(AutoplayConfigSchema)` to create a new message.
+ */
+export const AutoplayConfigSchema: GenMessage<AutoplayConfig> = /*@__PURE__*/
+  messageDesc(file_proto_vendored_macondo_macondo, 22);
 
 /**
  * @generated from enum macondo.PlayState
@@ -1458,6 +2151,22 @@ export enum PuzzleTag {
    * @generated from enum value: CEL_ONLY = 7;
    */
   CEL_ONLY = 7,
+
+  /**
+   * POINTS fires when the answer is the top-scoring play by at least score_margin points.
+   *
+   * @generated from enum value: POINTS = 8;
+   */
+  POINTS = 8,
+
+  /**
+   * CEL_PLUS_TWOS fires when every word the answer forms is in the common-word
+   * lexicon, or is a two-letter word in the game's lexicon. It is deliberately
+   * separate from CEL_ONLY, whose meaning downstream consumers already depend on.
+   *
+   * @generated from enum value: CEL_PLUS_TWOS = 9;
+   */
+  CEL_PLUS_TWOS = 9,
 }
 
 /**
@@ -1489,6 +2198,11 @@ export enum PEGOutcomeType {
    * @generated from enum value: PEG_OUTCOME_LOSS = 3;
    */
   PEG_OUTCOME_LOSS = 3,
+
+  /**
+   * @generated from enum value: PEG_OUTCOME_MIXED = 4;
+   */
+  PEG_OUTCOME_MIXED = 4,
 }
 
 /**

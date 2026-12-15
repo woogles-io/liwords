@@ -7,8 +7,6 @@ import (
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/rs/zerolog/log"
-	"google.golang.org/protobuf/encoding/protowire"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores"
@@ -37,52 +35,19 @@ const (
 	BestBotTurnStaleAfter = 5 * time.Minute
 )
 
-// botRequestIDField is the field number of request_id in macondo's
-// BotRequest and BotResponse.
-//
-// TODO: liwords is on a macondo release from before the field existed
-// (domino14/macondo#584), so it is written and read as an unknown field.
-// Use the generated RequestId once go.mod is on a release that has it.
-const botRequestIDField protowire.Number = 5
-
 // BotRequestID identifies the position a bot is asked to move in.
 func BotRequestID(g *entity.Game) string {
 	return strconv.Itoa(len(g.History().Events))
 }
 
 func setBotRequestID(req *macondopb.BotRequest, id string) {
-	b := protowire.AppendTag(nil, botRequestIDField, protowire.BytesType)
-	b = protowire.AppendString(b, id)
-	req.ProtoReflect().SetUnknown(protoreflect.RawFields(b))
+	req.RequestId = id
 }
 
 // BotResponseRequestID is the request ID the bot echoed, or "" for a bot
 // that doesn't echo one.
 func BotResponseRequestID(resp *macondopb.BotResponse) string {
-	b := resp.ProtoReflect().GetUnknown()
-	id := ""
-	for len(b) > 0 {
-		num, typ, n := protowire.ConsumeTag(b)
-		if n < 0 {
-			return id
-		}
-		b = b[n:]
-		if num == botRequestIDField && typ == protowire.BytesType {
-			v, m := protowire.ConsumeString(b)
-			if m < 0 {
-				return id
-			}
-			id = v // the last occurrence wins, as for any proto3 scalar
-			b = b[m:]
-			continue
-		}
-		m := protowire.ConsumeFieldValue(num, typ, b)
-		if m < 0 {
-			return id
-		}
-		b = b[m:]
-	}
-	return id
+	return resp.GetRequestId()
 }
 
 // StaleBotResponse says why a bot's move shouldn't be applied to g, or ""

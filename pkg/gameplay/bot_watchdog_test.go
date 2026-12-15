@@ -8,9 +8,7 @@ import (
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
@@ -19,19 +17,7 @@ import (
 // responseWithID is a BotResponse as a bot that echoes request_id sends it.
 func responseWithID(t *testing.T, id string) *macondopb.BotResponse {
 	t.Helper()
-	b := protowire.AppendTag(nil, 5, protowire.BytesType)
-	b = protowire.AppendString(b, id)
-	resp := &macondopb.BotResponse{GameId: "g"}
-	resp.ProtoReflect().SetUnknown(protoreflect.RawFields(b))
-	data, err := proto.Marshal(resp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := &macondopb.BotResponse{}
-	if err := proto.Unmarshal(data, got); err != nil {
-		t.Fatal(err)
-	}
-	return got
+	return &macondopb.BotResponse{GameId: "g", RequestId: id}
 }
 
 func TestBotResponseRequestID(t *testing.T) {
@@ -89,12 +75,12 @@ func botRequestID(t *testing.T, req *macondopb.BotRequest) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp := &macondopb.BotResponse{}
-	// Field 5 is request_id in both messages, so the response parser reads it.
-	if err := proto.Unmarshal(data, resp); err != nil {
+	// The request as sent: its request_id read back from the wire.
+	sent := &macondopb.BotRequest{}
+	if err := proto.Unmarshal(data, sent); err != nil {
 		t.Fatal(err)
 	}
-	return gameplay.BotResponseRequestID(resp)
+	return sent.GetRequestId()
 }
 
 func TestWatchdogResendsStaleBotTurn(t *testing.T) {

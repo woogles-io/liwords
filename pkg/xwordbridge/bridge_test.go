@@ -161,7 +161,7 @@ func newGamePair(t *testing.T, pc parityConfig, seed int) (*macondogame.Game, *x
 	cfg := testConfig(t)
 	mrules, err := macondogame.NewBasicGameRules(
 		cfg, pc.lexicon, pc.macondoLayout, pc.dist,
-		macondogame.CrossScoreOnly, macondogame.Variant(pc.variant))
+		macondogame.Variant(pc.variant))
 	if err != nil {
 		t.Fatal(err)
 	}
