@@ -67,8 +67,22 @@ release's bundle, pinned.
   checks its sha256 and unpacks it into `dist/analysis-board/<version>/`,
   with `site.json` (data beside the page, lexica at `/wasm/<dir>/`, the
   Woogles look) and, in `data/manifest.json`, the lexica `wasm-files.json`
-  has both a `.kwg` and a `.klv2` of. `npm run fetch-board` does the same
-  into `public/`, for the dev server.
+  has both a `.kwg` and a `.klv2` of, and those lexica's word maps it
+  lists (`<lexicon>.wmp.zst`, as `lexica/<lexicon>.wmp.zst`). `npm run
+fetch-board` does the same into `public/`, for the dev server.
+- **Word maps** make the board's sims several times faster. A board from
+  Macondo v1.0.5 on reads them from `/wasm/<dir>/`, beside the word
+  graphs, rather than making each in memory (about six times the map,
+  more than a phone has), and gives a device only those that fit its
+  memory. They're wolges' files as the rest of `/wasm/<dir>/` is: listed
+  in `wasm-files.json`, uploaded by `scripts/upload-wasm.mjs`, one copy
+  for every version of the board, kept by the browser across them. Only
+  `.wmp.zst` (a sixth of the map), never a plain `.wmp`; a lexicon
+  without one is made in memory on a computer, and goes without on a
+  phone. `fetch-wasm.mjs` leaves them out of a fetch (the dev server and
+  the tests don't need them) unless `--word-maps`. The maps are those
+  Woogles' data folder has (EFS, `lexica/<lexicon>.wmp.zst`), each made
+  from the word list of the `.kwg` served beside it.
 - A version is a folder of its own, because the board's own files don't
   carry hashes in their names: `gui.wasm`, the engine and the page must
   come from one build, and a folder per version means no browser mixes a

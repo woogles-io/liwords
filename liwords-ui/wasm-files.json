@@ -83,6 +83,11 @@
       "sha256": "958e90762fa94057ae3380eeec2849feaaeee575dcd0a49c1744d53e90c18eca"
     },
     {
+      "name": "CSW24.wmp.zst",
+      "size": 31088567,
+      "sha256": "d8b90f94f154d08309abfaef39bed2c75a8fd68aaf09eb596fcf36cd216adce8"
+    },
+    {
       "name": "CSW24X.kad",
       "size": 866028,
       "sha256": "c63d3f5db861233750170c9d7e9db14f304b0b6870231cc7e3ed1a06f7812165"
@@ -96,6 +101,11 @@
       "name": "CSW24X.kwg",
       "size": 4823532,
       "sha256": "329947db9d251a205847543db73f3ffa6017a9f276ca1190643bcf382f24eddc"
+    },
+    {
+      "name": "CSW24X.wmp.zst",
+      "size": 31083518,
+      "sha256": "ae3628949db106bc4d026166ee26f9f213fcb37a9ed18692c4d737a9afaa646d"
     },
     {
       "name": "DISC2.kad",
@@ -113,6 +123,11 @@
       "sha256": "b5122dc7f921190b5e61e4a45e6eac96005d43677cc8be79349a389f677a352f"
     },
     {
+      "name": "DISC2.wmp.zst",
+      "size": 42630004,
+      "sha256": "8f079e890fd2011a904f0cd8ee8106a3b518df74df0f88f84fb0b93e3a382703"
+    },
+    {
       "name": "ECWL.kad",
       "size": 266984,
       "sha256": "3a8fccf3a2435ae3ae62cd5ac6df3bfa53bd07df1ba5596c45d53504b06c8069"
@@ -128,6 +143,11 @@
       "sha256": "4f6461493bac9be7d3ec77a2010e6179a32bb3318402744df242a66542a4fe73"
     },
     {
+      "name": "ECWL.wmp.zst",
+      "size": 7834128,
+      "sha256": "80b39c79fa21866b2b5efcc5ab594968412b3ad6abe848ad692cd79001a5424a"
+    },
+    {
       "name": "FILE2017.kad",
       "size": 1333848,
       "sha256": "fdf816e8f5b61a4ed58790ce4c4e1c0223771eb0a09c75e71a2f54679869b939"
@@ -141,6 +161,11 @@
       "name": "FILE2017.kwg",
       "size": 4140476,
       "sha256": "48976d0b14915a613afcbbce7246bddadee34ce691083204989dcf11f287ea15"
+    },
+    {
+      "name": "FILE2017.wmp.zst",
+      "size": 45703288,
+      "sha256": "058a57bce4fd8ad22def7fe57f8d654fad19ca95057486902dc263f0479a6522"
     },
     {
       "name": "FRA20.kad",
@@ -171,6 +196,11 @@
       "name": "FRA24.kwg",
       "size": 3654332,
       "sha256": "267d1854791d80a5fc71458f42ce356c2385cad0f0e1f6efe790a2beb544822c"
+    },
+    {
+      "name": "FRA24.wmp.zst",
+      "size": 36695514,
+      "sha256": "674243eb0377381548972ae3ef9f41cfb20d82b99eb9c7c61a91be25885ddc9d"
     },
     {
       "name": "NSF21.kad",
@@ -278,6 +308,11 @@
       "sha256": "f59a6eb856dde154c81d8cb990de97de50666083990b95e1a05c0d91c3401043"
     },
     {
+      "name": "NSWL23.wmp.zst",
+      "size": 22299148,
+      "sha256": "67d84b35409f70e46bdf43fb288a76fb3e0bef4de49d4c1c0f0e456751cd396f"
+    },
+    {
       "name": "NWL18.kad",
       "size": 627616,
       "sha256": "4406967532f08d453740cb22582c454a35e23cad646a42a5445c6efc1570cf43"
@@ -321,6 +356,11 @@
       "name": "NWL23.kwg",
       "size": 4918448,
       "sha256": "950492fe8d4c75ad5e595c756d10c5ec671a711fe5b21a5dd05eef63b21d688f"
+    },
+    {
+      "name": "NWL23.wmp.zst",
+      "size": 22227499,
+      "sha256": "3cb342b6ce1dae2473ce31769127e3cb6d5a027dbe082f5bdc4acfb3ee227d8a"
     },
     {
       "name": "OSPS49.kad",
@@ -396,6 +436,11 @@
       "name": "RD29.kwg",
       "size": 7497048,
       "sha256": "64653049cd986d2326be07341ff8b03169af4bb702ff7d441a7c0b32d3cdbc83"
+    },
+    {
+      "name": "RD29.wmp.zst",
+      "size": 78597387,
+      "sha256": "871546ce643a22c2cf01f0c4ee9f02cafd4e98b407037eba63bd757243362360"
     },
     {
       "name": "SLV26.kad",

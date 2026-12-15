@@ -98,11 +98,22 @@ async function install(into) {
     .sort();
   const manifestPath = path.join(part, "data", "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  // And their word maps, where the site serves one (<lexicon>.wmp.zst,
+  // beside the word graph): the board reads those, which makes its sims
+  // several times faster, rather than making each in memory, which takes
+  // about six times the map (a phone has too little to make one). The board
+  // finds them under lexicaUrl as lexica/<lexicon>.wmp.zst, and gives a
+  // device only those that fit its memory.
+  let wordMaps = 0;
   for (const lex of lexica) {
     for (const ext of ["kwg", "klv2"]) {
       manifest.files[`lexica/gaddag/${lex}.${ext}`] = sizes.get(
         `${lex}.${ext}`,
       );
+    }
+    if (sizes.has(`${lex}.wmp.zst`)) {
+      manifest.files[`lexica/${lex}.wmp.zst`] = sizes.get(`${lex}.wmp.zst`);
+      wordMaps++;
     }
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
@@ -112,7 +123,7 @@ async function install(into) {
   await writeFile(path.join(board, "web.html"), forwardingPage(pin.version));
   const size = (await stat(path.join(dir, "gui.wasm"))).size;
   console.log(
-    `the analysis board ${version} in ${path.relative(ui, dir)} (gui.wasm ${Math.round(size / 1e6)} MB; ${lexica.length} lexica)`,
+    `the analysis board ${version} in ${path.relative(ui, dir)} (gui.wasm ${Math.round(size / 1e6)} MB; ${lexica.length} lexica, ${wordMaps} word maps)`,
   );
 }
 
