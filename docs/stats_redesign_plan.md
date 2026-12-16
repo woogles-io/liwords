@@ -212,6 +212,26 @@ so it can change without recomputing; the result and the rating still count.
 Games in a lexicon whose word list is gone have `phony = NULL`, and nothing
 can be left out of them.
 
+**Other ways to game the stats**, filtered at query time:
+
+- **Quick resigns.** Wins, streaks, upsets and best win skip games with too
+  few moves to mean anything (`game_events`, both players' moves; under 6 to
+  start), such as a second account resigning at once. Forfeits and
+  adjudications with no moves drop out the same way; aborted and cancelled
+  games aren't exported.
+- **League penalties.** `score` and `opp_score` are the board's, `result` is
+  the official one, and `result_adjusted` marks games where they disagree, so
+  board stats (comebacks, close games) and results don't contradict each other.
+- **Bots** play about half of all games: `is_bot` keeps them out of site-wide
+  leaderboards, and `opponent_id` lets streaks and win counts split humans from
+  bots or leave out the weakest bots.
+- **Cheaters and second accounts:** a small table of excluded players, kept in
+  sync from moderator actions, when it's wanted. It doesn't come from game
+  histories, so it can be added any time.
+
+Columns computed from game histories go in before the backfill: adding one
+later means rerunning it, from S3 once the history column is dropped.
+
 #### Bingos
 
 | Stat | Computed from |
@@ -380,6 +400,9 @@ What changed from the 2026-11-24 draft:
   and the end-rack penalty.
 - Counts are `UInt16` and times `Int64`, so long or correspondence games can't
   overflow them.
+- Added for filtering: `phony_points`, `game_events`, `result_adjusted` and
+  `is_bot` on `player_games`, and `tiles_in_bag` on `turns` (for endgame
+  stats).
 - `rating_systems` starts with v1 (live from 2020-08-15) and v2 (live from
   2026-11-30 03:27:22 UTC, the switch).
 
@@ -762,5 +785,8 @@ on ClickHouse holds its only copy.
    phonies left on the board are a large share of a player's score are left
    out of score stats (`phony_points`; the cutoff is in the query). Results
    and ratings still count.
-5. **The box** has a 50 GB data volume (it grows online), daily snapshots kept
+5. **Gaming the stats:** quick resigns (`game_events`), league penalties
+   (`result_adjusted`) and bots (`is_bot`) are filtered at query time; an
+   excluded-players table for cheaters and second accounts can come later.
+6. **The box** has a 50 GB data volume (it grows online), daily snapshots kept
    14 days.

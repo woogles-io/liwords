@@ -14,12 +14,15 @@ CREATE TABLE IF NOT EXISTS player_games (
     ended_at           DateTime,
     game_uuid          String,
     started_at         DateTime,                -- game creation
+    is_bot             Bool,                    -- this player; bots stay out of leaderboards
     opponent_id        UInt32,
     opponent_is_bot    Bool,
     went_first         Bool,
-    score              Int16,
+    score              Int16,                   -- the board's, from the history
     opp_score          Int16,
-    result             Enum8('loss' = 0, 'win' = 1, 'draw' = 2),
+    result             Enum8('loss' = 0, 'win' = 1, 'draw' = 2),  -- the official one
+    result_adjusted    Bool,                    -- official result isn't the board's
+                                                -- (a league penalty)
     end_reason         LowCardinality(String),
     lexicon            LowCardinality(String),
     rating_key         LowCardinality(String),  -- entity.ToVariantKey
@@ -33,6 +36,8 @@ CREATE TABLE IF NOT EXISTS player_games (
     round              Int16,                   -- -1 outside a tournament
     league_season_id   Nullable(UUID),
     league_division_id Nullable(UUID),
+    game_events        UInt16,                  -- both players': too few, and a win
+                                                -- means nothing (a quick resign)
     turns              UInt16,
     plays              UInt16,
     exchanges          UInt16,
@@ -86,6 +91,7 @@ CREATE TABLE IF NOT EXISTS turns (
     challenged      Bool,
     tiles           String,                     -- as played, '.' for a board tile
     n_tiles         UInt8,
+    tiles_in_bag    UInt8,                      -- before the move
     is_bingo        Bool,
     blanks          UInt8,
     word_len        UInt8,                      -- the main word, in tiles
