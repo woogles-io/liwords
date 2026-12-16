@@ -192,12 +192,25 @@ of the game, from each event's `Cumulative` score.
 | Stat | Computed from |
 |---|---|
 | Average score, average against, average spread (New: against, spread) | `score`, `opp_score` |
-| High game, low game, with game links | `score` |
+| High game, low game, with game links | `score`, leaving out gibberish games (below) |
 | Points per turn, counting only plays (New) | `turns` where `kind = 'play'` |
 | High turn, with its word and game link | `turns` |
 | **Best non-bingo play** (New (chosen)): the highest-scoring play that wasn't a bingo | `turns` where `kind = 'play'` and not `is_bingo` |
 | **Share of points from bingos** (New (chosen)) | sum of bingo scores ÷ sum of play scores |
 | Triple-triples | `turns`, computed in `pkg/gamestats` |
+
+**Phonies don't make records.** A play with an invalid word never counts as
+a high turn, best non-bingo play, rarest bingo, most-played word or word you
+know; it counts only in the phony stats. Real players bluff, so that rule is
+per play. A game can also be gibberish from start to finish (two players
+goofing off on a challenge rule other than VOID, say 700 points of
+ASDFDSA), which would still inflate high game and average score. So
+`player_games.phony_points` holds the points each player scored with phonies
+left on the board, and score stats leave out games where it is a large share
+of the score (a quarter, to start). The cutoff is in the query, not the rows,
+so it can change without recomputing; the result and the rating still count.
+Games in a lexicon whose word list is gone have `phony = NULL`, and nothing
+can be left out of them.
 
 #### Bingos
 
@@ -745,5 +758,9 @@ on ClickHouse holds its only copy.
 3. **Stats are exported by the job**, not written at game end: game end stays
    independent of ClickHouse, nothing is lost when it's down, and later
    changes (league penalties) are picked up.
-4. **The box** has a 50 GB data volume (it grows online), daily snapshots kept
+4. **Gibberish games:** phony plays never make records, and games where
+   phonies left on the board are a large share of a player's score are left
+   out of score stats (`phony_points`; the cutoff is in the query). Results
+   and ratings still count.
+5. **The box** has a 50 GB data volume (it grows online), daily snapshots kept
    14 days.

@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS player_games (
     high_turn_word     String,
     phonies_played     UInt16,
     phonies_challenged_off UInt16,
+    phony_points       Int16,                   -- scored with phonies left on the board:
+                                                -- queries leave out games where it's a
+                                                -- big share of the score (gibberish games)
     challenges_made    UInt16,
     challenges_won     UInt16,
     time_used_ms       Int64,
