@@ -43,6 +43,16 @@ type Config struct {
 	RedisURL           string
 	DiscordToken       string
 	LeagueDiscordToken string
+
+	// ClickHouse, the stats database (pkg/stores/clickhouse): off when
+	// ClickHouseAddr is empty. The passwords are kept out of the startup log.
+	ClickHouseAddr           string
+	ClickHouseDatabase       string
+	ClickHouseWriterUser     string
+	ClickHouseWriterPassword string `json:"-"`
+	ClickHouseReaderUser     string
+	ClickHouseReaderPassword string `json:"-"`
+
 	// Puzzles
 	PuzzleGenerationSecretKey      string
 	ECSClusterName                 string
@@ -123,6 +133,12 @@ func (c *Config) Load(args []string) error {
 	fs.StringVar(&c.NatsURL, "nats-url", "nats://localhost:4222", "the NATS server URL")
 	fs.BoolVar(&c.EmailDebugMode, "email-debug", false, "print emails to stdout instead of sending via SES")
 	fs.StringVar(&c.RedisURL, "redis-url", "", "the Redis URL")
+	fs.StringVar(&c.ClickHouseAddr, "clickhouse-addr", "", "host:port of the stats database's native protocol; empty turns it off")
+	fs.StringVar(&c.ClickHouseDatabase, "clickhouse-database", "woogles", "the stats database")
+	fs.StringVar(&c.ClickHouseWriterUser, "clickhouse-writer-user", "liwords_writer", "the stats database user that writes and migrates")
+	fs.StringVar(&c.ClickHouseWriterPassword, "clickhouse-writer-password", "", "that user's password")
+	fs.StringVar(&c.ClickHouseReaderUser, "clickhouse-reader-user", "liwords_reader", "the read-only stats database user")
+	fs.StringVar(&c.ClickHouseReaderPassword, "clickhouse-reader-password", "", "that user's password")
 	fs.StringVar(&c.DiscordToken, "discord-token", "", "the token used for moderator action discord notifications")
 	fs.StringVar(&c.LeagueDiscordToken, "league-discord-token", "", "the webhook URL for league notifications to #woogleague channel")
 	fs.StringVar(&c.DBMigrationsPath, "db-migrations-path", "", "the path where migrations are stored")

@@ -92,6 +92,7 @@ jobs:
       DB_SSL_MODE: disable
       DB_MIGRATIONS_PATH: file:///${{ github.workspace }}/db/migrations
       REDIS_URL: redis://localhost:6379
+      TEST_CLICKHOUSE_ADDR: localhost:9000
     services:
       # Label used to access the service container
       redis:
@@ -105,6 +106,21 @@ jobs:
           --health-retries 5
         ports:
           - 6379:6379
+      clickhouse:
+        # The ClickHouse version installed for production (docs/clickhouse_runbook.md)
+        image: clickhouse/clickhouse-server:26.8
+        env:
+          CLICKHOUSE_USER: default
+          CLICKHOUSE_PASSWORD: ""
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --ulimit nofile=262144:262144
+          --health-cmd "wget -qO- http://localhost:8123/ping"
+          --health-interval 3s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 9000:9000
       postgres:
         # Docker Hub image
         image: postgres

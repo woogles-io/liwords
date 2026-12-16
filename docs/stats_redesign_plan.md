@@ -1,7 +1,8 @@
 # Game stats redesign: audit, ClickHouse, new stats surfaces
 
-Status: plan (2026-11-24). Step 0 is in PRs #2380 and #2381; nothing else is
-built. Tracks issue #2172 and the stats
+Status: plan (2026-11-24), updated 2026-12-15. Step 0 is done (#2380,
+#2381: `liststats` is gone). The ClickHouse box is built
+(`docs/clickhouse_runbook.md`), and step 1 (schema and client) is in review. Tracks issue #2172 and the stats
 nodes of `docs/mikado/remove-game-caches.dot` (`StatsAudit`,
 `ClickHouseServer`, `StatsWriterToClickhouse`, `StatsBackfill`,
 `StatsReadersOnClickhouse`). Rating history lives in this plan's
@@ -31,12 +32,14 @@ gives the rerate tool a table to write into.
   - rating history, one row per rated game per player per rating system.
   The rows are recomputed from game histories, and the live writer and the
   backfill run the same code.
-- **The ClickHouse box:** a t4g.medium (2 vCPU, 4 GiB) with a 50 GB gp3 data
-  volume, about $35 a month, with the memory settings below. Query traffic is
-  tiny. Resize it to a t4g.large for the backfill only, then back.
-- **Quick win that needs no ClickHouse:** stop writing `liststats` and drop
-  it. That frees 12 GB at once and removes about 8 single-row
-  INSERTs from each game end.
+- **The ClickHouse box** (built 2026-12-16, `docs/clickhouse_runbook.md`): a
+  t4g.medium (2 vCPU, 4 GiB) with a 50 GB gp3 data volume, about $35 a month.
+  Query traffic is tiny. Resize it to a t4g.large for the backfill only, then
+  back.
+- **Ratings** reach ClickHouse through an outbox written in the same
+  transaction as the new rating (decided 2026-12-15). Postgres keeps only each
+  player's current rating.
+- **Done:** `liststats` is no longer written and is dropped (#2380, #2381).
 
 ## What exists today (measured 2026-11-24)
 
@@ -281,12 +284,12 @@ Realtime games only; correspondence games are left out.
 | **Head-to-head against anyone** (New (chosen)): record, spread, average scores, the games | `opponent_id` |
 | **Nemesis** (New (chosen)): worst record against one opponent, at least 10 games | grouped by `opponent_id` |
 | **Favorite opponent** (New (chosen)): best record against one opponent, at least 10 games | grouped by `opponent_id` |
-| **Upsets** (New (chosen)): wins against opponents rated 200 or more above you | `rating_before`, `opp_rating_before` |
-| **Best win** (New (chosen)): the highest-rated opponent beaten, with game link | `opp_rating_before` where won |
-| Average opponent rating (New) | `opp_rating_before` |
+| **Upsets** (New (chosen)): wins against opponents rated 200 or more above you | both players' `rating_history.rating_before` |
+| **Best win** (New (chosen)): the highest-rated opponent beaten, with game link | the opponent's `rating_before` where won |
+| Average opponent rating (New) | the opponent's `rating_before` |
 
-`rating_before` and `opp_rating_before` are the ratings shown at the time of
-the game. Where they come from is up to the ratings work (see "Rating
+The ratings are the ones shown at the time of the game: `rating_history`
+rows of the system live when the game ended, joined on the game (see "Rating
 history").
 
 #### Habits
@@ -333,110 +336,45 @@ history").
 4. **Nothing on the game-end hot path waits for ClickHouse.** If ClickHouse is
    down, games still end and profiles show slightly stale numbers.
 
-### ClickHouse tables (draft)
+### ClickHouse tables
 
-```sql
--- One row per player per finished game. Answers profile, H2H, tournament,
--- league-recalc and "last N games" questions.
-CREATE TABLE player_games (
-    user_id            UInt32,                 -- users.id
-    ended_at           DateTime,               -- immutable: last event's time
-    game_uuid          String,
-    opponent_id        UInt32,
-    opponent_is_bot    Bool,
-    went_first         Bool,
-    score              Int16,
-    opp_score          Int16,
-    result             Enum8('loss' = 0, 'win' = 1, 'draw' = 2),
-    end_reason         LowCardinality(String),
-    lexicon            LowCardinality(String),
-    rating_key         LowCardinality(String), -- entity.ToVariantKey
-    variant            LowCardinality(String),
-    time_control       LowCardinality(String), -- ultrablitz … corres
-    challenge_rule     LowCardinality(String),
-    rated              Bool,
-    game_mode          LowCardinality(String), -- realtime / correspondence
-    tournament_id      String,
-    division           LowCardinality(String),
-    round              Int16,
-    league_season_id   Nullable(UUID),
-    league_division_id Nullable(UUID),
-    turns UInt8, plays UInt8, exchanges UInt8, passes UInt8,
-    bingos UInt8, tiles_played UInt8, blanks_played UInt8,
-    high_turn Int16, high_turn_word String,
-    phonies_played UInt8, phonies_challenged_off UInt8,
-    challenges_made UInt8, challenges_won UInt8,
-    time_used_ms UInt32, went_out Bool, end_rack_points Int16,
-    started_at         DateTime,               -- game creation; tilt check
-    max_lead           Int16,                  -- largest lead after any event
-    max_deficit        Int16,                  -- largest deficit, as a positive
-    clock_left_ms      Int32,                  -- at game end; < 0 in overtime
-    rating_before      Nullable(Float32),      -- ratings shown at the time,
-    opp_rating_before  Nullable(Float32),      --   from the ratings work
-    stats_version UInt16                       -- bump to recompute
-) ENGINE = ReplacingMergeTree(stats_version)
-PARTITION BY toYear(ended_at)
-ORDER BY (user_id, ended_at, game_uuid);
--- tournament / division lookups:
-ALTER TABLE player_games ADD INDEX tid tournament_id TYPE bloom_filter GRANULARITY 4;
+The schema is `pkg/stores/clickhouse/migrations/0001_stats.sql`:
 
--- One row per turn (~27/game, ~360M rows for all history).
-CREATE TABLE turns (
-    user_id UInt32, ended_at DateTime, game_uuid String, turn_idx UInt8,
-    lexicon LowCardinality(String),
-    kind Enum8('play' = 1, 'exchange' = 2, 'pass' = 3, 'challenge_loss' = 4,
-               'phony_returned' = 5, 'end_rack' = 6, 'timeout_penalty' = 7),
-    score Int16, cumulative Int16, opp_cumulative Int16,
-    word String, words_formed Array(String), tiles String, n_tiles UInt8,
-    is_bingo Bool, blanks UInt8, phony Nullable(Bool), challenged Bool,
-    phony_words Array(String),  -- which of words_formed were invalid
-                                -- (liststats stored only words_formed[0])
-    word_len UInt8,             -- main word, in tiles (a digraph counts once)
-    combinations UInt64,        -- bingos only, else 0: ways to draw the
-                                -- main word's alphagram, blanks included
-    row UInt8, col UInt8, vertical Bool, rack String, ms_used UInt32,
-    stats_version UInt16
-) ENGINE = ReplacingMergeTree(stats_version)
-PARTITION BY toYYYYMM(ended_at)
-ORDER BY (user_id, ended_at, game_uuid, turn_idx);
-ALTER TABLE turns ADD INDEX w word TYPE bloom_filter GRANULARITY 4;
+| Table | One row per | Sorted (and deduplicated) by |
+|---|---|---|
+| `player_games` | player per finished game | `user_id, ended_at, game_uuid` |
+| `turns` | event of a finished game, belonging to the player who made it | `user_id, ended_at, game_uuid, turn_idx` |
+| `rating_history` | rated game per player per rating system | `user_id, system_version, rating_key, game_uuid` |
+| `rating_systems` | rating system, with the date it went live | `system_version` |
+| `game_analysis` | player per analyzed game | `user_id, ended_at, game_uuid` |
 
--- One row per rated game per player per rating system. Derived data: the
--- games are the source of truth, and a rating system is a function of them.
--- See "Rating history" below.
-CREATE TABLE rating_history (
-    user_id         UInt32,
-    lexicon         LowCardinality(String),  -- the game's exact lexicon
-    variant         LowCardinality(String),
-    time_control    LowCardinality(String),
-    rating_key      LowCardinality(String),  -- the pool this system rated it in
-    game_id         String,
-    ts              DateTime,                -- game end
-    system_version  UInt16,                  -- 1 = old ratings, 2 = rerate, …
-    rating_before   Float32,
-    rating_after    Float32,
-    rd              Nullable(Float32)        -- RD after the game; NULL in v1
-) ENGINE = ReplacingMergeTree
-PARTITION BY system_version   -- a pre-switch rerate can drop and rewrite its rows
-ORDER BY (user_id, system_version, rating_key, ts, game_id);
+All are `ReplacingMergeTree`: writing a row again replaces it, so the exporter
+and the backfill can overlap. `player_games` and `turns` keep the row with the
+highest `stats_version`, so bumping it recomputes.
 
--- One row per rating system. live_from stays NULL until the system goes live,
--- so its rows can be loaded and checked before any profile shows them.
-CREATE TABLE rating_systems (
-    system_version  UInt16,
-    name            String,                  -- e.g. 'Glicko, 2020–2026'
-    live_from       Nullable(DateTime),
-    notes           String
-) ENGINE = ReplacingMergeTree
-ORDER BY system_version;
+What changed from the 2026-11-24 draft:
 
--- Computer analysis per player per game (from analysis_jobs columns).
-CREATE TABLE game_analysis (
-    user_id UInt32, ended_at DateTime, game_uuid String,
-    mistake_index Float32, analysis_version UInt16, analyzed_at DateTime
-) ENGINE = ReplacingMergeTree(analyzed_at)
-ORDER BY (user_id, ended_at, game_uuid);
-```
+- **`ended_at` is the game's last move** (its timers' `lu`), which nothing
+  rewrites. It's in the sorting keys, so every export has to compute the same
+  value; `games.updated_at` changes when a league penalty is applied.
+- **`player_games` has no rating columns.** Ratings come from one place,
+  `rating_history`, joined on the game.
+- **`rating_history`'s key has no time in it.** A game's row can come from
+  more than one source (the rerate tool and the outbox, for games after the
+  switch), whose end times may differ by a second; the copies must replace
+  each other. A graph sorts a player's rows by `ts`, which is cheap.
+- **`turns.kind`** names every macondo event type, including challenge bonuses
+  and the end-rack penalty.
+- Counts are `UInt16` and times `Int64`, so long or correspondence games can't
+  overflow them.
+- `rating_systems` starts with v1 (live from 2020-08-15) and v2 (live from
+  2026-11-30 03:27:22 UTC, the switch).
+
+**Migrations** run when the API starts (`clickhouse.MigrateInBackground`),
+retried every minute until they succeed; nothing waits for them. ClickHouse
+has no transactions, so every statement must be safe to run twice, and
+changes must be additive while a deploy rolls; `TestMigrationsCanRunTwice`
+enforces the first.
 
 **Estimated size** (check with the 1% backfill, step 4):
 
@@ -496,13 +434,29 @@ first watermark, run as `cmd/backfill-stats`:
 
 ### Rating history
 
-**Status (2026-11-24): provisional, coordinate with the ratings work.** The
-ratings work will probably start with an append-only rating history table in
-Postgres and move it to ClickHouse when it's time, done first or in parallel
-with this plan. What follows is the eventual ClickHouse shape, not a
-commitment. Nothing in this plan's other tables depends on it, except the
-two rating columns of `player_games`, which take the rating shown at the time
-from wherever the ratings work keeps it.
+**Status (2026-12-15):** v2 went live 2026-11-30 at 03:27:22 UTC. ClickHouse
+owns rating history; there is no history table in Postgres
+(`docs/ratings_plan.md`).
+
+**New ratings reach ClickHouse through an outbox** (decided 2026-12-15):
+
+- At game end, `UpdateRatings` (`pkg/stores/user`) already writes both new
+  ratings in one transaction that locks both profiles. It also inserts one
+  outbox row per player there: game, user, pool, system, rating before and
+  after, RD, volatility, end time. A rating can't change without its row.
+- The `stats_export` job reads the oldest rows, inserts them into
+  `rating_history`, waits for ClickHouse to confirm, and deletes them. If the
+  job dies in between, the rows are sent again and replace themselves.
+- The outbox holds only rows not yet sent; Postgres keeps each player's
+  current rating in `profiles` and nothing else.
+- Quickdata's `OriginalRatings`/`NewRatings` stop being written once the
+  outbox is live and v1 and v2 are loaded.
+
+**A game's rating change** on its page is a ClickHouse lookup by both players
+and the game, the sort key's prefix: a few milliseconds, at under one page
+load a second. If ClickHouse is slow or down, the page shows no rating line.
+A reload in the minute before the outbox is drained shows none either; that's
+accepted.
 
 Ratings are **derived data, not facts**. The games are the source of truth,
 and a rating system is a function of them. `system_version` lets several
@@ -629,7 +583,7 @@ do with them.
 
 Each step is one PR unless noted, and each can ship on its own.
 
-0. **Quick win, no ClickHouse:**
+0. **Done (#2380, #2381). Quick win, no ClickHouse:**
    1. Remove the `AddListItem` calls and `ListStatStore`.
    2. After that deploys, a migration with `DROP TABLE liststats`:
       - no `lock_timeout`: a failed migration leaves golang-migrate dirty and
@@ -660,9 +614,10 @@ Each step is one PR unless noted, and each can ship on its own.
    - **The condition:** game histories must outlive the `turns` backfill.
      The history columns are dropped only after the backfill is verified and
      every finished game's history is in S3.
-1. **ClickHouse server** (below), plus a migrations directory
-   (`db/clickhouse/`) and a client in `pkg/stores/clickhouse`
-   (`clickhouse-go` v2, with spans for Jaeger).
+1. **ClickHouse server** (built, `docs/clickhouse_runbook.md`), the schema
+   (`pkg/stores/clickhouse/migrations/`), applied at API start, and a client in
+   `pkg/stores/clickhouse` (`clickhouse-go` v2, with spans for Jaeger), plus
+   ClickHouse in docker-compose and CI.
 2. **`pkg/gamestats`**, with tests:
    - table-driven tests on hand-built histories;
    - multi-character-tile cases;
@@ -670,8 +625,9 @@ Each step is one PR unless noted, and each can ship on its own.
      for the stats both compute correctly (bingos, turns, score, high turn,
      tiles). The test lists where they disagree on purpose: no-bingo games and
      time used.
-3. **`stats_export` job**, turned on with the watermark at "now". The
-   leagues' game-end update switches to `pkg/gamestats` in the same PR.
+3. **`stats_export` job**, turned on with the watermark at "now", and the
+   ratings outbox. The leagues' game-end update switches to `pkg/gamestats` in
+   the same PR.
 4. **`cmd/backfill-stats`:**
    1. Resize the box to t4g.large (stop, change type, start; the data volume
       stays).
@@ -707,7 +663,7 @@ rows come from the rerate tool when the ratings plan lands.
 | Instance | **t4g.medium** (decided 2026-11-24): Graviton, 2 vCPU, 4 GiB, burstable with a 20% baseline. About $25/month on demand in us-east-2. Resized to t4g.large (8 GiB) for the backfill only. |
 | Data volume | separate **gp3, 50 GB** (3000 IOPS / 125 MB/s default), mounted at `/var/lib/clickhouse`; $4/month. A separate volume means the instance can be replaced and the volume reattached. |
 | Root | gp3 20 GB |
-| Snapshots | DLM daily snapshot of the data volume, keep 7, about $1/month. The data can be rebuilt, so this only saves rebuild time. |
+| Snapshots | DLM daily snapshot of the data volume, keep 14, about $1/month. The stats can be rebuilt from game histories; rating history v1 can't once quickdata's ratings are gone, so it is also exported to S3 once. |
 | AZ | us-east-2a, like the API tasks and Postgres, so there are no cross-AZ charges |
 | Total | **about $30/month** |
 
@@ -741,86 +697,11 @@ rows come from the rerate tool when the ratings plan lands.
 
 ### Deploy runbook
 
-Every step that changes AWS needs the go-ahead first, as with the NATS and Valkey
-runbooks.
-
-1. **Security group `clickhouse`:**
-   - inbound TCP 9000 (native protocol) from `sg-061d3a39f2040585b`
-     (`liwords-fargate-tasks`);
-   - 8123 (HTTP) and 9000 from the tunnel, 10.19.88.0/24;
-   - 22 from the tunnel.
-   - Nothing from all of 10.0.0.0/16.
-2. **Instance:**
-   - t4g.medium, AL2023 arm64 AMI, subnet in us-east-2a;
-   - IMDSv2 required, SG `clickhouse`;
-   - a 20 GB gp3 root and a 50 GB gp3 data volume (`/dev/sdf`), with delete on
-     termination off for the data volume;
-   - tag `Name=clickhouse-prod`.
-3. **Data volume:**
-   ```bash
-   sudo mkfs.xfs /dev/nvme1n1
-   sudo mkdir -p /var/lib/clickhouse
-   echo "UUID=$(sudo blkid -s UUID -o value /dev/nvme1n1) /var/lib/clickhouse xfs defaults,noatime,nofail 0 2" | sudo tee -a /etc/fstab
-   sudo mount -a
-   ```
-4. **Install** the current LTS from the official repo, pinned. Run `dnf` with
-   `nice -n 19 ionice -c3`, as on the NATS box.
-   ```bash
-   sudo dnf install -y dnf-plugins-core
-   sudo dnf config-manager --add-repo https://packages.clickhouse.com/rpm/clickhouse.repo
-   sudo dnf install -y clickhouse-server-<LTS> clickhouse-client-<LTS> clickhouse-common-static-<LTS>
-   sudo dnf install -y python3-dnf-plugin-versionlock && sudo dnf versionlock add 'clickhouse-*'
-   sudo chown -R clickhouse:clickhouse /var/lib/clickhouse
-   ```
-5. **Config:** `/etc/clickhouse-server/config.d/woogles.xml`:
-   - **Network:** `listen_host` 0.0.0.0. Access is limited by the SG.
-   - **Memory:**
-     - `max_server_memory_usage_to_ram_ratio` 0.75 (~3 GB on the medium);
-     - `mark_cache_size` 268435456 (256 MB);
-     - `uncompressed_cache_size` 0;
-     - `background_pool_size` 4;
-     - `max_concurrent_queries` 20.
-   - **System logs:**
-     - `query_log`: TTL 30 days;
-     - `part_log` and `metric_log`: TTL 14 days;
-     - `trace_log`, `asynchronous_metric_log`, `text_log` and
-       `processors_profile_log`: TTL 7 days, or disable them.
-     - On small boxes these system tables are what fills the disk.
-   - **Server logs:** `logger` level `warning`, size-capped files.
-6. **Users:** `users.d/woogles.xml` plus SQL with `access_management`:
-   - **The `default` user:** set a password, restrict it to localhost, use it
-     only for administration.
-   - **`liwords_writer`:** INSERT and SELECT on `woogles.*`, for the exporter
-     and the backfill.
-   - **`liwords_reader`:** SELECT only, profile settings `readonly = 1`,
-     `max_execution_time = 2`, `max_memory_usage = 800000000`,
-     `max_result_rows`. This is the API's read path.
-   - **Passwords:** in the secrets store the API task definition already uses
-     for the DB password.
-7. **Start:** `sudo systemctl enable --now clickhouse-server`. Check
-   `clickhouse-client -q 'SELECT version()'`.
-8. **DNS:** `clickhouse.woogles.io A <private IP>`, TTL 60, in the public zone,
-   like `nats.woogles.io` and `valkey.woogles.io`.
-9. **Snapshots:** a DLM policy on the data volume: daily, keep 7.
-10. **Monitoring:**
-    - the CloudWatch agent for disk and memory;
-    - an alarm at 80% disk, and one on `CPUCreditBalance`;
-    - ClickHouse's `/metrics` (Prometheus endpoint) can be enabled later.
-11. **App config:** in the `liwords-api-fargate` task definition (CFN
-    `aws/cfn/fargate/liwords-api.yaml`):
-    - `CLICKHOUSE_ADDR=clickhouse.woogles.io:9000`;
-    - user and password from secrets.
-
-    The client uses `async_insert=1, wait_for_async_insert=1` for the
-    exporter's inserts.
-12. **Smoke test:**
-    1. Apply the ClickHouse migrations.
-    2. Insert one game's rows from a dev build.
-    3. Query them over the tunnel.
-
-**Upgrades:** take a snapshot, `dnf versionlock delete`, install the next LTS,
-restart. Clients retry. The exporter's next run catches up with the
-watermark, so a restart loses nothing.
+Done 2026-12-16: see `docs/clickhouse_runbook.md` for what was built and how
+to look after it. Two changes from the sizing above: snapshots are kept 14
+days, and **rating history v1 is exported once to S3** (Parquet, in
+`woogles-backups`) before quickdata's ratings are dropped, because from then
+on ClickHouse holds its only copy.
 
 ## What it buys on the Postgres side
 
@@ -853,3 +734,16 @@ watermark, so a restart loses nothing.
    them, so tournament stats (triple-challenge events) and head-to-head can
    include them.
 4. **Instance:** t4g.medium, resized to t4g.large for the backfill.
+
+## Decisions (2026-12-15)
+
+1. **Ratings go through an outbox** written with the new rating, drained into
+   `rating_history` by the export job. No rating history in Postgres; not
+   rating columns on `game_players`.
+2. **A game page shows its rating change** from a ClickHouse lookup. A reload
+   just after the game ends may miss it; accepted.
+3. **Stats are exported by the job**, not written at game end: game end stays
+   independent of ClickHouse, nothing is lost when it's down, and later
+   changes (league penalties) are picked up.
+4. **The box** has a 50 GB data volume (it grows online), daily snapshots kept
+   14 days.
