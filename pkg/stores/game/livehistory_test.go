@@ -1,9 +1,14 @@
 package game
 
 import (
+	"bytes"
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/matryer/is"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/models"
@@ -83,4 +88,23 @@ func TestLiveHistoryCatchesADifference(t *testing.T) {
 	is.NoErr(err) // the bytea's history is still what loads
 	_, mm, _ := LiveHistoryShadowCounts()
 	is.Equal(mm-mismatched, int64(1))
+}
+
+// A load whose context carries no logger (a background job) still logs a
+// mismatch, through the global logger.
+func TestShadowLogsWithoutAContextLogger(t *testing.T) {
+	is := is.New(t)
+	var buf bytes.Buffer
+	saved := log.Logger
+	log.Logger = zerolog.New(&buf)
+	defer func() { log.Logger = saved }()
+
+	shadowLogger(context.Background()).Warn().Msg("live-history-mismatch")
+	is.True(strings.Contains(buf.String(), "live-history-mismatch"))
+
+	// A context's own logger is used when there is one.
+	var own bytes.Buffer
+	ctx := zerolog.New(&own).WithContext(context.Background())
+	shadowLogger(ctx).Warn().Msg("live-history-mismatch")
+	is.True(strings.Contains(own.String(), "live-history-mismatch"))
 }

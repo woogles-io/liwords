@@ -9,6 +9,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
@@ -102,18 +103,19 @@ var liveHistoryShadow struct {
 // with the one it loaded with. A difference is logged as live-history-mismatch
 // with the diff; the span says which (game.history.shadow).
 func shadowLiveHistory(ctx context.Context, row models.GetGameWithTurnsRow, entGame *entity.Game) {
+	logger := shadowLogger(ctx)
 	result := "match"
 	built, err := liveHistory(row, entGame)
 	switch {
 	case err != nil:
 		result = "error"
 		liveHistoryShadow.failed.Add(1)
-		zerolog.Ctx(ctx).Warn().Err(err).Str("gameID", row.Uuid.String).Msg("live-history-shadow-failed")
+		logger.Warn().Err(err).Str("gameID", row.Uuid.String).Msg("live-history-shadow-failed")
 	default:
 		if diff := liveHistoryDiff(built, entGame.History()); diff != "" {
 			result = "mismatch"
 			liveHistoryShadow.mismatched.Add(1)
-			zerolog.Ctx(ctx).Warn().Str("gameID", row.Uuid.String).Str("diff", diff).Msg("live-history-mismatch")
+			logger.Warn().Str("gameID", row.Uuid.String).Str("diff", diff).Msg("live-history-mismatch")
 		} else {
 			liveHistoryShadow.matched.Add(1)
 		}
@@ -124,6 +126,16 @@ func shadowLiveHistory(ctx context.Context, row models.GetGameWithTurnsRow, entG
 // LiveHistoryShadowCounts is how many live-game loads' histories built without
 // the bytea matched it, differed, or couldn't be built, since the process
 // started. Tests fail on any but the first.
+// shadowLogger is the context's logger, or the global one when the context
+// has none: some loads (background jobs) carry no logger, and zerolog.Ctx
+// would then drop the line.
+func shadowLogger(ctx context.Context) *zerolog.Logger {
+	if l := zerolog.Ctx(ctx); l.GetLevel() != zerolog.Disabled {
+		return l
+	}
+	return &log.Logger
+}
+
 func LiveHistoryShadowCounts() (matched, mismatched, failed int64) {
 	return liveHistoryShadow.matched.Load(), liveHistoryShadow.mismatched.Load(), liveHistoryShadow.failed.Load()
 }
