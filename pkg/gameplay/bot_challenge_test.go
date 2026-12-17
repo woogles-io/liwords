@@ -16,14 +16,13 @@ import (
 func TestBotChallengeTakesAPhonyOff(t *testing.T) {
 	is := is.New(t)
 	ctx := ctxForTests()
-	gs := setupNewGame()
+	gs := setupNewGame(withChallengeRule(macondopb.ChallengeRule_DOUBLE))
 	defer func() {
 		gs.cancel()
 		<-gs.donechan
 		teardownGame(gs)
 	}()
 
-	setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 

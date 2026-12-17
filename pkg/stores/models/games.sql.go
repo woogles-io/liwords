@@ -307,6 +307,9 @@ SELECT
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
+    -- The players, for a history built without the bytea (livehistory.go).
+    u0.username AS player0_username, u0.uuid AS player0_uuid,
+    u1.username AS player1_username, u1.uuid AS player1_uuid,
     CASE WHEN $1::boolean THEN (
         -- Binary when the row has it; see GetGameTurns.
         SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
@@ -315,6 +318,8 @@ SELECT
     ) END::bytea[] AS turn_events
 FROM games g
 LEFT JOIN ongoing_games og ON og.game_uuid = g.uuid
+LEFT JOIN users u0 ON u0.id = g.player0_id
+LEFT JOIN users u1 ON u1.id = g.player1_id
 WHERE g.uuid = $2
 `
 
@@ -352,6 +357,10 @@ type GetGameWithTurnsRow struct {
 	HistoryS3Key      pgtype.Text
 	LastKnownRacks    []string
 	OngoingMetaEvents []byte
+	Player0Username   pgtype.Text
+	Player0Uuid       pgtype.Text
+	Player1Username   pgtype.Text
+	Player1Uuid       pgtype.Text
 	TurnEvents        [][]byte
 }
 
@@ -409,6 +418,10 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.HistoryS3Key,
 		&i.LastKnownRacks,
 		&i.OngoingMetaEvents,
+		&i.Player0Username,
+		&i.Player0Uuid,
+		&i.Player1Username,
+		&i.Player1Uuid,
 		&i.TurnEvents,
 	)
 	return i, err
