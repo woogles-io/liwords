@@ -4,7 +4,8 @@
 //   <version>/       the bundle (the page, gui.wasm, the engine, data/), with
 //                    site.json (data beside it, lexica at /wasm/<dir>/, the
 //                    Woogles look) and, in data/manifest.json, the lexica
-//                    the analyzer's files have both a .kwg and a .klv2 of
+//                    the analyzer's files have both a .kwg and a .klv2 of,
+//                    and OMGNums' leaves (a game without a word graph)
 //   web.html         a page that sends the browser on to <version>/web.html,
 //                    query and all: liwords' links and old bookmarks
 //
@@ -96,6 +97,9 @@ async function install(into) {
     .filter((n) => n.endsWith(".kwg") && sizes.has(n.replace(/kwg$/, "klv2")))
     .map((n) => n.slice(0, -4))
     .sort();
+  // And the leaves of a game played without a word graph: OMGNums, whose
+  // plays are equations (a board from Macondo v1.0.7 on plays it).
+  const leavesOnly = ["OMGNums"].filter((g) => sizes.has(`${g}.klv2`));
   const manifestPath = path.join(part, "data", "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   // And their word maps, where the site serves one (<lexicon>.wmp.zst,
@@ -115,6 +119,9 @@ async function install(into) {
       manifest.files[`lexica/${lex}.wmp.zst`] = sizes.get(`${lex}.wmp.zst`);
       wordMaps++;
     }
+  }
+  for (const g of leavesOnly) {
+    manifest.files[`lexica/gaddag/${g}.klv2`] = sizes.get(`${g}.klv2`);
   }
   await writeFile(manifestPath, JSON.stringify(manifest));
 
