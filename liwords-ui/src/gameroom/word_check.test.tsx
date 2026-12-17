@@ -187,3 +187,75 @@ it("shows the player's rack above the box", async () => {
   fireEvent.click(await screen.findByText("Check"));
   expect(await screen.findByText("AEIN?ST")).toBeInTheDocument();
 });
+
+// the page's own check: QI valid, anything else not, each read in upper case;
+// a word of one tile left to the server
+const pageCheck = () => ({
+  warm: vi.fn(),
+  check: vi.fn(async (w: string) => {
+    const word = w.trim().toUpperCase();
+    return word.length < 2 ? null : { word, valid: word === "QI" };
+  }),
+});
+
+it("answers at once from the page, and still asks the server", async () => {
+  // the server has not answered
+  checkWord.mockImplementation(() => new Promise(() => {}));
+  const local = pageCheck();
+  render(<WordCheck gameID="g1" local={local} />);
+  fireEvent.click(await screen.findByText("Check"));
+  await ask("qi");
+  expect(await screen.findByText("valid")).toBeInTheDocument();
+  expect(screen.getByText("QI")).toBeInTheDocument();
+  expect(checkWord).toHaveBeenCalledWith({ gameId: "g1", word: "qi" });
+});
+
+it("starts loading the lexicon as the box opens", async () => {
+  const local = pageCheck();
+  render(<WordCheck gameID="g1" local={local} />);
+  fireEvent.click(await screen.findByText("Check"));
+  await screen.findByPlaceholderText("Word");
+  expect(local.warm).toHaveBeenCalled();
+});
+
+it("lets the server's answer stand over the page's", async () => {
+  // the server finds the game over
+  checkWord.mockImplementation(() =>
+    Promise.reject(new ConnectError("the game is over", Code.PermissionDenied)),
+  );
+  render(<WordCheck gameID="g1" local={pageCheck()} />);
+  fireEvent.click(await screen.findByText("Check"));
+  await ask("qi");
+  expect(await screen.findByText("the game is over")).toBeInTheDocument();
+  expect(screen.queryByText("valid")).toBeNull();
+});
+
+it("keeps the server's answer when the page's comes after it", async () => {
+  checkWord.mockImplementation(answers);
+  // the page answers only once let go, after the server
+  let letGo: () => void = () => {};
+  const local = {
+    warm: vi.fn(),
+    check: vi.fn(
+      () =>
+        new Promise<{ word: string; valid: boolean }>((resolve) => {
+          letGo = () => resolve({ word: "QX", valid: true });
+        }),
+    ),
+  };
+  render(<WordCheck gameID="g1" local={local} />);
+  fireEvent.click(await screen.findByText("Check"));
+  await ask("qx");
+  expect(await screen.findByText("not valid")).toBeInTheDocument();
+  await act(async () => letGo());
+  expect(screen.getByText("not valid")).toBeInTheDocument();
+  expect(screen.queryByText("valid")).toBeNull();
+});
+
+it("shows a word the page leaves to the server as being checked", async () => {
+  checkWord.mockImplementation(() => new Promise(() => {}));
+  render(<WordCheck gameID="g1" local={pageCheck()} />);
+  fireEvent.click(await screen.findByText("Check"));
+  await ask("a");
+  expect(await screen.findByText("checking…")).toBeInTheDocument();
+});

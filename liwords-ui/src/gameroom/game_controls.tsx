@@ -31,6 +31,7 @@ const Board3DModal = React.lazy(() => import("./board3d/Board3DModal"));
 import { convertGameStateTo3DData } from "./board3d/convert";
 import { Board3DData } from "./board3d/types";
 import { WordCheck } from "./word_check";
+import { localWordChecker } from "./word_check_local";
 import { openAnalysisBoard } from "../analysis_board/analysis_board";
 
 const downloadGameImg = (downloadFilename: string) => {
@@ -294,6 +295,7 @@ export type Props = {
   showRematch: boolean;
   tournamentSlug?: string;
   lexicon: string;
+  variant?: string;
   // the player's rack as its tiles show, for the word check
   rack?: string;
   challengeRule: ChallengeRule;
@@ -380,6 +382,16 @@ const GameControls = React.memo((props: Props) => {
     !props.isExamining &&
     !props.boardEditingMode &&
     !props.observer;
+
+  // the page's own word check, from the game's lexicon
+  const { alphabet, board } = gameContext;
+  const localWordCheck = useMemo(
+    () =>
+      wordCheckShown && props.lexicon
+        ? localWordChecker(props.lexicon, props.variant, alphabet, board.dim)
+        : undefined,
+    [wordCheckShown, props.lexicon, props.variant, alphabet, board.dim],
+  );
 
   const passButton = useRef<HTMLButtonElement>(null);
   const challengeButton = useRef<HTMLButtonElement>(null);
@@ -739,6 +751,7 @@ const GameControls = React.memo((props: Props) => {
                 gameID={gameContext.gameID}
                 disabled={gameHasNotStarted}
                 rack={props.rack}
+                local={localWordCheck}
               />
             ) : props.isExamining &&
               props.challengeRule === ChallengeRule.FIVE_POINT ? (
