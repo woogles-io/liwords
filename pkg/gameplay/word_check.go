@@ -12,32 +12,52 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/rs/zerolog/log"
 
+	macondoconfig "github.com/domino14/macondo/config"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
-	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// wordCheckAllowed returns why userID may not check words in g, or nil. The
-// terms let a VOID game's players check the validity of words while they
-// play it.
-func wordCheckAllowed(g *entity.Game, userID string) error {
-	if g.ChallengeRule() != macondopb.ChallengeRule_VOID {
+// wordCheckAllowed returns why userID may not check words in the game info
+// describes, or nil. The terms let a VOID game's players check the validity
+// of words while they play it.
+func wordCheckAllowed(info *ipc.GameInfoResponse, userID string) error {
+	if info.GameRequest.GetChallengeRule() != macondopb.ChallengeRule_VOID {
 		return apiserver.PermissionDenied("words can be checked in VOID games only")
 	}
-	if g.Playing() == macondopb.PlayState_GAME_OVER || g.GameEndReason != ipc.GameEndReason_NONE {
+	if info.GameEndReason != ipc.GameEndReason_NONE {
 		return apiserver.PermissionDenied("the game is over")
 	}
-	if h := g.History(); h != nil {
-		for _, p := range h.Players {
-			if p.UserId == userID {
-				return nil
-			}
+	for _, p := range info.Players {
+		if p.UserId == userID {
+			return nil
 		}
 	}
 	return apiserver.PermissionDenied("only the game's players can check words")
+}
+
+// wordCheckRules are the rules a game requested with req checks words by:
+// its lexicon, variant, letters and board. Only the request is needed, not
+// the game's position, so a check never loads the game itself.
+func wordCheckRules(cfg *macondoconfig.Config, req *ipc.GameRequest) (*xwordgame.Rules, error) {
+	spec := xwordbridge.RulesSpec{
+		Lexicon:       req.GetLexicon(),
+		ChallengeRule: req.GetChallengeRule(),
+	}
+	if r := req.GetRules(); r != nil {
+		spec.BoardLayout = r.BoardLayoutName
+		spec.LetterDistribution = r.LetterDistributionName
+		spec.Variant = r.VariantName
+	}
+	rules, err := xwordbridge.RulesForLive(cfg, spec)
+	if err != nil {
+		return nil, apiserver.InvalidArg("this game's words can't be checked")
+	}
+	return rules, nil
 }
 
 // tilesByLabel reads word as tiles of tm by their labels: each tile's own
@@ -78,23 +98,19 @@ func tilesByLabel(word string, tm *tilemapping.TileMapping) (tilemapping.Machine
 	return mw, len(mw) > 0
 }
 
-// checkWord returns whether word is valid in g: in its lexicon, as its
+// checkWord returns whether word is valid under rules: in its lexicon, as its
 // variant reads words, the check a VOID play goes through. The word is read
 // into tiles by their labels (tilesByLabel: "[CH]" or "[ch]" is the CH tile,
 // "CH" a C and an H) and returned as checked, in the tiles' labels. One that
 // is not in the game's letters, or is longer than its board, is refused.
-func checkWord(g *entity.Game, word string) (string, bool, error) {
+func checkWord(rules *xwordgame.Rules, word string) (string, bool, error) {
 	word = strings.TrimSpace(word)
-	ref := g.Referee
-	if ref == nil {
-		return word, false, apiserver.InvalidArg("this game's words can't be checked")
-	}
-	alph := ref.Rules.LetterDistribution.TileMapping()
+	alph := rules.LetterDistribution.TileMapping()
 	mw, ok := tilesByLabel(word, alph)
-	if !ok || len(mw) > ref.State.Dim() {
+	if !ok || len(mw) > rules.Layout.Dim() {
 		return word, false, apiserver.InvalidArg("not a word in this game's letters")
 	}
-	return mw.UserVisible(alph), ref.Rules.ValidWord(mw), nil
+	return mw.UserVisible(alph), rules.ValidWord(mw), nil
 }
 
 const (
@@ -163,19 +179,25 @@ func (gs *GameService) CheckWord(ctx context.Context, req *connect.Request[pb.Ch
 		return nil, connect.NewError(connect.CodeResourceExhausted,
 			errors.New("too many words checked: wait a minute"))
 	}
-	g, err := gs.gameStore.Get(ctx, req.Msg.GameId)
+	// The games row alone, not the game: loading that reads its history and
+	// every turn and rebuilds the board, none of which a check needs.
+	info, err := gs.gameStore.GetMetadata(ctx, req.Msg.GameId)
 	if err != nil {
 		return nil, apiserver.NotFound("game not found")
 	}
-	if err := wordCheckAllowed(g, user.UUID); err != nil {
+	if err := wordCheckAllowed(info, user.UUID); err != nil {
 		return nil, err
 	}
-	word, valid, err := checkWord(g, req.Msg.Word)
+	rules, err := wordCheckRules(gs.cfg.MacondoConfig(), info.GameRequest)
+	if err != nil {
+		return nil, err
+	}
+	word, valid, err := checkWord(rules, req.Msg.Word)
 	if err != nil {
 		return nil, err
 	}
 	log.Info().
-		Str("gameID", g.GameID()).
+		Str("gameID", info.GameId).
 		Str("userID", user.UUID).
 		Strs("words", []string{word}).
 		Bool("valid", valid).

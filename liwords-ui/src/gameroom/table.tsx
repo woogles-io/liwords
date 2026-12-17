@@ -1520,6 +1520,7 @@ export const Table = React.memo((props: Props) => {
               tournamentContext.metadata?.privateAnalysis
             }
             lexicon={gameInfo.gameRequest?.lexicon ?? ""}
+            variant={gameInfo.gameRequest?.rules?.variantName}
             alphabet={alphabet}
             challengeRule={
               gameInfo.gameRequest?.challengeRule ?? ChallengeRule.VOID

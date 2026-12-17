@@ -47,7 +47,6 @@ import {
 import { InferPanel } from "./lab_infer_panel";
 import { ThreatsPanel } from "./lab_threats_panel";
 import { WhatIfBar } from "./what_if_buttons";
-import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import {
   useExaminableGameContextStoreContext,
   useExamineStoreContext,
@@ -55,6 +54,7 @@ import {
   useTentativeTileContext,
 } from "../store/store";
 import { getLeaveKey, getLexiconKey, getWolges } from "../wasm/loader";
+import { wasmRulesFor } from "../wasm/rules";
 import { RedoOutlined } from "@ant-design/icons";
 import {
   hasTouchPrimaryInput,
@@ -329,26 +329,9 @@ export const parseExaminableGameContext = (
     turns,
   } = examinableGameContext;
 
-  const letterDistribution = defaultLetterDistribution(lexicon);
-  // const labelToNum = labelToNumFor(letterDistribution);
-  // const numToLabel = numToLabelFor(letterDistribution);
-
   const rackNum = sortTiles(players[onturn].currentRack, alphabet);
 
-  let loadableKey = lexicon;
-  let rules = "CrosswordGame";
-  if (variant === "wordsmog" || variant === "wordsmog_super") {
-    rules = "WordSmog";
-    loadableKey += ".WordSmog";
-  }
-  if (variant === "classic_super" || variant === "wordsmog_super") {
-    // only english, catalan, and german supported.
-    rules += "Super";
-    loadableKey = `super-${loadableKey}`;
-  }
-  if (letterDistribution !== "english") {
-    rules += `/${letterDistribution}`;
-  }
+  const { loadableKey, rules } = wasmRulesFor(lexicon, variant);
   const boardObj = {
     rack: rackNum,
     board: Array.from(new Array(dim), (_, row) =>
