@@ -14,7 +14,12 @@ const loadWorker = () => {
     skipWaiting: () => undefined,
     registration: { showNotification },
   };
-  const clients = { claim: async () => {} };
+  const openWindow = vi.fn(async (path: string) => path);
+  const clients = {
+    claim: async () => {},
+    matchAll: async () => [],
+    openWindow,
+  };
   const source = readFileSync(resolve(__dirname, "../../public/sw.js"), "utf8");
   new Function("self", "clients", source)(self, clients);
   const push = async (data: object) => {
@@ -27,7 +32,22 @@ const loadWorker = () => {
     });
     await done;
   };
-  return { push, showNotification };
+  // Clicks the notification the last push showed.
+  const click = async () => {
+    const [, options] = showNotification.mock.calls.at(-1) as unknown as [
+      string,
+      { data: object },
+    ];
+    let done: Promise<unknown> = Promise.resolve();
+    handlers.notificationclick({
+      notification: { close: () => undefined, data: options.data },
+      waitUntil: (p: Promise<unknown>) => {
+        done = p;
+      },
+    });
+    await done;
+  };
+  return { push, click, showNotification, openWindow };
 };
 
 describe("sw.js push", () => {
@@ -69,5 +89,42 @@ describe("sw.js push", () => {
     const w = loadWorker();
     await w.push({ nothing: true });
     expect(w.showNotification).not.toHaveBeenCalled();
+  });
+
+  it("opens a turn's game when clicked", async () => {
+    const w = loadWorker();
+    await w.push({ gameId: "abc", title: "t", body: "b" });
+    await w.click();
+    expect(w.openWindow).toHaveBeenCalledWith("/game/abc");
+  });
+
+  it("shows a season start once and opens its league when clicked", async () => {
+    const w = loadWorker();
+    await w.push({
+      gameId: "g2",
+      title: "NWL Corres season 12 has started",
+      body: "You have 14 games, 7 waiting for your move",
+      deadline: 0,
+      url: "/leagues/nwl-corres",
+    });
+    expect(w.showNotification).toHaveBeenCalledWith(
+      "NWL Corres season 12 has started",
+      expect.objectContaining({
+        body: "You have 14 games, 7 waiting for your move",
+        tag: "woogles-/leagues/nwl-corres",
+        data: { gameId: "g2", url: "/leagues/nwl-corres" },
+      }),
+    );
+    await w.click();
+    expect(w.openWindow).toHaveBeenCalledWith("/leagues/nwl-corres");
+  });
+
+  it("opens the game, not a url off this site", async () => {
+    for (const url of ["https://example.com/x", "//example.com/x", 3]) {
+      const w = loadWorker();
+      await w.push({ gameId: "abc", title: "t", body: "b", url });
+      await w.click();
+      expect(w.openWindow).toHaveBeenCalledWith("/game/abc");
+    }
   });
 });

@@ -254,6 +254,8 @@ func (slm *SeasonLifecycleManager) QueueSeasonStartedNotices(
 	}, msgs)
 	if written {
 		log.Info().Str("leagueID", leagueID.String()).Int32("season", season.SeasonNumber).Int("messages", len(msgs)).Msg("queued-season-started-notices")
+		// Once per season, like the notices: the claim above succeeds once.
+		slm.pushSeasonStarted(ctx, seasonID, dbLeague.Name, dbLeague.Slug, int(season.SeasonNumber))
 	}
 	return written, err
 }
