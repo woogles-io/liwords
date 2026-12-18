@@ -1208,6 +1208,7 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
         <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
           <Button
             className="macondo-btn"
+            type="link"
             shape="circle"
             aria-label="Open in Macondo"
             icon={<MacondoIcon className="macondo-icon" />}
