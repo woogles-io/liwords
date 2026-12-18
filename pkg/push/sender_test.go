@@ -593,3 +593,41 @@ func TestRetryAfter(t *testing.T) {
 	is.Equal(retryAfter(h(""), now), defaultRetryWait)
 	is.Equal(retryAfter(h("soon"), now), defaultRetryWait)
 }
+
+// A user's devices are sent to a few at a time, never all at once.
+func TestSendsToAFewDevicesAtATime(t *testing.T) {
+	is := is.New(t)
+	var now, most atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		n := now.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		<-release
+		now.Add(-1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+	var subs []models.GetPushSubscriptionsRow
+	for i := range 20 {
+		subs = append(subs, subscription(t, srv.URL+"/d"+strconv.Itoa(i)))
+	}
+	s := testSender(t, &fakeQueries{subs: map[string][]models.GetPushSubscriptionsRow{"u1": subs}}, srv)
+	done := make(chan struct{})
+	go func() {
+		s.send(context.Background(), tracenoop.Span{}, "u1", []byte(`{}`))
+		close(done)
+	}()
+	for most.Load() < maxConcurrentDevices {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // more would have started by now
+	is.Equal(most.Load(), int32(maxConcurrentDevices))
+	close(release)
+	<-done
+}

@@ -144,17 +144,21 @@ func (s *Sender) send(ctx context.Context, span trace.Span, userUUID string, pay
 		span.SetStatus(codes.Error, "get subscriptions failed")
 		return
 	}
-	// Each device on its own, so one waiting out a throttle doesn't hold up
-	// the others.
+	// A few devices at a time, so one waiting out a throttle doesn't hold up
+	// the others, but a user with hundreds of subscriptions (a browser that
+	// clears its site data makes a new one each visit) isn't a burst to one
+	// push service.
 	var (
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		counts = map[string]int{}
+		slots  = make(chan struct{}, maxConcurrentDevices)
 	)
 	for _, sub := range subs {
 		wg.Add(1)
+		slots <- struct{}{}
 		go func() {
-			defer wg.Done()
+			defer func() { <-slots; wg.Done() }()
 			sendCtx, done := s.startSend(ctx, sub.Endpoint)
 			outcome := s.sendOne(sendCtx, sub, payload)
 			done()
@@ -219,6 +223,10 @@ const (
 // maxPushAttempts in all, unless the wait is longer than maxRetryWait or the
 // push's TTL, or a newer push to the device takes its place meanwhile.
 const (
+	// maxConcurrentDevices is how many of a user's devices are sent to at
+	// once.
+	maxConcurrentDevices = 4
+
 	maxPushAttempts  = 3
 	maxRetryWait     = 5 * time.Minute
 	defaultRetryWait = time.Minute // when a 429 doesn't say
