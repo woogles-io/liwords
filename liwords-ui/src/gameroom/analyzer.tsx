@@ -1209,7 +1209,6 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
           <Button
             className="macondo-btn"
             type="link"
-            shape="circle"
             aria-label="Open in Macondo"
             icon={<MacondoIcon className="macondo-icon" />}
             onClick={() =>
