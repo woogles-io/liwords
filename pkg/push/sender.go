@@ -34,7 +34,8 @@ var (
 // Queries are the subscription queries the sender uses.
 type Queries interface {
 	UpsertPushSubscription(ctx context.Context, arg models.UpsertPushSubscriptionParams) (int64, error)
-	GetPushSubscriptions(ctx context.Context, userUuid string) ([]models.GetPushSubscriptionsRow, error)
+	GetPushSubscriptions(ctx context.Context, arg models.GetPushSubscriptionsParams) ([]models.GetPushSubscriptionsRow, error)
+	PruneUserPushSubscriptions(ctx context.Context, arg models.PruneUserPushSubscriptionsParams) (int64, error)
 	DeleteUserPushSubscription(ctx context.Context, arg models.DeleteUserPushSubscriptionParams) (int64, error)
 	DeletePushSubscription(ctx context.Context, endpoint string) error
 }
@@ -109,8 +110,26 @@ func (s *Sender) Subscribe(ctx context.Context, userUUID, endpoint, p256dh, auth
 	if n == 0 {
 		return errNoUser
 	}
+	// A browser that clears its site data subscribes anew on each visit, and
+	// its push service keeps accepting the old subscriptions: drop them.
+	if pruned, err := s.queries.PruneUserPushSubscriptions(ctx, models.PruneUserPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, Keep: maxDevices,
+	}); err != nil {
+		log.Err(err).Str("userID", userUUID).Msg("web-push-prune")
+	} else if pruned > 0 {
+		log.Debug().Str("userID", userUUID).Int64("pruned", pruned).Msg("web-push-pruned")
+	}
 	return nil
 }
+
+// A user's pushes go to their maxDevices most recently refreshed
+// subscriptions, refreshed within maxSubscriptionAgeDays; subscribing deletes
+// the rest. A browser refreshes its own subscription on every visit
+// (useWebPushSync), so any other is one it has lost.
+const (
+	maxDevices             = 10
+	maxSubscriptionAgeDays = 60
+)
 
 // Unsubscribe forgets a browser's subscription for a user.
 func (s *Sender) Unsubscribe(ctx context.Context, userUUID, endpoint string) error {
@@ -137,7 +156,9 @@ func (s *Sender) Notify(ctx context.Context, userUUID string, payload []byte, at
 }
 
 func (s *Sender) send(ctx context.Context, span trace.Span, userUUID string, payload []byte) {
-	subs, err := s.queries.GetPushSubscriptions(ctx, userUUID)
+	subs, err := s.queries.GetPushSubscriptions(ctx, models.GetPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, MaxDevices: maxDevices,
+	})
 	if err != nil {
 		log.Err(err).Str("userID", userUUID).Msg("web-push-get-subscriptions")
 		span.RecordError(err)

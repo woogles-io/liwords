@@ -36,6 +36,7 @@ type fakeQueries struct {
 	deleted  []string
 	noUser   bool
 	removals []models.DeleteUserPushSubscriptionParams
+	prunes   []models.PruneUserPushSubscriptionsParams
 }
 
 func (f *fakeQueries) UpsertPushSubscription(_ context.Context, arg models.UpsertPushSubscriptionParams) (int64, error) {
@@ -48,10 +49,17 @@ func (f *fakeQueries) UpsertPushSubscription(_ context.Context, arg models.Upser
 	return 1, nil
 }
 
-func (f *fakeQueries) GetPushSubscriptions(_ context.Context, userUUID string) ([]models.GetPushSubscriptionsRow, error) {
+func (f *fakeQueries) GetPushSubscriptions(_ context.Context, arg models.GetPushSubscriptionsParams) ([]models.GetPushSubscriptionsRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.subs[userUUID], nil
+	return f.subs[arg.UserUuid], nil
+}
+
+func (f *fakeQueries) PruneUserPushSubscriptions(_ context.Context, arg models.PruneUserPushSubscriptionsParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prunes = append(f.prunes, arg)
+	return 0, nil
 }
 
 func (f *fakeQueries) DeleteUserPushSubscription(_ context.Context, arg models.DeleteUserPushSubscriptionParams) (int64, error) {

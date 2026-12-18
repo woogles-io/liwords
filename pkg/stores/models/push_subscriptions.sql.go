@@ -42,8 +42,16 @@ SELECT ps.endpoint, ps.p256dh, ps.auth
   FROM push_subscriptions ps
   JOIN users u ON u.id = ps.user_id
  WHERE u.uuid = $1
+   AND ps.updated_at > now() - make_interval(days => $2::int)
  ORDER BY ps.updated_at DESC, ps.endpoint DESC
+ LIMIT $3::int
 `
+
+type GetPushSubscriptionsParams struct {
+	UserUuid   string
+	MaxAgeDays int32
+	MaxDevices int32
+}
 
 type GetPushSubscriptionsRow struct {
 	Endpoint string
@@ -51,8 +59,11 @@ type GetPushSubscriptionsRow struct {
 	Auth     string
 }
 
-func (q *Queries) GetPushSubscriptions(ctx context.Context, userUuid string) ([]GetPushSubscriptionsRow, error) {
-	rows, err := q.db.Query(ctx, getPushSubscriptions, userUuid)
+// The subscriptions a push goes to: the user's most recently refreshed, and
+// only those refreshed lately. A browser refreshes its own on every visit,
+// so any other is one it has lost (see PruneUserPushSubscriptions).
+func (q *Queries) GetPushSubscriptions(ctx context.Context, arg GetPushSubscriptionsParams) ([]GetPushSubscriptionsRow, error) {
+	rows, err := q.db.Query(ctx, getPushSubscriptions, arg.UserUuid, arg.MaxAgeDays, arg.MaxDevices)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +80,38 @@ func (q *Queries) GetPushSubscriptions(ctx context.Context, userUuid string) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneUserPushSubscriptions = `-- name: PruneUserPushSubscriptions :execrows
+DELETE FROM push_subscriptions ps
+ USING users u
+ WHERE u.id = ps.user_id
+   AND u.uuid = $1
+   AND (ps.updated_at <= now() - make_interval(days => $2::int)
+        OR ps.endpoint NOT IN (
+            SELECT p2.endpoint FROM push_subscriptions p2
+             WHERE p2.user_id = u.id
+             ORDER BY p2.updated_at DESC, p2.endpoint DESC
+             LIMIT $3::int))
+`
+
+type PruneUserPushSubscriptionsParams struct {
+	UserUuid   string
+	MaxAgeDays int32
+	Keep       int32
+}
+
+// Keeps a user's @keep most recently refreshed subscriptions, and only those
+// refreshed within @max_age_days. A browser that clears its site data (as
+// Firefox can on closing) makes a new subscription on each visit, and its
+// push service keeps accepting pushes to the old ones, so they would never
+// be refused and deleted: some users had hundreds.
+func (q *Queries) PruneUserPushSubscriptions(ctx context.Context, arg PruneUserPushSubscriptionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, pruneUserPushSubscriptions, arg.UserUuid, arg.MaxAgeDays, arg.Keep)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertPushSubscription = `-- name: UpsertPushSubscription :execrows
