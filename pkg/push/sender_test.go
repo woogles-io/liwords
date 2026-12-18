@@ -36,6 +36,7 @@ type fakeQueries struct {
 	deleted  []string
 	noUser   bool
 	removals []models.DeleteUserPushSubscriptionParams
+	prunes   []models.PruneUserPushSubscriptionsParams
 }
 
 func (f *fakeQueries) UpsertPushSubscription(_ context.Context, arg models.UpsertPushSubscriptionParams) (int64, error) {
@@ -48,10 +49,17 @@ func (f *fakeQueries) UpsertPushSubscription(_ context.Context, arg models.Upser
 	return 1, nil
 }
 
-func (f *fakeQueries) GetPushSubscriptions(_ context.Context, userUUID string) ([]models.GetPushSubscriptionsRow, error) {
+func (f *fakeQueries) GetPushSubscriptions(_ context.Context, arg models.GetPushSubscriptionsParams) ([]models.GetPushSubscriptionsRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.subs[userUUID], nil
+	return f.subs[arg.UserUuid], nil
+}
+
+func (f *fakeQueries) PruneUserPushSubscriptions(_ context.Context, arg models.PruneUserPushSubscriptionsParams) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prunes = append(f.prunes, arg)
+	return 0, nil
 }
 
 func (f *fakeQueries) DeleteUserPushSubscription(_ context.Context, arg models.DeleteUserPushSubscriptionParams) (int64, error) {
@@ -592,4 +600,42 @@ func TestRetryAfter(t *testing.T) {
 	is.Equal(retryAfter(h(now.Add(-time.Minute).Format(http.TimeFormat)), now), time.Duration(0))
 	is.Equal(retryAfter(h(""), now), defaultRetryWait)
 	is.Equal(retryAfter(h("soon"), now), defaultRetryWait)
+}
+
+// A user's devices are sent to a few at a time, never all at once.
+func TestSendsToAFewDevicesAtATime(t *testing.T) {
+	is := is.New(t)
+	var now, most atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		n := now.Add(1)
+		for {
+			m := most.Load()
+			if n <= m || most.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		<-release
+		now.Add(-1)
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+	var subs []models.GetPushSubscriptionsRow
+	for i := range 20 {
+		subs = append(subs, subscription(t, srv.URL+"/d"+strconv.Itoa(i)))
+	}
+	s := testSender(t, &fakeQueries{subs: map[string][]models.GetPushSubscriptionsRow{"u1": subs}}, srv)
+	done := make(chan struct{})
+	go func() {
+		s.send(context.Background(), tracenoop.Span{}, "u1", []byte(`{}`))
+		close(done)
+	}()
+	for most.Load() < maxConcurrentDevices {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // more would have started by now
+	is.Equal(most.Load(), int32(maxConcurrentDevices))
+	close(release)
+	<-done
 }

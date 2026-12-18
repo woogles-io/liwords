@@ -34,7 +34,8 @@ var (
 // Queries are the subscription queries the sender uses.
 type Queries interface {
 	UpsertPushSubscription(ctx context.Context, arg models.UpsertPushSubscriptionParams) (int64, error)
-	GetPushSubscriptions(ctx context.Context, userUuid string) ([]models.GetPushSubscriptionsRow, error)
+	GetPushSubscriptions(ctx context.Context, arg models.GetPushSubscriptionsParams) ([]models.GetPushSubscriptionsRow, error)
+	PruneUserPushSubscriptions(ctx context.Context, arg models.PruneUserPushSubscriptionsParams) (int64, error)
 	DeleteUserPushSubscription(ctx context.Context, arg models.DeleteUserPushSubscriptionParams) (int64, error)
 	DeletePushSubscription(ctx context.Context, endpoint string) error
 }
@@ -109,8 +110,26 @@ func (s *Sender) Subscribe(ctx context.Context, userUUID, endpoint, p256dh, auth
 	if n == 0 {
 		return errNoUser
 	}
+	// A browser that clears its site data subscribes anew on each visit, and
+	// its push service keeps accepting the old subscriptions: drop them.
+	if pruned, err := s.queries.PruneUserPushSubscriptions(ctx, models.PruneUserPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, Keep: maxDevices,
+	}); err != nil {
+		log.Err(err).Str("userID", userUUID).Msg("web-push-prune")
+	} else if pruned > 0 {
+		log.Debug().Str("userID", userUUID).Int64("pruned", pruned).Msg("web-push-pruned")
+	}
 	return nil
 }
+
+// A user's pushes go to their maxDevices most recently refreshed
+// subscriptions, refreshed within maxSubscriptionAgeDays; subscribing deletes
+// the rest. A browser refreshes its own subscription on every visit
+// (useWebPushSync), so any other is one it has lost.
+const (
+	maxDevices             = 10
+	maxSubscriptionAgeDays = 60
+)
 
 // Unsubscribe forgets a browser's subscription for a user.
 func (s *Sender) Unsubscribe(ctx context.Context, userUUID, endpoint string) error {
@@ -137,24 +156,30 @@ func (s *Sender) Notify(ctx context.Context, userUUID string, payload []byte, at
 }
 
 func (s *Sender) send(ctx context.Context, span trace.Span, userUUID string, payload []byte) {
-	subs, err := s.queries.GetPushSubscriptions(ctx, userUUID)
+	subs, err := s.queries.GetPushSubscriptions(ctx, models.GetPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, MaxDevices: maxDevices,
+	})
 	if err != nil {
 		log.Err(err).Str("userID", userUUID).Msg("web-push-get-subscriptions")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "get subscriptions failed")
 		return
 	}
-	// Each device on its own, so one waiting out a throttle doesn't hold up
-	// the others.
+	// A few devices at a time, so one waiting out a throttle doesn't hold up
+	// the others, but a user with hundreds of subscriptions (a browser that
+	// clears its site data makes a new one each visit) isn't a burst to one
+	// push service.
 	var (
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		counts = map[string]int{}
+		slots  = make(chan struct{}, maxConcurrentDevices)
 	)
 	for _, sub := range subs {
 		wg.Add(1)
+		slots <- struct{}{}
 		go func() {
-			defer wg.Done()
+			defer func() { <-slots; wg.Done() }()
 			sendCtx, done := s.startSend(ctx, sub.Endpoint)
 			outcome := s.sendOne(sendCtx, sub, payload)
 			done()
@@ -219,6 +244,10 @@ const (
 // maxPushAttempts in all, unless the wait is longer than maxRetryWait or the
 // push's TTL, or a newer push to the device takes its place meanwhile.
 const (
+	// maxConcurrentDevices is how many of a user's devices are sent to at
+	// once.
+	maxConcurrentDevices = 4
+
 	maxPushAttempts  = 3
 	maxRetryWait     = 5 * time.Minute
 	defaultRetryWait = time.Minute // when a 429 doesn't say
