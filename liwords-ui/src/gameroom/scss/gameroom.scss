@@ -267,17 +267,19 @@ p.streak-loss {
     margin-left: 12px;
   }
 
-  // Macondo's logo, the button's whole face: a link button, so no
-  // background shows around the tile (a dark circle in dark mode).
+  // Macondo's logo, the button's whole face, as big as the round buttons
+  // beside it: a link button, so no background shows around the tile (a
+  // dark circle in dark mode).
   .macondo-btn.ant-btn {
     padding: 0;
     background: transparent;
     box-shadow: none;
-    overflow: hidden;
     border: none;
+    // A block, so it fills the button: inline, it sat 1.3px high.
     .macondo-icon {
-      width: 26px;
-      height: 26px;
+      display: block;
+      width: 32px;
+      height: 32px;
     }
   }
 

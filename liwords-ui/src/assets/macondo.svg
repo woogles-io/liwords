@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="7.88 8 114.24 114.24">
   <!-- Macondo: a yellow butterfly on a tile, the M as its score. -->
+  <!-- The view is the tile with almost no margin, so the tile is as big as
+       the analyzer's round buttons beside it, and centered on its face and
+       side (y 10 to 120.24), the faint shadow below left out of the
+       centering. -->
   <!-- The tile: shadow, side, face, highlight. -->
   <rect x="14" y="20.24" width="104" height="104" rx="14" fill="#000" opacity="0.28"/>
   <rect x="12" y="16.24" width="104" height="104" rx="14" fill="#1e3d33"/>
