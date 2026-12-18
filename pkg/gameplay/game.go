@@ -223,8 +223,11 @@ func StartGameWithUsers(ctx context.Context, stores *stores.Stores, users user.S
 	}
 	log.Debug().Interface("history", entGame.History()).Msg("game history")
 	// A correspondence game starts as soon as its seek is accepted, so the
-	// player on the first turn may not be there to see it.
-	if entGame.IsCorrespondence() {
+	// player on the first turn may not be there to see it. A league game
+	// starts with the rest of its season, all at once: the season start
+	// sends each player one push for all of them instead
+	// (league.QueueSeasonStartedNotices).
+	if entGame.IsCorrespondence() && entGame.LeagueID == nil {
 		pushTurn(ctx, entGame, stores, "")
 	}
 

@@ -12,8 +12,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,10 +209,13 @@ func TestGoneSubscriptionsAreDeleted(t *testing.T) {
 		},
 	}}
 	s := testSender(t, q, srv)
+	s.wait = func(context.Context, time.Duration) error { return nil }
 
 	s.send(context.Background(), tracenoop.Span{}, "u1", []byte(`{}`))
 
-	is.Equal(len(ps.received()), 6)
+	// The throttled one is tried maxPushAttempts times.
+	is.Equal(len(ps.received()), 5+maxPushAttempts)
+	slices.Sort(q.deleted)
 	is.Equal(q.deleted, []string{srv.URL + "/gone404", srv.URL + "/gone410"})
 }
 
@@ -482,4 +487,109 @@ func TestSendsToOtherDevicesDoNotCancel(t *testing.T) {
 	slices.Sort(answered)
 	is.Equal(answered, []string{"https://push.example.com/a", "https://push.example.com/b"})
 	is.Equal(s.inFlightCount(), 0)
+}
+
+// throttlingService answers 429, with retryAfter as its Retry-After, to the
+// first throttled requests, and 201 after.
+func throttlingService(t *testing.T, throttled int, retryAfter string) (*httptest.Server, *atomic.Int32) {
+	var n atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		if int(n.Add(1)) <= throttled {
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &n
+}
+
+func TestThrottledPushIsSentAgainAfterRetryAfter(t *testing.T) {
+	is := is.New(t)
+	srv, n := throttlingService(t, 2, "117")
+	s := testSender(t, &fakeQueries{}, srv)
+	var waited []time.Duration
+	s.wait = func(_ context.Context, d time.Duration) error { waited = append(waited, d); return nil }
+
+	is.Equal(s.sendOne(context.Background(), subscription(t, srv.URL+"/d"), []byte(`{}`)), outcomeSent)
+	is.Equal(n.Load(), int32(3))
+	is.Equal(waited, []time.Duration{117 * time.Second, 117 * time.Second}) // as given, not rounded
+}
+
+func TestThrottledPushGivesUpAfterMaxAttempts(t *testing.T) {
+	is := is.New(t)
+	srv, n := throttlingService(t, 100, "1")
+	s := testSender(t, &fakeQueries{}, srv)
+	s.wait = func(context.Context, time.Duration) error { return nil }
+
+	is.Equal(s.sendOne(context.Background(), subscription(t, srv.URL+"/d"), []byte(`{}`)), outcomeRefused)
+	is.Equal(n.Load(), int32(maxPushAttempts))
+}
+
+// A wait longer than maxRetryWait, or than the push would be kept for, isn't
+// worth it.
+func TestThrottledPushWithALongWaitIsNotRetried(t *testing.T) {
+	is := is.New(t)
+	srv, n := throttlingService(t, 100, strconv.Itoa(int((maxRetryWait + time.Second).Seconds())))
+	s := testSender(t, &fakeQueries{}, srv)
+	s.wait = func(context.Context, time.Duration) error { t.Fatal("waited"); return nil }
+
+	is.Equal(s.sendOne(context.Background(), subscription(t, srv.URL+"/d"), []byte(`{}`)), outcomeRefused)
+	is.Equal(n.Load(), int32(1))
+
+	srv2, n2 := throttlingService(t, 100, "60")
+	s2 := testSender(t, &fakeQueries{}, srv2)
+	s2.settings.TTL = 30 * time.Second
+	s2.wait = func(context.Context, time.Duration) error { t.Fatal("waited"); return nil }
+	is.Equal(s2.sendOne(context.Background(), subscription(t, srv2.URL+"/d"), []byte(`{}`)), outcomeRefused)
+	is.Equal(n2.Load(), int32(1))
+}
+
+// A newer push to the device, while one waits out a throttle, takes its
+// place: the waiting one isn't sent again.
+func TestNewerPushReplacesAThrottledOne(t *testing.T) {
+	is := is.New(t)
+	srv, n := throttlingService(t, 1, "120")
+	s := testSender(t, &fakeQueries{}, srv)
+	waiting := make(chan struct{})
+	s.wait = func(ctx context.Context, d time.Duration) error {
+		close(waiting)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	sub := subscription(t, srv.URL+"/d")
+	result := make(chan string)
+	go func() {
+		ctx, done := s.startSend(context.Background(), sub.Endpoint)
+		defer done()
+		result <- s.sendOne(ctx, sub, []byte(`{"n":1}`))
+	}()
+	<-waiting
+	ctx, done := s.startSend(context.Background(), sub.Endpoint) // the newer push
+	defer done()
+	is.Equal(<-result, outcomeSuperseded)
+	is.Equal(s.sendOne(ctx, sub, []byte(`{"n":2}`)), outcomeSent)
+	is.Equal(n.Load(), int32(2)) // the throttled one once, the newer one once
+}
+
+func TestRetryAfter(t *testing.T) {
+	is := is.New(t)
+	now := time.Date(2026, 12, 17, 8, 1, 0, 0, time.UTC)
+	h := func(v string) http.Header {
+		hd := http.Header{}
+		if v != "" {
+			hd.Set("Retry-After", v)
+		}
+		return hd
+	}
+	is.Equal(retryAfter(h("117"), now), 117*time.Second)
+	is.Equal(retryAfter(h(" 0 "), now), time.Duration(0))
+	is.Equal(retryAfter(h(now.Add(90*time.Second).Format(http.TimeFormat)), now), 90*time.Second)
+	is.Equal(retryAfter(h(now.Add(-time.Minute).Format(http.TimeFormat)), now), time.Duration(0))
+	is.Equal(retryAfter(h(""), now), defaultRetryWait)
+	is.Equal(retryAfter(h("soon"), now), defaultRetryWait)
 }
