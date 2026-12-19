@@ -208,7 +208,8 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("%w: %s", ErrAnnotatedGame, id)
 	}
 
-	// Load history: S3 for finished games → turns for active games → bytea fallback.
+	// Load history: S3 for a finished game, turn rows for a live one
+	// (livehistory.go), the bytea when neither can be had.
 	var hist *macondopb.GameHistory
 	loadSource := "bytea"
 	s3Key := g.HistoryS3Key.String
@@ -223,56 +224,33 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 			log.Debug().Str("gid", id).Str("s3key", s3Key).Msg("game-loaded-from-s3")
 		}
 	}
-
-	// Do not re-enable this yet. The race it was disabled for is fixed -- turn
-	// rows and the games row now commit together, and a load reads both in one
-	// statement -- so the blocker is no longer technical. What is missing is
-	// evidence: nothing serves a reconstructed position until -shadow-turns-load
-	// has been quiet on production traffic for a sustained period. Inferring a
-	// position from an event log without verifying it is what corrupted 944
-	// games in May 2026. See docs/mikado/xwordgame_remaining.md.
-	//
-	// The replacement is xwordbridge.StateFromTurns, not this; it states the
-	// ending from game_end_reason rather than letting PlayState default to
-	// proto3's zero value, which is what the code below did wrong.
-	//
-	// if hist == nil &&
-	// 	pb.GameEndReason(g.GameEndReason.Int32) == pb.GameEndReason_NONE &&
-	// 	len(g.LastKnownRacks) == 2 &&
-	// 	(g.LastKnownRacks[0] != "" || g.LastKnownRacks[1] != "") {
-	// 	turns, terr := s.queries.GetGameTurns(ctx, id)
-	// 	if terr == nil && len(turns) > 0 {
-	// 		hist, err = s.buildHistoryFromTurns(ctx, g, turns)
-	// 		if err == nil {
-	// 			loadSource = "turns"
-	// 			log.Debug().Str("gid", id).Int("turns", len(turns)).Msg("game-loaded-from-turns")
-	// 		} else {
-	// 			log.Warn().Err(err).Str("gid", id).Msg("turns-build-failed, falling back to bytea")
-	// 			hist = nil
-	// 			err = nil
-	// 		}
-	// 	}
-	// }
-
-	if hist == nil {
+	live := entGame.GameEndReason == pb.GameEndReason_NONE
+	if hist == nil && live {
+		built, berr := liveHistoryFromRows(row, entGame)
+		if berr != nil {
+			liveHistoryFellBack(ctx, id, berr)
+		} else {
+			hist, loadSource = built, "turns"
+		}
+	}
+	fromBytea := func() error {
 		_, unmarshalSpan := tracer.Start(ctx, "game.unmarshal_history",
 			trace.WithAttributes(
 				attribute.Int("history.size_bytes", len(g.History)),
 			),
 		)
+		defer unmarshalSpan.End()
 		hist = &macondopb.GameHistory{}
-		err = proto.Unmarshal(g.History, hist)
-		unmarshalSpan.End()
+		loadSource = "bytea"
+		return proto.Unmarshal(g.History, hist)
 	}
-	span.SetAttributes(attribute.String("game.load.source", loadSource))
-
+	if hist == nil {
+		err = fromBytea()
+	}
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
 	}
-	log.Debug().Interface("hist", hist).Msg("hist-unmarshal")
-
-	span.SetAttributes(attribute.Int("history.events_count", len(hist.Events)))
 
 	// Check if history has no players. This can indicate a null history, like
 	// for an annotated game, which should not be handled by this code path.
@@ -280,25 +258,46 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("game %s has no players", id)
 	}
 
-	// What macondo filled in for a history that left it out, when it rebuilt
-	// a game from one: an ID (the row's, where macondo made one up) and a
-	// slot per player for their rack.
-	if hist.Uid == "" {
-		hist.Uid = id
+	// setHistory installs hist and builds the position from it.
+	setHistory := func() error {
+		// What macondo filled in for a history that left it out, when it
+		// rebuilt a game from one: an ID (the row's, where macondo made one
+		// up) and a slot per player for their rack.
+		if hist.Uid == "" {
+			hist.Uid = id
+		}
+		if hist.LastKnownRacks == nil {
+			hist.LastKnownRacks = make([]string, len(hist.Players))
+		}
+		entGame.SetHistory(hist)
+		entGame.SetStoredOnTurn(int(g.PlayerOnTurn.Int32))
+		return s.buildPosition(ctx, g, row.TurnEvents, entGame)
 	}
-	if hist.LastKnownRacks == nil {
-		hist.LastKnownRacks = make([]string, len(hist.Players))
+	err = setHistory()
+	if err == nil && loadSource == "turns" {
+		err = setLivePlayState(hist, entGame.Referee)
+		if err != nil {
+			liveHistoryFellBack(ctx, id, err)
+		}
+	} else if err != nil && loadSource == "turns" {
+		liveHistoryFellBack(ctx, id, err)
 	}
-	entGame.SetHistory(hist)
-	entGame.SetStoredOnTurn(int(g.PlayerOnTurn.Int32))
-	if err := s.buildPosition(ctx, g, row.TurnEvents, entGame); err != nil {
+	// A live game whose history from its rows won't do, or doesn't agree with
+	// the bytea, loads as it did before, from the bytea, while that is still
+	// written.
+	if loadSource == "turns" && (err != nil || !checkLiveHistory(ctx, id, hist, g.History)) {
+		if err = fromBytea(); err == nil {
+			entGame.Referee = nil
+			err = setHistory()
+		}
+	}
+	if err != nil {
 		span.RecordError(err)
 		log.Err(err).Str("gid", id).Msg("game-position-failed")
 		return nil, err
 	}
-	if entGame.GameEndReason == pb.GameEndReason_NONE {
-		shadowLiveHistory(ctx, row, entGame)
-	}
+	span.SetAttributes(attribute.String("game.load.source", loadSource),
+		attribute.Int("history.events_count", len(hist.Events)))
 	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
 
 	return entGame, nil

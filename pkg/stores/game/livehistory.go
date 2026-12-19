@@ -8,6 +8,7 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
@@ -21,71 +22,86 @@ import (
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 )
 
-// A live game's history without the history bytea.
+// A live game's history, from its turn rows rather than the history bytea.
 //
-// Loading a live game still reads its GameHistory -- events and header -- from
-// games.history; the turn rows only build its position. Before the bytea can
-// stop being written, a live game's history has to come from what the store
-// keeps besides it: the events from its turn rows, the header from the games
-// row (the request and last_known_racks) and its players' users, and the play
-// state from the position. The players come from users, not quickdata, which
-// is going away.
+// A live game loads with a history built from what the store keeps besides
+// the bytea: the events from its turn rows, the header from its games row
+// (the request and last_known_racks), its players from their users and
+// profiles, and the play state from its position. The players are as they
+// are now (renamed users show their new names, real names their current
+// ones), as in every game list; quickdata is going away.
 //
-// Archival already builds a finished game's history this way and checks it
-// against the bytea (verifyHistory). This checks the rest, on every load of a
-// live game: what only a live game has (its play state while playing or
-// waiting for the final pass, no winner or final scores yet), and the last
-// known racks, which archival copies from the bytea instead of building. It
-// serves nothing: the bytea's history is what the game loads with.
-//
-// Players' real names are not built: only the bytea keeps the snapshot taken
-// when the game was made, and nothing about a live game reads them. They are
-// left out of the comparison.
+// The bytea is still written, so going back to loading it is a revert. Until
+// it stops being written it is also the guard: a live game is served from its
+// rows only if they agree with the bytea (but for names). If they don't --
+// turn rows gone missing would otherwise load as a board short of moves --
+// the game loads from the bytea, and the difference is logged
+// (live-history-mismatch). The two agreed on every live load for days before
+// this served anything (#2465). A live game whose history can't be built from
+// its rows at all loads from the bytea too (live-history-from-bytea).
 
-// liveHistory builds a live game's history from the row its load read: its
-// turn rows, games row and players. The position must be built
-// (entGame.Referee), from the same turn rows.
-func liveHistory(row models.GetGameWithTurnsRow, entGame *entity.Game) (*macondopb.GameHistory, error) {
-	if entGame.Referee == nil {
-		return nil, fmt.Errorf("no position")
-	}
+// liveHistoryFromRows builds a live game's history from the row its load
+// read, but for its play state, which comes from the position built from it
+// (setLivePlayState).
+func liveHistoryFromRows(row models.GetGameWithTurnsRow, entGame *entity.Game) (*macondopb.GameHistory, error) {
 	if !row.Player0Uuid.Valid || !row.Player1Uuid.Valid {
 		return nil, fmt.Errorf("a player is missing")
+	}
+	if len(row.LastKnownRacks) != xwordgame.MaxPlayers {
+		return nil, fmt.Errorf("no last known racks")
 	}
 	events, err := xwordbridge.DecodeTurns(row.TurnEvents)
 	if err != nil {
 		return nil, err
 	}
 	players := []*macondopb.PlayerInfo{
-		{Nickname: row.Player0Username.String, UserId: row.Player0Uuid.String},
-		{Nickname: row.Player1Username.String, UserId: row.Player1Uuid.String},
+		{Nickname: row.Player0Username.String, UserId: row.Player0Uuid.String,
+			RealName: realName(row.Player0FirstName, row.Player0LastName, row.Player0BirthDate)},
+		{Nickname: row.Player1Username.String, UserId: row.Player1Uuid.String,
+			RealName: realName(row.Player1FirstName, row.Player1LastName, row.Player1BirthDate)},
 	}
 	h := historyHeader(entGame, players)
 	h.Uid = row.Uuid.String
 	h.Events = events
-	h.LastKnownRacks = row.LastKnownRacks
-	switch entGame.Referee.State.PlayState {
+	h.LastKnownRacks = append([]string(nil), row.LastKnownRacks...)
+	return h, nil
+}
+
+// realName is a player's real name as a game shows it: none for a child,
+// as when the game is made (gameplay.InstantiateNewGame).
+func realName(first, last, birthDate pgtype.Text) string {
+	u := &entity.User{Profile: &entity.Profile{
+		FirstName: first.String, LastName: last.String, BirthDate: birthDate.String}}
+	return u.RealNameIfNotYouth()
+}
+
+// setLivePlayState sets a live game's play state from its position.
+func setLivePlayState(h *macondopb.GameHistory, ref *entity.Referee) error {
+	if ref == nil {
+		return fmt.Errorf("no position")
+	}
+	switch ref.State.PlayState {
 	case xwordgame.Playing:
 		h.PlayState = macondopb.PlayState_PLAYING
 	case xwordgame.WaitingForFinalPass:
 		h.PlayState = macondopb.PlayState_WAITING_FOR_FINAL_PASS
 	default:
-		return nil, fmt.Errorf("a live game's position is %v", entGame.Referee.State.PlayState)
+		return fmt.Errorf("a live game's position is %v", ref.State.PlayState)
 	}
-	return h, nil
+	return nil
 }
 
-// liveHistoryDiff is how built differs from stored, the history the game
-// loaded with, or "". The fields archival also normalizes (Version, IdAuth,
-// Description: older histories were written without them) are not compared,
-// and of the players only who they are and in what order: their names are
-// users' names now, where the bytea keeps those the game was made with.
-func liveHistoryDiff(built, stored *macondopb.GameHistory) string {
+// liveHistoryDiff is how served differs from stored, the bytea's history, or
+// "". The fields archival also normalizes (Version, IdAuth, Description:
+// older histories were written without them) are not compared, and of the
+// players only who they are and in what order: their names are as they are
+// now, where the bytea keeps those the game was made with.
+func liveHistoryDiff(served, stored *macondopb.GameHistory) string {
 	norm := proto.Clone(stored).(*macondopb.GameHistory)
-	norm.Version = built.Version
-	norm.IdAuth = built.IdAuth
-	norm.Description = built.Description
-	b := proto.Clone(built).(*macondopb.GameHistory)
+	norm.Version = served.Version
+	norm.IdAuth = served.IdAuth
+	norm.Description = served.Description
+	b := proto.Clone(served).(*macondopb.GameHistory)
 	for _, p := range append(norm.Players, b.Players...) {
 		p.Nickname, p.RealName = "", ""
 	}
@@ -95,47 +111,57 @@ func liveHistoryDiff(built, stored *macondopb.GameHistory) string {
 	return cmp.Diff(norm, b, protocmp.Transform(), cmpopts.EquateEmpty())
 }
 
-var liveHistoryShadow struct {
+var liveHistoryCheck struct {
 	matched, mismatched, failed atomic.Int64
 }
 
-// shadowLiveHistory compares a live game's history built without the bytea
-// with the one it loaded with. A difference is logged as live-history-mismatch
-// with the diff; the span says which (game.history.shadow).
-func shadowLiveHistory(ctx context.Context, row models.GetGameWithTurnsRow, entGame *entity.Game) {
-	logger := shadowLogger(ctx)
+// checkLiveHistory compares the history a live game would be served with,
+// built from its rows, with the bytea's, while the bytea is written, and says
+// whether to serve it. A difference is logged as live-history-mismatch with
+// the diff, and the game loads from the bytea; a bytea that can't be read
+// leaves the rows' history served. The span says which
+// (game.history.shadow).
+func checkLiveHistory(ctx context.Context, gameID string, served *macondopb.GameHistory, bytea []byte) bool {
+	logger := liveHistoryLogger(ctx)
 	result := "match"
-	built, err := liveHistory(row, entGame)
-	switch {
-	case err != nil:
+	stored := &macondopb.GameHistory{}
+	if err := proto.Unmarshal(bytea, stored); err != nil {
 		result = "error"
-		liveHistoryShadow.failed.Add(1)
-		logger.Warn().Err(err).Str("gameID", row.Uuid.String).Msg("live-history-shadow-failed")
-	default:
-		if diff := liveHistoryDiff(built, entGame.History()); diff != "" {
-			result = "mismatch"
-			liveHistoryShadow.mismatched.Add(1)
-			logger.Warn().Str("gameID", row.Uuid.String).Str("diff", diff).Msg("live-history-mismatch")
-		} else {
-			liveHistoryShadow.matched.Add(1)
-		}
+		liveHistoryCheck.failed.Add(1)
+		logger.Warn().Err(err).Str("gameID", gameID).Msg("live-history-check-failed")
+	} else if diff := liveHistoryDiff(served, stored); diff != "" {
+		result = "mismatch"
+		liveHistoryCheck.mismatched.Add(1)
+		logger.Warn().Str("gameID", gameID).Str("diff", diff).Msg("live-history-mismatch")
+	} else {
+		liveHistoryCheck.matched.Add(1)
 	}
 	trace.SpanFromContext(ctx).SetAttributes(attribute.String("game.history.shadow", result))
+	return result != "mismatch"
 }
 
-// LiveHistoryShadowCounts is how many live-game loads' histories built without
-// the bytea matched it, differed, or couldn't be built, since the process
-// started. Tests fail on any but the first.
-// shadowLogger is the context's logger, or the global one when the context
-// has none: some loads (background jobs) carry no logger, and zerolog.Ctx
-// would then drop the line.
-func shadowLogger(ctx context.Context) *zerolog.Logger {
+// liveHistoryFellBack counts a live game loaded from the bytea because no
+// history could be built from its rows.
+func liveHistoryFellBack(ctx context.Context, gameID string, err error) {
+	liveHistoryCheck.failed.Add(1)
+	liveHistoryLogger(ctx).Warn().Err(err).Str("gameID", gameID).Msg("live-history-from-bytea")
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String("game.history.shadow", "error"))
+}
+
+// liveHistoryLogger is the context's logger, or the global one when the
+// context has none: some loads (background jobs) carry no logger, and
+// zerolog.Ctx would then drop the line.
+func liveHistoryLogger(ctx context.Context) *zerolog.Logger {
 	if l := zerolog.Ctx(ctx); l.GetLevel() != zerolog.Disabled {
 		return l
 	}
 	return &log.Logger
 }
 
+// LiveHistoryShadowCounts is how many live-game loads' histories, built from
+// their rows, matched the bytea's, differed, or fell back to it (or had a
+// bytea that couldn't be read), since the process started. Tests fail on any
+// but the first.
 func LiveHistoryShadowCounts() (matched, mismatched, failed int64) {
-	return liveHistoryShadow.matched.Load(), liveHistoryShadow.mismatched.Load(), liveHistoryShadow.failed.Load()
+	return liveHistoryCheck.matched.Load(), liveHistoryCheck.mismatched.Load(), liveHistoryCheck.failed.Load()
 }
