@@ -1,8 +1,10 @@
 # Game stats redesign: audit, ClickHouse, new stats surfaces
 
-Status: plan (2026-11-24), updated 2026-12-15. Step 0 is done (#2380,
-#2381: `liststats` is gone). The ClickHouse box is built
-(`docs/clickhouse_runbook.md`), and step 1 (schema and client) is in review. Tracks issue #2172 and the stats
+Status: plan (2026-11-24), updated 2026-12-19. Done: step 0 (#2380, #2381:
+`liststats` is gone), the ClickHouse box (`docs/clickhouse_runbook.md`),
+step 1 (schema and client, #2467, live 2026-12-19). In review: step 2
+(`pkg/gamestats`, #2482) and step 3 (the exports and the ratings outbox).
+Tracks issue #2172 and the stats
 nodes of `docs/mikado/remove-game-caches.dot` (`StatsAudit`,
 `ClickHouseServer`, `StatsWriterToClickhouse`, `StatsBackfill`,
 `StatsReadersOnClickhouse`). Rating history lives in this plan's
@@ -439,21 +441,40 @@ The queries that cross players:
 
 ### Getting rows in: one exporter, run live and as the backfill
 
-**A `jobs` schedule, `stats_export`, every minute:**
+Built in `pkg/statsexport` as two `jobs` schedules, every minute
+(`cmd/liwords-api/jobs.go`). Both do nothing until ClickHouse is configured
+and its migrations have applied.
 
-1. Read `game_players` rows with `updated_at > watermark − 1h`. They are
-   written at game end; `idx_game_players_updated_at` exists.
-2. Load each game's history: the `history` bytea while it exists, the S3
-   archive after.
-3. Run `pkg/gamestats` on it and batch-insert into ClickHouse.
-4. Advance the watermark.
+**`stats_export`:**
+
+1. Read the finished games whose `game_players` rows changed after the
+   watermark, less five minutes: at most 2,000 a run, oldest first. Those rows
+   are written when a game ends, and again when a league penalty changes its
+   result; `idx_game_players_updated_at` serves the read.
+2. Load each game's history (the `history` bytea while it exists, the S3
+   archive after), request, players, timers and official winner. Players are
+   matched to the history by UUID, since `player0_id` isn't always the
+   history's first player in old games.
+3. Run `pkg/gamestats` and insert the rows.
+4. Only then move the watermark, which is kept in ClickHouse
+   (`export_state`): restoring ClickHouse from a snapshot rolls it back with
+   the rows, and the export fills the gap, where a Postgres copy would say the
+   missing rows were there.
 
 **Why this is safe:**
 
-- The 1 h overlap and `ReplacingMergeTree` make re-exports harmless.
-- A cheater-results update (`UPDATE game_players` in `leagues.sql`) re-exports
-  the game, which is what we want.
-- No outbox table is needed, and the game-end hot path does nothing.
+- A run cut off anywhere, or ClickHouse down, leaves the watermark where it
+  was: the games are exported again, and `ReplacingMergeTree` keeps one copy.
+- The five-minute overlap covers rows that commit a moment after the time
+  they carry. (The first draft said an hour; that re-exported every game
+  sixty times.)
+- A league penalty (`UPDATE game_players` in `leagues.sql`) re-exports the
+  game, with the official result and `result_adjusted`.
+- Nothing is written at game end for it.
+
+**`rating_export`** moves the oldest ratings outbox rows (5,000 a run) to
+`rating_history`, then deletes them. Cut off between the two, it sends them
+again next run, and they replace themselves.
 
 **The backfill** is the same function over all games before the exporter's
 first watermark, run as `cmd/backfill-stats`:

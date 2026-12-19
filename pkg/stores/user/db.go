@@ -593,7 +593,7 @@ func lockProfiles(ctx context.Context, tx pgx.Tx, uuids ...string) (map[string]i
 // one to finish and then sees its result, so two games ending at once for
 // the same player both count.
 func (s *DBStore) UpdateRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-	rate func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error)) error {
+	record *entity.RatingRecord, rate func(r0, r1 *entity.SingleRating) (entity.RatedGame, error)) error {
 	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
@@ -611,15 +611,29 @@ func (s *DBStore) UpdateRatings(ctx context.Context, p0uuid string, p1uuid strin
 			return err
 		}
 	}
-	n0, n1, err := rate(cur[0], cur[1])
+	rated, err := rate(cur[0], cur[1])
 	if err != nil {
 		return err
 	}
-	for i, n := range []*entity.SingleRating{n0, n1} {
+	for i, n := range rated.After {
 		if n == nil {
 			continue // not rerated: a bot with a fixed rating
 		}
-		if err = common.UpdateUserRating(ctx, tx, ids[[]string{p0uuid, p1uuid}[i]], variant, n); err != nil {
+		id := ids[[]string{p0uuid, p1uuid}[i]]
+		if err = common.UpdateUserRating(ctx, tx, id, variant, n); err != nil {
+			return err
+		}
+		if record == nil || rated.Before[i] == nil {
+			continue
+		}
+		// The change, on its way to the rating history (pkg/statsexport):
+		// committed with the rating, or not at all.
+		if _, err = tx.Exec(ctx, `INSERT INTO rating_outbox (game_uuid, user_id, system_version,
+			rating_key, lexicon, variant, time_control, rating_before, rating_after, rd_after,
+			volatility_after, ended_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			record.GameUUID, id, record.SystemVersion, string(variant), record.Lexicon,
+			record.Variant, record.TimeControl, rated.Before[i].Rating, n.Rating,
+			n.RatingDeviation, n.Volatility, record.EndedAt); err != nil {
 			return err
 		}
 	}

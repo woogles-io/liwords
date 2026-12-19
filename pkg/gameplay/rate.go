@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -46,14 +47,25 @@ func Rate(ctx context.Context, scores map[string]int32, g *entity.Game,
 	// Rated from the ratings saved now, not the ones loaded with the users:
 	// a game of theirs that ended since has changed them.
 	var before, after [2]*entity.SingleRating
-	err = userStore.UpdateRatings(ctx, users[0].UUID, users[1].UUID, ratingKey,
-		func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
+	// The change goes to the ratings outbox with the new ratings, for the
+	// rating history (pkg/statsexport).
+	record := &entity.RatingRecord{
+		GameUUID:      g.GameID(),
+		SystemVersion: sys.Version,
+		Lexicon:       g.GameReq.Lexicon,
+		EndedAt:       time.UnixMilli(now).UTC(),
+	}
+	if tc, variant, err := entity.VariantFromGameReq(g.GameReq.GameRequest); err == nil {
+		record.Variant, record.TimeControl = string(variant), string(tc)
+	}
+	err = userStore.UpdateRatings(ctx, users[0].UUID, users[1].UUID, ratingKey, record,
+		func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
 			var err error
 			before, after, err = sys.RateGame([2]*entity.SingleRating{r0, r1}, users, ratingKey, spread, now)
 			if err != nil {
-				return nil, nil, err
+				return entity.RatedGame{}, err
 			}
-			return after[0], after[1], nil
+			return entity.RatedGame{Before: before, After: after}, nil
 		})
 	if errors.Is(err, ErrBotsNotRated) {
 		return map[string][2]int32{}, nil

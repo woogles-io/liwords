@@ -124,3 +124,24 @@ func RatingPool(lexicon string) string {
 	}
 	return lexicon
 }
+
+// RatedGame is a rated game's change, as UpdateRatings' rate function gives
+// it: each player's rating before and after. Before is what the game was
+// rated from (for a player new to the pool, the start the rating system
+// gave them); After is nil for a player whose rating doesn't change (a bot
+// with a fixed rating).
+type RatedGame struct {
+	Before, After [2]*SingleRating
+}
+
+// RatingRecord says which game a rating change is for. UpdateRatings writes
+// the change to the ratings outbox with it, in the same transaction, and
+// pkg/statsexport moves it to the rating history in ClickHouse.
+type RatingRecord struct {
+	GameUUID      string
+	SystemVersion int
+	Lexicon       string
+	Variant       string
+	TimeControl   string
+	EndedAt       time.Time
+}

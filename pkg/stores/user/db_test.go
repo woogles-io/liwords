@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -286,9 +287,9 @@ func TestSet(t *testing.T) {
 		Volatility:        0.06,
 		LastGameTimestamp: 0,
 	}
-	err = ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey),
-		func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-			return newCesarSingleRating, newMinaSingleRating, nil
+	err = ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{newCesarSingleRating, newMinaSingleRating}}, nil
 		})
 	is.NoErr(err)
 	mina, err = ustore.Get(ctx, "mina")
@@ -913,9 +914,9 @@ func TestProfileStats(t *testing.T) {
 	mina, err := ustore.Get(ctx, "mina")
 	is.NoErr(err)
 	variant := entity.VariantKey("burrito")
-	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant,
-		func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-			return &entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06}, &entity.SingleRating{Rating: 1500, RatingDeviation: 60, Volatility: 0.06}, nil
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06}, &entity.SingleRating{Rating: 1500, RatingDeviation: 60, Volatility: 0.06}}}, nil
 		}))
 	is.NoErr(ustore.UpdateStats(ctx, cesar.UUID, mina.UUID, variant,
 		func(_, _ *entity.Stats) (*entity.Stats, *entity.Stats, error) {
@@ -998,11 +999,10 @@ func TestUpdatesForSamePlayersAllCount(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			errs <- ustore.UpdateRatings(ctx, p0, p1, variant,
-				func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
+			errs <- ustore.UpdateRatings(ctx, p0, p1, variant, nil,
+				func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
 					time.Sleep(time.Millisecond)
-					return &entity.SingleRating{Rating: rating(r0) + 1},
-						&entity.SingleRating{Rating: rating(r1) + 1}, nil
+					return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{Rating: rating(r0) + 1}, &entity.SingleRating{Rating: rating(r1) + 1}}}, nil
 				})
 		}()
 	}
@@ -1041,11 +1041,11 @@ func TestUpdateWaitsForTheOneBefore(t *testing.T) {
 	release := make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant,
-			func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
+		firstDone <- ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+			func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
 				close(inFirst)
 				<-release
-				return r(1600), r(1400), nil
+				return entity.RatedGame{After: [2]*entity.SingleRating{r(1600), r(1400)}}, nil
 			})
 	}()
 	<-inFirst
@@ -1056,11 +1056,11 @@ func TestUpdateWaitsForTheOneBefore(t *testing.T) {
 	secondRan := make(chan struct{})
 	secondDone := make(chan error, 1)
 	go func() {
-		secondDone <- ustore.UpdateRatings(ctx, jesse.UUID, mina.UUID, variant,
-			func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
+		secondDone <- ustore.UpdateRatings(ctx, jesse.UUID, mina.UUID, variant, nil,
+			func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
 				sawMina = r1
 				close(secondRan)
-				return r(1500), r(r1.Rating - 10), nil
+				return entity.RatedGame{After: [2]*entity.SingleRating{r(1500), r(r1.Rating - 10)}}, nil
 			})
 	}()
 	select {
@@ -1091,9 +1091,9 @@ func TestUpdateRatingsSkipsNil(t *testing.T) {
 	is.NoErr(err)
 	variant := entity.VariantKey("NWL18.classic.regular")
 	set := func(r0, r1 *entity.SingleRating) {
-		is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant,
-			func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-				return r0, r1, nil
+		is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+			func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+				return entity.RatedGame{After: [2]*entity.SingleRating{r0, r1}}, nil
 			}))
 	}
 	set(&entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06},
@@ -1104,4 +1104,82 @@ func TestUpdateRatingsSkipsNil(t *testing.T) {
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(users[cesar.UUID].Profile.Ratings.Data[variant].Rating, 1720))
 	is.True(commontest.WithinEpsilon(users[mina.UUID].Profile.Ratings.Data[variant].Rating, 2050))
+}
+
+// Given a record, a rating change goes to the ratings outbox in the same
+// transaction: one row per player whose rating changed, none if rating
+// fails, none without a record.
+func TestUpdateRatingsWritesTheOutbox(t *testing.T) {
+	is := is.New(t)
+	ustore, pool, ctx := recreateDB()
+	defer ustore.Disconnect()
+
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	variant := entity.VariantKey("NWL23.classic.blitz")
+	r := func(x float64) *entity.SingleRating {
+		return &entity.SingleRating{Rating: x, RatingDeviation: 80, Volatility: 0.06}
+	}
+	ended := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
+	record := &entity.RatingRecord{GameUUID: "g1", SystemVersion: 2, Lexicon: "NWL23",
+		Variant: "classic", TimeControl: "blitz", EndedAt: ended}
+	rate := func(rg entity.RatedGame, err error) func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+		return func(_, _ *entity.SingleRating) (entity.RatedGame, error) { return rg, err }
+	}
+	type row struct {
+		Game          string
+		User          int32
+		System        int16
+		Key           string
+		Before, After float64
+		RD            float64
+		Ended         time.Time
+	}
+	outbox := func() []row {
+		rows, err := pool.Query(ctx, `SELECT game_uuid, user_id, system_version, rating_key,
+			rating_before, rating_after, rd_after, ended_at FROM rating_outbox ORDER BY id`)
+		is.NoErr(err)
+		var out []row
+		for rows.Next() {
+			var x row
+			is.NoErr(rows.Scan(&x.Game, &x.User, &x.System, &x.Key, &x.Before, &x.After, &x.RD, &x.Ended))
+			out = append(out, x)
+		}
+		return out
+	}
+
+	// Both players' ratings changed.
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1500), r(1600)},
+			After: [2]*entity.SingleRating{r(1510), r(1590)}}, nil)))
+	got := outbox()
+	is.Equal(len(got), 2)
+	is.Equal(got[0].Game, "g1")
+	is.Equal(got[0].System, int16(2))
+	is.Equal(got[0].Key, string(variant))
+	is.Equal([2]float64{got[0].Before, got[0].After}, [2]float64{1500, 1510})
+	is.Equal([2]float64{got[1].Before, got[1].After}, [2]float64{1600, 1590})
+	is.Equal(got[0].RD, 80.0)
+	is.True(got[0].Ended.Equal(ended))
+	cesarID, err := common.GetUserDBIDByUUID(ctx, pool, cesar.UUID)
+	is.NoErr(err)
+	is.Equal(int64(got[0].User), int64(cesarID))
+
+	// A player whose rating doesn't change (a fixed-rating bot) gets no row.
+	record.GameUUID = "g2"
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1510), r(2050)},
+			After: [2]*entity.SingleRating{r(1500), nil}}, nil)))
+	is.Equal(len(outbox()), 3)
+
+	// Rating that fails writes nothing; nor does an update without a record.
+	record.GameUUID = "g3"
+	is.True(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{}, errors.New("no"))) != nil)
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1500), r(1590)},
+			After: [2]*entity.SingleRating{r(1490), r(1600)}}, nil)))
+	is.Equal(len(outbox()), 3)
 }

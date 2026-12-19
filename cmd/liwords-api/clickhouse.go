@@ -7,6 +7,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/statsexport"
+	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 )
 
@@ -37,4 +39,12 @@ func openClickHouse(ctx context.Context, cfg *config.Config) (writer, reader *cl
 	}
 	clickhouse.MigrateInBackground(ctx, writer, time.Minute)
 	return writer, reader
+}
+
+// statsExporter keeps the stats database up to date, or is nil without one.
+func statsExporter(s *stores.Stores, cfg *config.Config) *statsexport.Exporter {
+	if s.ClickHouse == nil {
+		return nil
+	}
+	return statsexport.New(s.Queries, s.ClickHouse, cfg.WGLConfig())
 }

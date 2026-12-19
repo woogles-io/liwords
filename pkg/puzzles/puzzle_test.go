@@ -718,9 +718,9 @@ func TestPuzzlesNextClosestRating(t *testing.T) {
 
 	playerRating := 10000.0
 
-	dbc.us.UpdateRatings(ctx, PuzzlerUUID, PuzzleCreatorUUID, "CSW19.puzzle.corres",
-		func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-			return &entity.SingleRating{
+	dbc.us.UpdateRatings(ctx, PuzzlerUUID, PuzzleCreatorUUID, "CSW19.puzzle.corres", nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{
 				Volatility:      glicko.InitialVolatility,
 				Rating:          playerRating,
 				RatingDeviation: 40.0,
@@ -728,7 +728,7 @@ func TestPuzzlesNextClosestRating(t *testing.T) {
 				Volatility:      glicko.InitialVolatility,
 				Rating:          playerRating,
 				RatingDeviation: 40.0,
-			}, nil
+			}}}, nil
 		})
 
 	puzzleRatingDiffs := []int{
