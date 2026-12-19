@@ -1,11 +1,19 @@
 // Package statsexport keeps the stats database (ClickHouse) up to date, as
 // two scheduled jobs (cmd/liwords-api/jobs.go):
 //
-//   - stats_export: finished games, from game_players.updated_at, which is
-//     written when a game ends and again when a league penalty changes its
+//   - stats_export: finished rated games, from game_players.updated_at, which
+//     is written when a game ends and again when a league penalty changes its
 //     result. Each run reads what changed since its watermark, computes the
-//     rows (pkg/gamestats), inserts them, and only then moves the watermark.
-//     Nothing is written at game end for it.
+//     rows (pkg/gamestats) from the games' turn rows, inserts them, and only
+//     then moves the watermark. Nothing is written at game end for it.
+//
+// A finished game's turn rows are what the export reads, so with the export
+// on archival leaves them (DBStore.SetKeepTurnsForStats), and each run
+// deletes those of games that are archived and that it has read -- whose
+// game_players rows are all at or before its watermark. Casual games are
+// passed over, so their rows go the same way. Only a game whose rows were
+// deleted before the export read it -- one that finished before the export
+// started -- is read from the history bytea.
 //   - rating_export: the ratings outbox, written with each new rating
 //     (UserStore.UpdateRatings). Each run moves the oldest rows to
 //     rating_history and deletes them once ClickHouse has them.
@@ -34,6 +42,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/gamestats"
 	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	"github.com/woogles-io/liwords/pkg/stores/models"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -54,6 +63,7 @@ const (
 type Queries interface {
 	GamesChangedSince(ctx context.Context, arg models.GamesChangedSinceParams) ([]models.GamesChangedSinceRow, error)
 	GamesForStats(ctx context.Context, uuids []string) ([]models.GamesForStatsRow, error)
+	DeleteReadArchivedTurns(ctx context.Context, readThrough pgtype.Timestamptz) (int64, error)
 	RatingOutboxBatch(ctx context.Context, maxRows int32) ([]models.RatingOutboxBatchRow, error)
 	DeleteRatingOutbox(ctx context.Context, ids []int64) (int64, error)
 }
@@ -96,7 +106,7 @@ func (e *Exporter) ExportStats(ctx context.Context) error {
 		return err
 	}
 	if len(changed) == 0 {
-		return nil
+		return e.freeTurns(ctx, mark)
 	}
 	ids := make([]string, len(changed))
 	for i, c := range changed {
@@ -131,14 +141,28 @@ func (e *Exporter) ExportStats(ctx context.Context) error {
 	if err := e.insert(ctx, pgs, turns); err != nil {
 		return err
 	}
-	latest := changed[len(changed)-1].ChangedAt.Time
-	if latest.After(mark) {
+	if latest := changed[len(changed)-1].ChangedAt.Time; latest.After(mark) {
 		if err := e.setWatermark(ctx, statsWatermark, latest); err != nil {
 			return err
 		}
+		mark = latest
 	}
 	log.Info().Int("games", len(pgs)/2).Int("turns", len(turns)).Interface("skipped", skipped).
-		Time("watermark", latest).Msg("stats-exported")
+		Time("watermark", mark).Msg("stats-exported")
+	return e.freeTurns(ctx, mark)
+}
+
+// freeTurns deletes the turn rows of archived games read through mark. Every
+// run does, changed games or not: a game read before it was archived is
+// freed by a later run.
+func (e *Exporter) freeTurns(ctx context.Context, mark time.Time) error {
+	n, err := e.q.DeleteReadArchivedTurns(ctx, pgtype.Timestamptz{Time: mark, Valid: true})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		log.Debug().Int64("rows", n).Msg("stats-export-freed-turns")
+	}
 	return nil
 }
 
@@ -146,6 +170,7 @@ func (e *Exporter) ExportStats(ctx context.Context) error {
 // stats.
 func (e *Exporter) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
 	reason := pb.GameEndReason(g.GameEndReason.Int32)
+	req := g.GameRequest.GameRequest
 	switch {
 	case pb.GameType(g.Type.Int32) != pb.GameType_NATIVE:
 		return gamestats.Game{}, "not-native"
@@ -153,43 +178,66 @@ func (e *Exporter) gameInput(g models.GamesForStatsRow) (gamestats.Game, string)
 		return gamestats.Game{}, "not-finished"
 	case reason == pb.GameEndReason_ABORTED || reason == pb.GameEndReason_CANCELLED:
 		return gamestats.Game{}, "cancelled"
-	case len(g.History) == 0 || g.GameRequest.GameRequest == nil:
+	case req == nil:
+		return gamestats.Game{}, "no-request"
+	case req.RatingMode != pb.RatingMode_RATED:
+		return gamestats.Game{}, "casual" // only rated games' stats are kept
+	}
+	p0 := gamestats.Player{ID: uint32(g.Player0ID), IsBot: g.Player0Bot}
+	p1 := gamestats.Player{ID: uint32(g.Player1ID), IsBot: g.Player1Bot}
+	var h *macondopb.GameHistory
+	var players [2]gamestats.Player
+	switch {
+	case len(g.TurnEvents) > 0:
+		events, err := xwordbridge.DecodeTurns(g.TurnEvents)
+		if err != nil {
+			return gamestats.Game{}, "bad-turns"
+		}
+		// A game with turn rows is a recent one, whose games row has its
+		// players in the history's order, the first to move first.
+		h = &macondopb.GameHistory{
+			Players:     []*macondopb.PlayerInfo{{UserId: g.Player0Uuid}, {UserId: g.Player1Uuid}},
+			Events:      events,
+			FinalScores: finalScores(events),
+		}
+		players = [2]gamestats.Player{p0, p1}
+	case len(g.History) > 0:
+		h = &macondopb.GameHistory{}
+		if err := proto.Unmarshal(g.History, h); err != nil || len(h.Players) != 2 {
+			return gamestats.Game{}, "bad-history"
+		}
+		// games.player0_id is not always the history's first player in old
+		// games, so players are matched by their UUIDs.
+		byUUID := map[string]gamestats.Player{g.Player0Uuid: p0, g.Player1Uuid: p1}
+		for i, p := range h.Players {
+			pl, ok := byUUID[p.UserId]
+			if !ok {
+				return gamestats.Game{}, "unknown-player"
+			}
+			players[i] = pl
+		}
+		if len(h.FinalScores) != 2 {
+			h.FinalScores = finalScores(h.Events)
+		}
+	default:
 		return gamestats.Game{}, "no-history"
 	}
-	h := &macondopb.GameHistory{}
-	if err := proto.Unmarshal(g.History, h); err != nil || len(h.Players) != 2 {
-		return gamestats.Game{}, "bad-history"
-	}
-	// The history's player order is the game's. games.player0_id is not
-	// always the history's first player in old games, so players are matched
-	// by their UUIDs.
-	byUUID := map[string]gamestats.Player{
-		g.Player0Uuid: {ID: uint32(g.Player0ID), IsBot: g.Player0Bot},
-		g.Player1Uuid: {ID: uint32(g.Player1ID), IsBot: g.Player1Bot},
-	}
-	var players [2]gamestats.Player
-	for i, p := range h.Players {
-		pl, ok := byUUID[p.UserId]
-		if !ok {
-			return gamestats.Game{}, "unknown-player"
-		}
-		players[i] = pl
-	}
-	winner := int(h.Winner)
+	winner := boardWinner(h.FinalScores)
 	if g.WinnerIdx.Valid {
 		winner = int(g.WinnerIdx.Int32)
 	}
 	in := gamestats.Game{
 		UUID:      g.Uuid.String,
 		History:   h,
-		Request:   g.GameRequest.GameRequest,
+		Request:   req,
 		Players:   players,
 		StartedAt: g.CreatedAt.Time,
 		EndedAt:   endedAt(g),
 		EndReason: reason,
 		Winner:    winner,
-		// Only a league penalty rewrites a finished game's winner.
-		ResultAdjusted: g.SeasonID.Valid && winner != int(h.Winner),
+		// game_players keeps the official scores, which only a league penalty
+		// makes differ from the board's.
+		ResultAdjusted: adjusted(g, players, h.FinalScores),
 		TournamentID:   g.TournamentID.String,
 		Round:          -1,
 	}
@@ -205,6 +253,43 @@ func (e *Exporter) gameInput(g models.GamesForStatsRow) (gamestats.Game, string)
 		in.LeagueDivisionID = &id
 	}
 	return in, ""
+}
+
+// finalScores is each player's last running total.
+func finalScores(events []*macondopb.GameEvent) []int32 {
+	scores := make([]int32, 2)
+	for _, e := range events {
+		if e.PlayerIndex < 2 {
+			scores[e.PlayerIndex] = e.Cumulative
+		}
+	}
+	return scores
+}
+
+// boardWinner is who won on the board: 0 or 1, or -1 for a draw.
+func boardWinner(scores []int32) int {
+	switch {
+	case scores[0] > scores[1]:
+		return 0
+	case scores[1] > scores[0]:
+		return 1
+	}
+	return -1
+}
+
+// adjusted says whether a game's official scores (game_players) differ from
+// the board's: a league penalty.
+func adjusted(g models.GamesForStatsRow, players [2]gamestats.Player, board []int32) bool {
+	official := map[uint32]pgtype.Int4{
+		uint32(g.Player0ID): g.Player0OfficialScore,
+		uint32(g.Player1ID): g.Player1OfficialScore,
+	}
+	for i, p := range players {
+		if s := official[p.ID]; s.Valid && s.Int32 != board[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // endedAt is a game's last move, which nothing rewrites (it is in the

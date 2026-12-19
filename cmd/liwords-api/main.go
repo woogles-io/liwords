@@ -271,6 +271,10 @@ func main() {
 	if cfg.ClickHouseAddr != "" {
 		stores.ClickHouse, stores.ClickHouseReader = openClickHouse(ctx, cfg)
 	}
+	// With a stats database, finished games' turn rows are what its export
+	// reads (pkg/statsexport): archival leaves them for the export to delete.
+	// On every server, whether or not it runs the jobs.
+	stores.GameStore.SetKeepTurnsForStats(stores.ClickHouse != nil)
 
 	// Left nil, and so off, unless every web push setting is set.
 	var pushSender *push.Sender

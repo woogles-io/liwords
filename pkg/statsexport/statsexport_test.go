@@ -122,6 +122,12 @@ type game struct {
 	winner    int
 	swapped   bool // games.player0_id is the history's second player, as in some old games
 	changedAt time.Time
+	casual    bool
+	// turnRows: the game has its turn rows (and no history bytea), as games
+	// finishing once the export runs do. Otherwise only the bytea, as games
+	// archived before it.
+	turnRows bool
+	archived bool
 }
 
 func (e *env) insert(t *testing.T, g game) *macondopb.GameHistory {
@@ -136,8 +142,12 @@ func (e *env) insert(t *testing.T, g game) *macondopb.GameHistory {
 	if err != nil {
 		t.Fatal(err)
 	}
+	mode := pb.RatingMode_RATED
+	if g.casual {
+		mode = pb.RatingMode_CASUAL
+	}
 	req, err := protojson.Marshal(&pb.GameRequest{Lexicon: "CSW19",
-		ChallengeRule: macondopb.ChallengeRule_FIVE_POINT, RatingMode: pb.RatingMode_RATED,
+		ChallengeRule: macondopb.ChallengeRule_FIVE_POINT, RatingMode: mode,
 		InitialTimeSeconds: 1500, Rules: &pb.GameRules{BoardLayoutName: entity.CrosswordGame,
 			LetterDistributionName: "english", VariantName: "classic"}})
 	if err != nil {
@@ -148,20 +158,54 @@ func (e *env) insert(t *testing.T, g game) *macondopb.GameHistory {
 		p0, p1 = p1, p0
 	}
 	ended := g.changedAt.Add(-time.Second)
+	var key *string
+	if g.archived {
+		k := "archive/" + g.id
+		key = &k
+	}
+	if g.turnRows {
+		hist = nil // only the rows: the export must not need the bytea
+	}
 	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id, timers, started,
-		game_end_reason, winner_idx, loser_idx, type, game_request, history, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $11)`,
+		game_end_reason, winner_idx, loser_idx, type, game_request, history, created_at, updated_at,
+		history_s3_key)
+		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $11, $12)`,
 		g.id, p0, p1, fmt.Sprintf(`{"lu": %d, "ts": %d}`, ended.UnixMilli(), ended.Add(-time.Hour).UnixMilli()),
-		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), hist, ended.Add(-time.Hour))
+		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), hist, ended.Add(-time.Hour), key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if g.turnRows {
+		for i, ev := range h.Events {
+			js, err := protojson.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bin, err := proto.Marshal(ev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.pool.Exec(e.ctx, `INSERT INTO game_turns (game_uuid, turn_idx, event, event_bin)
+				VALUES ($1, $2, $3, $4)`, g.id, i, string(js), bin); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// The official scores, the board's unless a penalty changes them. In
+	// the games row's player order.
+	official := [2]int32{h.FinalScores[0], h.FinalScores[1]}
+	if g.swapped {
+		official[0], official[1] = official[1], official[0]
+	}
 	for i, p := range []int32{p0, p1} {
+		if g.reason == pb.GameEndReason_NONE {
+			break // a live game has none yet
+		}
 		_, err = e.pool.Exec(e.ctx, `INSERT INTO game_players (game_uuid, player_id, player_index, score,
 			won, game_end_reason, created_at, game_type, opponent_id, opponent_score, updated_at)
-			VALUES ($1, $2, $3, 400, $4, $5, $6, $7, $8, 380, $9)`,
-			g.id, p, i, i == g.winner, int(g.reason), ended.Add(-time.Hour), int(g.gameType),
-			[]int32{p1, p0}[i], g.changedAt)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+			g.id, p, i, official[i], i == g.winner, int(g.reason), ended.Add(-time.Hour), int(g.gameType),
+			[]int32{p1, p0}[i], official[1-i], g.changedAt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +247,7 @@ func TestExportStats(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
 	at := e.clock.Add(-30 * time.Second)
-	h := e.insert(t, game{id: "done", reason: pb.GameEndReason_STANDARD, winner: 1, changedAt: at})
+	h := e.insert(t, game{id: "done", reason: pb.GameEndReason_STANDARD, winner: 1, changedAt: at, turnRows: true})
 	e.insert(t, game{id: "aborted", reason: pb.GameEndReason_ABORTED, winner: 0, changedAt: at})
 	e.insert(t, game{id: "annotated", reason: pb.GameEndReason_STANDARD, gameType: pb.GameType_ANNOTATED,
 		winner: 0, changedAt: at})
@@ -238,18 +282,22 @@ func TestExportStatsAfterALeaguePenalty(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
 	h := e.insert(t, game{id: "league", reason: pb.GameEndReason_STANDARD, winner: 1,
-		changedAt: e.clock.Add(-30 * time.Second)})
+		changedAt: e.clock.Add(-30 * time.Second), turnRows: true})
 	_, err := e.pool.Exec(e.ctx, `UPDATE games SET season_id = $1 WHERE uuid = 'league'`, uuid.New())
 	is.NoErr(err)
 	x := e.exporter()
 	is.NoErr(x.ExportStats(e.ctx))
 	is.Equal(e.playerGames(t, "league")[1].Result, "win")
 
+	// The penalty, as leagues.sql applies it to the cheater (bob, the board's
+	// winner): his score 100 under his opponent's, the result flipped.
 	e.clock = e.clock.Add(10 * time.Minute)
 	_, err = e.pool.Exec(e.ctx, `UPDATE games SET winner_idx = 0, loser_idx = 1 WHERE uuid = 'league'`)
 	is.NoErr(err)
-	_, err = e.pool.Exec(e.ctx, `UPDATE game_players SET updated_at = $1 WHERE game_uuid = 'league'`,
-		e.clock.Add(-time.Second))
+	_, err = e.pool.Exec(e.ctx, `UPDATE game_players SET
+		score = CASE WHEN player_index = 1 THEN opponent_score - 100 ELSE score END,
+		opponent_score = CASE WHEN player_index = 0 THEN score - 100 ELSE opponent_score END,
+		won = (player_index = 0), updated_at = $1 WHERE game_uuid = 'league'`, e.clock.Add(-time.Second))
 	is.NoErr(err)
 	is.NoErr(x.ExportStats(e.ctx))
 	rows := e.playerGames(t, "league")
@@ -259,7 +307,8 @@ func TestExportStatsAfterALeaguePenalty(t *testing.T) {
 	is.Equal(int32(rows[1].Score), h.FinalScores[1]) // the board's
 }
 
-// In some old games games.player0_id is the history's second player:
+// A game read from the history bytea (one archived before the export ran):
+// in some old games games.player0_id is the history's second player, so
 // players are matched by UUID.
 func TestExportStatsMatchesPlayersByUUID(t *testing.T) {
 	is := is.New(t)
@@ -339,3 +388,52 @@ func TestNotReadyDoesNothing(t *testing.T) {
 }
 
 type panicQueries struct{ Queries }
+
+func (e *env) turnRows(t *testing.T, id string) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(e.ctx, `SELECT count(*) FROM game_turns WHERE game_uuid = $1`, id).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Only rated games are exported. A finished game's turn rows, which the
+// export reads, stay until the game is both archived and read; then the
+// export deletes them, casual games' too. A live game's are never touched.
+func TestExportStatsKeepsTurnRowsUntilReadAndArchived(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	at := e.clock.Add(-30 * time.Second)
+	h := e.insert(t, game{id: "rated", reason: pb.GameEndReason_STANDARD, winner: 1, changedAt: at, turnRows: true})
+	e.insert(t, game{id: "casual", reason: pb.GameEndReason_STANDARD, winner: 1, changedAt: at, turnRows: true, casual: true})
+	e.insert(t, game{id: "live", reason: pb.GameEndReason_NONE, changedAt: at, turnRows: true, archived: true})
+	n := len(h.Events)
+
+	x := e.exporter()
+	is.NoErr(x.ExportStats(e.ctx))
+	is.Equal(len(e.playerGames(t, "rated")), 2)
+	is.Equal(len(e.playerGames(t, "casual")), 0) // rated games only
+	// Read, but not archived yet: kept.
+	is.Equal([3]int{e.turnRows(t, "rated"), e.turnRows(t, "casual"), e.turnRows(t, "live")}, [3]int{n, n, n})
+
+	// Archived since (as archival does with the export on: the rows stay).
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history_s3_key = 'archive/' || uuid WHERE uuid IN ('rated', 'casual')`)
+	is.NoErr(err)
+	is.NoErr(x.ExportStats(e.ctx)) // nothing new to export; it still frees rows
+	is.Equal([3]int{e.turnRows(t, "rated"), e.turnRows(t, "casual"), e.turnRows(t, "live")}, [3]int{0, 0, n})
+	is.Equal(len(e.playerGames(t, "rated")), 2) // the stats stay
+
+	// A game archived that the export hasn't read: its game_players rows are
+	// after the watermark (it finished between a run's read and its
+	// clean-up). Its rows stay until a run reads it.
+	e.insert(t, game{id: "later", reason: pb.GameEndReason_STANDARD, winner: 0,
+		changedAt: e.clock.Add(time.Hour), turnRows: true, archived: true})
+	mark, err := x.watermark(e.ctx, statsWatermark)
+	is.NoErr(err)
+	is.NoErr(x.freeTurns(e.ctx, mark))
+	is.Equal(e.turnRows(t, "later"), n)
+	is.NoErr(x.ExportStats(e.ctx)) // reads it, then frees it
+	is.Equal(len(e.playerGames(t, "later")), 2)
+	is.Equal(e.turnRows(t, "later"), 0)
+}

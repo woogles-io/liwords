@@ -108,3 +108,36 @@ func TestShadowLogsWithoutAContextLogger(t *testing.T) {
 	shadowLogger(ctx).Warn().Msg("live-history-mismatch")
 	is.True(strings.Contains(own.String(), "live-history-mismatch"))
 }
+
+// With the stats export on, archival leaves a finished game's turn rows for
+// the export, which reads them and then deletes them; without it, archival
+// deletes them as it always did.
+func TestArchivalKeepsTurnRowsForTheStatsExport(t *testing.T) {
+	is := is.New(t)
+	ustore, gstore := recreateDB()
+	defer gstore.Disconnect()
+	defer ustore.(*user.DBStore).Disconnect()
+	ctx := testCtx()
+
+	rows := func(id string) (n int, key string) {
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT count(*) FROM game_turns WHERE game_uuid = $1`, id).Scan(&n))
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT coalesce(history_s3_key, '') FROM games WHERE uuid = $1`, id).Scan(&key))
+		return n, key
+	}
+	for _, keep := range []bool{false, true} {
+		id := newLiveGame(t, gstore, ustore)
+		g, err := gstore.Get(ctx, id)
+		is.NoErr(err)
+		playWord(t, gstore, g, "8E", "AGUE")
+		is.NoErr(gstore.Set(ctx, g))
+		gstore.SetKeepTurnsForStats(keep)
+		is.NoErr(gstore.CommitArchival(ctx, id, "archive/"+id, 1))
+		n, key := rows(id)
+		is.Equal(key, "archive/"+id)
+		if keep {
+			is.Equal(n, 1)
+		} else {
+			is.Equal(n, 0)
+		}
+	}
+}

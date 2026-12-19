@@ -65,6 +65,11 @@ type DBStore struct {
 	timerModuleCreator TimerModuleCreator
 
 	// historyFetcher reads archived game histories from S3.
+	// keepTurnsForStats is set when the stats export runs (pkg/statsexport):
+	// archival then leaves a finished game's turn rows for the export to read
+	// and delete. See SetKeepTurnsForStats.
+	keepTurnsForStats bool
+
 	// Set via SetHistoryFetcher after construction (needs the S3 client from main).
 	// Nil when running without S3 (tests, local dev without a bucket).
 	historyFetcher HistoryFetcher
@@ -73,6 +78,14 @@ type DBStore struct {
 // ErrAnnotatedGame is returned by Get for annotated games, which are stored as
 // GameDocuments and must be loaded via GetDocument instead.
 var ErrAnnotatedGame = errors.New("annotated game should be accessed via GetDocument, not Get")
+
+// SetKeepTurnsForStats says the stats export runs: a finished game's turn
+// rows are then its stats' source, so archival leaves them, and the export
+// deletes them once the game is archived and read (DeleteReadArchivedTurns).
+// Without it archival deletes them, as it always did.
+func (s *DBStore) SetKeepTurnsForStats(keep bool) {
+	s.keepTurnsForStats = keep
+}
 
 // SetHistoryFetcher wires the S3-backed history reader into the store.
 // Call once after NewDBStore, before any requests are served.
@@ -1001,7 +1014,9 @@ func (s *DBStore) DeleteTurns(ctx context.Context, gameUUID string) error {
 }
 
 // CommitArchival atomically sets history_s3_key on the games row and deletes
-// all game_turns rows for the game. Must only be called after a confirmed S3 upload.
+// all game_turns rows for the game -- unless the stats export is on
+// (SetKeepTurnsForStats), which deletes them once it has read them. Must only
+// be called after a confirmed S3 upload.
 func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error {
 	return withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
 		// The rows were read, assembled and uploaded before this ran, and the
@@ -1022,6 +1037,9 @@ func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key str
 			HistoryS3Key: common.ToPGTypeText(s3Key),
 		}); err != nil {
 			return err
+		}
+		if s.keepTurnsForStats {
+			return nil // the stats export deletes them once it has read them
 		}
 		return q.DeleteGameTurns(ctx, gameUUID)
 	})
