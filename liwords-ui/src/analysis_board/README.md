@@ -69,8 +69,9 @@ release's bundle, pinned.
   checks its sha256 and unpacks it into `dist/analysis-board/<version>/`,
   with `site.json` (data beside the page, lexica at `/wasm/<dir>/`, the
   Woogles look) and, in `data/manifest.json`, the lexica `wasm-files.json`
-  has both a `.kwg` and a `.klv2` of, and those lexica's word maps it
-  lists (`<lexicon>.wmp.zst`, as `lexica/<lexicon>.wmp.zst`). `npm run
+  has both a `.kwg` and a `.klv2` of, those lexica's word maps it lists
+  (`<lexicon>.wmp.zst`, as `lexica/<lexicon>.wmp.zst`), and the leaves of
+  OMGNums, a game of equations with no word graph (`OMGNums.klv2`). `npm run
 fetch-board` does the same into `public/`, for the dev server.
 - **Word maps** make the board's sims several times faster. A board from
   Macondo v1.0.5 on reads them from `/wasm/<dir>/`, beside the word

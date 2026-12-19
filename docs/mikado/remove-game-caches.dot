@@ -2,7 +2,8 @@
 //
 // Checked against the code and production on 2026-11-02; the end-state,
 // stats and infra nodes were added on 2026-11-11; brought up to date on
-// 2026-12-14 (referee phases 1 and 2, zero-downtime work, binary turns). A node marked done
+// 2026-12-14 (referee phases 1 and 2, zero-downtime work, binary turns) and
+// 2026-12-15 (phase 3a; what stopping the history bytea needs). A node marked done
 // means merged AND deployed, unless its label says otherwise. A graph that
 // claims finished work is worse than no graph: an earlier version marked the
 // turns read path done (it was reverted after corrupting ~944 games in May
@@ -66,6 +67,8 @@ digraph RedoGameModel {
     DropUnusedGamesIndexes [label = "Drop unused indexes on games ✅\n(#2260; ~2.4 GB with near-zero scans)";];
     ShadowReferee [label = "Phase 1: xwordgame decides live moves\nalongside macondo, compared, serves nothing ✅\n(SHADOW_REFEREE on 2026-12-02, #2409;\nfixes #2410, #2411; referee_phase1_plan.md)";];
     XwordgameServes [label = "Phase 2: xwordgame serves, position rebuilt\nfrom game_turns ✅ (XWORDGAME_REFEREE, #2412, #2428:\nreal-time 2026-12-11, #2430, clock fix #2433;\nall 2026-12-14, #2444. History bytea still\nwritten: rollback is the flag. referee_phase2_plan.md)";];
+    MacondoOffLivePath [label = "Phase 3a: macondo off the live path ✅\n(entity.Game holds the xwordgame position;\nnew games dealt by xwordgame. #2446, 2026-12-15;\nbot challenges fixed by #2461. History bytea\nstill written: rollback is the previous image)";];
+    DeleteBridgeScaffolding [label = "Delete xwordbridge's comparison code ✅\n(StateFromGame, Compare, quirks.go and the\nmacondo parity tests. #2458: merged,\ndeploys with #2464. The rest of the\npackage stays: it reads and writes\nmacondo's GameHistory)";];
     EventStreamPlainSubs [label = "Event-stream API: plain NATS\nsubscriptions for user.> / game.> ✅\n(queueGroup in pkg/bus/bus.go, 2026-11-11)";];
     BroadcastFeedRefresh [label = "Broadcast feed cache refreshed\non every server ✅\n(pkg/broadcasts/feed_store.go)";];
     DrainOnShutdown [label = "Drain on SIGTERM ✅\n(pkg/bus/drain.go: health check fails first,\nNATS drain, tracked move handlers;\nFargate stopTimeout 40 s)";];
@@ -91,9 +94,16 @@ digraph RedoGameModel {
 
     OTelObservability [label = "Re-enable the OTel meter provider\n(otel.go — disabled for a heap leak.\nNeeds delta temporality + deny-by-default\nviews + OTLP. Traces are unaffected.)";];
 
-    // ── The referee: phases 1-3 (pr1975_split.md, "After the split") ─────
-    MacondoOffLivePath [label = "Phase 3: macondo off the live path\n(entity.Game holds the xwordgame position;\nstop writing history bytea)";];
-    DeleteBridgeScaffolding [label = "Delete xwordbridge's comparison scaffolding\n(StateFromGame, Compare, quirks.go.\nNOT ReplayHistory, StateFromTurns, DecodeTurn(s),\nMoveFromEvent, rules.go: they are the\nturns read path and move to xwordgame\nor a storage package)";];
+    // ── The referee: phase 3b, stop writing the history bytea ────────────
+    // What still reads games.history, checked against the code 2026-12-15:
+    // every load of a live game (its GameHistory; the turn rows only build
+    // the position), the correspondence and league lists' scores, and
+    // archival's check. Stats are the reason not to drop it yet, not to keep
+    // writing it.
+    StopWritingHistoryBytea [label = "Phase 3b: stop writing games.history\nfor new games";];
+    LiveHistoryFromTurns [label = "Load a live game's GameHistory from\ngame_turns and the games row, not the bytea\n(assembleHistory does it for archival but takes\nreal names and last known racks from the bytea)";];
+    ScoresOffBytea [label = "Lists read scores and tiles left from\nturn rows, not the bytea (correspondence lists,\nleague cross-tables and game lists, a player's\nin-progress season games)";];
+    ArchiveWithoutBytea [label = "Archive from turn rows alone\n(verifyHistory compares with the bytea, and\ngames short of turn rows fall back to it;\nretire the bytea-to-S3 and audit queries)";];
 
     // ── Zero-downtime and more than one API server (zdt_plan.md) ──────────
     TwoServerStaging [label = "Two API servers on staging\n(bots + a tournament round while\ndeploying; kill a server mid-game)";];
@@ -167,6 +177,16 @@ digraph RedoGameModel {
     // fixed. What is missing is production saying the rebuild matches, and
     // then xwordgame deciding real moves next to macondo before it serves any.
     DeprecateGameDocument -> MacondoOffLivePath;
+    StopWritingHistoryBytea -> MacondoOffLivePath;
+    StopWritingHistoryBytea -> LiveHistoryFromTurns;
+    StopWritingHistoryBytea -> ScoresOffBytea;
+    StopWritingHistoryBytea -> ArchiveWithoutBytea;
+    // The stats writer first, so a game finished without a bytea still gets
+    // its stats; otherwise the backfill has to fetch those from S3.
+    StopWritingHistoryBytea -> StatsWriterToClickhouse;
+    LiveHistoryFromTurns -> AssembleHistoryFromTurns;
+    LiveHistoryFromTurns -> MacondoOffLivePath;
+    ArchiveWithoutBytea -> LiveHistoryFromTurns;
     MacondoOffLivePath -> XwordgameServes;
     MacondoOffLivePath -> DeleteBridgeScaffolding;
     DeleteBridgeScaffolding -> XwordgameServes;
@@ -219,7 +239,7 @@ digraph RedoGameModel {
     DropLiveColumns -> DeleteGamesListingQueries;
     // last_known_racks is read by the rebuild, so it moves with phase 2.
     DropLiveColumns -> XwordgameServes;
-    DropHistoryBytea -> MacondoOffLivePath;
+    DropHistoryBytea -> StopWritingHistoryBytea;
     DropHistoryBytea -> StatsBackfill;
 
     MigrateStatsToClickhouse -> StatsReadersOnClickhouse;
@@ -231,9 +251,9 @@ digraph RedoGameModel {
     OnlyUseNewStorage -> S3ArchiveOnGameEnd;
     OnlyUseNewStorage -> S3LoadPath;
     OnlyUseNewStorage -> ListingsOnOngoingGames;
-    // The history bytea is the last large field to go: it is phase 2's
-    // rollback and verifyHistory's reference.
-    OnlyUseNewStorage -> MacondoOffLivePath;
+    // The history bytea is the last large field to go: it is the rollback
+    // from phase 3a and verifyHistory's reference.
+    OnlyUseNewStorage -> StopWritingHistoryBytea;
 
     ReplaceQuickData -> MigrateToMany2ManyTable;
     MigrateToMany2ManyTable -> UseMany2ManyTable;

@@ -61,10 +61,9 @@ func TestChallengeOnlyTheLastPlay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			is := is.New(t)
 			ctx := ctxForTests()
-			gs := setupNewGame()
+			gs := setupNewGame(withChallengeRule(macondopb.ChallengeRule_DOUBLE))
 			defer teardownGame(gs)
 
-			setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 			setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 			is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 

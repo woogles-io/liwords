@@ -21,6 +21,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/common"
+	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -106,6 +107,14 @@ func TestMain(m *testing.M) {
 	fmt.Println("xwordgame decided:")
 	for _, k := range kinds {
 		fmt.Printf("  %-32s %d\n", k, byKind[k])
+	}
+	// Every live game these tests load builds its history from its turn rows
+	// too, and it has to match the bytea's.
+	matched, mismatched, failed := gamestore.LiveHistoryShadowCounts()
+	fmt.Printf("live histories from turn rows: %d matched, %d differed, %d failed\n", matched, mismatched, failed)
+	if code == 0 && (mismatched > 0 || failed > 0 || matched == 0) {
+		fmt.Println("FAIL: live histories built from turn rows must match the bytea's (live-history-mismatch)")
+		code = 1
 	}
 	os.Exit(code)
 }

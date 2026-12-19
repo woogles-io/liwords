@@ -66,6 +66,8 @@ jobs:
     env:
       # Stacks that don't exist yet are skipped, not created.
       REQUIRE_EXISTING: "1"
+      # Set to false by "Step aside for a newer deployed build".
+      DEPLOY: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -99,6 +101,33 @@ jobs:
           role-to-assume: arn:aws:iam::509130939211:role/liwordsGithubDeployRole
           aws-region: us-east-2
 
+      # A master build's own deploy (FARGATE_DEPLOY): builds finish in any
+      # order, and the deploy group runs them one at a time, not in order, so
+      # an older commit's deploy can come after a newer one's. If the API
+      # deployed already has this commit, deploying it would roll the API
+      # back behind migrations already run, so this deploy steps aside. A
+      # deploy run by hand goes ahead whatever its tag: that's how to roll
+      # back on purpose.
+      - name: Step aside for a newer deployed build
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deployed=$(aws cloudformation describe-stacks --stack-name liwords-api \
+            --query "Stacks[0].Parameters[?ParameterKey=='ImageTag'].ParameterValue" --output text 2>/dev/null || true)
+          if [[ -z "$deployed" || "$deployed" == None ]]; then
+            echo "no liwords-api stack yet"; exit 0
+          fi
+          if ! old=$(scripts/fargate/tag-commit.sh "$deployed") || ! new=$(scripts/fargate/tag-commit.sh "$IMAGE_TAG"); then
+            echo "::warning::can't find the commits of $deployed and $IMAGE_TAG; deploying"
+            exit 0
+          fi
+          if [[ "$new" != "$old" ]] && git merge-base --is-ancestor "$new" "$old"; then
+            echo "$deployed (${old:0:9}) is deployed, and already has $IMAGE_TAG (${new:0:9}): not deploying it."
+            echo "Not deployed: \`$deployed\` is newer and already has it" >> "$GITHUB_STEP_SUMMARY"
+            echo "DEPLOY=false" >> "$GITHUB_ENV"
+          fi
+
       # Between the deployed API and this one: a migration numbered below one
       # already applied would be skipped without an error. (Open PRs get the
       # same check against master in migration-order.yml.)
@@ -109,6 +138,7 @@ jobs:
       # fails when the database's version isn't among the image's files.
       - name: Check migration order
         id: migrations
+        if: env.DEPLOY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -131,14 +161,16 @@ jobs:
 
       # Before the code that needs them.
       - name: Run migrations
-        if: steps.migrations.outputs.run == 'true'
+        if: env.DEPLOY == 'true' && steps.migrations.outputs.run == 'true'
         run: scripts/fargate/run-migration.sh "$IMAGE_TAG"
 
       - name: Deploy liwords-api
+        if: env.DEPLOY == 'true'
         run: scripts/fargate/deploy-stack.sh liwords-api aws/cfn/fargate/liwords-api.yaml "ImageTag=$IMAGE_TAG"
 
       - name: Did the socket server change?
         id: socket
+        if: env.DEPLOY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force_socket }}
@@ -157,11 +189,11 @@ jobs:
           fi
 
       - name: Deploy liwords-socket
-        if: steps.socket.outputs.deploy == 'true'
+        if: env.DEPLOY == 'true' && steps.socket.outputs.deploy == 'true'
         run: scripts/fargate/deploy-stack.sh liwords-socket aws/cfn/fargate/liwords-socket.yaml "ImageTag=$IMAGE_TAG"
 
       - name: Discord notification
-        if: success()
+        if: success() && env.DEPLOY == 'true'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: ./scripts/utilities/notify-discord.sh "liwords backend $IMAGE_TAG deployed to Fargate."

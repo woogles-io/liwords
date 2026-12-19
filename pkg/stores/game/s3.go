@@ -186,40 +186,36 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 		lastKnownRacks = storedHistory.LastKnownRacks
 	}
 
-	var (
-		lexicon       string
-		boardLayout   string
-		letterDist    string
-		variant       string
-		challengeRule macondopb.ChallengeRule
-	)
+	h := historyHeader(g, players)
+	h.Events = events
+	h.LastKnownRacks = lastKnownRacks
+	h.PlayState = macondopb.PlayState_GAME_OVER
+	h.FinalScores = g.Quickdata.FinalScores
+	h.Winner = int32(g.WinnerIdx)
+	return h, nil
+}
+
+// historyHeader is the part of a game's history that comes from its game
+// request and constants: the same for a live game (liveHistory) and an
+// archived one (assembleHistory).
+func historyHeader(g *entity.Game, players []*macondopb.PlayerInfo) *macondopb.GameHistory {
+	h := &macondopb.GameHistory{
+		Players:     players,
+		Version:     archivedVersion,
+		IdAuth:      archivedIdAuth,
+		Uid:         g.GameID(),
+		Description: archivedDesc,
+	}
 	if g.GameReq != nil && g.GameReq.GameRequest != nil {
-		lexicon = g.GameReq.Lexicon
-		challengeRule = g.GameReq.ChallengeRule
+		h.Lexicon = g.GameReq.Lexicon
+		h.ChallengeRule = g.GameReq.ChallengeRule
 		if g.GameReq.Rules != nil {
-			boardLayout = g.GameReq.Rules.BoardLayoutName
-			letterDist = g.GameReq.Rules.LetterDistributionName
-			variant = g.GameReq.Rules.VariantName
+			h.BoardLayout = g.GameReq.Rules.BoardLayoutName
+			h.LetterDistribution = g.GameReq.Rules.LetterDistributionName
+			h.Variant = g.GameReq.Rules.VariantName
 		}
 	}
-
-	return &macondopb.GameHistory{
-		Players:            players,
-		Events:             events,
-		Version:            archivedVersion,
-		Lexicon:            lexicon,
-		IdAuth:             archivedIdAuth,
-		Uid:                g.GameID(),
-		Description:        archivedDesc,
-		LastKnownRacks:     lastKnownRacks,
-		ChallengeRule:      challengeRule,
-		PlayState:          macondopb.PlayState_GAME_OVER,
-		FinalScores:        g.Quickdata.FinalScores,
-		Variant:            variant,
-		Winner:             int32(g.WinnerIdx),
-		BoardLayout:        boardLayout,
-		LetterDistribution: letterDist,
-	}, nil
+	return h
 }
 
 // verifyHistory performs a full deep-equality check between the assembled-from-

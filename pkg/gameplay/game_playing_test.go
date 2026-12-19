@@ -212,7 +212,7 @@ func Test5ptBadWord(t *testing.T) {
 
 func TestDoubleChallengeBadWord(t *testing.T) {
 	is := is.New(t)
-	gs := setupNewGame()
+	gs := setupNewGame(withChallengeRule(macondopb.ChallengeRule_DOUBLE))
 	ctx := ctxForTests()
 
 	cge := &pb.ClientGameplayEvent{
@@ -221,7 +221,6 @@ func TestDoubleChallengeBadWord(t *testing.T) {
 		PositionCoords: "8D",
 		MachineLetters: []byte{2, 1, 14, 10, 15, 5, 18}, // BANJOER
 	}
-	setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
@@ -299,8 +298,9 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 		t.Fatalf("failed to marshal history.json: %v", err)
 	}
 
+	// The players are the history's, as in any game.
 	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request, history, quickdata)
-	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8, $9, $10)`,
 		"98uhDKtp", `{
         "lu": 1707439121587,
         "mo": 1,
@@ -309,10 +309,11 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
             3599676
         ],
         "ts": 1707435505427
-    }`, 1, 2, true, 0, 0, `{
+    }`, hist.Players[0].UserId, hist.Players[1].UserId, true, 0, 0, `{
         "rules": {
             "boardLayoutName": "CrosswordGame",
-            "letterDistributionName": "english"
+            "letterDistributionName": "english",
+            "variantName": "`+hist.Variant+`"
         },
         "lexicon": "CSW21",
         "requestId": "KKaVaNtAc6byE3tJXzLrP8",
@@ -485,7 +486,7 @@ func TestDoubleChallengeGoodWord(t *testing.T) {
 	is := is.New(t)
 	ctx := ctxForTests()
 
-	gs := setupNewGame()
+	gs := setupNewGame(withChallengeRule(macondopb.ChallengeRule_DOUBLE))
 
 	cge := &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
@@ -493,7 +494,6 @@ func TestDoubleChallengeGoodWord(t *testing.T) {
 		PositionCoords: "8D",
 		MachineLetters: []byte{2, 1, 14, 10, 15},
 	}
-	setChallengeRule(t, gs.g, macondopb.ChallengeRule_DOUBLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks
@@ -553,7 +553,7 @@ func TestQuickdata(t *testing.T) {
 	is := is.New(t)
 	ctx := ctxForTests()
 
-	gs := setupNewGame()
+	gs := setupNewGame(withChallengeRule(macondopb.ChallengeRule_TRIPLE))
 
 	cge1 := &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
@@ -567,7 +567,6 @@ func TestQuickdata(t *testing.T) {
 		PositionCoords: "I8",
 		MachineLetters: []byte{19, 25, 26, 25, 7, 1, 12}, // SYZYGAL
 	}
-	setChallengeRule(t, gs.g, macondopb.ChallengeRule_TRIPLE)
 	is.NoErr(gs.stores.GameStore.Set(ctx, gs.g))
 	setRacks(t, gs.g, "ABEJNOR", "AGLSYYZ")
 	// Save them: HandleEvent loads its own copy of the game, and these racks

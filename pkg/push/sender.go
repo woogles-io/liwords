@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +34,8 @@ var (
 // Queries are the subscription queries the sender uses.
 type Queries interface {
 	UpsertPushSubscription(ctx context.Context, arg models.UpsertPushSubscriptionParams) (int64, error)
-	GetPushSubscriptions(ctx context.Context, userUuid string) ([]models.GetPushSubscriptionsRow, error)
+	GetPushSubscriptions(ctx context.Context, arg models.GetPushSubscriptionsParams) ([]models.GetPushSubscriptionsRow, error)
+	PruneUserPushSubscriptions(ctx context.Context, arg models.PruneUserPushSubscriptionsParams) (int64, error)
 	DeleteUserPushSubscription(ctx context.Context, arg models.DeleteUserPushSubscriptionParams) (int64, error)
 	DeletePushSubscription(ctx context.Context, endpoint string) error
 }
@@ -49,6 +51,10 @@ type Sender struct {
 	// each device has at most one send in flight.
 	mu       sync.Mutex
 	inFlight map[string]*flight
+
+	// wait pauses before resending a throttled push (sleepCtx); tests
+	// replace it.
+	wait func(ctx context.Context, d time.Duration) error
 }
 
 // flight is one send to one device.
@@ -63,6 +69,19 @@ func NewSender(settings *Settings, queries Queries) *Sender {
 		queries:  queries,
 		client:   newClient(),
 		inFlight: map[string]*flight{},
+		wait:     sleepCtx,
+	}
+}
+
+// sleepCtx sleeps for d, or until ctx is done.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
@@ -91,8 +110,26 @@ func (s *Sender) Subscribe(ctx context.Context, userUUID, endpoint, p256dh, auth
 	if n == 0 {
 		return errNoUser
 	}
+	// A browser that clears its site data subscribes anew on each visit, and
+	// its push service keeps accepting the old subscriptions: drop them.
+	if pruned, err := s.queries.PruneUserPushSubscriptions(ctx, models.PruneUserPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, Keep: maxDevices,
+	}); err != nil {
+		log.Err(err).Str("userID", userUUID).Msg("web-push-prune")
+	} else if pruned > 0 {
+		log.Debug().Str("userID", userUUID).Int64("pruned", pruned).Msg("web-push-pruned")
+	}
 	return nil
 }
+
+// A user's pushes go to their maxDevices most recently refreshed
+// subscriptions, refreshed within maxSubscriptionAgeDays; subscribing deletes
+// the rest. A browser refreshes its own subscription on every visit
+// (useWebPushSync), so any other is one it has lost.
+const (
+	maxDevices             = 10
+	maxSubscriptionAgeDays = 60
+)
 
 // Unsubscribe forgets a browser's subscription for a user.
 func (s *Sender) Unsubscribe(ctx context.Context, userUUID, endpoint string) error {
@@ -119,19 +156,39 @@ func (s *Sender) Notify(ctx context.Context, userUUID string, payload []byte, at
 }
 
 func (s *Sender) send(ctx context.Context, span trace.Span, userUUID string, payload []byte) {
-	subs, err := s.queries.GetPushSubscriptions(ctx, userUUID)
+	subs, err := s.queries.GetPushSubscriptions(ctx, models.GetPushSubscriptionsParams{
+		UserUuid: userUUID, MaxAgeDays: maxSubscriptionAgeDays, MaxDevices: maxDevices,
+	})
 	if err != nil {
 		log.Err(err).Str("userID", userUUID).Msg("web-push-get-subscriptions")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "get subscriptions failed")
 		return
 	}
-	counts := map[string]int{}
+	// A few devices at a time, so one waiting out a throttle doesn't hold up
+	// the others, but a user with hundreds of subscriptions (a browser that
+	// clears its site data makes a new one each visit) isn't a burst to one
+	// push service.
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		counts = map[string]int{}
+		slots  = make(chan struct{}, maxConcurrentDevices)
+	)
 	for _, sub := range subs {
-		sendCtx, done := s.startSend(ctx, sub.Endpoint)
-		counts[s.sendOne(sendCtx, sub, payload)]++
-		done()
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			sendCtx, done := s.startSend(ctx, sub.Endpoint)
+			outcome := s.sendOne(sendCtx, sub, payload)
+			done()
+			mu.Lock()
+			counts[outcome]++
+			mu.Unlock()
+		}()
 	}
+	wg.Wait()
 	span.SetAttributes(attribute.Int("push.devices", len(subs)))
 	for _, o := range []string{outcomeSent, outcomeGone, outcomeRefused, outcomeFailed, outcomeSuperseded} {
 		if counts[o] > 0 {
@@ -178,6 +235,40 @@ const (
 	outcomeSuperseded = "superseded"
 )
 
+// A push service answers 429 when it is throttling. Mozilla's does when the
+// service it relays through for the device is (FCM, for Firefox on Android),
+// with a Retry-After that it gives itself when the relay doesn't: about two
+// minutes, jittered on purpose, so it is used as given
+// (https://mozilla-services.github.io/autopush-rs/errors.html). It states no
+// rate. A throttled push is sent again after that wait, up to
+// maxPushAttempts in all, unless the wait is longer than maxRetryWait or the
+// push's TTL, or a newer push to the device takes its place meanwhile.
+const (
+	// maxConcurrentDevices is how many of a user's devices are sent to at
+	// once.
+	maxConcurrentDevices = 4
+
+	maxPushAttempts  = 3
+	maxRetryWait     = 5 * time.Minute
+	defaultRetryWait = time.Minute // when a 429 doesn't say
+)
+
+// retryAfter is how long a 429 asks to wait: Retry-After in seconds or as a
+// date, else defaultRetryWait.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	v := strings.TrimSpace(h.Get("Retry-After"))
+	if v == "" {
+		return defaultRetryWait
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		return max(time.Duration(secs)*time.Second, 0)
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(t.Sub(now), 0)
+	}
+	return defaultRetryWait
+}
+
 func (s *Sender) sendOne(ctx context.Context, sub models.GetPushSubscriptionsRow, payload []byte) string {
 	// An endpoint's path is the subscription's secret, so only its host is
 	// logged, and traced.
@@ -189,13 +280,39 @@ func (s *Sender) sendOne(ctx context.Context, sub models.GetPushSubscriptionsRow
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(attribute.String("push.service", host)))
 	defer span.End()
-	outcome := s.post(ctx, span, host, sub, payload)
-	span.SetAttributes(attribute.String("push.outcome", outcome))
-	return outcome
+	limit := min(maxRetryWait, s.settings.TTL)
+	for attempt := 1; ; attempt++ {
+		outcome, wait := s.post(ctx, span, host, sub, payload)
+		if wait < 0 { // not throttled
+			span.SetAttributes(attribute.String("push.outcome", outcome),
+				attribute.Int("push.attempts", attempt))
+			return outcome
+		}
+		if attempt == maxPushAttempts || wait > limit {
+			log.Error().Int("status", http.StatusTooManyRequests).Str("pushService", host).
+				Int("attempts", attempt).Dur("retryAfter", wait).Msg("web-push-refused")
+			span.SetStatus(codes.Error, "push service throttled")
+			span.SetAttributes(attribute.String("push.outcome", outcomeRefused),
+				attribute.Int("push.attempts", attempt))
+			return outcomeRefused
+		}
+		log.Info().Str("pushService", host).Int("attempt", attempt).
+			Dur("retryAfter", wait).Msg("web-push-throttled")
+		span.AddEvent("throttled", trace.WithAttributes(
+			attribute.Int64("retry_after_ms", wait.Milliseconds())))
+		if err := s.wait(ctx, wait); err != nil {
+			// A newer push to this device took its place.
+			span.SetAttributes(attribute.String("push.outcome", outcomeSuperseded),
+				attribute.Int("push.attempts", attempt))
+			return outcomeSuperseded
+		}
+	}
 }
 
+// post sends once. A throttled push returns how long to wait before sending
+// it again; any other answer returns a negative wait.
 func (s *Sender) post(ctx context.Context, span trace.Span, host string,
-	sub models.GetPushSubscriptionsRow, payload []byte) string {
+	sub models.GetPushSubscriptionsRow, payload []byte) (string, time.Duration) {
 	// The push library writes its padding into the message's spare capacity,
 	// so every send gets its own copy.
 	message := slices.Clone(payload)
@@ -222,12 +339,12 @@ func (s *Sender) post(ctx context.Context, span trace.Span, host string,
 		if errors.Is(err, context.Canceled) {
 			// A newer push to this device took its place.
 			log.Debug().Str("pushService", host).Msg("web-push-superseded")
-			return outcomeSuperseded
+			return outcomeSuperseded, -1
 		}
 		log.Err(err).Str("pushService", host).Msg("web-push-send")
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "send failed")
-		return outcomeFailed
+		return outcomeFailed, -1
 	}
 	defer resp.Body.Close()
 	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
@@ -237,13 +354,15 @@ func (s *Sender) post(ctx context.Context, span trace.Span, host string,
 		if err := s.queries.DeletePushSubscription(ctx, sub.Endpoint); err != nil {
 			log.Err(err).Str("pushService", host).Msg("web-push-delete-subscription")
 		}
-		return outcomeGone
+		return outcomeGone, -1
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return outcomeRefused, retryAfter(resp.Header, time.Now())
 	case resp.StatusCode < 200 || resp.StatusCode >= 300:
 		log.Error().Int("status", resp.StatusCode).Str("pushService", host).Msg("web-push-refused")
 		span.SetStatus(codes.Error, "push service refused")
-		return outcomeRefused
+		return outcomeRefused, -1
 	}
-	return outcomeSent
+	return outcomeSent, -1
 }
 
 // subscriber is the subject as the push library wants it: the library adds

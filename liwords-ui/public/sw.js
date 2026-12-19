@@ -24,7 +24,9 @@ const moveBy = (deadline) =>
     timeZoneName: "short",
   }).format(new Date(deadline));
 
-// A pushed turn: { gameId, title, body, deadline }. It is always shown, even
+// A pushed turn: { gameId, title, body, deadline, url }. url, when there is
+// one, is what a click opens instead of the game: a league season's start is
+// one push for all its games, opening the league. It is always shown, even
 // while that game is open: a push that shows nothing can make the browser
 // show a notice of its own.
 self.addEventListener("push", (event) => {
@@ -45,8 +47,10 @@ self.addEventListener("push", (event) => {
       body,
       icon: "/logo192.png",
       badge: "/favicon.ico",
-      tag: `woogles-turn-${turn.gameId}`,
-      data: { gameId: turn.gameId },
+      tag: turn.url ? `woogles-${turn.url}` : `woogles-turn-${turn.gameId}`,
+      data: turn.url
+        ? { gameId: turn.gameId, url: turn.url }
+        : { gameId: turn.gameId },
     }),
   );
 });
@@ -54,16 +58,24 @@ self.addEventListener("push", (event) => {
 // Handle notification clicks
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const gameId = event.notification.data && event.notification.data.gameId;
+  const data = event.notification.data || {};
+  const gameId = data.gameId;
+  // Only a path on this site.
+  const url =
+    typeof data.url === "string" &&
+    data.url.startsWith("/") &&
+    !data.url.startsWith("//")
+      ? data.url
+      : null;
 
   event.waitUntil(
     clients
       .matchAll({ type: "window", includeUncontrolled: true })
       .then((clientList) => {
-        // A pushed turn opens its game, in the window already showing it if
-        // there is one.
-        if (gameId) {
-          const path = `/game/${encodeURIComponent(gameId)}`;
+        // A pushed turn opens its game (or its url), in the window already
+        // showing it if there is one.
+        if (url || gameId) {
+          const path = url || `/game/${encodeURIComponent(gameId)}`;
           for (const client of clientList) {
             if (new URL(client.url).pathname === path && "focus" in client) {
               return client.focus();

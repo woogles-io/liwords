@@ -148,18 +148,3 @@ func SetRacks(g *entity.Game, racks ...string) error {
 	}
 	return nil
 }
-
-// SetChallengeRule changes the game's challenge rule, in its history and in
-// the rules it is played by. The request keeps the rule it asked for. For
-// setting up a position.
-func SetChallengeRule(g *entity.Game, rule macondopb.ChallengeRule) error {
-	cr, err := ChallengeRuleFromMacondo(rule)
-	if err != nil {
-		return err
-	}
-	rules := *g.Referee.Rules
-	rules.ChallengeRule = cr
-	g.Referee.Rules = &rules
-	g.History().ChallengeRule = rule
-	return nil
-}

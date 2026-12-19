@@ -335,16 +335,41 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ github.ref == 'refs/heads/master' }}
     needs: build_fe
+    # One frontend deploy at a time: two at once each write index.html, and
+    # the one that finishes last is what woogles.io serves, whichever commit
+    # it built. A deploy that comes while another runs waits for it (and a
+    # newer one waiting takes its place).
+    concurrency:
+      group: deploy-fe
+      cancel-in-progress: false
     permissions:
       contents: read
       # To sign in to AWS as liwordsGithubFrontendRole (aws/cfn/fargate/base.yaml),
       # which only master's jobs of this repository can assume.
       id-token: write
+    env:
+      DEPLOY: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Builds finish in any order, so this deploy can come after a newer
+      # commit's. If master has changed the frontend since this commit, a
+      # newer build is deployed or on its way, and this one would put an
+      # older page back: it steps aside. If master has only changed other
+      # things, this build is still master's frontend, and goes up.
+      - name: Step aside for a newer frontend
+        run: |
+          git fetch --quiet origin master
+          if ! git diff --quiet "$GITHUB_SHA" origin/master -- liwords-ui; then
+            echo "master ($(git rev-parse --short origin/master)) has changed liwords-ui since $GITHUB_SHA: not deploying this build."
+            echo "DEPLOY=false" >> "$GITHUB_ENV"
+          fi
 
       - name: Download Dist Directory
+        if: env.DEPLOY == 'true'
         uses: actions/download-artifact@v4
         with:
           path: /tmp/liwords-ui
@@ -352,6 +377,7 @@ jobs:
       # deploy-s3.sh compresses the Analysis Board's .wasm files with it, and
       # fetch-board.mjs checks them after.
       - name: Setup Node.js
+        if: env.DEPLOY == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -359,6 +385,7 @@ jobs:
       # The hash of the build, which the app compares with what the API
       # reports to tell people with an older version open to reload.
       - name: Calculate UI Hash
+        if: env.DEPLOY == 'true'
         run: |
           UI_HASH=$(find /tmp/liwords-ui/artifact -type f -exec md5sum {} \; | sort -k 2 | md5sum | head -c 32)
           echo "UI hash: $UI_HASH"
@@ -366,6 +393,7 @@ jobs:
           echo "UI_HASH=$UI_HASH" >> "$GITHUB_ENV"
 
       - name: Configure AWS credentials
+        if: env.DEPLOY == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::509130939211:role/liwordsGithubFrontendRole
@@ -374,9 +402,11 @@ jobs:
       # Uploads the build, index.html last, and expires the files no deploy
       # has served for 30 days. See the script.
       - name: Deploy Frontend to S3
+        if: env.DEPLOY == 'true'
         run: liwords-ui/scripts/deploy-s3.sh /tmp/liwords-ui/artifact "$UI_HASH"
 
       - name: Update Frontend Hash
+        if: env.DEPLOY == 'true'
         run: |
           echo "Updating frontend hash to: $UI_HASH"
           response=$(curl -f -X POST -H "Content-Type: application/json" \
@@ -392,6 +422,7 @@ jobs:
           echo "Frontend hash updated successfully"
 
       - name: Discord notification
+        if: env.DEPLOY == 'true'
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         run: ./scripts/utilities/notify-discord.sh "liwords front-end deployed successfully for branch {{GITHUB_REF_NAME}}."
@@ -401,4 +432,5 @@ jobs:
       # pages with the isolation headers (CloudFront's /analysis-board/*
       # behavior, aws/cfn/cloudfront.yaml), its .wasm files with brotli.
       - name: Check the Analysis Board is served
+        if: env.DEPLOY == 'true'
         run: node liwords-ui/scripts/fetch-board.mjs --check
