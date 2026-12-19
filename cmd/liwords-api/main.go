@@ -267,6 +267,11 @@ func main() {
 	// Wire up the league standings updater to avoid circular dependencies
 	stores.SetLeagueStandingsUpdater(league.NewStandingsUpdaterImpl(stores.LeagueStore))
 
+	// The stats database, if configured. The site doesn't wait for it.
+	if cfg.ClickHouseAddr != "" {
+		stores.ClickHouse, stores.ClickHouseReader = openClickHouse(ctx, cfg)
+	}
+
 	// Left nil, and so off, unless every web push setting is set.
 	var pushSender *push.Sender
 	if pushSettings != nil {

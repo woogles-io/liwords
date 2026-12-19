@@ -21,6 +21,9 @@ services:
       EMAIL_DEBUG: "true"
       DISCORD_TOKEN: ${DISCORD_TOKEN:-default}
       REDIS_URL: "redis://redis:6379"
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_WRITER_USER: default
+      CLICKHOUSE_READER_USER: default
       GORACE: history_size=7
       ARGON_MEMORY: 1024
       AWS_REGION: ${AWS_REGION:-"us-east-2"}
@@ -201,6 +204,30 @@ services:
     networks:
       - aeronet
 
+  # The stats database (pkg/stores/clickhouse). Tests use it through
+  # TEST_CLICKHOUSE_ADDR=localhost:19000.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_DB: woogles
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - clickhouse-data-volume:/var/lib/clickhouse
+    ports:
+      - 19000:9000
+      - 18123:8123
+    networks:
+      - aeronet
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   db:
     image: postgres:17
     environment:
@@ -300,6 +327,8 @@ volumes:
   pg-data-volume:
     external: false
   redis-data-volume:
+    external: false
+  clickhouse-data-volume:
     external: false
   minio_data:
     driver: local

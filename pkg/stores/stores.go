@@ -8,6 +8,7 @@ import (
 	owstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 
 	"github.com/woogles-io/liwords/pkg/stores/chat"
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	"github.com/woogles-io/liwords/pkg/stores/comments"
 	"github.com/woogles-io/liwords/pkg/stores/config"
 	"github.com/woogles-io/liwords/pkg/stores/game"
@@ -57,6 +58,12 @@ type Stores struct {
 
 	// PushSender is set by main when web push is on, and nil otherwise.
 	PushSender PushSender
+
+	// ClickHouse (writes, migrations) and ClickHouseReader (reads, with
+	// time and memory limits) are the stats database. Both are nil when it
+	// isn't configured; nothing a player waits for may need them.
+	ClickHouse       *clickhouse.DB
+	ClickHouseReader *clickhouse.DB
 }
 
 func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg *cfg.Config) (*Stores, error) {
