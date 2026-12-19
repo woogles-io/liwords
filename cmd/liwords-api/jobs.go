@@ -18,6 +18,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/maintenance"
 	"github.com/woogles-io/liwords/pkg/notify"
 	"github.com/woogles-io/liwords/pkg/outbox"
+	"github.com/woogles-io/liwords/pkg/statsexport"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -43,6 +44,9 @@ type jobDeps struct {
 	// tournaments and copPairer pair COP rounds (pair_round).
 	tournaments tournament.TournamentStore
 	copPairer   tournament.COPPairer
+	// stats moves finished games and new ratings to the stats database; nil
+	// when there is none (no CLICKHOUSE_ADDR).
+	stats *statsexport.Exporter
 }
 
 // vdoPollOffset is how long after each interval boundary the VDO poll runs.
@@ -112,6 +116,14 @@ func registerJobs(r *jobs.Runner, d jobDeps) error {
 		return fmt.Errorf("vdo polling interval: %w", err)
 	}
 	schedule("poll_vdo_streams", vdoExpr, d.vdo.PollActiveStreams)
+
+	// The stats database (pkg/statsexport): finished games from their
+	// game_players rows, and new ratings from the ratings outbox. Each run
+	// takes what's waiting; one cut off or failing leaves it for the next.
+	if d.stats != nil {
+		schedule("stats_export", "* * * * *", d.stats.ExportStats)
+		schedule("rating_export", "* * * * *", d.stats.ExportRatings)
+	}
 	return nil
 }
 

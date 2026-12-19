@@ -597,6 +597,23 @@ type PuzzleVote struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type RatingOutbox struct {
+	ID              int64
+	GameUuid        string
+	UserID          int32
+	SystemVersion   int16
+	RatingKey       string
+	Lexicon         string
+	Variant         string
+	TimeControl     string
+	RatingBefore    float64
+	RatingAfter     float64
+	RdAfter         float64
+	VolatilityAfter float64
+	EndedAt         pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+}
+
 type Registrant struct {
 	UserID       pgtype.Text
 	TournamentID pgtype.Text

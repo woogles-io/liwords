@@ -629,6 +629,7 @@ func main() {
 			maintenance: maintenance.New(cfg, stores, gameCreatorAdapter, oauthIntegrationService),
 			tournaments: stores.TournamentStore,
 			copPairer:   copPairer(cfg, lambdaClient),
+			stats:       statsExporter(stores, cfg),
 		}); err != nil {
 			log.Fatal().Err(err).Msg("register-jobs")
 		}
