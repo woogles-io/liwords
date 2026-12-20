@@ -58,7 +58,9 @@ func (s *Stats) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
 		return gamestats.Game{}, "not-native"
 	case reason == pb.GameEndReason_NONE:
 		return gamestats.Game{}, "not-finished"
-	case reason == pb.GameEndReason_ABORTED || reason == pb.GameEndReason_CANCELLED:
+	case reason == pb.GameEndReason_ABORTED:
+		return gamestats.Game{}, "aborted"
+	case reason == pb.GameEndReason_CANCELLED:
 		return gamestats.Game{}, "cancelled"
 	case req == nil:
 		return gamestats.Game{}, "no-request"
