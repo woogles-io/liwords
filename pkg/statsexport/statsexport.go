@@ -63,7 +63,8 @@ const (
 type Queries interface {
 	GamesChangedSince(ctx context.Context, arg models.GamesChangedSinceParams) ([]models.GamesChangedSinceRow, error)
 	GamesForStats(ctx context.Context, uuids []string) ([]models.GamesForStatsRow, error)
-	DeleteReadArchivedTurns(ctx context.Context, readThrough pgtype.Timestamptz) (int64, error)
+	DeleteReadArchivedTurns(ctx context.Context, arg models.DeleteReadArchivedTurnsParams) (int64, error)
+	DeleteAllReadArchivedTurns(ctx context.Context, readThrough pgtype.Timestamptz) (int64, error)
 	RatingOutboxBatch(ctx context.Context, maxRows int32) ([]models.RatingOutboxBatchRow, error)
 	DeleteRatingOutbox(ctx context.Context, ids []int64) (int64, error)
 }
@@ -76,6 +77,10 @@ type Exporter struct {
 	now func() time.Time
 
 	lexicons map[string]gamestats.Lexicon // by lexicon/variant; nil: word list gone
+
+	// lastFullFree is when this process last freed turn rows of every read,
+	// archived game rather than of the hour's (freeTurns).
+	lastFullFree time.Time
 }
 
 // New makes an exporter writing to ch, which may be nil (no stats database):
@@ -154,9 +159,20 @@ func (e *Exporter) ExportStats(ctx context.Context) error {
 
 // freeTurns deletes the turn rows of archived games read through mark. Every
 // run does, changed games or not: a game read before it was archived is
-// freed by a later run.
+// freed by a later run. Each run looks at the games read in the hour before
+// mark; once an hour, at every finished game that still has turn rows, which
+// catches one archived later than that.
 func (e *Exporter) freeTurns(ctx context.Context, mark time.Time) error {
-	n, err := e.q.DeleteReadArchivedTurns(ctx, pgtype.Timestamptz{Time: mark, Valid: true})
+	through := pgtype.Timestamptz{Time: mark, Valid: true}
+	var n int64
+	var err error
+	if now := e.now(); now.Sub(e.lastFullFree) >= time.Hour {
+		e.lastFullFree = now
+		n, err = e.q.DeleteAllReadArchivedTurns(ctx, through)
+	} else {
+		n, err = e.q.DeleteReadArchivedTurns(ctx, models.DeleteReadArchivedTurnsParams{
+			ReadSince: pgtype.Timestamptz{Time: mark.Add(-time.Hour), Valid: true}, ReadThrough: through})
+	}
 	if err != nil {
 		return err
 	}

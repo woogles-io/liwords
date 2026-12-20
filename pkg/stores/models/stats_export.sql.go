@@ -12,6 +12,30 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 )
 
+const deleteAllReadArchivedTurns = `-- name: DeleteAllReadArchivedTurns :execrows
+DELETE FROM game_turns t
+ WHERE NOT EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = t.game_uuid)
+   AND t.game_uuid IN (
+    SELECT g.uuid FROM games g
+     WHERE g.game_end_reason <> 0
+       AND g.history_s3_key IS NOT NULL AND g.history_s3_key NOT IN ('', '0')
+       AND EXISTS (SELECT 1 FROM game_players gp WHERE gp.game_uuid = g.uuid)
+       AND NOT EXISTS (SELECT 1 FROM game_players gp
+                        WHERE gp.game_uuid = g.uuid AND gp.updated_at > $1))
+`
+
+// DeleteReadArchivedTurns for every finished game that still has turn rows,
+// however long ago it was read: one archived more than an hour after the
+// export read it. A finished game has no ongoing_games row, so the live
+// games' rows are passed over without looking each one up (about 30 ms).
+func (q *Queries) DeleteAllReadArchivedTurns(ctx context.Context, readThrough pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAllReadArchivedTurns, readThrough)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteRatingOutbox = `-- name: DeleteRatingOutbox :execrows
 DELETE FROM rating_outbox WHERE id = ANY($1::bigint[])
 `
@@ -29,22 +53,30 @@ const deleteReadArchivedTurns = `-- name: DeleteReadArchivedTurns :execrows
 DELETE FROM game_turns t
  WHERE t.game_uuid IN (
     SELECT g.uuid FROM games g
-     WHERE g.uuid IN (SELECT DISTINCT game_uuid FROM game_turns)
+     WHERE g.uuid IN (SELECT gp.game_uuid FROM game_players gp
+                       WHERE gp.updated_at > $1
+                         AND gp.updated_at <= $2)
        AND g.game_end_reason <> 0
        AND g.history_s3_key IS NOT NULL AND g.history_s3_key NOT IN ('', '0')
-       AND EXISTS (SELECT 1 FROM game_players gp WHERE gp.game_uuid = g.uuid)
        AND NOT EXISTS (SELECT 1 FROM game_players gp
-                        WHERE gp.game_uuid = g.uuid AND gp.updated_at > $1))
+                        WHERE gp.game_uuid = g.uuid AND gp.updated_at > $2))
 `
+
+type DeleteReadArchivedTurnsParams struct {
+	ReadSince   pgtype.Timestamptz
+	ReadThrough pgtype.Timestamptz
+}
 
 // The turn rows of finished games that are archived and that the stats
 // export has read: all their game_players rows are at or before its
 // watermark, @read_through. With the export on, archival leaves turn rows
 // (DBStore.SetKeepTurnsForStats), since they are what the export reads.
-// Only the games with turn rows are looked at: the live ones and the few
-// finished ones waiting.
-func (q *Queries) DeleteReadArchivedTurns(ctx context.Context, readThrough pgtype.Timestamptz) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteReadArchivedTurns, readThrough)
+// Looks only at games whose game_players rows changed after @read_since (an
+// hour before the watermark), through idx_game_players_updated_at: the ones
+// the export has just read (about 10 ms; reading all of game_turns, mostly live games, took
+// 73). DeleteAllReadArchivedTurns catches the rest.
+func (q *Queries) DeleteReadArchivedTurns(ctx context.Context, arg DeleteReadArchivedTurnsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteReadArchivedTurns, arg.ReadSince, arg.ReadThrough)
 	if err != nil {
 		return 0, err
 	}

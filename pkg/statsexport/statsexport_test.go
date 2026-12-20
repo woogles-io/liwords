@@ -437,3 +437,30 @@ func TestExportStatsKeepsTurnRowsUntilReadAndArchived(t *testing.T) {
 	is.Equal(len(e.playerGames(t, "later")), 2)
 	is.Equal(e.turnRows(t, "later"), 0)
 }
+
+// Each run frees the turn rows of the games read in the hour before the
+// watermark; once an hour it frees every read, archived game's, which
+// catches one archived later than that.
+func TestExportStatsFreesLateArchivedGamesHourly(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	x := e.exporter()
+	is.NoErr(x.ExportStats(e.ctx)) // the first run's full pass, over nothing
+
+	// Read long before the watermark (here, before the export began), and
+	// only now archived, as after an archival that failed for hours.
+	e.insert(t, game{id: "late", reason: pb.GameEndReason_STANDARD, winner: 0,
+		changedAt: e.clock.Add(-3 * time.Hour), turnRows: true, archived: true})
+	e.insert(t, game{id: "recent", reason: pb.GameEndReason_STANDARD, winner: 0,
+		changedAt: e.clock.Add(-10 * time.Second), turnRows: true, archived: true})
+	n := e.turnRows(t, "late")
+
+	e.clock = e.clock.Add(time.Minute)
+	is.NoErr(x.ExportStats(e.ctx))
+	is.Equal(e.turnRows(t, "recent"), 0) // in the hour: freed
+	is.Equal(e.turnRows(t, "late"), n)   // outside it: waits for the hourly pass
+
+	e.clock = e.clock.Add(time.Hour)
+	is.NoErr(x.ExportStats(e.ctx))
+	is.Equal(e.turnRows(t, "late"), 0)
+}

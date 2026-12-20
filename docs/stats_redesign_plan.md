@@ -469,8 +469,13 @@ and its migrations have applied.
    `game_players` rows at or before the watermark). **With the export on,
    archival leaves a finished game's turn rows** (`SetKeepTurnsForStats`),
    since they are what the export reads; this is what deletes them. Every run
-   does it, so a game read before it was archived is freed by a later run. Only
-   games with turn rows are looked at: the live ones and the few waiting.
+   does it, so a game read before it was archived is freed by a later run.
+   Each run looks at the games read in the hour before the watermark, through
+   `idx_game_players_updated_at` (about 10 ms on production); once an hour it
+   looks at every finished game with turn rows (those without an
+   `ongoing_games` row, about 30 ms), which catches one archived later than
+   that. Reading all of `game_turns` and looking up each game, nearly all
+   live, took 73 ms.
 
 **Why this is safe:**
 

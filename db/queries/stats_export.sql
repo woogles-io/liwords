@@ -38,13 +38,31 @@ SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers,
 -- export has read: all their game_players rows are at or before its
 -- watermark, @read_through. With the export on, archival leaves turn rows
 -- (DBStore.SetKeepTurnsForStats), since they are what the export reads.
--- Only the games with turn rows are looked at: the live ones and the few
--- finished ones waiting.
+-- Looks only at games whose game_players rows changed after @read_since (an
+-- hour before the watermark), through idx_game_players_updated_at: the ones
+-- the export has just read (about 10 ms; reading all of game_turns, mostly live games, took
+-- 73). DeleteAllReadArchivedTurns catches the rest.
 DELETE FROM game_turns t
  WHERE t.game_uuid IN (
     SELECT g.uuid FROM games g
-     WHERE g.uuid IN (SELECT DISTINCT game_uuid FROM game_turns)
+     WHERE g.uuid IN (SELECT gp.game_uuid FROM game_players gp
+                       WHERE gp.updated_at > @read_since
+                         AND gp.updated_at <= @read_through)
        AND g.game_end_reason <> 0
+       AND g.history_s3_key IS NOT NULL AND g.history_s3_key NOT IN ('', '0')
+       AND NOT EXISTS (SELECT 1 FROM game_players gp
+                        WHERE gp.game_uuid = g.uuid AND gp.updated_at > @read_through));
+
+-- name: DeleteAllReadArchivedTurns :execrows
+-- DeleteReadArchivedTurns for every finished game that still has turn rows,
+-- however long ago it was read: one archived more than an hour after the
+-- export read it. A finished game has no ongoing_games row, so the live
+-- games' rows are passed over without looking each one up (about 30 ms).
+DELETE FROM game_turns t
+ WHERE NOT EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = t.game_uuid)
+   AND t.game_uuid IN (
+    SELECT g.uuid FROM games g
+     WHERE g.game_end_reason <> 0
        AND g.history_s3_key IS NOT NULL AND g.history_s3_key NOT IN ('', '0')
        AND EXISTS (SELECT 1 FROM game_players gp WHERE gp.game_uuid = g.uuid)
        AND NOT EXISTS (SELECT 1 FROM game_players gp
