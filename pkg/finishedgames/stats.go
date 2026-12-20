@@ -147,15 +147,20 @@ func adjusted(g models.GamesForStatsRow, players [2]gamestats.Player, board []in
 	return false
 }
 
-// endedAt is when the server ended the game: games.updated_at, written by
-// the save that ended it. Not the timers' last update, which is the last
-// move: a game lost on time or forfeited ends minutes, or for
-// correspondence days, after it. It is in the tables' sorting keys, so it
-// must not change when a game is exported again: nothing writes a finished
-// game's updated_at, including a league penalty (PenalizePlayerSeasonGames).
-// The last move only for a row without updated_at.
+// endedAt is when the server ended the game: games.ended_at, set once by
+// the save that ended it (EndOngoingGame). Not the timers' last update,
+// which is the last move: a game lost on time or forfeited ends minutes, or
+// for correspondence days, after it. It is in the tables' sorting keys, so
+// it must not change when a game is exported again.
+//
+// Games that ended before the column have none: their updated_at, written
+// by the save that ended them, which nothing writes again (a league penalty
+// leaves it). The last move only for a row without either.
 func endedAt(g models.GamesForStatsRow) time.Time {
-	if g.UpdatedAt.Valid {
+	switch {
+	case g.EndedAt.Valid:
+		return g.EndedAt.Time.UTC()
+	case g.UpdatedAt.Valid:
 		return g.UpdatedAt.Time.UTC()
 	}
 	return time.UnixMilli(g.Timers.TimeOfLastUpdate).UTC()

@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/matryer/is"
 	"github.com/rs/zerolog"
@@ -124,18 +125,41 @@ func TestEndingAGameQueuesIt(t *testing.T) {
 		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT count(*) FROM finished_games WHERE game_uuid = $1`, id).Scan(&n))
 		return n
 	}
+	endedAt := func(id string) *time.Time {
+		var at *time.Time
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT ended_at FROM games WHERE uuid = $1`, id).Scan(&at))
+		return at
+	}
 	id := newLiveGame(t, gstore, ustore)
 	g, err := gstore.Get(ctx, id)
 	is.NoErr(err)
 	playWord(t, gstore, g, "8E", "AGUE")
 	is.NoErr(gstore.Set(ctx, g))
 	is.Equal(queued(id), 0) // live
+	is.True(endedAt(id) == nil)
 
+	before := time.Now().Add(-time.Second)
 	g.SetGameEndReason(pb.GameEndReason_RESIGNED)
 	is.NoErr(gstore.Set(ctx, g))
 	is.Equal(queued(id), 1)
+	ended := endedAt(id)
+	is.True(ended != nil && ended.After(before) && ended.Before(time.Now().Add(time.Second)))
+	time.Sleep(10 * time.Millisecond)
 	is.NoErr(gstore.Set(ctx, g)) // saved again
 	is.Equal(queued(id), 1)
+	is.True(endedAt(id).Equal(*ended)) // set once
+
+	// A game that ended before ended_at existed has no ongoing row: saving
+	// it (a repair tool, say) leaves it unset, not today.
+	old := newLiveGame(t, gstore, ustore)
+	og, err := gstore.Get(ctx, old)
+	is.NoErr(err)
+	og.SetGameEndReason(pb.GameEndReason_RESIGNED)
+	is.NoErr(gstore.Set(ctx, og))
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET ended_at = NULL WHERE uuid = $1`, old)
+	is.NoErr(err)
+	is.NoErr(gstore.Set(ctx, og))
+	is.True(endedAt(old) == nil)
 
 	// Done with: archived, its row gone. Saving it again doesn't queue it.
 	is.NoErr(gstore.CommitArchival(ctx, id, "archive/"+id, 1))

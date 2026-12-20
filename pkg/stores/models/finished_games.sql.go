@@ -133,7 +133,7 @@ func (q *Queries) FinishedGamesBacklog(ctx context.Context) (FinishedGamesBacklo
 }
 
 const gamesForStats = `-- name: GamesForStats :many
-SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s3_key,
+SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.ended_at, g.timers, g.history_s3_key,
        g.game_end_reason, g.winner_idx, g.type, g.tournament_id, g.tournament_data,
        g.season_id, g.league_division_id,
        u0.id AS player0_id, u0.uuid AS player0_uuid, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
@@ -156,6 +156,7 @@ type GamesForStatsRow struct {
 	GameRequest          entity.GameRequest
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	EndedAt              pgtype.Timestamptz
 	Timers               entity.Timers
 	HistoryS3Key         pgtype.Text
 	GameEndReason        pgtype.Int4
@@ -197,6 +198,7 @@ func (q *Queries) GamesForStats(ctx context.Context, uuids []string) ([]GamesFor
 			&i.GameRequest,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.EndedAt,
 			&i.Timers,
 			&i.HistoryS3Key,
 			&i.GameEndReason,

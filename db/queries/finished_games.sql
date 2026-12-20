@@ -44,7 +44,7 @@ SELECT COUNT(*)::int AS waiting, MIN(queued_at)::timestamptz AS oldest FROM fini
 -- that has none (one requeued after they were deleted).
 -- game_players keeps each player's official score, which a league penalty
 -- changes.
-SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s3_key,
+SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.ended_at, g.timers, g.history_s3_key,
        g.game_end_reason, g.winner_idx, g.type, g.tournament_id, g.tournament_data,
        g.season_id, g.league_division_id,
        u0.id AS player0_id, u0.uuid AS player0_uuid, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,

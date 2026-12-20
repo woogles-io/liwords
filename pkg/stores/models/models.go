@@ -280,6 +280,7 @@ type Game struct {
 	LeagueDivisionID pgtype.UUID
 	HistoryS3Key     pgtype.Text
 	LastKnownRacks   []string
+	EndedAt          pgtype.Timestamptz
 }
 
 type GameComment struct {
