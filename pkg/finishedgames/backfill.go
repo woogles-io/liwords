@@ -241,9 +241,13 @@ func V1Ratings(r models.RatingsForBackfillRow) ([]RatingRow, string) {
 	if len(q.OriginalRatings) != 2 || len(q.NewRatings) != 2 {
 		return nil, "unrated"
 	}
-	ended := time.UnixMilli(r.Timers.TimeOfLastUpdate).UTC()
-	if r.Timers.TimeOfLastUpdate <= 0 {
-		ended = r.UpdatedAt.Time.UTC()
+	// When the server ended the game and rated it: the save that ended it
+	// wrote updated_at (endedAt explains why). Not the last move, which for a
+	// game lost on time comes minutes or days earlier -- and could fall
+	// before the switch to v2 for a game v2 rated.
+	ended := r.UpdatedAt.Time.UTC()
+	if !r.UpdatedAt.Valid {
+		ended = time.UnixMilli(r.Timers.TimeOfLastUpdate).UTC()
 	}
 	if !ended.Before(V2LiveFrom) {
 		return nil, "v2"
