@@ -73,16 +73,13 @@ type Job struct {
 	games    Games
 	archiver Archiver       // nil: no S3 (local development); turn rows are kept
 	ch       *clickhouse.DB // nil: no stats database; nothing is exported
-	wgl      *wglconfig.Config
+	stats    *Stats
 	now      func() time.Time
-
-	lexicons map[string]gamestats.Lexicon // by lexicon/variant; nil: word list gone
 }
 
 // New makes the jobs. archiver and ch may be nil.
 func New(q Queries, games Games, archiver Archiver, ch *clickhouse.DB, wgl *wglconfig.Config) *Job {
-	return &Job{q: q, games: games, archiver: archiver, ch: ch, wgl: wgl, now: time.Now,
-		lexicons: map[string]gamestats.Lexicon{}}
+	return &Job{q: q, games: games, archiver: archiver, ch: ch, stats: NewStats(ch, wgl), now: time.Now}
 }
 
 // HasStatsDatabase says whether the jobs export to a stats database.
@@ -207,24 +204,23 @@ func (j *Job) export(ctx context.Context, games []*game, counts map[string]int) 
 		if !j.exportReady() {
 			continue // its tables are being made; the next run exports
 		}
-		in, why := j.gameInput(g.row)
-		if why != "" {
-			counts["skipped:"+why]++
-			none = append(none, g.due.GameUuid)
-			continue
-		}
-		p, t, err := gamestats.Rows(in, j.distribution(in.Request), j.lexicon(in.Request))
+		p, t, why, err := j.stats.Rows(g.row)
 		if err != nil {
 			j.fail(ctx, g, "stats", err)
 			counts["statsFailed"]++
 			continue
 		}
-		pgs = append(pgs, p[:]...)
+		if why != "" {
+			counts["skipped:"+why]++
+			none = append(none, g.due.GameUuid)
+			continue
+		}
+		pgs = append(pgs, p...)
 		turns = append(turns, t...)
 		pending = append(pending, g)
 	}
 	if len(pending) > 0 {
-		if err := j.insert(ctx, pgs, turns); err != nil {
+		if err := j.stats.Insert(ctx, pgs, turns); err != nil {
 			// ClickHouse refused the batch: every game in it waits.
 			for _, g := range pending {
 				j.fail(ctx, g, "export", err)

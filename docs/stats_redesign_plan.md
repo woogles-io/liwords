@@ -479,8 +479,12 @@ columns from its rows already in ClickHouse.
 `rating_history`, then deletes them. Cut off between the two, it sends them
 again next run, and they replace themselves.
 
-**The backfill** is the same function over all games before the exporter's
-first watermark, run as `cmd/backfill-stats`:
+**The backfill** is the same function over every older game, run as
+`cmd/backfill-stats` (in the API image; `docs/clickhouse_runbook.md` has the
+steps). It walks `games` by id in batches of 1,000, four at a time, and writes
+`player_games`, `turns`, and the v1 `rating_history` rows from the ratings
+quickdata kept for games rated before the v2 switch. Rows written again replace
+themselves, so overlapping the outbox, or a rerun, is harmless:
 
 - **Order:** the outbox goes on first, so no game finishing during the
   backfill is missed. This keeps the mikado graph's order.
@@ -504,7 +508,7 @@ owns rating history; there is no history table in Postgres
   ratings in one transaction that locks both profiles. It also inserts one
   outbox row per player there: game, user, pool, system, rating before and
   after, RD, volatility, end time. A rating can't change without its row.
-- The `stats_export` job reads the oldest rows, inserts them into
+- The `rating_export` job reads the oldest rows, inserts them into
   `rating_history`, waits for ClickHouse to confirm, and deletes them. If the
   job dies in between, the rows are sent again and replace themselves.
 - The outbox holds only rows not yet sent; Postgres keeps each player's
@@ -685,10 +689,9 @@ Each step is one PR unless noted, and each can ship on its own.
      for the stats both compute correctly (bingos, turns, score, high turn,
      tiles). The test lists where they disagree on purpose: no-bingo games and
      time used.
-3. **`stats_export` job**, turned on with the watermark at "now", and the
-   ratings outbox. The leagues' game-end update switches to `pkg/gamestats` in
+3. **The `finished_games` outbox and job** (#2483), and the ratings outbox. The leagues' game-end update switches to `pkg/gamestats` in
    the same PR.
-4. **`cmd/backfill-stats`:**
+4. **`cmd/backfill-stats`** (steps in `docs/clickhouse_runbook.md`):
    1. Resize the box to t4g.large (stop, change type, start; the data volume
       stays).
    2. Run it on 1% of games and measure the bytes per row and the throughput.

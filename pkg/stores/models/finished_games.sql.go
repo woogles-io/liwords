@@ -132,6 +132,55 @@ func (q *Queries) FinishedGamesBacklog(ctx context.Context) (FinishedGamesBacklo
 	return i, err
 }
 
+const finishedGamesForBackfill = `-- name: FinishedGamesForBackfill :many
+SELECT id, uuid FROM games
+ WHERE id > $1 AND id <= $2
+   AND type = 0 AND game_end_reason NOT IN (0, 5, 7)
+   AND id % $3::int = 0
+ ORDER BY id
+ LIMIT $4
+`
+
+type FinishedGamesForBackfillParams struct {
+	AfterID  int32
+	ToID     int32
+	Every    int32
+	MaxGames int32
+}
+
+type FinishedGamesForBackfillRow struct {
+	ID   int32
+	Uuid pgtype.Text
+}
+
+// Finished native games with ids after @after_id, up to @to_id, oldest
+// first, for the stats backfill (cmd/backfill-stats). @every picks a sample:
+// 1 is every game, 100 one in a hundred.
+func (q *Queries) FinishedGamesForBackfill(ctx context.Context, arg FinishedGamesForBackfillParams) ([]FinishedGamesForBackfillRow, error) {
+	rows, err := q.db.Query(ctx, finishedGamesForBackfill,
+		arg.AfterID,
+		arg.ToID,
+		arg.Every,
+		arg.MaxGames,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FinishedGamesForBackfillRow
+	for rows.Next() {
+		var i FinishedGamesForBackfillRow
+		if err := rows.Scan(&i.ID, &i.Uuid); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gamesForStats = `-- name: GamesForStats :many
 SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s3_key,
        g.game_end_reason, g.winner_idx, g.type, g.tournament_id, g.tournament_data,
@@ -286,6 +335,58 @@ func (q *Queries) RatingOutboxBatch(ctx context.Context, maxRows int32) ([]Ratin
 			&i.RdAfter,
 			&i.VolatilityAfter,
 			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ratingsForBackfill = `-- name: RatingsForBackfill :many
+SELECT g.uuid, g.game_request, g.timers, g.updated_at, g.quickdata,
+       u0.id AS player0_id, u1.id AS player1_id
+  FROM games g
+  LEFT JOIN users u0 ON u0.uuid = g.quickdata->'pi'->0->>'user_id'
+  LEFT JOIN users u1 ON u1.uuid = g.quickdata->'pi'->1->>'user_id'
+ WHERE g.uuid = ANY($1::text[])
+   AND g.quickdata IS NOT NULL
+`
+
+type RatingsForBackfillRow struct {
+	Uuid        pgtype.Text
+	GameRequest entity.GameRequest
+	Timers      entity.Timers
+	UpdatedAt   pgtype.Timestamptz
+	Quickdata   entity.Quickdata
+	Player0ID   pgtype.Int4
+	Player1ID   pgtype.Int4
+}
+
+// The ratings the given games were rated with, as quickdata keeps them, and
+// their players: the rating history's first rating system (v1), loaded once
+// (cmd/backfill-stats). Quickdata's players are in the history's order,
+// which games.player0_id isn't always in old games.
+func (q *Queries) RatingsForBackfill(ctx context.Context, uuids []string) ([]RatingsForBackfillRow, error) {
+	rows, err := q.db.Query(ctx, ratingsForBackfill, uuids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RatingsForBackfillRow
+	for rows.Next() {
+		var i RatingsForBackfillRow
+		if err := rows.Scan(
+			&i.Uuid,
+			&i.GameRequest,
+			&i.Timers,
+			&i.UpdatedAt,
+			&i.Quickdata,
+			&i.Player0ID,
+			&i.Player1ID,
 		); err != nil {
 			return nil, err
 		}
