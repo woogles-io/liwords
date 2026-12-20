@@ -48,12 +48,12 @@ func Rate(ctx context.Context, scores map[string]int32, g *entity.Game,
 	// a game of theirs that ended since has changed them.
 	var before, after [2]*entity.SingleRating
 	// The change goes to the ratings outbox with the new ratings, for the
-	// rating history (pkg/statsexport).
+	// rating history (pkg/finishedgames).
 	record := &entity.RatingRecord{
 		GameUUID:      g.GameID(),
 		SystemVersion: sys.Version,
 		Lexicon:       g.GameReq.Lexicon,
-		EndedAt:       time.UnixMilli(now).UTC(),
+		EndedAt:       time.Unix(now, 0).UTC(), // now is in seconds
 	}
 	if tc, variant, err := entity.VariantFromGameReq(g.GameReq.GameRequest); err == nil {
 		record.Variant, record.TimeControl = string(variant), string(tc)
