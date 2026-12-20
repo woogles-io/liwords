@@ -8,20 +8,49 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/woogles-io/liwords/pkg/gamestats"
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
+// Stats computes and writes finished games' stats rows: the finished_games
+// job's, and the backfill's (cmd/backfill-stats). Not safe for concurrent
+// use: give each goroutine its own.
+type Stats struct {
+	ch       *clickhouse.DB
+	wgl      *wglconfig.Config
+	lexicons map[string]gamestats.Lexicon // by lexicon/variant; nil: word list gone
+}
+
+// NewStats writes to ch, reading word lists and letter distributions with wgl.
+func NewStats(ch *clickhouse.DB, wgl *wglconfig.Config) *Stats {
+	return &Stats{ch: ch, wgl: wgl, lexicons: map[string]gamestats.Lexicon{}}
+}
+
+// Rows is a game's stats rows, or why it has none (casual, unfinished...).
+func (s *Stats) Rows(g models.GamesForStatsRow) ([]gamestats.PlayerGame, []gamestats.Turn, string, error) {
+	in, why := s.gameInput(g)
+	if why != "" {
+		return nil, nil, why, nil
+	}
+	pgs, turns, err := gamestats.Rows(in, s.distribution(in.Request), s.lexicon(in.Request))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return pgs[:], turns, "", nil
+}
+
 // gameInput is what gamestats.Rows needs of a game, or why the game has no
 // stats.
-func (j *Job) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
+func (s *Stats) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
 	reason := pb.GameEndReason(g.GameEndReason.Int32)
 	req := g.GameRequest.GameRequest
 	switch {
@@ -162,35 +191,36 @@ func endedAt(g models.GamesForStatsRow) time.Time {
 	return time.UnixMilli(g.Timers.TimeOfLastUpdate).UTC()
 }
 
-func (j *Job) distribution(req *pb.GameRequest) *tilemapping.LetterDistribution {
+func (s *Stats) distribution(req *pb.GameRequest) *tilemapping.LetterDistribution {
 	name := "english"
 	if req.Rules != nil && req.Rules.LetterDistributionName != "" {
 		name = strings.ToLower(req.Rules.LetterDistributionName)
 	}
-	ld, err := tilemapping.GetDistribution(j.wgl, name)
+	ld, err := tilemapping.GetDistribution(s.wgl, name)
 	if err != nil {
 		return nil // gamestats.Rows refuses it, and the game is logged
 	}
 	return ld
 }
 
-func (j *Job) lexicon(req *pb.GameRequest) gamestats.Lexicon {
+func (s *Stats) lexicon(req *pb.GameRequest) gamestats.Lexicon {
 	variant := ""
 	if req.Rules != nil {
 		variant = req.Rules.VariantName
 	}
 	key := req.Lexicon + "/" + variant
-	lex, ok := j.lexicons[key]
+	lex, ok := s.lexicons[key]
 	if !ok {
-		lex = gamestats.LoadLexicon(j.wgl, req.Lexicon, variant)
-		j.lexicons[key] = lex
+		lex = gamestats.LoadLexicon(s.wgl, req.Lexicon, variant)
+		s.lexicons[key] = lex
 	}
 	return lex
 }
 
-func (j *Job) insert(ctx context.Context, pgs []gamestats.PlayerGame, turns []gamestats.Turn) error {
+// Insert writes stats rows, in one batch per table.
+func (s *Stats) Insert(ctx context.Context, pgs []gamestats.PlayerGame, turns []gamestats.Turn) error {
 	if len(pgs) > 0 {
-		if err := j.ch.Insert(ctx, `INSERT INTO player_games`, len(pgs), func(b driver.Batch) error {
+		if err := s.ch.Insert(ctx, `INSERT INTO player_games`, len(pgs), func(b driver.Batch) error {
 			for i := range pgs {
 				if err := b.AppendStruct(&pgs[i]); err != nil {
 					return err
@@ -202,7 +232,7 @@ func (j *Job) insert(ctx context.Context, pgs []gamestats.PlayerGame, turns []ga
 		}
 	}
 	if len(turns) > 0 {
-		if err := j.ch.Insert(ctx, `INSERT INTO turns`, len(turns), func(b driver.Batch) error {
+		if err := s.ch.Insert(ctx, `INSERT INTO turns`, len(turns), func(b driver.Batch) error {
 			for i := range turns {
 				if err := b.AppendStruct(&turns[i]); err != nil {
 					return err

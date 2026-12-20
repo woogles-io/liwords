@@ -156,6 +156,10 @@ type testGame struct {
 	noTurns  bool // only the bytea, as a game whose turn rows are gone
 	archived bool
 	season   *uuid.UUID
+	ended    time.Time // default 2026-12-19 11:59
+	ratings  bool      // quickdata keeps both players' ratings, as for a rated game
+	unqueued bool      // finished before the outbox: not queued
+	noQuick  bool      // quickdata NULL
 }
 
 func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
@@ -185,10 +189,24 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	if g.swapped {
 		p0, p1 = p1, p0
 	}
-	ended := time.Date(2026, 12, 19, 11, 59, 0, 0, time.UTC)
+	ended := g.ended
+	if ended.IsZero() {
+		ended = time.Date(2026, 12, 19, 11, 59, 0, 0, time.UTC)
+	}
+	// Quickdata's players are in the history's order, whatever the games
+	// row's.
+	quickdata := `{"pi": [{"user_id": "alice-uuid"}, {"user_id": "bob-uuid"}]}`
+	if g.ratings {
+		quickdata = `{"pi": [{"user_id": "alice-uuid"}, {"user_id": "bob-uuid"}],
+			"OriginalRatings": [1500.5, 1600.25], "NewRatings": [1510.5, 1590.25]}`
+	}
 	// The last move, then the server ending the game two minutes later, as
-	// for a game lost on time: the stats date it by the end.
+	// for a game lost on time: games are dated by the end.
 	lastMove := ended.Add(-2 * time.Minute)
+	var quick *string
+	if !g.noQuick {
+		quick = &quickdata
+	}
 	var key *string
 	if g.archived {
 		k := "archive/" + g.id
@@ -200,11 +218,11 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	}
 	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id, timers, started,
 		game_end_reason, winner_idx, loser_idx, type, game_request, history, created_at, updated_at,
-		history_s3_key, season_id)
-		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		history_s3_key, season_id, quickdata)
+		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
 		g.id, p0, p1, fmt.Sprintf(`{"lu": %d, "ts": %d}`, lastMove.UnixMilli(), ended.Add(-time.Hour).UnixMilli()),
 		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), hist, ended.Add(-time.Hour), ended,
-		key, season)
+		key, season, quick)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +259,10 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 			t.Fatal(err)
 		}
 	}
-	if err := e.q.QueueFinishedGame(e.ctx, g.id); err != nil {
-		t.Fatal(err)
+	if !g.unqueued {
+		if err := e.q.QueueFinishedGame(e.ctx, g.id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return h
 }
@@ -573,3 +593,117 @@ func TestRatingsWaitForClickHouse(t *testing.T) {
 }
 
 type panicQueries struct{ Queries }
+
+func (e *env) backfill() *Backfill {
+	return &Backfill{Q: e.q, CH: e.ch, WGL: cfg.WGLConfig(), Stats: true, RatingsV1: true,
+		Batch: 2, Workers: 2, Every: 1}
+}
+
+func (e *env) gameID(t *testing.T, uuid string) int32 {
+	return int32(e.pgCount(t, `SELECT id FROM games WHERE uuid = $1`, uuid))
+}
+
+// The backfill writes every older rated game's stats from its history
+// bytea, and the v1 ratings quickdata kept for those rated before the
+// switch, in batches finishing out of order; running again changes nothing.
+func TestBackfill(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	before := V2LiveFrom.Add(-24 * time.Hour)
+	ids := []string{"b1", "b2", "b3", "b4", "b5"}
+	for _, id := range ids {
+		e.insert(t, testGame{id: id, reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
+			archived: true, unqueued: true, ratings: true, ended: before, swapped: id == "b2"})
+	}
+	e.insert(t, testGame{id: "casual", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
+		archived: true, unqueued: true, casual: true, ended: before})
+	e.insert(t, testGame{id: "v2", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
+		archived: true, unqueued: true, ratings: true, ended: V2LiveFrom.Add(time.Hour)})
+	// Lost on time: its last move before the switch, ended (and rated) after.
+	e.insert(t, testGame{id: "v2time", reason: pb.GameEndReason_TIME, winner: 1, noTurns: true,
+		archived: true, unqueued: true, ratings: true, ended: V2LiveFrom.Add(time.Minute)})
+	// Rated, with no quickdata: stats, no ratings.
+	e.insert(t, testGame{id: "noquick", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
+		archived: true, unqueued: true, noQuick: true, ended: before})
+	e.insert(t, testGame{id: "aborted", reason: pb.GameEndReason_ABORTED, winner: 0, noTurns: true,
+		archived: true, unqueued: true, ended: before})
+	// A game whose players are gone: counted, not written.
+	e.insert(t, testGame{id: "noplayers", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
+		archived: true, unqueued: true, ended: before})
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET player0_id = NULL, player1_id = NULL WHERE uuid = 'noplayers'`)
+	is.NoErr(err)
+	last := e.gameID(t, "noplayers")
+
+	var reports []BackfillProgress
+	p, err := e.backfill().Run(e.ctx, 0, last, func(p BackfillProgress) { reports = append(reports, p) })
+	is.NoErr(err)
+	is.Equal(p.Through, last) // the aborted game isn't listed
+	is.Equal(p.Skipped["no-players"], 1)
+	is.Equal(p.Games, 8) // b1-b5, v2, v2time and noquick; not the casual one
+	is.Equal(p.Skipped["casual"], 1)
+	is.Equal(p.Skipped["ratings:unrated"], 2) // the casual game, and noplayers's quickdata keeps none
+	is.Equal(p.Skipped["ratings:v2"], 2)      // v2, and v2time: rated when it ended
+	is.Equal(p.Ratings, 10)                   // two per game rated before the switch
+	for i := 1; i < len(reports); i++ {
+		is.True(reports[i].Through > reports[i-1].Through) // in order
+	}
+	is.Equal(e.chCount(t, `SELECT count() FROM player_games FINAL`), uint64(16))
+
+	// Ratings as quickdata kept them, by its players: b2's games row has them
+	// the other way round.
+	var r []struct {
+		UserID uint32    `ch:"user_id"`
+		Before float32   `ch:"rating_before"`
+		After  float32   `ch:"rating_after"`
+		Key    string    `ch:"rating_key"`
+		RD     *float32  `ch:"rd_after"`
+		TS     time.Time `ch:"ts"`
+	}
+	is.NoErr(e.ch.Select(e.ctx, &r, `SELECT user_id, rating_before, rating_after, rating_key, rd_after, ts
+		FROM rating_history FINAL WHERE game_uuid = 'b2' AND system_version = 1 ORDER BY rating_before`))
+	is.Equal(len(r), 2)
+	is.Equal(r[0].UserID, uint32(e.ids["alice-uuid"]))
+	is.Equal([2]float32{r[0].Before, r[0].After}, [2]float32{1500.5, 1510.5})
+	is.Equal(r[0].Key, "CSW19.classic.regular")
+	is.True(r[0].RD == nil)
+	is.True(r[0].TS.Equal(before)) // when it ended, not its last move
+	rows := e.playerGames(t, "b2")
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"]))
+
+	_, err = e.backfill().Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(e.chCount(t, `SELECT count() FROM player_games FINAL`), uint64(16))
+	is.Equal(e.chCount(t, `SELECT count() FROM rating_history FINAL`), uint64(10))
+}
+
+// A run resumes after an id; a sample takes one game in Every; a dry run
+// writes nothing.
+func TestBackfillResumeSampleAndDryRun(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	before := V2LiveFrom.Add(-time.Hour)
+	for i := range 6 {
+		e.insert(t, testGame{id: fmt.Sprintf("g%d", i), reason: pb.GameEndReason_STANDARD, winner: 1,
+			noTurns: true, archived: true, unqueued: true, ratings: true, ended: before})
+	}
+	first, last := e.gameID(t, "g0"), e.gameID(t, "g5")
+
+	b := e.backfill()
+	b.DryRun = true
+	p, err := b.Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Games, 6)
+	is.Equal(e.chCount(t, `SELECT count() FROM player_games`), uint64(0))
+	is.Equal(e.chCount(t, `SELECT count() FROM rating_history`), uint64(0))
+
+	p, err = e.backfill().Run(e.ctx, first+2, last, nil) // after g2
+	is.NoErr(err)
+	is.Equal(p.Games, 3)
+	is.Equal(e.chCount(t, `SELECT count(DISTINCT game_uuid) FROM player_games`), uint64(3))
+
+	b = e.backfill()
+	b.Every = 2
+	p, err = b.Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Games, 3) // the even ids
+}

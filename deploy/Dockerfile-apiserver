@@ -3,6 +3,8 @@ FROM debian:latest
 RUN apt-get update && apt-get install -y curl
 COPY db /opt/db
 COPY liwords-api /opt/liwords-api
+# One-off: run as a task (scripts/fargate/run-backfill-stats.sh).
+COPY backfill-stats /opt/backfill-stats
 
 EXPOSE 8001
 

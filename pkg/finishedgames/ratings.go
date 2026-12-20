@@ -8,10 +8,12 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/rs/zerolog/log"
+
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 )
 
-// ratingRow is a rating_history row.
-type ratingRow struct {
+// RatingRow is a rating_history row.
+type RatingRow struct {
 	UserID          uint32    `ch:"user_id"`
 	SystemVersion   uint16    `ch:"system_version"`
 	RatingKey       string    `ch:"rating_key"`
@@ -38,26 +40,19 @@ func (j *Job) ExportRatings(ctx context.Context) error {
 		return err
 	}
 	ids := make([]int64, len(rows))
-	out := make([]ratingRow, len(rows))
+	out := make([]RatingRow, len(rows))
 	for i, r := range rows {
 		ids[i] = r.ID
 		rd, vol := float32(r.RdAfter), float32(r.VolatilityAfter)
-		out[i] = ratingRow{
+		out[i] = RatingRow{
 			UserID: uint32(r.UserID), SystemVersion: uint16(r.SystemVersion), RatingKey: r.RatingKey,
 			GameUUID: r.GameUuid, TS: r.EndedAt.Time.UTC(), Lexicon: r.Lexicon, Variant: r.Variant,
 			TimeControl: r.TimeControl, RatingBefore: float32(r.RatingBefore),
 			RatingAfter: float32(r.RatingAfter), RDAfter: &rd, VolatilityAfter: &vol,
 		}
 	}
-	if err := j.ch.Insert(ctx, `INSERT INTO rating_history`, len(out), func(b driver.Batch) error {
-		for i := range out {
-			if err := b.AppendStruct(&out[i]); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return fmt.Errorf("rating_history: %w", err)
+	if err := InsertRatings(ctx, j.ch, out); err != nil {
+		return err
 	}
 	deleted, err := j.q.DeleteRatingOutbox(ctx, ids)
 	if err != nil {
@@ -67,5 +62,24 @@ func (j *Job) ExportRatings(ctx context.Context) error {
 		return errors.New("rating outbox: rows went missing between reading and deleting them")
 	}
 	log.Info().Int("ratings", len(out)).Msg("ratings-exported")
+	return nil
+}
+
+// InsertRatings writes rating_history rows in one batch: the rating_export
+// job's, and the backfill's.
+func InsertRatings(ctx context.Context, ch *clickhouse.DB, rows []RatingRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if err := ch.Insert(ctx, `INSERT INTO rating_history`, len(rows), func(b driver.Batch) error {
+		for i := range rows {
+			if err := b.AppendStruct(&rows[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("rating_history: %w", err)
+	}
 	return nil
 }

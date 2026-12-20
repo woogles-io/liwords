@@ -83,6 +83,33 @@ Either is stop, change type, start; the data disk stays.
 Grow the data disk online: `aws ec2 modify-volume --volume-id vol-0bc6daf75a2dd9850 --size <GB>`,
 then `sudo xfs_growfs /var/lib/clickhouse`.
 
+## The backfill
+
+`cmd/backfill-stats` writes the stats of every game that finished before the
+finished-games outbox, from the `history` column, and the v1 rating history
+from quickdata. Run it after the outbox is deployed, outside the database
+backup's window (18:00-22:00 UTC), while `history` still exists:
+
+1. Resize the box for the run: stop it, change it to a t4g.large, start it.
+2. Measure, writing nothing: `scripts/fargate/run-backfill-stats.sh -every 100 -dry-run`.
+   Its last log line, `backfill-finished`, gives the counts and the time a
+   1% sample took; times 100 is the full run.
+3. A 1% sample, written: `scripts/fargate/run-backfill-stats.sh -every 100`.
+   Check bytes per row on the box:
+   `SELECT table, sum(rows), formatReadableSize(sum(bytes_on_disk)) FROM system.parts WHERE active AND database = 'woogles' GROUP BY table`.
+4. Everything: `scripts/fargate/run-backfill-stats.sh`. It logs
+   `backfill-progress` every 30 s with `through` (the games.id done up to)
+   and an ETA. If it stops, run it again with `-from-id <through>`. Games it
+   couldn't read are logged as `backfill-game-failed` and skipped.
+5. Check it, per year: rated finished games in Postgres against
+   `SELECT toYear(ended_at), uniqExact(game_uuid) FROM player_games GROUP BY 1`,
+   and v1 rows against games with quickdata ratings ended before 2026-11-30.
+6. Resize the box back to a t4g.medium.
+
+`-mode stats` or `-mode ratings-v1` runs just one part. The task runs from a
+revision of `liwords-backfill-stats`, a copy of the API's task definition with
+2 vCPU and 4 GB (`CPU` and `MEMORY` change them).
+
 ## Restoring
 
 The stats tables can be rebuilt from game histories. Rating history v1 can't
@@ -105,8 +132,8 @@ sudo dnf versionlock add 'clickhouse-*'
 sudo systemctl restart clickhouse-server
 ```
 
-The exporter's next run catches up from its watermark, so a restart loses
-nothing.
+Finished games wait in the `finished_games` outbox while ClickHouse is down,
+so a restart loses nothing.
 
 ## Not done yet
 
