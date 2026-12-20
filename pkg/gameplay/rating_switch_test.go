@@ -2,6 +2,7 @@ package gameplay_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/matryer/is"
 
@@ -60,16 +61,18 @@ func TestRatedGameEndFillsTheRatingOutbox(t *testing.T) {
 	key, err := gs.g.RatingKey()
 	is.NoErr(err)
 
+	before := time.Now().Truncate(time.Second)
 	_, err = gameplay.HandleEvent(ctx, gs.stores, jesse, &pb.ClientGameplayEvent{
 		Type: pb.ClientGameplayEvent_RESIGN, GameId: gs.g.GameID(),
 	})
 	is.NoErr(err)
+	after := time.Now()
 	ended, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
 	is.NoErr(err)
 	is.Equal(len(ended.Quickdata.NewRatings), 2)
 
 	rows, err := gs.stores.DBPool.Query(ctx, `SELECT u.uuid, o.system_version, o.rating_key, o.lexicon,
-		o.rating_before, o.rating_after FROM rating_outbox o JOIN users u ON u.id = o.user_id
+		o.rating_before, o.rating_after, o.ended_at FROM rating_outbox o JOIN users u ON u.id = o.user_id
 		WHERE o.game_uuid = $1`, gs.g.GameID())
 	is.NoErr(err)
 	got := map[string][2]float64{}
@@ -77,7 +80,10 @@ func TestRatedGameEndFillsTheRatingOutbox(t *testing.T) {
 		var uuid, k, lex string
 		var sys int16
 		var b, a float64
-		is.NoErr(rows.Scan(&uuid, &sys, &k, &lex, &b, &a))
+		var endedAt time.Time
+		is.NoErr(rows.Scan(&uuid, &sys, &k, &lex, &b, &a, &endedAt))
+		// When the game ended: not 1970 (seconds read as milliseconds).
+		is.True(!endedAt.Before(before) && !endedAt.After(after))
 		is.Equal(sys, int16(1)) // the system rating games now (no setting: v1)
 		is.Equal(k, string(key))
 		is.Equal(lex, gs.g.GameReq.Lexicon)
