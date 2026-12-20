@@ -54,10 +54,11 @@ type Store interface {
 	// stats in a variant from their current ones, with both profiles locked,
 	// so that concurrent updates for a player don't undo each other. The
 	// function gets the current values (nil if none yet) and returns the new.
-	// UpdateRatings leaves a player's rating as it is if rate returns nil for
-	// them.
+	// UpdateRatings leaves a player's rating as it is if rate returns no After
+	// for them. Given a record, it also writes each change to the ratings
+	// outbox, in the same transaction, for the rating history.
 	UpdateRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-		rate func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error)) error
+		record *entity.RatingRecord, rate func(r0, r1 *entity.SingleRating) (entity.RatedGame, error)) error
 	UpdateStats(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
 		add func(s0, s1 *entity.Stats) (*entity.Stats, *entity.Stats, error)) error
 	// GetProfileStats returns all of the user's profile stats, which the

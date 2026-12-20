@@ -238,6 +238,15 @@ type EmailChange struct {
 	ChangedBy int32
 }
 
+type FinishedGame struct {
+	GameUuid      string
+	QueuedAt      pgtype.Timestamptz
+	ExportedAt    pgtype.Timestamptz
+	Attempts      int32
+	LastError     string
+	NextAttemptAt pgtype.Timestamptz
+}
+
 type Following struct {
 	UserID     pgtype.Int4
 	FollowerID pgtype.Int4
@@ -595,6 +604,23 @@ type PuzzleVote struct {
 	UserID    int64
 	Vote      pgtype.Int4
 	CreatedAt pgtype.Timestamptz
+}
+
+type RatingOutbox struct {
+	ID              int64
+	GameUuid        string
+	UserID          int32
+	SystemVersion   int16
+	RatingKey       string
+	Lexicon         string
+	Variant         string
+	TimeControl     string
+	RatingBefore    float64
+	RatingAfter     float64
+	RdAfter         float64
+	VolatilityAfter float64
+	EndedAt         pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
 }
 
 type Registrant struct {

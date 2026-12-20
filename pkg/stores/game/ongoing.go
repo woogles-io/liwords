@@ -32,10 +32,15 @@ import (
 //
 // A finished game is not ongoing, so ending one deletes the row -- in the same
 // transaction that records the outcome, so a game can never be absent from
-// `games` results and present in the listings at the same time.
+// `games` results and present in the listings at the same time. The same
+// transaction queues it for what follows its end (pkg/finishedgames):
+// archiving, its stats, freeing its turn rows. A game can't end without it.
 func syncOngoingGame(ctx context.Context, q *models.Queries, g *entity.Game) error {
 	if g.Playing() == macondopb.PlayState_GAME_OVER || g.GameEndReason != pb.GameEndReason_NONE {
-		return q.DeleteOngoingGame(ctx, g.GameID())
+		if err := q.DeleteOngoingGame(ctx, g.GameID()); err != nil {
+			return err
+		}
+		return q.QueueFinishedGame(ctx, g.GameID())
 	}
 	params, err := ongoingParams(g)
 	if err != nil {

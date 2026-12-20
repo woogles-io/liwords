@@ -15,6 +15,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/user"
 	pkguser "github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
+	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 // newLiveGame creates a game as game creation does, with known racks, and
@@ -107,4 +108,62 @@ func TestShadowLogsWithoutAContextLogger(t *testing.T) {
 	ctx := zerolog.New(&own).WithContext(context.Background())
 	shadowLogger(ctx).Warn().Msg("live-history-mismatch")
 	is.True(strings.Contains(own.String(), "live-history-mismatch"))
+}
+
+// Saving a game that just ended queues it for the finished-games job, in the
+// same transaction; a live game isn't queued, nor is one already archived.
+func TestEndingAGameQueuesIt(t *testing.T) {
+	is := is.New(t)
+	ustore, gstore := recreateDB()
+	defer gstore.Disconnect()
+	defer ustore.(*user.DBStore).Disconnect()
+	ctx := testCtx()
+
+	queued := func(id string) int {
+		var n int
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT count(*) FROM finished_games WHERE game_uuid = $1`, id).Scan(&n))
+		return n
+	}
+	id := newLiveGame(t, gstore, ustore)
+	g, err := gstore.Get(ctx, id)
+	is.NoErr(err)
+	playWord(t, gstore, g, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, g))
+	is.Equal(queued(id), 0) // live
+
+	g.SetGameEndReason(pb.GameEndReason_RESIGNED)
+	is.NoErr(gstore.Set(ctx, g))
+	is.Equal(queued(id), 1)
+	is.NoErr(gstore.Set(ctx, g)) // saved again
+	is.Equal(queued(id), 1)
+
+	// Done with: archived, its row gone. Saving it again doesn't queue it.
+	is.NoErr(gstore.CommitArchival(ctx, id, "archive/"+id, 1))
+	_, err = gstore.dbPool.Exec(ctx, `DELETE FROM finished_games WHERE game_uuid = $1`, id)
+	is.NoErr(err)
+	is.NoErr(gstore.Set(ctx, g))
+	is.Equal(queued(id), 0)
+}
+
+// Archival records the key and leaves the turn rows: the finished-games job
+// deletes them once it is done with the game.
+func TestCommitArchivalKeepsTurnRows(t *testing.T) {
+	is := is.New(t)
+	ustore, gstore := recreateDB()
+	defer gstore.Disconnect()
+	defer ustore.(*user.DBStore).Disconnect()
+	ctx := testCtx()
+
+	id := newLiveGame(t, gstore, ustore)
+	g, err := gstore.Get(ctx, id)
+	is.NoErr(err)
+	playWord(t, gstore, g, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, g))
+	is.NoErr(gstore.CommitArchival(ctx, id, "archive/"+id, 1))
+	var n int
+	var key string
+	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT count(*) FROM game_turns WHERE game_uuid = $1`, id).Scan(&n))
+	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT history_s3_key FROM games WHERE uuid = $1`, id).Scan(&key))
+	is.Equal(n, 1)
+	is.Equal(key, "archive/"+id)
 }

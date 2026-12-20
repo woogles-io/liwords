@@ -283,9 +283,9 @@ func TestMod(t *testing.T) {
 	is.NoErr(err)
 	variant := entity.VariantKey("burrito")
 	deleterRating := &entity.SingleRating{Rating: 1777, RatingDeviation: 60, Volatility: 0.06}
-	err = us.UpdateRatings(ctx, "Deleter", "Sandbagger", variant,
-		func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-			return deleterRating, entity.NewDefaultRating(false), nil
+	err = us.UpdateRatings(ctx, "Deleter", "Sandbagger", variant, nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{deleterRating, entity.NewDefaultRating(false)}}, nil
 		})
 	is.NoErr(err)
 	err = us.UpdateStats(ctx, "Deleter", "Sandbagger", variant,

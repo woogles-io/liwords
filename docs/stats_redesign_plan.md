@@ -1,8 +1,10 @@
 # Game stats redesign: audit, ClickHouse, new stats surfaces
 
-Status: plan (2026-11-24), updated 2026-12-15. Step 0 is done (#2380,
-#2381: `liststats` is gone). The ClickHouse box is built
-(`docs/clickhouse_runbook.md`), and step 1 (schema and client) is in review. Tracks issue #2172 and the stats
+Status: plan (2026-11-24), updated 2026-12-19. Done: step 0 (#2380, #2381:
+`liststats` is gone), the ClickHouse box (`docs/clickhouse_runbook.md`),
+step 1 (schema and client, #2467, live 2026-12-19). In review: step 2
+(`pkg/gamestats`, #2482) and step 3 (the exports and the ratings outbox).
+Tracks issue #2172 and the stats
 nodes of `docs/mikado/remove-game-caches.dot` (`StatsAudit`,
 `ClickHouseServer`, `StatsWriterToClickhouse`, `StatsBackfill`,
 `StatsReadersOnClickhouse`). Rating history lives in this plan's
@@ -437,28 +439,50 @@ The queries that cross players:
   "most-played bingos in CSW24"): one month of turns is ~9M rows. That is well
   under a second on 2 vCPU.
 
-### Getting rows in: one exporter, run live and as the backfill
+### Getting rows in: the finished-games outbox, and the backfill
 
-**A `jobs` schedule, `stats_export`, every minute:**
+Decided 2026-12-19: an outbox decides what happens to a finished game --
+whether it is archived to S3, its stats exported to ClickHouse, its turn rows
+deleted. Built in `pkg/finishedgames`.
 
-1. Read `game_players` rows with `updated_at > watermark − 1h`. They are
-   written at game end; `idx_game_players_updated_at` exists.
-2. Load each game's history: the `history` bytea while it exists, the S3
-   archive after.
-3. Run `pkg/gamestats` on it and batch-insert into ClickHouse.
-4. Advance the watermark.
+**`finished_games`**, a row per finished game, is written in the transaction
+that ends it (`GameStore.Set`, with its `ongoing_games` row deleted). A league
+penalty queues a game again (`PenalizePlayerSeasonGames`), to re-export it
+with its new result.
 
-**Why this is safe:**
+**The `finished_games` job**, every minute, takes each due row through the
+steps its game needs:
 
-- The 1 h overlap and `ReplacingMergeTree` make re-exports harmless.
-- A cheater-results update (`UPDATE game_players` in `leagues.sql`) re-exports
-  the game, which is what we want.
-- No outbox table is needed, and the game-end hot path does nothing.
+1. **Archive** to S3 (`HistoryArchiver.ArchiveAndCleanup`: built from the
+   turn rows, checked, uploaded, key recorded). Not for a cancelled game.
+   This replaces archiving in the background at game end and the hourly
+   `archive_sweep`; a finished game is in S3 within about a minute.
+2. **Export** its stats to ClickHouse, for a rated game (decided 2026-12-19;
+   casual games aren't exported) when ClickHouse is configured, read from its
+   turn rows (not S3, decided 2026-12-19). `result_adjusted` is set when the
+   official scores (`game_players`) differ from the board's, which only a
+   league penalty does. Only a game requeued after its turn rows went is read
+   from the history bytea, with its players matched by UUID.
+3. **Done:** its row and its turn rows are deleted in one statement -- only
+   the row as it was read, so a penalty that queued it again meanwhile keeps
+   it for the next run.
+
+A step that fails leaves the row, with the error, for a retry after a minute
+doubling to six hours. Each step is safe to repeat: an archived game isn't
+archived again, and stats rows written again replace themselves.
+
+**Open:** once the history bytea is gone, a game penalized after its turn rows
+were deleted can't be recomputed; the export will then rewrite only its result
+columns from its rows already in ClickHouse.
+
+**`rating_export`** moves the oldest ratings outbox rows (5,000 a run) to
+`rating_history`, then deletes them. Cut off between the two, it sends them
+again next run, and they replace themselves.
 
 **The backfill** is the same function over all games before the exporter's
 first watermark, run as `cmd/backfill-stats`:
 
-- **Order:** the exporter goes on first, so no game finishing during the
+- **Order:** the outbox goes on first, so no game finishing during the
   backfill is missed. This keeps the mikado graph's order.
 - **Source:** read `history` in id batches from the database, not S3, while the
   bytea exists. Stay out of the daily `pg_dump` window.

@@ -83,6 +83,15 @@ RETURNING ready_flag;
 -- name: DeleteOngoingGame :exec
 DELETE FROM ongoing_games WHERE game_uuid = @game_uuid;
 
+-- name: QueueFinishedGame :exec
+-- A game that just ended, for the finished-games job (pkg/finishedgames): in
+-- the transaction that ends it. Not once it's archived: saving a game the
+-- job is done with doesn't queue it again.
+INSERT INTO finished_games (game_uuid)
+SELECT @game_uuid::text
+ WHERE NOT EXISTS (SELECT 1 FROM games g WHERE g.uuid = @game_uuid AND g.history_s3_key IS NOT NULL)
+ON CONFLICT (game_uuid) DO NOTHING;
+
 -- name: CountOngoingGames :one
 SELECT COUNT(*)::int FROM ongoing_games;
 

@@ -129,8 +129,8 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	// turns from after it. See the comment on GetGameWithTurns.
 	//
 	// A live game's position is rebuilt from its turn rows, so they always
-	// come with the row. A finished game has none: they are deleted when it is
-	// archived.
+	// come with the row. A finished game keeps them only until the
+	// finished_games job is done with it (pkg/finishedgames).
 	withTurns := true
 	row, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
 		WithTurns: withTurns,
@@ -1000,8 +1000,11 @@ func (s *DBStore) DeleteTurns(ctx context.Context, gameUUID string) error {
 	return s.queries.DeleteGameTurns(ctx, gameUUID)
 }
 
-// CommitArchival atomically sets history_s3_key on the games row and deletes
-// all game_turns rows for the game. Must only be called after a confirmed S3 upload.
+// CommitArchival sets history_s3_key on the games row, once the turn rows it
+// was built from are checked to be the ones uploaded. It leaves the turn rows:
+// the finished-games job (pkg/finishedgames) deletes them once the game's
+// stats are read from them too. Must only be called after a confirmed S3
+// upload.
 func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error {
 	return withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
 		// The rows were read, assembled and uploaded before this ran, and the
@@ -1023,7 +1026,7 @@ func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key str
 		}); err != nil {
 			return err
 		}
-		return q.DeleteGameTurns(ctx, gameUUID)
+		return nil
 	})
 }
 

@@ -313,11 +313,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	// send each player their new profile with updated ratings.
 	sendProfileUpdate(ctx, g, users)
 
-	// Last, as nothing here changes g after this. The upload is too slow to
-	// make the players and the game's lock wait for it.
-	if stores.GameHistoryArchiver != nil {
-		stores.GameHistoryArchiver.ArchiveInBackground(ctx, g)
-	}
+	// Archiving it to S3, its stats and freeing its turn rows follow from the
+	// finished_games row saving it queued (pkg/finishedgames).
 
 	return nil
 }
@@ -460,11 +457,9 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 		return err
 	}
 
-	// CANCELLED games never started (no events), so there is nothing to archive.
-	// The maintenance task deletes them from the DB after 2 days.
-	if stores.GameHistoryArchiver != nil && gameEndReason == pb.GameEndReason_ABORTED {
-		stores.GameHistoryArchiver.ArchiveInBackground(ctx, g)
-	}
+	// Saving it queued it for the finished_games job (pkg/finishedgames),
+	// which archives an aborted game; a cancelled one never started, so has
+	// nothing to archive. The maintenance task deletes those after 2 days.
 
 	// Insert game_players entries for ABORTED games (but not CANCELLED)
 	if gameEndReason == pb.GameEndReason_ABORTED {

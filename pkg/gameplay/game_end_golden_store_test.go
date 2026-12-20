@@ -12,9 +12,9 @@ import (
 
 func seedRatings(ctx context.Context, st *stores.Stores, p0, p1 string, variant entity.VariantKey,
 	r0, r1 *entity.SingleRating) error {
-	return st.UserStore.UpdateRatings(ctx, p0, p1, variant,
-		func(_, _ *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-			return r0, r1, nil
+	return st.UserStore.UpdateRatings(ctx, p0, p1, variant, nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{r0, r1}}, nil
 		})
 }
 

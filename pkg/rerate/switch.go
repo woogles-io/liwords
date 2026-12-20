@@ -332,10 +332,12 @@ func rateGap(ctx context.Context, pool *pgxpool.Pool, d *Data, opts ExtractOptio
 			us[i] = u
 		}
 		key := d2.Keys[t.g.Key]
-		err := users.UpdateRatings(ctx, us[0].UUID, us[1].UUID, key,
-			func(r0, r1 *entity.SingleRating) (*entity.SingleRating, *entity.SingleRating, error) {
-				_, after, err := sys.RateGame([2]*entity.SingleRating{r0, r1}, us[:], key, t.spread, t.end)
-				return after[0], after[1], err
+		// No outbox record: the rating history of a system's switch comes
+		// from its replay, which covers these games too.
+		err := users.UpdateRatings(ctx, us[0].UUID, us[1].UUID, key, nil,
+			func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
+				before, after, err := sys.RateGame([2]*entity.SingleRating{r0, r1}, us[:], key, t.spread, t.end)
+				return entity.RatedGame{Before: before, After: after}, err
 			})
 		if errors.Is(err, gameplay.ErrBotsNotRated) || errors.Is(err, gameplay.ErrNoFixedRating) {
 			continue
