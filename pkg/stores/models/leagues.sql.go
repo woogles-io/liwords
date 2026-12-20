@@ -2896,8 +2896,7 @@ requeue AS (
 )
 UPDATE games g
 SET winner_idx = CASE WHEN g.player0_id = $1 THEN 1 ELSE 0 END,
-    loser_idx = CASE WHEN g.player0_id = $1 THEN 0 ELSE 1 END,
-    updated_at = NOW()
+    loser_idx = CASE WHEN g.player0_id = $1 THEN 0 ELSE 1 END
 FROM games_to_penalize gtp
 WHERE g.uuid = gtp.game_uuid
 `
@@ -2914,6 +2913,8 @@ type PenalizePlayerSeasonGamesParams struct {
 // and updates the games table winner_idx/loser_idx for flipped results.
 // Their stats are exported again, with the result changed
 // (pkg/finishedgames).
+// games.updated_at stays when the game ended: the stats database dates the
+// game by it, and the re-export the penalty queues must match the first.
 func (q *Queries) PenalizePlayerSeasonGames(ctx context.Context, arg PenalizePlayerSeasonGamesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, penalizePlayerSeasonGames, arg.CheaterID, arg.SeasonID)
 	if err != nil {

@@ -147,13 +147,19 @@ func adjusted(g models.GamesForStatsRow, players [2]gamestats.Player, board []in
 	return false
 }
 
-// endedAt is a game's last move, which nothing rewrites (it is in the
-// tables' sorting keys); games.updated_at only if the timers lack it.
+// endedAt is when the server ended the game: games.updated_at, written by
+// the save that ended it. Not the timers' last update, which is the last
+// move: a game lost on time or forfeited ends minutes, or for
+// correspondence days, after it. It is in the tables' sorting keys, so it
+// must not change when a game is exported again: once a native game has
+// ended, a save keeps its updated_at (UpdateGame), and a league penalty
+// leaves it (PenalizePlayerSeasonGames). The last move only for a row
+// without updated_at.
 func endedAt(g models.GamesForStatsRow) time.Time {
-	if g.Timers.TimeOfLastUpdate > 0 {
-		return time.UnixMilli(g.Timers.TimeOfLastUpdate).UTC()
+	if g.UpdatedAt.Valid {
+		return g.UpdatedAt.Time.UTC()
 	}
-	return g.UpdatedAt.Time.UTC()
+	return time.UnixMilli(g.Timers.TimeOfLastUpdate).UTC()
 }
 
 func (j *Job) distribution(req *pb.GameRequest) *tilemapping.LetterDistribution {

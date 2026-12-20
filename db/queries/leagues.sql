@@ -982,10 +982,11 @@ requeue AS (
        SET queued_at = NOW(), exported_at = NULL, attempts = 0,
            last_error = '', next_attempt_at = NOW()
 )
+-- games.updated_at stays when the game ended: the stats database dates the
+-- game by it, and the re-export the penalty queues must match the first.
 UPDATE games g
 SET winner_idx = CASE WHEN g.player0_id = @cheater_id THEN 1 ELSE 0 END,
-    loser_idx = CASE WHEN g.player0_id = @cheater_id THEN 0 ELSE 1 END,
-    updated_at = NOW()
+    loser_idx = CASE WHEN g.player0_id = @cheater_id THEN 0 ELSE 1 END
 FROM games_to_penalize gtp
 WHERE g.uuid = gtp.game_uuid;
 
