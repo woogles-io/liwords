@@ -61,22 +61,18 @@ Both are accepted from 10.0.0.0/16 and the tunnel.
 
 ## Checking on it
 
-How far the stats export has got, and the rows behind it:
+What the finished-games job has waiting (Postgres), and the rows it wrote:
 
 ```bash
-ssh woogles-clickhouse 'clickhouse-client -q "SELECT name, watermark, updated_at FROM woogles.export_state FINAL"'
+bin/proddb -c "SELECT count(*), min(queued_at), max(attempts) FROM finished_games"
+bin/proddb -c "SELECT game_uuid, attempts, last_error FROM finished_games WHERE attempts > 0 LIMIT 20"
 ssh woogles-clickhouse 'clickhouse-client -q "SELECT count() FROM woogles.player_games"'
 ```
 
-The API logs `stats-exported` and `ratings-exported` for each run that moved
-something; a failing run is a `job.run` trace with `job.outcome` other than
+The API logs `finished-games-run` (with counts) and `ratings-exported` for
+each run that did something, and `finished-game-step-failed` for a step that
+failed. A failing run is a `job.run` trace with `job.outcome` other than
 `done`.
-
-```bash
-ssh woogles-clickhouse 'systemctl is-active clickhouse-server; df -h /var/lib/clickhouse'
-curl -s http://clickhouse.woogles.io:8123/ping        # "Ok." (over the tunnel)
-ssh woogles-clickhouse 'clickhouse-client -q "SELECT event_time, query_duration_ms, exception FROM system.query_log WHERE exception != '"''"' ORDER BY event_time DESC LIMIT 10"'
-```
 
 Grow it when:
 - memory errors appear in `system.query_log`: t4g.large;

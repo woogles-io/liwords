@@ -66,7 +66,7 @@ func TestMigrate(t *testing.T) {
 	for _, tb := range tables {
 		got[tb.Name] = tb.Engine
 	}
-	for _, name := range []string{"player_games", "turns", "rating_history", "rating_systems", "game_analysis", "export_state", "schema_migrations"} {
+	for _, name := range []string{"player_games", "turns", "rating_history", "rating_systems", "game_analysis", "schema_migrations"} {
 		is.Equal(got[name], "ReplacingMergeTree")
 	}
 

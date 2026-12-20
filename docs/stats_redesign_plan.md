@@ -439,58 +439,41 @@ The queries that cross players:
   "most-played bingos in CSW24"): one month of turns is ~9M rows. That is well
   under a second on 2 vCPU.
 
-### Getting rows in: one exporter, run live and as the backfill
+### Getting rows in: the finished-games outbox, and the backfill
 
-Built in `pkg/statsexport` as two `jobs` schedules, every minute
-(`cmd/liwords-api/jobs.go`). Both do nothing until ClickHouse is configured
-and its migrations have applied.
+Decided 2026-12-19: an outbox decides what happens to a finished game --
+whether it is archived to S3, its stats exported to ClickHouse, its turn rows
+deleted. Built in `pkg/finishedgames`.
 
-**`stats_export`:**
+**`finished_games`**, a row per finished game, is written in the transaction
+that ends it (`GameStore.Set`, with its `ongoing_games` row deleted). A league
+penalty queues a game again (`PenalizePlayerSeasonGames`), to re-export it
+with its new result.
 
-1. Read the finished games whose `game_players` rows changed after the
-   watermark, less five minutes: at most 2,000 a run, oldest first. Those rows
-   are written when a game ends, and again when a league penalty changes its
-   result; `idx_game_players_updated_at` serves the read.
-2. **Rated games only** (decided 2026-12-19): casual ones are passed over.
-3. Load each game from its **turn rows** (the events; final scores are each
-   player's last running total), its request, players, timers, official
-   winner and official scores (`game_players`). Not from S3 (decided
-   2026-12-19). Only a game whose rows were deleted before the export read it
-   -- one that finished before the export started -- comes from the history
-   bytea, with its players matched by UUID (`player0_id` isn't always the
-   history's first player in old games).
-4. Run `pkg/gamestats` and insert the rows; `result_adjusted` is set when the
-   official scores differ from the board's, which only a league penalty does.
-5. Only then move the watermark, which is kept in ClickHouse
-   (`export_state`): restoring ClickHouse from a snapshot rolls it back with
-   the rows, and the export fills the gap, where a Postgres copy would say the
-   missing rows were there.
-6. Delete the turn rows of games that are archived and read (all their
-   `game_players` rows at or before the watermark). **With the export on,
-   archival leaves a finished game's turn rows** (`SetKeepTurnsForStats`),
-   since they are what the export reads; this is what deletes them. Every run
-   does it, so a game read before it was archived is freed by a later run.
-   Each run looks at the games read in the hour before the watermark, through
-   `idx_game_players_updated_at` (about 10 ms on production); once an hour it
-   looks at every finished game with turn rows (those without an
-   `ongoing_games` row, about 30 ms), which catches one archived later than
-   that. Reading all of `game_turns` and looking up each game, nearly all
-   live, took 73 ms.
+**The `finished_games` job**, every minute, takes each due row through the
+steps its game needs:
 
-**Why this is safe:**
+1. **Archive** to S3 (`HistoryArchiver.ArchiveAndCleanup`: built from the
+   turn rows, checked, uploaded, key recorded). Not for a cancelled game.
+   This replaces archiving in the background at game end and the hourly
+   `archive_sweep`; a finished game is in S3 within about a minute.
+2. **Export** its stats to ClickHouse, for a rated game (decided 2026-12-19;
+   casual games aren't exported) when ClickHouse is configured, read from its
+   turn rows (not S3, decided 2026-12-19). `result_adjusted` is set when the
+   official scores (`game_players`) differ from the board's, which only a
+   league penalty does. Only a game requeued after its turn rows went is read
+   from the history bytea, with its players matched by UUID.
+3. **Done:** its row and its turn rows are deleted in one statement -- only
+   the row as it was read, so a penalty that queued it again meanwhile keeps
+   it for the next run.
 
-- A run cut off anywhere, or ClickHouse down, leaves the watermark where it
-  was: the games are exported again, and `ReplacingMergeTree` keeps one copy.
-  Their turn rows wait meanwhile.
-- The five-minute overlap covers rows that commit a moment after the time
-  they carry. (The first draft said an hour; that re-exported every game
-  sixty times.)
-- A league penalty (`UPDATE game_players` in `leagues.sql`) re-exports the
-  game, with the official result. **Open:** once the history bytea is gone, a
-  game penalized after its turn rows were freed can't be recomputed; the
-  export will then need to rewrite only its result columns from the rows
-  already in ClickHouse.
-- Nothing is written at game end for it.
+A step that fails leaves the row, with the error, for a retry after a minute
+doubling to six hours. Each step is safe to repeat: an archived game isn't
+archived again, and stats rows written again replace themselves.
+
+**Open:** once the history bytea is gone, a game penalized after its turn rows
+were deleted can't be recomputed; the export will then rewrite only its result
+columns from its rows already in ClickHouse.
 
 **`rating_export`** moves the oldest ratings outbox rows (5,000 a run) to
 `rating_history`, then deletes them. Cut off between the two, it sends them
@@ -499,7 +482,7 @@ again next run, and they replace themselves.
 **The backfill** is the same function over all games before the exporter's
 first watermark, run as `cmd/backfill-stats`:
 
-- **Order:** the exporter goes on first, so no game finishing during the
+- **Order:** the outbox goes on first, so no game finishing during the
   backfill is missed. This keeps the mikado graph's order.
 - **Source:** read `history` in id batches from the database, not S3, while the
   bytea exists. Stay out of the daily `pg_dump` window.

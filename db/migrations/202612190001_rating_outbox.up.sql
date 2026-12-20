@@ -1,6 +1,6 @@
 BEGIN;
 
--- New ratings on their way to ClickHouse's rating_history (pkg/statsexport):
+-- New ratings on their way to ClickHouse's rating_history (pkg/finishedgames):
 -- written in the transaction that rates a game (UpdateRatings), deleted once
 -- ClickHouse has them. Postgres keeps no rating history: each player's
 -- current rating is in profiles, and the history is in ClickHouse.
@@ -21,9 +21,31 @@ CREATE TABLE rating_outbox (
     created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- The stats export reads finished games by when their game_players rows last
--- changed. Production has had this index since 2026-01 (made by hand: see
--- 202601250107); this makes it everywhere else.
-CREATE INDEX IF NOT EXISTS idx_game_players_updated_at ON game_players (updated_at);
+-- Finished games, each waiting for what happens to it after it ends
+-- (pkg/finishedgames): its history archived to S3, its stats exported to
+-- ClickHouse if it is rated, and then its turn rows deleted, which it is read
+-- from until then. Written in the transaction that ends the game
+-- (GameStore.Set); a league penalty queues a game again, to re-export it.
+-- A row goes when all of that is done, so this only holds the games in
+-- between.
+CREATE TABLE finished_games (
+    game_uuid       TEXT PRIMARY KEY,
+    queued_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    exported_at     TIMESTAMPTZ,      -- its stats in ClickHouse, or none to export
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT NOT NULL DEFAULT '',
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX finished_games_due_idx ON finished_games (next_attempt_at);
+
+-- Finished games that still have turn rows: those whose archival hadn't
+-- finished when this ran, which it used to do in the background at game end.
+INSERT INTO finished_games (game_uuid)
+SELECT DISTINCT t.game_uuid
+  FROM game_turns t
+  JOIN games g ON g.uuid = t.game_uuid
+ WHERE g.game_end_reason <> 0
+ON CONFLICT (game_uuid) DO NOTHING;
 
 COMMIT;

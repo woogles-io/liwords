@@ -2886,6 +2886,13 @@ opponent_update AS (
     WHERE gp.game_uuid = gtp.game_uuid
       AND gp.opponent_id = $1
     RETURNING gp.game_uuid
+),
+requeue AS (
+    INSERT INTO finished_games (game_uuid)
+    SELECT game_uuid FROM games_to_penalize
+    ON CONFLICT (game_uuid) DO UPDATE
+       SET queued_at = NOW(), exported_at = NULL, attempts = 0,
+           last_error = '', next_attempt_at = NOW()
 )
 UPDATE games g
 SET winner_idx = CASE WHEN g.player0_id = $1 THEN 1 ELSE 0 END,
@@ -2905,6 +2912,8 @@ type PenalizePlayerSeasonGamesParams struct {
 // Only applies to games where the cheater didn't already lose by >= 100 points.
 // Updates game_players rows for both the cheater and their opponents,
 // and updates the games table winner_idx/loser_idx for flipped results.
+// Their stats are exported again, with the result changed
+// (pkg/finishedgames).
 func (q *Queries) PenalizePlayerSeasonGames(ctx context.Context, arg PenalizePlayerSeasonGamesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, penalizePlayerSeasonGames, arg.CheaterID, arg.SeasonID)
 	if err != nil {

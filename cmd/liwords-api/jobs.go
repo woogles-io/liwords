@@ -13,12 +13,12 @@ import (
 	"github.com/woogles-io/liwords/pkg/bus"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/emailer"
+	"github.com/woogles-io/liwords/pkg/finishedgames"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/jobs"
 	"github.com/woogles-io/liwords/pkg/maintenance"
 	"github.com/woogles-io/liwords/pkg/notify"
 	"github.com/woogles-io/liwords/pkg/outbox"
-	"github.com/woogles-io/liwords/pkg/statsexport"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -44,9 +44,9 @@ type jobDeps struct {
 	// tournaments and copPairer pair COP rounds (pair_round).
 	tournaments tournament.TournamentStore
 	copPairer   tournament.COPPairer
-	// stats moves finished games and new ratings to the stats database; nil
-	// when there is none (no CLICKHOUSE_ADDR).
-	stats *statsexport.Exporter
+	// finished takes finished games through archiving, their stats and
+	// freeing their turn rows, and moves new ratings to the stats database.
+	finished *finishedgames.Job
 }
 
 // vdoPollOffset is how long after each interval boundary the VDO poll runs.
@@ -90,7 +90,8 @@ func registerJobs(r *jobs.Runner, d jobDeps) error {
 	schedule("blog_rss", hourly, d.maintenance.BlogRSS)
 	schedule("sub_badges", hourly, d.maintenance.SubBadges)
 	schedule("league_hourly", hourly, d.maintenance.LeagueHourly)
-	schedule("archive_sweep", hourly, d.maintenance.ArchiveSweep)
+	// archive_sweep (maintenance.ArchiveSweep) is no longer scheduled: the
+	// finished_games job archives every finished game, and retries.
 	schedule("integrations_refresh", daily, d.maintenance.IntegrationsRefresh)
 	schedule("cancelled_games_cleanup", daily, d.maintenance.CancelledGamesCleanup)
 	schedule("monitoring_streams_cleanup", daily, d.maintenance.MonitoringStreamsCleanup)
@@ -117,12 +118,14 @@ func registerJobs(r *jobs.Runner, d jobDeps) error {
 	}
 	schedule("poll_vdo_streams", vdoExpr, d.vdo.PollActiveStreams)
 
-	// The stats database (pkg/statsexport): finished games from their
-	// game_players rows, and new ratings from the ratings outbox. Each run
-	// takes what's waiting; one cut off or failing leaves it for the next.
-	if d.stats != nil {
-		schedule("stats_export", "* * * * *", d.stats.ExportStats)
-		schedule("rating_export", "* * * * *", d.stats.ExportRatings)
+	// What follows a game's end (pkg/finishedgames), from the finished_games
+	// outbox: archiving it to S3, exporting a rated game's stats to the stats
+	// database, then freeing its turn rows. Each run takes what's waiting;
+	// one cut off or failing leaves it for the next. And new ratings, from
+	// the ratings outbox, to the stats database when there is one.
+	schedule("finished_games", "* * * * *", d.finished.Run)
+	if d.finished.HasStatsDatabase() {
+		schedule("rating_export", "* * * * *", d.finished.ExportRatings)
 	}
 	return nil
 }

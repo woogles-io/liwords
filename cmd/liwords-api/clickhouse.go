@@ -7,7 +7,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/config"
-	"github.com/woogles-io/liwords/pkg/statsexport"
+	"github.com/woogles-io/liwords/pkg/finishedgames"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 )
@@ -41,10 +41,12 @@ func openClickHouse(ctx context.Context, cfg *config.Config) (writer, reader *cl
 	return writer, reader
 }
 
-// statsExporter keeps the stats database up to date, or is nil without one.
-func statsExporter(s *stores.Stores, cfg *config.Config) *statsexport.Exporter {
-	if s.ClickHouse == nil {
-		return nil
+// finishedGames is the finished_games and rating_export jobs, with S3 and
+// the stats database where they are configured.
+func finishedGames(s *stores.Stores, cfg *config.Config) *finishedgames.Job {
+	var archiver finishedgames.Archiver
+	if s.GameHistoryArchiver != nil {
+		archiver = s.GameHistoryArchiver
 	}
-	return statsexport.New(s.Queries, s.ClickHouse, cfg.WGLConfig())
+	return finishedgames.New(s.Queries, s.GameStore, archiver, s.ClickHouse, cfg.WGLConfig())
 }

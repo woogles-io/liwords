@@ -972,6 +972,15 @@ opponent_update AS (
     WHERE gp.game_uuid = gtp.game_uuid
       AND gp.opponent_id = @cheater_id
     RETURNING gp.game_uuid
+),
+-- Their stats are exported again, with the result changed
+-- (pkg/finishedgames).
+requeue AS (
+    INSERT INTO finished_games (game_uuid)
+    SELECT game_uuid FROM games_to_penalize
+    ON CONFLICT (game_uuid) DO UPDATE
+       SET queued_at = NOW(), exported_at = NULL, attempts = 0,
+           last_error = '', next_attempt_at = NOW()
 )
 UPDATE games g
 SET winner_idx = CASE WHEN g.player0_id = @cheater_id THEN 1 ELSE 0 END,

@@ -91,9 +91,10 @@ func (h *HistoryArchiver) Wait(ctx context.Context) error {
 	}
 }
 
-// ArchiveAndCleanup is the single entry point for end-of-game archival.
-// On any error before a successful upload it returns without touching
-// game_turns or history_s3_key.
+// ArchiveAndCleanup is the single entry point for end-of-game archival: it
+// uploads the game's history and records its key. The finished_games job
+// (pkg/finishedgames) calls it, and deletes the turn rows once it is done
+// with the game. On any error it returns without touching history_s3_key.
 func (h *HistoryArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game) error {
 	l := log.Ctx(ctx)
 

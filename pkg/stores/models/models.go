@@ -238,6 +238,15 @@ type EmailChange struct {
 	ChangedBy int32
 }
 
+type FinishedGame struct {
+	GameUuid      string
+	QueuedAt      pgtype.Timestamptz
+	ExportedAt    pgtype.Timestamptz
+	Attempts      int32
+	LastError     string
+	NextAttemptAt pgtype.Timestamptz
+}
+
 type Following struct {
 	UserID     pgtype.Int4
 	FollowerID pgtype.Int4

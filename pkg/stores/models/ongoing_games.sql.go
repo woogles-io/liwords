@@ -714,6 +714,21 @@ func (q *Queries) ListStartedRealtimeGamePlayers(ctx context.Context) ([]ListSta
 	return items, nil
 }
 
+const queueFinishedGame = `-- name: QueueFinishedGame :exec
+INSERT INTO finished_games (game_uuid)
+SELECT $1::text
+ WHERE NOT EXISTS (SELECT 1 FROM games g WHERE g.uuid = $1 AND g.history_s3_key IS NOT NULL)
+ON CONFLICT (game_uuid) DO NOTHING
+`
+
+// A game that just ended, for the finished-games job (pkg/finishedgames): in
+// the transaction that ends it. Not once it's archived: saving a game the
+// job is done with doesn't queue it again.
+func (q *Queries) QueueFinishedGame(ctx context.Context, gameUuid string) error {
+	_, err := q.db.Exec(ctx, queueFinishedGame, gameUuid)
+	return err
+}
+
 const setOngoingGameReady = `-- name: SetOngoingGameReady :one
 UPDATE ongoing_games
 SET ready_flag = ready_flag | (1 << $1::integer),
