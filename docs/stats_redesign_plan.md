@@ -496,6 +496,23 @@ themselves, so overlapping the outbox, or a rerun, is harmless:
   sample saw 23 lexicons, including NWL18, CSW19, RD28 and OSPS49. Where a KWG
   is gone, write `phony = NULL` rather than guess.
 
+**When a game ended** is `games.updated_at`, one source for every game, old
+and new. The save that ends a native game sets it; after that no save moves
+it (`UpdateGame` keeps it once `game_end_reason` is set), and a league
+penalty leaves it. `player_games` and `turns` are sorted and partitioned by
+it, so it must never change for a game: a re-export with another value adds
+rows instead of replacing them. Not the timers' last update: that is the last
+move, and a game lost on time ends a median of 13 minutes later.
+
+**When the games table is slimmed** (dump/restore): add `ended_at`, filled
+from `updated_at` in the copy, switch the export to it, and let `updated_at`
+mean "last saved" again. Filling it in place now would rewrite the 19 GB heap
+for nothing. A slimmed row is still written when a game ends, and the export
+reads it: `uuid`, the player ids, `type`, `game_request`, `game_end_reason`,
+`winner_idx`/`loser_idx`, `updated_at` (or `ended_at`), `history_s3_key`, and
+the tournament/league ids. Moves come from the turn rows, kept until the job
+has exported and archived the game; official scores from `game_players`.
+
 ### Rating history
 
 **Status (2026-12-15):** v2 went live 2026-11-30 at 03:27:22 UTC. ClickHouse

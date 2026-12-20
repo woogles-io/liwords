@@ -268,17 +268,18 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 }
 
 type pgRow struct {
-	UserID         uint32 `ch:"user_id"`
-	Result         string `ch:"result"`
-	ResultAdjusted bool   `ch:"result_adjusted"`
-	Score          int16  `ch:"score"`
-	WentFirst      bool   `ch:"went_first"`
+	UserID         uint32    `ch:"user_id"`
+	Result         string    `ch:"result"`
+	ResultAdjusted bool      `ch:"result_adjusted"`
+	Score          int16     `ch:"score"`
+	WentFirst      bool      `ch:"went_first"`
+	EndedAt        time.Time `ch:"ended_at"`
 }
 
 func (e *env) playerGames(t *testing.T, id string) []pgRow {
 	t.Helper()
 	var rows []pgRow
-	if err := e.ch.Select(e.ctx, &rows, `SELECT user_id, result, result_adjusted, score, went_first
+	if err := e.ch.Select(e.ctx, &rows, `SELECT user_id, result, result_adjusted, score, went_first, ended_at
 		FROM player_games FINAL WHERE game_uuid = ? ORDER BY went_first DESC`, id); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +334,8 @@ func TestRatedGame(t *testing.T) {
 	is.Equal(e.s3.calls, []string{"rated"})
 	rows := e.playerGames(t, "rated")
 	is.Equal(len(rows), 2)
+	// When the server ended it, not the last move.
+	is.True(rows[0].EndedAt.Equal(time.Date(2026, 12, 19, 11, 59, 0, 0, time.UTC)))
 	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"])) // she moved first
 	is.Equal(rows[0].Result, "loss")
 	is.Equal(rows[1].Result, "win")
@@ -461,6 +464,9 @@ func TestLeaguePenaltyRequeues(t *testing.T) {
 
 	is.NoErr(j.Run(e.ctx))
 	rows := e.playerGames(t, "league")
+	// Replaced, not added beside: the penalty left the game's end alone.
+	is.Equal(len(rows), 2)
+	is.True(rows[0].EndedAt.Equal(time.Date(2026, 12, 19, 11, 59, 0, 0, time.UTC)))
 	is.Equal(rows[0].Result, "win")
 	is.Equal(rows[1].Result, "loss")
 	is.True(rows[0].ResultAdjusted)

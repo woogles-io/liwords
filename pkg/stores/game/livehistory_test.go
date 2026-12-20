@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/matryer/is"
 	"github.com/rs/zerolog"
@@ -124,18 +125,32 @@ func TestEndingAGameQueuesIt(t *testing.T) {
 		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT count(*) FROM finished_games WHERE game_uuid = $1`, id).Scan(&n))
 		return n
 	}
+	updatedAt := func(id string) time.Time {
+		var at time.Time
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT updated_at FROM games WHERE uuid = $1`, id).Scan(&at))
+		return at
+	}
 	id := newLiveGame(t, gstore, ustore)
 	g, err := gstore.Get(ctx, id)
 	is.NoErr(err)
 	playWord(t, gstore, g, "8E", "AGUE")
 	is.NoErr(gstore.Set(ctx, g))
 	is.Equal(queued(id), 0) // live
+	live := updatedAt(id)
+	time.Sleep(20 * time.Millisecond)
+	is.NoErr(gstore.Set(ctx, g))
+	is.True(updatedAt(id).After(live)) // a live game's moves with each save
 
+	time.Sleep(20 * time.Millisecond)
 	g.SetGameEndReason(pb.GameEndReason_RESIGNED)
 	is.NoErr(gstore.Set(ctx, g))
 	is.Equal(queued(id), 1)
+	ended := updatedAt(id)
+	is.True(ended.After(live)) // the save that ends it sets it
+	time.Sleep(20 * time.Millisecond)
 	is.NoErr(gstore.Set(ctx, g)) // saved again
 	is.Equal(queued(id), 1)
+	is.True(updatedAt(id).Equal(ended)) // and no later save moves it
 
 	// Done with: archived, its row gone. Saving it again doesn't queue it.
 	is.NoErr(gstore.CommitArchival(ctx, id, "archive/"+id, 1))
