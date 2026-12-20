@@ -455,22 +455,6 @@ func TestLeaguePenaltyRequeues(t *testing.T) {
 	is.Equal(len(e.s3.calls), 1)
 }
 
-// A game ended since games.ended_at exists is dated by it, not by its
-// updated_at.
-func TestEndedAt(t *testing.T) {
-	is := is.New(t)
-	e := setup(t)
-	e.insert(t, testGame{id: "g", reason: pb.GameEndReason_TIME, winner: 1})
-	ended := time.Date(2026, 12, 19, 12, 0, 30, 0, time.UTC)
-	_, err := e.pool.Exec(e.ctx, `UPDATE games SET ended_at = $1::timestamptz, updated_at = $1::timestamptz + interval '1 hour'
-		WHERE uuid = 'g'`, ended)
-	is.NoErr(err)
-	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))
-	rows := e.playerGames(t, "g")
-	is.Equal(len(rows), 2)
-	is.True(rows[0].EndedAt.Equal(ended))
-}
-
 // A run that read a game before a penalty queued it again leaves the new
 // row for the next run.
 func TestCompleteKeepsARequeuedGame(t *testing.T) {

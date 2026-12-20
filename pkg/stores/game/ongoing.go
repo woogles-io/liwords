@@ -37,7 +37,7 @@ import (
 // archiving, its stats, freeing its turn rows. A game can't end without it.
 func syncOngoingGame(ctx context.Context, q *models.Queries, g *entity.Game) error {
 	if g.Playing() == macondopb.PlayState_GAME_OVER || g.GameEndReason != pb.GameEndReason_NONE {
-		if err := q.EndOngoingGame(ctx, g.GameID()); err != nil {
+		if err := q.DeleteOngoingGame(ctx, g.GameID()); err != nil {
 			return err
 		}
 		return q.QueueFinishedGame(ctx, g.GameID())

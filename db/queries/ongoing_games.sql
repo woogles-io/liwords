@@ -83,16 +83,6 @@ RETURNING ready_flag;
 -- name: DeleteOngoingGame :exec
 DELETE FROM ongoing_games WHERE game_uuid = @game_uuid;
 
--- name: EndOngoingGame :exec
--- A live game ended: its ongoing row goes, and games.ended_at is set, once.
--- Only the save that deletes the row sets it, so saving a finished game
--- again (or an old one, with no row) never moves it.
-WITH gone AS (
-    DELETE FROM ongoing_games WHERE game_uuid = @game_uuid RETURNING game_uuid
-)
-UPDATE games SET ended_at = NOW()
- WHERE uuid IN (SELECT game_uuid FROM gone) AND ended_at IS NULL;
-
 -- name: QueueFinishedGame :exec
 -- A game that just ended, for the finished-games job (pkg/finishedgames): in
 -- the transaction that ends it. Not once it's archived: saving a game the

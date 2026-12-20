@@ -492,23 +492,6 @@ first watermark, run as `cmd/backfill-stats`:
   sample saw 23 lexicons, including NWL18, CSW19, RD28 and OSPS49. Where a KWG
   is gone, write `phony = NULL` rather than guess.
 
-**When a game ended** is `games.ended_at`, set once by the save that ends a
-live game (it deletes the `ongoing_games` row). `player_games` and `turns`
-are sorted and partitioned by it, so it must never change for a game: a
-re-export with a different `ended_at` adds rows instead of replacing them.
-Games that ended before the column (2026-12-20) fall back to
-`games.updated_at`, which the ending save wrote and which nothing rewrites
-(a league penalty no longer touches it). Not the timers' last update: that is
-the last move, and a game lost on time ends a median of 13 minutes later.
-
-**What the games row keeps after slimming.** Once the history bytea,
-quickdata and stats columns go, a finished game's row is still written at its
-end, and the export reads it: `uuid`, the player ids, `type`,
-`game_request`, `game_end_reason`, `winner_idx`/`loser_idx`, `ended_at`,
-`updated_at` (the fallback above), `history_s3_key`, and the
-tournament/league ids. Moves come from the turn rows, kept until the job has
-exported and archived the game; official scores from `game_players`.
-
 ### Rating history
 
 **Status (2026-12-15):** v2 went live 2026-11-30 at 03:27:22 UTC. ClickHouse

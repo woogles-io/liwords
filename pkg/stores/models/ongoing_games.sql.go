@@ -96,22 +96,6 @@ func (q *Queries) DeleteOngoingGame(ctx context.Context, gameUuid string) error 
 	return err
 }
 
-const endOngoingGame = `-- name: EndOngoingGame :exec
-WITH gone AS (
-    DELETE FROM ongoing_games WHERE game_uuid = $1 RETURNING game_uuid
-)
-UPDATE games SET ended_at = NOW()
- WHERE uuid IN (SELECT game_uuid FROM gone) AND ended_at IS NULL
-`
-
-// A live game ended: its ongoing row goes, and games.ended_at is set, once.
-// Only the save that deletes the row sets it, so saving a finished game
-// again (or an old one, with no row) never moves it.
-func (q *Queries) EndOngoingGame(ctx context.Context, gameUuid string) error {
-	_, err := q.db.Exec(ctx, endOngoingGame, gameUuid)
-	return err
-}
-
 const getOngoingGame = `-- name: GetOngoingGame :one
 SELECT game_uuid, play_state, on_turn, lexicon, letter_distribution, board_layout, variant, challenge_rule, player0_id, player1_id, timers, meta_events, ready_flag, started, game_mode, game_type, tournament_id, league_id, season_id, league_division_id, created_at, updated_at FROM ongoing_games WHERE game_uuid = $1
 `
