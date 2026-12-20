@@ -151,9 +151,10 @@ func adjusted(g models.GamesForStatsRow, players [2]gamestats.Player, board []in
 // the save that ended it. Not the timers' last update, which is the last
 // move: a game lost on time or forfeited ends minutes, or for
 // correspondence days, after it. It is in the tables' sorting keys, so it
-// must not change when a game is exported again: nothing writes a finished
-// game's updated_at, including a league penalty (PenalizePlayerSeasonGames).
-// The last move only for a row without updated_at.
+// must not change when a game is exported again: once a native game has
+// ended, a save keeps its updated_at (UpdateGame), and a league penalty
+// leaves it (PenalizePlayerSeasonGames). The last move only for a row
+// without updated_at.
 func endedAt(g models.GamesForStatsRow) time.Time {
 	if g.UpdatedAt.Valid {
 		return g.UpdatedAt.Time.UTC()

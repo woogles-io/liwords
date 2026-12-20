@@ -1409,7 +1409,14 @@ func (q *Queries) SetReady(ctx context.Context, arg SetReadyParams) (pgtype.Int8
 
 const updateGame = `-- name: UpdateGame :exec
 UPDATE games SET
-    updated_at = $1,
+    -- Once a native game has ended, updated_at is when it ended, and no later
+    -- save moves it: the stats database dates the game by it, in its tables'
+    -- sorting keys, so a re-export with another value would add rows instead
+    -- of replacing them (pkg/finishedgames endedAt). The right-hand side reads
+    -- the row as it was, so the save that ends the game still sets it.
+    -- Annotated games (type 1) keep it as their last edit.
+    updated_at = CASE WHEN games.type = 0 AND games.game_end_reason <> 0
+                      THEN games.updated_at ELSE $1 END,
     player0_id = $2,
     player1_id = $3,
     timers = $4,
