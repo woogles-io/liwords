@@ -26,7 +26,10 @@ import (
 // Version is written with every row. Raise it when what Rows computes
 // changes: rows with a higher version replace the old ones, so re-exporting a
 // game recomputes it.
-const Version uint16 = 1
+//
+//	1: the first.
+//	2: a play challenged off the board no longer counts toward the leads.
+const Version uint16 = 2
 
 // Game is what Rows needs to know about a finished game.
 type Game struct {
@@ -273,6 +276,9 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 		}
 		delta := e.Cumulative - cum[p]
 		cum[p] = e.Cumulative
+		// Whether the lead after this event counts toward MaxLead and
+		// MaxDeficit: not a phony's, which comes off the board.
+		countsForLead := true
 
 		t := Turn{
 			UserID:        g.Players[p].ID,
@@ -320,6 +326,7 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 				pg.PhoniesPlayed++
 			}
 			if challengedOff {
+				countsForLead = false
 				pg.PhoniesChallengedOff++
 				pgs[o].ChallengesMade++
 				pgs[o].ChallengesWon++
@@ -360,6 +367,9 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 
 		// The lead after the event, for comebacks and blown leads.
 		for i := range pgs {
+			if !countsForLead {
+				break
+			}
 			lead := int16(cum[i] - cum[1-i])
 			pgs[i].MaxLead = max(pgs[i].MaxLead, lead)
 			pgs[i].MaxDeficit = max(pgs[i].MaxDeficit, -lead)
