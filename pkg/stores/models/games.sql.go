@@ -307,9 +307,14 @@ SELECT
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
-    -- The players, for a history built without the bytea (livehistory.go).
+    -- The players, for a live game's history, which is built from its turn
+    -- rows (livehistory.go): names as they are now, as in every game list.
     u0.username AS player0_username, u0.uuid AS player0_uuid,
     u1.username AS player1_username, u1.uuid AS player1_uuid,
+    pr0.first_name AS player0_first_name, pr0.last_name AS player0_last_name,
+    pr0.birth_date AS player0_birth_date,
+    pr1.first_name AS player1_first_name, pr1.last_name AS player1_last_name,
+    pr1.birth_date AS player1_birth_date,
     CASE WHEN $1::boolean THEN (
         -- Binary when the row has it; see GetGameTurns.
         SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
@@ -320,6 +325,8 @@ FROM games g
 LEFT JOIN ongoing_games og ON og.game_uuid = g.uuid
 LEFT JOIN users u0 ON u0.id = g.player0_id
 LEFT JOIN users u1 ON u1.id = g.player1_id
+LEFT JOIN profiles pr0 ON pr0.user_id = g.player0_id
+LEFT JOIN profiles pr1 ON pr1.user_id = g.player1_id
 WHERE g.uuid = $2
 `
 
@@ -361,6 +368,12 @@ type GetGameWithTurnsRow struct {
 	Player0Uuid       pgtype.Text
 	Player1Username   pgtype.Text
 	Player1Uuid       pgtype.Text
+	Player0FirstName  pgtype.Text
+	Player0LastName   pgtype.Text
+	Player0BirthDate  pgtype.Text
+	Player1FirstName  pgtype.Text
+	Player1LastName   pgtype.Text
+	Player1BirthDate  pgtype.Text
 	TurnEvents        [][]byte
 }
 
@@ -422,6 +435,12 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.Player0Uuid,
 		&i.Player1Username,
 		&i.Player1Uuid,
+		&i.Player0FirstName,
+		&i.Player0LastName,
+		&i.Player0BirthDate,
+		&i.Player1FirstName,
+		&i.Player1LastName,
+		&i.Player1BirthDate,
 		&i.TurnEvents,
 	)
 	return i, err

@@ -188,6 +188,7 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 	}
 
 	h := historyHeader(g, players)
+	h.Uid = g.GameID()
 	h.Events = events
 	h.LastKnownRacks = lastKnownRacks
 	h.PlayState = macondopb.PlayState_GAME_OVER
@@ -197,14 +198,13 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 }
 
 // historyHeader is the part of a game's history that comes from its game
-// request and constants: the same for a live game (liveHistory) and an
-// archived one (assembleHistory).
+// request and constants: the same for a live game (liveHistoryFromRows) and
+// an archived one (assembleHistory). The caller sets the ID.
 func historyHeader(g *entity.Game, players []*macondopb.PlayerInfo) *macondopb.GameHistory {
 	h := &macondopb.GameHistory{
 		Players:     players,
 		Version:     archivedVersion,
 		IdAuth:      archivedIdAuth,
-		Uid:         g.GameID(),
 		Description: archivedDesc,
 	}
 	if g.GameReq != nil && g.GameReq.GameRequest != nil {

@@ -111,7 +111,7 @@ func TestMain(m *testing.M) {
 	// Every live game these tests load builds its history from its turn rows
 	// too, and it has to match the bytea's.
 	matched, mismatched, failed := gamestore.LiveHistoryShadowCounts()
-	fmt.Printf("live histories from turn rows: %d matched, %d differed, %d failed\n", matched, mismatched, failed)
+	fmt.Printf("live games served from their turn rows: %d agreed with the bytea, %d differed (served the bytea), %d fell back\n", matched, mismatched, failed)
 	if code == 0 && (mismatched > 0 || failed > 0 || matched == 0) {
 		fmt.Println("FAIL: live histories built from turn rows must match the bytea's (live-history-mismatch)")
 		code = 1
