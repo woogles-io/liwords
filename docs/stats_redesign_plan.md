@@ -385,7 +385,9 @@ The schema is `pkg/stores/clickhouse/migrations/0001_stats.sql`:
 
 All are `ReplacingMergeTree`: writing a row again replaces it, so the exporter
 and the backfill can overlap. `player_games` and `turns` keep the row with the
-highest `stats_version`, so bumping it recomputes.
+highest `stats_version`, so bumping it recomputes. Version 2 (2026-12-21):
+a play challenged off the board no longer counts toward `max_lead` and
+`max_deficit`.
 
 What changed from the 2026-11-24 draft:
 

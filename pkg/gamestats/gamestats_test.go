@@ -407,6 +407,41 @@ func TestMultiLetterTiles(t *testing.T) {
 	is.Equal(int(turns[0].TilesInBag), int(ld.NumTotalLetters())-14)
 }
 
+// A play challenged off the board never led: the leads leave it out.
+func TestPhonyChallengedOffDoesNotLead(t *testing.T) {
+	is := is.New(t)
+	ld := english(t)
+	h := &macondopb.GameHistory{
+		Players:     []*macondopb.PlayerInfo{{Nickname: "a"}, {Nickname: "b"}},
+		FinalScores: []int32{10, 20}, Winner: 1,
+		Events: []*macondopb.GameEvent{
+			{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 0, Rack: "ZOOIDAE",
+				PlayedTiles: "ZOOID", WordsFormed: []string{"ZOOID"}, Position: "8D", Row: 7, Column: 3,
+				Score: 50, Cumulative: 50},
+			{Type: macondopb.GameEvent_PHONY_TILES_RETURNED, PlayerIndex: 0, Rack: "ZOOIDAE",
+				PlayedTiles: "ZOOID", LostScore: 50, Cumulative: 0},
+			{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 1, Rack: "JOTAEIN",
+				PlayedTiles: "JOT", WordsFormed: []string{"JOT"}, Position: "8G", Row: 7, Column: 6,
+				Score: 20, Cumulative: 20},
+			{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 0, Rack: "ZOOIDAE",
+				PlayedTiles: "ZO", WordsFormed: []string{"ZO"}, Position: "H7", Row: 6, Column: 7,
+				Score: 10, Cumulative: 10},
+		},
+	}
+	g := Game{UUID: "p", History: h, Players: [2]Player{{ID: 1}, {ID: 2}}, Winner: 1, Round: -1,
+		Request: &pb.GameRequest{Lexicon: "CSW21", ChallengeRule: macondopb.ChallengeRule_FIVE_POINT,
+			Rules: &pb.GameRules{BoardLayoutName: entity.CrosswordGame, LetterDistributionName: "english",
+				VariantName: "classic"}, InitialTimeSeconds: 600}}
+	pgs, _, err := Rows(g, ld, nil)
+	is.NoErr(err)
+	is.Equal(pgs[0].PhoniesChallengedOff, uint16(1))
+	is.Equal(pgs[0].MaxLead, int16(0))    // not 50, the phony's
+	is.Equal(pgs[1].MaxDeficit, int16(0)) // likewise
+	is.Equal(pgs[1].MaxLead, int16(20))   // 20-0, then 20-10
+	is.Equal(pgs[0].MaxDeficit, int16(20))
+	is.Equal(pgs[0].StatsVersion, uint16(2))
+}
+
 // The clock: each move's time is what it took off the clock plus the
 // increment it earned; correspondence games have none.
 func TestClock(t *testing.T) {

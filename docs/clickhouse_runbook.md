@@ -106,7 +106,11 @@ backup's window (18:00-22:00 UTC), while `history` still exists:
    and v1 rows against games with quickdata ratings ended before 2026-11-30.
 6. Resize the box back to a t4g.medium.
 
-`-mode stats` or `-mode ratings-v1` runs just one part. The task runs from a
+Stats are the only mode now: the v1 rating history was written once and then
+repaired ("Data repairs"), and quickdata must not overwrite it. Raising
+`gamestats.Version` and running the backfill again recomputes every game; it
+must run after `cmd/fix-ended-at`, so the end times it reads from Postgres
+match ClickHouse's. The task runs from a
 revision of `liwords-backfill-stats`, a copy of the API's task definition with
 2 vCPU and 4 GB (`CPU` and `MEMORY` change them).
 

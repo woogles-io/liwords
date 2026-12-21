@@ -1,9 +1,13 @@
 // Command backfill-stats writes the stats database's rows (ClickHouse) for
 // games that finished before the finished_games job (pkg/finishedgames)
-// began: player_games and turns for every rated game, and the rating
-// history's first rating system (v1) from the ratings quickdata kept for
-// games rated before the 2026-11-30 switch. Rows written again replace
-// themselves, so a run can be stopped, resumed (-from-id) or repeated.
+// began: player_games and turns for every rated game. Rows written again
+// replace themselves (the higher stats_version wins), so a run can be
+// stopped, resumed (-from-id) or repeated, and running it again after
+// gamestats.Version is raised recomputes every game.
+//
+// It wrote the v1 rating history once, on 2026-12-20; that history was then
+// repaired in ClickHouse and must never be written from quickdata again, so
+// stats is the only mode left.
 //
 // It reads the history bytea, so it must run before that column is dropped.
 // It is in the API image, and runs as a Fargate task with the API's settings
@@ -14,7 +18,6 @@
 //	backfill-stats -every 100            # a 1% sample, to measure
 //	backfill-stats                       # every game
 //	backfill-stats -from-id 4100000      # carry on after a stop
-//	backfill-stats -mode ratings-v1      # only the v1 ratings
 package main
 
 import (
@@ -40,7 +43,7 @@ import (
 func main() {
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	fs := flag.NewFlagSet("backfill-stats", flag.ExitOnError)
-	mode := fs.String("mode", "all", "what to write: stats, ratings-v1, or all")
+	mode := fs.String("mode", "stats", "what to write: stats (the only mode left; see run)")
 	from := fs.Int("from-id", 0, "start after this games.id: where a stopped run got to")
 	to := fs.Int("to-id", 0, "stop at this games.id (0: the newest game when it starts)")
 	batch := fs.Int("batch", 1000, "games per batch")
@@ -55,16 +58,14 @@ func main() {
 
 func run(mode string, from, to int32, batch, workers int, every int32, dryRun bool) error {
 	b := finishedgames.Backfill{Batch: batch, Workers: workers, Every: every, DryRun: dryRun}
-	switch mode {
-	case "stats":
-		b.Stats = true
-	case "ratings-v1":
-		b.RatingsV1 = true
-	case "all":
-		b.Stats, b.RatingsV1 = true, true
-	default:
-		return fmt.Errorf("-mode %q: stats, ratings-v1 or all", mode)
+	// The v1 rating history was written once, then repaired in ClickHouse
+	// (docs/clickhouse_runbook.md, "Data repairs"): quickdata's v1 ratings
+	// are reversed in about one game in eight, so writing them again would
+	// undo the repair. Only the stats can be written again.
+	if mode != "stats" {
+		return fmt.Errorf("-mode %q: only stats; v1 ratings are final in ClickHouse and must not be rewritten from quickdata", mode)
 	}
+	b.Stats = true
 
 	// Settings from the environment, as the API's.
 	cfg := &config.Config{}
