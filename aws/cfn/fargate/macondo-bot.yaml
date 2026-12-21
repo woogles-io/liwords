@@ -38,9 +38,10 @@ Resources:
       RuntimePlatform:
         CpuArchitecture: X86_64
         OperatingSystemFamily: LINUX
-      # 512 CPU units allow no less than 1024 MB on Fargate.
       Cpu: "512"
-      Memory: "1024"
+      # The bot and its engine (macondo-zig) each keep every lexicon they have
+      # played in: about 500 MB for the current lexica, 1.3 GB for all of them.
+      Memory: "2048"
       ExecutionRoleArn: { "Fn::ImportValue": !Sub "${BaseStackName}-ExecutionRoleArn" }
       TaskRoleArn: { "Fn::ImportValue": !Sub "${BaseStackName}-BotTaskRoleArn" }
       Volumes:
