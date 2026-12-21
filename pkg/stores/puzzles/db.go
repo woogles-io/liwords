@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
@@ -26,6 +28,63 @@ import (
 type DBStore struct {
 	dbPool  *pgxpool.Pool
 	queries *models.Queries
+	// histories reads archived games' histories (S3); nil without S3.
+	histories HistoryFetcher
+}
+
+// HistoryFetcher reads an archived game's history (*game.HistoryArchiver).
+type HistoryFetcher interface {
+	Fetch(ctx context.Context, s3Key string) (*macondopb.GameHistory, error)
+}
+
+// SetHistoryFetcher has puzzles read their games' histories from S3, where
+// every finished game is archived, rather than games.history.
+func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
+	s.histories = f
+}
+
+// gameHistory is the history of a puzzle's game: from S3 when it is archived
+// there, else from games.history.
+func (s *DBStore) gameHistory(ctx context.Context, tx pgx.Tx, gameID int) (*macondopb.GameHistory, error) {
+	var key pgtype.Text
+	var bytea []byte
+	err := tx.QueryRow(ctx, `SELECT history_s3_key, history FROM games WHERE id = $1`, gameID).Scan(&key, &bytea)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("no rows for games table: %d", gameID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if key.Valid && key.String != "" && key.String != "0" && s.histories != nil {
+		hist, err := s.histories.Fetch(ctx, key.String)
+		if err == nil {
+			return hist, nil
+		}
+		log.Warn().Err(err).Int("gameID", gameID).Str("s3key", key.String).Msg("puzzle-history-s3-failed, falling back to bytea")
+	}
+	hist := &macondopb.GameHistory{}
+	if err := proto.Unmarshal(bytea, hist); err != nil {
+		return nil, err
+	}
+	return hist, nil
+}
+
+// gameRequest is a puzzle's game's request and UUID.
+func gameRequest(ctx context.Context, tx pgx.Tx, gameID int) (*ipc.GameRequest, string, error) {
+	var uuid string
+	var reqBytes []byte
+	err := tx.QueryRow(ctx, `SELECT uuid, game_request FROM games WHERE id = $1`, gameID).Scan(&uuid, &reqBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", fmt.Errorf("no rows for games table: %d", gameID)
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	gr := &ipc.GameRequest{}
+	if err := protojson.Unmarshal(reqBytes, gr); err != nil {
+		return nil, "", err
+	}
+	return gr, uuid, nil
 }
 
 type answer struct {
@@ -354,7 +413,7 @@ func (s *DBStore) GetPuzzle(ctx context.Context, userUUID string, puzzleUUID str
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
 	}
 
-	hist, _, _, err := common.GetGameInfo(ctx, tx, gameId)
+	hist, err := s.gameHistory(ctx, tx, gameId)
 	if err != nil {
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
 	}
@@ -470,7 +529,7 @@ func (s *DBStore) GetAnswer(ctx context.Context, puzzleUUID string) (*macondopb.
 		return nil, "", -1, "", nil, nil, err
 	}
 
-	_, req, gameUUID, err := common.GetGameInfo(ctx, tx, gameId)
+	req, gameUUID, err := gameRequest(ctx, tx, gameId)
 	if err != nil {
 		return nil, "", -1, "", nil, nil, err
 	}

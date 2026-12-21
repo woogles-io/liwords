@@ -27,6 +27,7 @@ import (
 	"math"
 	"time"
 
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/rs/zerolog/log"
 
@@ -62,6 +63,12 @@ type Archiver interface {
 	ArchiveAndCleanup(ctx context.Context, g *entity.Game) error
 }
 
+// HistoryFetcher reads an archived game's history from S3. The archiver is
+// one (*game.HistoryArchiver).
+type HistoryFetcher interface {
+	Fetch(ctx context.Context, s3Key string) (*macondopb.GameHistory, error)
+}
+
 // Games loads a game, as the archiver needs it.
 type Games interface {
 	Get(ctx context.Context, id string) (*entity.Game, error)
@@ -71,15 +78,22 @@ type Games interface {
 type Job struct {
 	q        Queries
 	games    Games
-	archiver Archiver       // nil: no S3 (local development); turn rows are kept
-	ch       *clickhouse.DB // nil: no stats database; nothing is exported
-	stats    *Stats
-	now      func() time.Time
+	archiver Archiver // nil: no S3 (local development); turn rows are kept
+	// histories reads archived games for a re-export (a league penalty) of
+	// a game with no turn rows left; the archiver, when it can.
+	histories HistoryFetcher
+	ch        *clickhouse.DB // nil: no stats database; nothing is exported
+	stats     *Stats
+	now       func() time.Time
 }
 
 // New makes the jobs. archiver and ch may be nil.
 func New(q Queries, games Games, archiver Archiver, ch *clickhouse.DB, wgl *wglconfig.Config) *Job {
-	return &Job{q: q, games: games, archiver: archiver, ch: ch, stats: NewStats(ch, wgl), now: time.Now}
+	j := &Job{q: q, games: games, archiver: archiver, ch: ch, stats: NewStats(ch, wgl), now: time.Now}
+	if f, ok := archiver.(HistoryFetcher); ok {
+		j.histories = f
+	}
+	return j
 }
 
 // HasStatsDatabase says whether the jobs export to a stats database.
@@ -204,7 +218,13 @@ func (j *Job) export(ctx context.Context, games []*game, counts map[string]int) 
 		if !j.exportReady() {
 			continue // its tables are being made; the next run exports
 		}
-		p, t, why, err := j.stats.Rows(g.row)
+		archived, err := j.archived(ctx, g.row)
+		if err != nil {
+			j.fail(ctx, g, "fetch", err)
+			counts["fetchFailed"]++
+			continue
+		}
+		p, t, why, err := j.stats.RowsFrom(g.row, archived)
 		if err != nil {
 			j.fail(ctx, g, "stats", err)
 			counts["statsFailed"]++
@@ -267,4 +287,14 @@ func (j *Job) fail(ctx context.Context, g *game, step string, err error) {
 	}); ferr != nil {
 		log.Err(ferr).Str("gameID", g.due.GameUuid).Msg("finished-game-record-failure")
 	}
+}
+
+// archived is the S3 history of a game with neither turn rows nor a history
+// bytea to compute its stats from, or nil for any other game.
+func (j *Job) archived(ctx context.Context, r models.GamesForStatsRow) (*macondopb.GameHistory, error) {
+	key := r.HistoryS3Key.String
+	if len(r.TurnEvents) > 0 || len(r.History) > 0 || !r.HistoryS3Key.Valid || key == "" || key == "0" || j.histories == nil {
+		return nil, nil
+	}
+	return j.histories.Fetch(ctx, key)
 }

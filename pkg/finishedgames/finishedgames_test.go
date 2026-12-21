@@ -707,3 +707,51 @@ func TestBackfillResumeSampleAndDryRun(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(p.Games, 3) // the even ids
 }
+
+// fetchingArchiver is fakeArchiver with the S3 bucket's copy of one history.
+type fetchingArchiver struct {
+	fakeArchiver
+	hist    *macondopb.GameHistory
+	fetched []string
+}
+
+func (f *fetchingArchiver) Fetch(_ context.Context, key string) (*macondopb.GameHistory, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fetched = append(f.fetched, key)
+	return proto.Clone(f.hist).(*macondopb.GameHistory), nil
+}
+
+// A requeued game with neither turn rows nor a history bytea (the bytea not
+// written, the rows deleted when it was first done) is exported from its S3
+// copy, its players matched by UUID as for the bytea.
+func TestReexportFromS3(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	h := e.insert(t, testGame{id: "s3only", reason: pb.GameEndReason_STANDARD, winner: 1, swapped: true,
+		noTurns: true, archived: true})
+	var key string
+	is.NoErr(e.pool.QueryRow(e.ctx, `SELECT history_s3_key FROM games WHERE uuid = 's3only'`).Scan(&key))
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 's3only'`)
+	is.NoErr(err)
+	requeue := func() {
+		_, err := e.pool.Exec(e.ctx, `INSERT INTO finished_games (game_uuid) VALUES ('s3only')`)
+		is.NoErr(err)
+	}
+
+	// Without S3 to read, it has nothing to export from.
+	requeue()
+	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))
+	is.Equal(len(e.playerGames(t, "s3only")), 0)
+
+	requeue()
+	a := &fetchingArchiver{fakeArchiver: fakeArchiver{pool: e.pool}, hist: h}
+	is.NoErr(e.job(e.ch, a).Run(e.ctx))
+	is.Equal(a.fetched, []string{key})
+	rows := e.playerGames(t, "s3only")
+	is.Equal(len(rows), 2)
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"]))
+	is.True(rows[0].WentFirst)
+	is.Equal(rows[1].Result, "win")
+	is.Equal(e.queued(t, "s3only"), 0)
+}

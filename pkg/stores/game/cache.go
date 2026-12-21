@@ -79,7 +79,6 @@ type backingStore interface {
 	GetTurns(ctx context.Context, gameUUID string) ([]models.GetGameTurnsRow, error)
 	DeleteTurns(ctx context.Context, gameUUID string) error
 	CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error
-	SetHistoryS3Key(ctx context.Context, gameUUID string, s3Key string) error
 }
 
 // TimerModuleCreator is a function that creates a new timer module for a game.
@@ -344,10 +343,6 @@ func (c *Cache) DeleteTurns(ctx context.Context, gameUUID string) error {
 
 func (c *Cache) CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error {
 	return c.backing.CommitArchival(ctx, gameUUID, s3Key, archivedTurns)
-}
-
-func (c *Cache) SetHistoryS3Key(ctx context.Context, gameUUID string, s3Key string) error {
-	return c.backing.SetHistoryS3Key(ctx, gameUUID, s3Key)
 }
 
 // LockGame acquires the game's lock, serializing everything that plays a move

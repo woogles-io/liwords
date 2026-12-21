@@ -20,30 +20,36 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	"github.com/woogles-io/liwords/pkg/xwordgame"
+	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// A live game's history, from its turn rows rather than the history bytea.
+// A game's history, from its turn rows rather than the history bytea.
 //
-// A live game loads with a history built from what the store keeps besides
-// the bytea: the events from its turn rows, the header from its games row
-// (the request and last_known_racks), its players from their users and
-// profiles, and the play state from its position. The players are as they
-// are now (renamed users show their new names, real names their current
-// ones), as in every game list; quickdata is going away.
+// A live game, and a finished one until it is archived to S3, loads with a
+// history built from what the store keeps besides the bytea: the events from
+// its turn rows, the header from its games row (the request and
+// last_known_racks), its players from their users and profiles, and the play
+// state from its position, or for a finished game its end from the games row
+// (winner_idx, the final scores). The players are as they are now (renamed
+// users show their new names, real names their current ones), as in every
+// game list; quickdata is going away. Archival uploads what this builds.
 //
 // The bytea is still written, so going back to loading it is a revert. Until
-// it stops being written it is also the guard: a live game is served from its
-// rows only if they agree with the bytea (but for names). If they don't --
-// turn rows gone missing would otherwise load as a board short of moves --
-// the game loads from the bytea, and the difference is logged
+// it stops being written it is also the guard: a game is served from its rows
+// only if they agree with the bytea (but for names). If they don't -- turn
+// rows gone missing would otherwise load as a board short of moves -- the
+// game loads from the bytea, and the difference is logged
 // (live-history-mismatch). The two agreed on every live load for days before
-// this served anything (#2465). A live game whose history can't be built from
-// its rows at all loads from the bytea too (live-history-from-bytea).
+// this served anything (#2465). A game whose history can't be built from its
+// rows at all loads from the bytea too (live-history-from-bytea).
 
-// liveHistoryFromRows builds a live game's history from the row its load
-// read, but for its play state, which comes from the position built from it
-// (setLivePlayState).
-func liveHistoryFromRows(row models.GetGameWithTurnsRow, entGame *entity.Game) (*macondopb.GameHistory, error) {
+// historyFromRows builds a game's history from the row its load read: a live
+// game's, but for its play state, which comes from the position built from it
+// (setLivePlayState), or a finished game's before it is archived (its turn
+// rows are kept until then). A finished game's end is what archival records
+// (assembleHistory): over, with the winner and the final scores the games row
+// keeps.
+func historyFromRows(row models.GetGameWithTurnsRow, entGame *entity.Game) (*macondopb.GameHistory, error) {
 	if !row.Player0Uuid.Valid || !row.Player1Uuid.Valid {
 		return nil, fmt.Errorf("a player is missing")
 	}
@@ -64,6 +70,13 @@ func liveHistoryFromRows(row models.GetGameWithTurnsRow, entGame *entity.Game) (
 	h.Uid = row.Uuid.String
 	h.Events = events
 	h.LastKnownRacks = append([]string(nil), row.LastKnownRacks...)
+	if entGame.GameEndReason != pb.GameEndReason_NONE {
+		h.PlayState = macondopb.PlayState_GAME_OVER
+		h.Winner = int32(entGame.WinnerIdx)
+		if entGame.Quickdata != nil {
+			h.FinalScores = entGame.Quickdata.FinalScores
+		}
+	}
 	return h, nil
 }
 

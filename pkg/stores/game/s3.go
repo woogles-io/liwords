@@ -40,7 +40,6 @@ const (
 type archiveStore interface {
 	GetTurns(ctx context.Context, gameUUID string) ([]models.GetGameTurnsRow, error)
 	CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error
-	SetHistoryS3Key(ctx context.Context, gameUUID string, s3Key string) error
 }
 
 // HistoryArchiver assembles a GameHistory from game_turns rows, uploads it to S3
@@ -105,9 +104,8 @@ func (h *HistoryArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game)
 
 	expected := len(g.History().Events)
 	if len(turns) < expected {
-		// Only a game already in progress when dual-write was turned on can
-		// have missing rows, and every such game has ended. Leave it as it is:
-		// its full history is still in games.history.
+		// Rows gone missing: leave the game as it is, for someone to look
+		// at. (Games from before the turn rows had them short; none is left.)
 		return fmt.Errorf("archive-missing-turns: have %d rows but history has %d events for %s",
 			len(turns), expected, g.GameID())
 	}
@@ -130,9 +128,10 @@ func (h *HistoryArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game)
 			Msg("archive-contract-violation")
 	}
 
-	// Transitional: drops out in Phase 4 when games.history bytea is removed.
-	// At that point verification becomes a structural self-check (non-empty
-	// events, winner_idx ∈ {-1,0,1}, final_scores match last cumulatives).
+	// The turn rows read again agree with the game as loaded. Get builds a
+	// game not yet archived from its rows, checked against the bytea while
+	// that is written, and loads it from the bytea if they differ -- in which
+	// case this refuses it.
 	if err := verifyHistory(assembled, g.History(), g.GameID()); err != nil {
 		return err
 	}
@@ -152,10 +151,11 @@ func (h *HistoryArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game)
 	return nil
 }
 
-// assembleHistory builds a GameHistory proto from the stored turn rows plus
-// metadata from the entity.Game. It does not read g.History() except for two
-// transitional fields (RealName and LastKnownRacks) that have no other source
-// in the current schema; those reads are removed in Phase 4.
+// assembleHistory builds the GameHistory archival uploads: the events from the
+// stored turn rows, the rest from the game as it was loaded -- its header
+// from its request, its players and last known racks from its history, which
+// Get builds from the games row and the users (historyFromRows), and its end
+// from the games row.
 func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb.GameHistory, error) {
 	events := make([]*macondopb.GameEvent, len(turns))
 	for i, t := range turns {
@@ -167,25 +167,15 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 		events[i] = evt
 	}
 
-	// Transitional: RealName and LastKnownRacks come from the bytea history
-	// because they have no dedicated columns/quickdata fields yet.
-	storedHistory := g.History()
-	players := make([]*macondopb.PlayerInfo, len(g.Quickdata.PlayerInfo))
-	for i, pi := range g.Quickdata.PlayerInfo {
-		var realName string
-		if storedHistory != nil && i < len(storedHistory.Players) {
-			realName = storedHistory.Players[i].RealName
-		}
-		players[i] = &macondopb.PlayerInfo{
-			Nickname: pi.Nickname,
-			UserId:   pi.UserId,
-			RealName: realName,
-		}
+	loaded := g.History()
+	if loaded == nil {
+		return nil, fmt.Errorf("no history")
 	}
-	var lastKnownRacks []string
-	if storedHistory != nil {
-		lastKnownRacks = storedHistory.LastKnownRacks
+	players := make([]*macondopb.PlayerInfo, len(loaded.Players))
+	for i, p := range loaded.Players {
+		players[i] = &macondopb.PlayerInfo{Nickname: p.Nickname, UserId: p.UserId, RealName: p.RealName}
 	}
+	lastKnownRacks := append([]string(nil), loaded.LastKnownRacks...)
 
 	h := historyHeader(g, players)
 	h.Uid = g.GameID()
@@ -198,7 +188,7 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 }
 
 // historyHeader is the part of a game's history that comes from its game
-// request and constants: the same for a live game (liveHistoryFromRows) and
+// request and constants: the same for a game loaded from its rows (historyFromRows) and
 // an archived one (assembleHistory). The caller sets the ID.
 func historyHeader(g *entity.Game, players []*macondopb.PlayerInfo) *macondopb.GameHistory {
 	h := &macondopb.GameHistory{
@@ -380,24 +370,4 @@ func (h *HistoryArchiver) Fetch(ctx context.Context, s3Key string) (*macondopb.G
 	}
 	span.SetAttributes(attribute.Int("history.events_count", len(hist.Events)))
 	return hist, nil
-}
-
-// ArchiveBytea archives a game whose history is stored as a proto binary bytea
-// (i.e. games that predate the game_turns dual-write). It decodes the bytea,
-// re-encodes as protojson, gzips, uploads to S3, then sets history_s3_key.
-// The output format is identical to ArchiveAndCleanup so S3 objects are
-// indistinguishable regardless of which code path produced them.
-func (h *HistoryArchiver) ArchiveBytea(ctx context.Context, gameUUID string, createdAt time.Time, historyBytes []byte) (string, error) {
-	hist := &macondopb.GameHistory{}
-	if err := proto.Unmarshal(historyBytes, hist); err != nil {
-		return "", fmt.Errorf("backfill-unmarshal: %w", err)
-	}
-	key, err := h.upload(ctx, gameUUID, createdAt, hist)
-	if err != nil {
-		return "", err
-	}
-	if err := h.store.SetHistoryS3Key(ctx, gameUUID, key); err != nil {
-		return key, fmt.Errorf("backfill-set-key: %w", err)
-	}
-	return key, nil
 }

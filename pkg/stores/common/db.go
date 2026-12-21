@@ -5,16 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/glicko"
-	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 )
 
 var DefaultTxOptions = pgx.TxOptions{
@@ -46,32 +42,6 @@ var InitialRating = &entity.SingleRating{
 	Rating:          float64(glicko.InitialRating),
 	RatingDeviation: float64(glicko.InitialRatingDeviation),
 	Volatility:      glicko.InitialVolatility,
-}
-
-func GetGameInfo(ctx context.Context, tx pgx.Tx, gameId int) (*macondopb.GameHistory, *ipc.GameRequest, string, error) {
-	var uuid string
-	var historyBytes []byte
-	var gameRequestBytes []byte
-	err := tx.QueryRow(ctx, `SELECT uuid, history, game_request FROM games WHERE id = $1`, gameId).Scan(&uuid, &historyBytes, &gameRequestBytes)
-	if err == pgx.ErrNoRows {
-		return nil, nil, "", fmt.Errorf("no rows for games table: %d", gameId)
-	}
-	if err != nil {
-		return nil, nil, "", err
-	}
-
-	hist := &macondopb.GameHistory{}
-	err = proto.Unmarshal(historyBytes, hist)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	gr := &ipc.GameRequest{}
-	err = protojson.Unmarshal(gameRequestBytes, gr) // ignore error, may be empty or invalid
-	if err != nil {
-		return nil, nil, "", err
-	}
-
-	return hist, gr, uuid, nil
 }
 
 func InitializeUserRating(ctx context.Context, tx pgx.Tx, userId int64) error {

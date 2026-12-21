@@ -44,10 +44,6 @@ func (s *stallingArchiveStore) CommitArchival(_ context.Context, _ string, key s
 	return nil
 }
 
-func (s *stallingArchiveStore) SetHistoryS3Key(context.Context, string, string) error {
-	return nil
-}
-
 func (s *stallingArchiveStore) committedKey() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

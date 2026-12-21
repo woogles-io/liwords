@@ -307,8 +307,9 @@ SELECT
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
-    -- The players, for a live game's history, which is built from its turn
-    -- rows (livehistory.go): names as they are now, as in every game list.
+    -- The players, for the history of a game loaded from its turn rows (live,
+    -- or finished and not archived yet; livehistory.go): names as they are
+    -- now, as in every game list.
     u0.username AS player0_username, u0.uuid AS player0_uuid,
     u1.username AS player1_username, u1.uuid AS player1_uuid,
     pr0.first_name AS player0_first_name, pr0.last_name AS player0_last_name,

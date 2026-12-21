@@ -37,7 +37,14 @@ func NewStats(ch *clickhouse.DB, wgl *wglconfig.Config) *Stats {
 
 // Rows is a game's stats rows, or why it has none (casual, unfinished...).
 func (s *Stats) Rows(g models.GamesForStatsRow) ([]gamestats.PlayerGame, []gamestats.Turn, string, error) {
-	in, why := s.gameInput(g)
+	return s.RowsFrom(g, nil)
+}
+
+// RowsFrom is Rows, with archived the game's history from S3 for a game that
+// has neither turn rows nor a history bytea (one requeued after its turn rows
+// were deleted, once the bytea isn't written). nil without one.
+func (s *Stats) RowsFrom(g models.GamesForStatsRow, archived *macondopb.GameHistory) ([]gamestats.PlayerGame, []gamestats.Turn, string, error) {
+	in, why := s.gameInput(g, archived)
 	if why != "" {
 		return nil, nil, why, nil
 	}
@@ -50,7 +57,7 @@ func (s *Stats) Rows(g models.GamesForStatsRow) ([]gamestats.PlayerGame, []games
 
 // gameInput is what gamestats.Rows needs of a game, or why the game has no
 // stats.
-func (s *Stats) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
+func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHistory) (gamestats.Game, string) {
 	reason := pb.GameEndReason(g.GameEndReason.Int32)
 	req := g.GameRequest.GameRequest
 	switch {
@@ -85,9 +92,16 @@ func (s *Stats) gameInput(g models.GamesForStatsRow) (gamestats.Game, string) {
 			FinalScores: finalScores(events),
 		}
 		players = [2]gamestats.Player{p0, p1}
-	case len(g.History) > 0:
-		h = &macondopb.GameHistory{}
-		if err := proto.Unmarshal(g.History, h); err != nil || len(h.Players) != 2 {
+	case len(g.History) > 0 || archived != nil:
+		if archived != nil && len(g.History) == 0 {
+			h = proto.Clone(archived).(*macondopb.GameHistory)
+		} else {
+			h = &macondopb.GameHistory{}
+			if err := proto.Unmarshal(g.History, h); err != nil {
+				return gamestats.Game{}, "bad-history"
+			}
+		}
+		if len(h.Players) != 2 {
 			return gamestats.Game{}, "bad-history"
 		}
 		// games.player0_id is not always the history's first player in old

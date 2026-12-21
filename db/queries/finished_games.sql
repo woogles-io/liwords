@@ -40,8 +40,9 @@ SELECT COUNT(*)::int AS waiting, MIN(queued_at)::timestamptz AS oldest FROM fini
 -- name: GamesForStats :many
 -- What the finished-games job needs of the given games: whether they're
 -- archived, and what their stats are computed from -- their turn rows, kept
--- until the job is done with them, and the history bytea only for a game
--- that has none (one requeued after they were deleted).
+-- until the job is done with them; for a game that has none (one requeued
+-- after they were deleted), the history bytea, or its S3 copy when it has no
+-- bytea (Job.archived).
 -- game_players keeps each player's official score, which a league penalty
 -- changes.
 SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s3_key,
