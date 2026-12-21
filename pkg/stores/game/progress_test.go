@@ -1,4 +1,4 @@
-package league
+package game
 
 import (
 	"os"
@@ -40,9 +40,9 @@ func TestTilesPlayedByPlayer(t *testing.T) {
 	is.Equal(tilesPlayedByPlayer(events, dist.TileMapping()), [2]int32{7, 6})
 }
 
-// TestTileProgressRealGame replays the first ten turns of a real game,
+// TestProgressRealGame replays the first ten turns of a real game,
 // phony included, and checks the counts against the board and the bag.
-func TestTileProgressRealGame(t *testing.T) {
+func TestProgressRealGame(t *testing.T) {
 	is := is.New(t)
 	mcfg := macondoconfig.DefaultConfig()
 	if p := os.Getenv("MACONDO_DATA_PATH"); p != "" {
@@ -50,7 +50,7 @@ func TestTileProgressRealGame(t *testing.T) {
 	}
 	mcfg.SetDefault(macondoconfig.ConfigDefaultLexicon, "CSW21")
 	mcfg.SetDefault(macondoconfig.ConfigDefaultLetterDistribution, "english")
-	f, err := os.Open("../omgwords/testdata/vs_josh.gcg")
+	f, err := os.Open("../../omgwords/testdata/vs_josh.gcg")
 	is.NoErr(err)
 	defer f.Close()
 	hist, err := gcgio.ParseGCGFromReader(mcfg, f)
@@ -68,7 +68,8 @@ func TestTileProgressRealGame(t *testing.T) {
 	is.NoErr(err)
 	dist, err := tilemapping.GetDistribution(mcfg.WGLConfig(), "english")
 	is.NoErr(err)
-	played, unplayed := tileProgress(g.History(), dist)
+	pr := ProgressFromEvents(g.History().Events, dist)
+	played, unplayed := pr.TilesPlayed, pr.TilesUnplayed
 	is.Equal(played, [2]int32{21, 20})
 	is.Equal(unplayed, int32(59))
 	// the bag and both racks hold exactly the unplayed tiles.
@@ -77,7 +78,8 @@ func TestTileProgressRealGame(t *testing.T) {
 	// The whole game: cesar went out, josh was left holding BLONST.
 	g, err = macondogame.NewFromHistory(hist, rules, len(hist.Events))
 	is.NoErr(err)
-	played, unplayed = tileProgress(g.History(), dist)
+	pr = ProgressFromEvents(g.History().Events, dist)
+	played, unplayed = pr.TilesPlayed, pr.TilesUnplayed
 	is.Equal(played, [2]int32{50, 44})
 	is.Equal(unplayed, int32(6))
 }

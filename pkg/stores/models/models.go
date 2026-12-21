@@ -496,6 +496,11 @@ type OngoingGame struct {
 	LeagueDivisionID   pgtype.UUID
 	CreatedAt          pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
+	Score0             pgtype.Int4
+	Score1             pgtype.Int4
+	TilesPlayed0       pgtype.Int2
+	TilesPlayed1       pgtype.Int2
+	TilesUnplayed      pgtype.Int2
 }
 
 type Outbox struct {

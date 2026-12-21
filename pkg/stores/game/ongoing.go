@@ -126,6 +126,20 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		divisionID = pgtype.UUID{Bytes: *g.LeagueDivisionID, Valid: true}
 	}
 
+	// The game's progress, for the listings. A game always has a position
+	// here (Get and creation build one); without it the columns stay NULL
+	// and the listings read the turn rows.
+	var score0, score1 pgtype.Int4
+	var played0, played1, unplayed pgtype.Int2
+	if g.Referee != nil && g.Referee.Rules != nil && g.Referee.Rules.LetterDistribution != nil && g.History() != nil {
+		pr := ProgressFromEvents(g.History().Events, g.Referee.Rules.LetterDistribution)
+		score0 = pgtype.Int4{Int32: pr.Scores[0], Valid: true}
+		score1 = pgtype.Int4{Int32: pr.Scores[1], Valid: true}
+		played0 = pgtype.Int2{Int16: int16(pr.TilesPlayed[0]), Valid: true}
+		played1 = pgtype.Int2{Int16: int16(pr.TilesPlayed[1]), Valid: true}
+		unplayed = pgtype.Int2{Int16: int16(pr.TilesUnplayed), Valid: true}
+	}
+
 	return models.UpsertOngoingGameParams{
 		GameUuid: g.GameID(),
 
@@ -149,6 +163,12 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		// No ready_flag: the insert copies it from the games row, and after
 		// that SetReady owns it. The upsert never rewrites it.
 		Started: g.Started,
+
+		Score0:        score0,
+		Score1:        score1,
+		TilesPlayed0:  played0,
+		TilesPlayed1:  played1,
+		TilesUnplayed: unplayed,
 
 		GameMode:         gameMode,
 		GameType:         gameType,
