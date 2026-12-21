@@ -170,6 +170,9 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		TilesPlayed1:  played1,
 		TilesUnplayed: unplayed,
 
+		Player0Rating: g.StartRatings[0],
+		Player1Rating: g.StartRatings[1],
+
 		GameMode:         gameMode,
 		GameType:         gameType,
 		TournamentID:     tourneyID,

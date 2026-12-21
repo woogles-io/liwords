@@ -130,6 +130,10 @@ func (q *Quickdata) Value() (driver.Value, error) {
 func (q *Quickdata) Scan(value interface{}) error {
 	var b []byte
 	switch v := value.(type) {
+	case nil:
+		// A game whose quickdata isn't written (it is going away).
+		*q = Quickdata{}
+		return nil
 	case []byte:
 		b = v
 	case string:
@@ -287,7 +291,10 @@ type Game struct {
 	ChangeHook chan<- *EventWrapper
 	nower      Nower
 
-	Quickdata      *Quickdata
+	Quickdata *Quickdata
+	// StartRatings are the players' ratings as the game shows them, from
+	// when it was made (ongoing_games keeps them while it is live).
+	StartRatings   [2]string
 	TournamentData *TournamentData
 	MetaEvents     *MetaEventData
 	CreatedAt      time.Time

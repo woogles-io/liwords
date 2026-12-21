@@ -69,8 +69,8 @@ func (b *Bus) instantiateAndStartGame(ctx context.Context, accUser *entity.User,
 	if sg.SeekRequest.ReceiverIsPermanent {
 		if sg.SeekRequest.RematchFor != "" {
 			// Assign firsts to be the other player.
-			// GetMetadata reads Players from the Quickdata blob (not player0_id/player1_id
-			// columns), which is populated by InstantiateNewGame in order of who goes first.
+			// GetMetadata lists the players in order of who went first:
+			// game_players' player_index for a finished game.
 			gameID := sg.SeekRequest.RematchFor
 			meta, err := b.stores.GameStore.GetMetadata(ctx, gameID)
 			if err != nil {
@@ -575,12 +575,12 @@ func (b *Bus) adjudicateGames(ctx context.Context, correspondenceOnly bool) erro
 			if !g.Timers.RanOut(onTurn, now.UnixMilli()) {
 				continue
 			}
-			if onTurn < 0 || onTurn >= len(g.Quickdata.PlayerInfo) {
+			if onTurn != 0 && onTurn != 1 {
 				log.Error().Str("gid", gameID).Int("playerOnTurn", onTurn).Msg("invalid-player-on-turn")
 				continue
 			}
 			log.Debug().Str("gid", gameID).Msg("adjudicating-time-ran-out")
-			err = gameplay.TimedOut(ctx, b.stores, g.Quickdata.PlayerInfo[onTurn].UserId, gameID)
+			err = gameplay.TimedOut(ctx, b.stores, [2]string{g.Player0Uuid, g.Player1Uuid}[onTurn], gameID)
 			log.Err(err).Str("gid", gameID).Msg("adjudicating-after-gameplay-timed-out")
 		} else {
 			// Only real-time games can be "not started" - correspondence games
@@ -683,12 +683,11 @@ func (b *Bus) adjudicateCorrespondenceGames(ctx context.Context) error {
 		gameID := g.Uuid.String
 		log.Debug().Str("gid", gameID).Msg("adjudicating-time-ran-out")
 
-		// Get the player ID from quickdata
-		if playerOnTurn < 0 || playerOnTurn >= len(g.Quickdata.PlayerInfo) {
+		if playerOnTurn != 0 && playerOnTurn != 1 {
 			log.Error().Str("gid", gameID).Int("playerOnTurn", playerOnTurn).Msg("invalid-player-on-turn")
 			continue
 		}
-		playerID := g.Quickdata.PlayerInfo[playerOnTurn].UserId
+		playerID := [2]string{g.Player0Uuid, g.Player1Uuid}[playerOnTurn]
 
 		err = gameplay.TimedOut(ctx, b.stores, playerID, gameID)
 		log.Err(err).Str("gid", gameID).Msg("adjudicating-after-gameplay-timed-out")

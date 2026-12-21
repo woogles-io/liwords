@@ -11,23 +11,21 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gamestats"
 	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 )
 
 // V2LiveFrom is when the second rating system went live (rerate switch,
-// 2026-11-30). A game that ended before it was rated under v1, and its
-// quickdata keeps those ratings; one that ended after it, under v2, which the
-// rerate tool's replay and the ratings outbox give the rating history.
+// 2026-11-30). A game that ended before it was rated under v1; one that ended
+// after it, under v2. The rating history of both is in ClickHouse, written
+// once (docs/clickhouse_runbook.md); the backfill writes only stats.
 var V2LiveFrom = time.Date(2026, 11, 30, 3, 27, 22, 0, time.UTC)
 
 // BackfillQueries is what the backfill reads.
 type BackfillQueries interface {
 	FinishedGamesForBackfill(ctx context.Context, arg models.FinishedGamesForBackfillParams) ([]models.FinishedGamesForBackfillRow, error)
 	GamesForStats(ctx context.Context, uuids []string) ([]models.GamesForStatsRow, error)
-	RatingsForBackfill(ctx context.Context, uuids []string) ([]models.RatingsForBackfillRow, error)
 }
 
 // Backfill writes the stats database's rows for games that finished before
@@ -40,9 +38,8 @@ type Backfill struct {
 	CH  *clickhouse.DB
 	WGL *wglconfig.Config
 
-	Stats     bool // player_games and turns
-	RatingsV1 bool // rating_history v1, from quickdata
-	DryRun    bool // compute everything, write nothing
+	Stats  bool // player_games and turns
+	DryRun bool // compute everything, write nothing
 
 	Batch   int   // games per batch
 	Workers int   // batches at once
@@ -209,72 +206,7 @@ func (b *Backfill) runBatch(ctx context.Context, stats *Stats, bt batch) (batchR
 		}
 		res.playerGames, res.turns = len(pgs), len(turns)
 	}
-	if b.RatingsV1 {
-		rows, err := b.Q.RatingsForBackfill(ctx, bt.uuids)
-		if err != nil {
-			return res, err
-		}
-		var out []RatingRow
-		for _, r := range rows {
-			rr, why := V1Ratings(r)
-			if why != "" {
-				res.skipped["ratings:"+why]++
-				continue
-			}
-			out = append(out, rr...)
-		}
-		if !b.DryRun {
-			if err := InsertRatings(ctx, b.CH, out); err != nil {
-				return res, err
-			}
-		}
-		res.ratings = len(out)
-	}
 	return res, nil
-}
-
-// V1Ratings is a game's rating_history rows under the first rating system,
-// from the ratings its quickdata keeps, or why it has none: not rated, rated
-// after the switch to v2, or a player gone.
-func V1Ratings(r models.RatingsForBackfillRow) ([]RatingRow, string) {
-	q := r.Quickdata
-	if len(q.OriginalRatings) != 2 || len(q.NewRatings) != 2 {
-		return nil, "unrated"
-	}
-	// When the server ended the game and rated it: the save that ended it
-	// wrote updated_at (endedAt explains why). Not the last move, which for a
-	// game lost on time comes minutes or days earlier -- and could fall
-	// before the switch to v2 for a game v2 rated.
-	ended := r.UpdatedAt.Time.UTC()
-	if !r.UpdatedAt.Valid {
-		ended = time.UnixMilli(r.Timers.TimeOfLastUpdate).UTC()
-	}
-	if !ended.Before(V2LiveFrom) {
-		return nil, "v2"
-	}
-	req := r.GameRequest.GameRequest
-	if req == nil {
-		return nil, "no-request"
-	}
-	tc, variant, err := entity.VariantFromGameReq(req)
-	if err != nil {
-		return nil, "bad-request"
-	}
-	key := string(entity.ToVariantKey(req.Lexicon, variant, tc))
-	ids := []int32{r.Player0ID.Int32, r.Player1ID.Int32}
-	if !r.Player0ID.Valid || !r.Player1ID.Valid {
-		return nil, "unknown-player"
-	}
-	rows := make([]RatingRow, 2)
-	for i := range rows {
-		rows[i] = RatingRow{
-			UserID: uint32(ids[i]), SystemVersion: 1, RatingKey: key, GameUUID: r.Uuid.String,
-			TS: ended, Lexicon: req.Lexicon, Variant: string(variant), TimeControl: string(tc),
-			RatingBefore: float32(q.OriginalRatings[i]), RatingAfter: float32(q.NewRatings[i]),
-			// Quickdata kept no RD or volatility: NULL.
-		}
-	}
-	return rows, ""
 }
 
 // SortedSkips is skipped's reasons, most first, for logs.

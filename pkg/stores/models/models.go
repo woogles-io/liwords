@@ -501,6 +501,8 @@ type OngoingGame struct {
 	TilesPlayed0       pgtype.Int2
 	TilesPlayed1       pgtype.Int2
 	TilesUnplayed      pgtype.Int2
+	Player0Rating      pgtype.Text
+	Player1Rating      pgtype.Text
 }
 
 type Outbox struct {

@@ -163,6 +163,9 @@ func InstantiateNewGame(ctx context.Context, gameStore GameStore, cfg *config.Co
 		}
 	}
 
+	for i := range entGame.StartRatings {
+		entGame.StartRatings[i] = playerinfos[i].Rating
+	}
 	// Create the Quickdata now with the original player info.
 	entGame.Quickdata = &entity.Quickdata{
 		OriginalRequestId: req.OriginalRequestId,
@@ -257,8 +260,8 @@ func StartGameWithUsers(ctx context.Context, stores *stores.Stores, users user.S
 	// If the previous game was a rematch, notify
 	// the viewers that this game has started. A league game is never a
 	// rematch: the season start gives each one a request ID of its own.
-	if entGame.Quickdata.OriginalRequestId != "" && entGame.LeagueID == nil {
-		previousGameID, err := stores.GameStore.GetLatestRematchGame(ctx, entGame.Quickdata.OriginalRequestId)
+	if origReq := entGame.GameReq.GetOriginalRequestId(); origReq != "" && entGame.LeagueID == nil {
+		previousGameID, err := stores.GameStore.GetLatestRematchGame(ctx, origReq)
 		if err != nil {
 			return err
 		}
