@@ -1903,8 +1903,11 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			userIsPlayer0 = false
 		}
 
-		// Extract current scores from game history
-		scores := gamestore.ScoresFromHistory(row.History)
+		// The running scores and tiles: the ongoing row's, or from the game's
+		// turn rows if it doesn't have them yet.
+		pr, tiles := gamestore.LiveProgress(row.Score0, row.Score1, row.TilesPlayed0, row.TilesPlayed1,
+			row.TilesUnplayed, row.TurnEvents, distribution(ls.cfg, row.LetterDistribution))
+		scores := pr.Scores
 		var playerScore, opponentScore int32
 		userIsOnTurn := false
 		if userIsPlayer0 {
@@ -1945,13 +1948,13 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			if onTurn >= 0 && onTurn < len(row.Timers.TimeBank) {
 				psg.OnTurnTimeBankMs = row.Timers.TimeBank[onTurn]
 			}
-			if played, unplayed, ok := tileProgressFromBytes(ls.cfg, row.History); ok {
+			if tiles {
 				if userIsPlayer0 {
-					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = played[0], played[1]
+					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = pr.TilesPlayed[0], pr.TilesPlayed[1]
 				} else {
-					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = played[1], played[0]
+					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = pr.TilesPlayed[1], pr.TilesPlayed[0]
 				}
-				psg.TilesUnplayed = unplayed
+				psg.TilesUnplayed = pr.TilesUnplayed
 			}
 		}
 

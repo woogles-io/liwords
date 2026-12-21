@@ -36,16 +36,13 @@ func TestCrosstableGame(t *testing.T) {
 	})
 	is.Equal(draw.WinnerIndex, int32(-1))
 
-	history, err := proto.Marshal(&macondopb.GameHistory{Events: []*macondopb.GameEvent{
-		{PlayerIndex: 0, Cumulative: 30},
-		{PlayerIndex: 1, Cumulative: 24},
-		{PlayerIndex: 0, Cumulative: 71},
-	}})
-	is.NoErr(err)
 	live := crosstableGame(cfg, models.GetDivisionCrosstableGamesRow{
 		GameEndReason: pgtype.Int4{Int32: 0, Valid: true},
 		PlayerOnTurn:  pgtype.Int4{Int32: 1, Valid: true},
-		History:       history,
+		TurnEvents: turnRows(t,
+			&macondopb.GameEvent{PlayerIndex: 0, Cumulative: 30},
+			&macondopb.GameEvent{PlayerIndex: 1, Cumulative: 24},
+			&macondopb.GameEvent{PlayerIndex: 0, Cumulative: 71}),
 	})
 	is.Equal(live.Player0Score, int32(71))
 	is.Equal(live.Player1Score, int32(24))
@@ -56,19 +53,40 @@ func TestCrosstableGame(t *testing.T) {
 
 	// BANJO, then six tiles through the board's A: 89 of English's 100 are
 	// still in the bag or on a rack.
-	history, err = proto.Marshal(&macondopb.GameHistory{
-		LetterDistribution: "english",
-		Events: []*macondopb.GameEvent{
-			{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 0, PlayedTiles: "BANJO", Cumulative: 40},
-			{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 1, PlayedTiles: "BU.sUTI", Cumulative: 70},
-		},
-	})
-	is.NoErr(err)
 	counted := crosstableGame(cfg, models.GetDivisionCrosstableGamesRow{
 		GameEndReason: pgtype.Int4{Int32: 0, Valid: true},
 		PlayerOnTurn:  pgtype.Int4{Int32: 0, Valid: true},
-		History:       history,
+		TurnEvents: turnRows(t,
+			&macondopb.GameEvent{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 0, PlayedTiles: "BANJO", Cumulative: 40},
+			&macondopb.GameEvent{Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 1, PlayedTiles: "BU.sUTI", Cumulative: 70}),
+		LetterDistribution: "english",
 	})
 	is.True(counted.TilesUnplayed != nil)
 	is.Equal(*counted.TilesUnplayed, int32(89))
+
+	// The ongoing row's progress, when it has it: no turn rows needed.
+	stored := crosstableGame(cfg, models.GetDivisionCrosstableGamesRow{
+		GameEndReason: pgtype.Int4{Int32: 0, Valid: true},
+		LiveScore0:    pgtype.Int4{Int32: 120, Valid: true},
+		LiveScore1:    pgtype.Int4{Int32: 98, Valid: true},
+		TilesUnplayed: pgtype.Int2{Int16: 61, Valid: true},
+	})
+	is.Equal([2]int32{stored.Player0Score, stored.Player1Score}, [2]int32{120, 98})
+	is.True(stored.TilesUnplayed != nil)
+	is.Equal(*stored.TilesUnplayed, int32(61))
+}
+
+// turnRows is a live game's turn rows as GetDivisionCrosstableGames and its
+// like return them: each event, binary.
+func turnRows(t *testing.T, events ...*macondopb.GameEvent) [][]byte {
+	t.Helper()
+	rows := make([][]byte, len(events))
+	for i, e := range events {
+		b, err := proto.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[i] = b
+	}
+	return rows
 }

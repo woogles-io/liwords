@@ -97,7 +97,7 @@ func (q *Queries) DeleteOngoingGame(ctx context.Context, gameUuid string) error 
 }
 
 const getOngoingGame = `-- name: GetOngoingGame :one
-SELECT game_uuid, play_state, on_turn, lexicon, letter_distribution, board_layout, variant, challenge_rule, player0_id, player1_id, timers, meta_events, ready_flag, started, game_mode, game_type, tournament_id, league_id, season_id, league_division_id, created_at, updated_at FROM ongoing_games WHERE game_uuid = $1
+SELECT game_uuid, play_state, on_turn, lexicon, letter_distribution, board_layout, variant, challenge_rule, player0_id, player1_id, timers, meta_events, ready_flag, started, game_mode, game_type, tournament_id, league_id, season_id, league_division_id, created_at, updated_at, score0, score1, tiles_played0, tiles_played1, tiles_unplayed FROM ongoing_games WHERE game_uuid = $1
 `
 
 func (q *Queries) GetOngoingGame(ctx context.Context, gameUuid string) (OngoingGame, error) {
@@ -126,6 +126,11 @@ func (q *Queries) GetOngoingGame(ctx context.Context, gameUuid string) (OngoingG
 		&i.LeagueDivisionID,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Score0,
+		&i.Score1,
+		&i.TilesPlayed0,
+		&i.TilesPlayed1,
+		&i.TilesUnplayed,
 	)
 	return i, err
 }
@@ -191,7 +196,9 @@ func (q *Queries) ListActiveCorrespondenceGames(ctx context.Context) ([]ListActi
 }
 
 const listActiveCorrespondenceGamesForUser = `-- name: ListActiveCorrespondenceGamesForUser :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id, g.history,
+SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    o.score0, o.score1,
+    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -216,10 +223,14 @@ type ListActiveCorrespondenceGamesForUserRow struct {
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
-	History          []byte
+	Score0           pgtype.Int4
+	Score1           pgtype.Int4
+	TurnEvents       [][]byte
 	LeagueSlug       string
 }
 
+// Scores come from the ongoing row; its turn rows only for a game whose row
+// doesn't have them yet.
 func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, userUuid string) ([]ListActiveCorrespondenceGamesForUserRow, error) {
 	rows, err := q.db.Query(ctx, listActiveCorrespondenceGamesForUser, userUuid)
 	if err != nil {
@@ -241,7 +252,9 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 			&i.LeagueID,
 			&i.SeasonID,
 			&i.LeagueDivisionID,
-			&i.History,
+			&i.Score0,
+			&i.Score1,
+			&i.TurnEvents,
 			&i.LeagueSlug,
 		); err != nil {
 			return nil, err
@@ -255,7 +268,9 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 }
 
 const listActiveCorrespondenceGamesForUserAndLeague = `-- name: ListActiveCorrespondenceGamesForUserAndLeague :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id, g.history
+SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    o.score0, o.score1,
+    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 WHERE o.league_id = $1::uuid
@@ -284,7 +299,9 @@ type ListActiveCorrespondenceGamesForUserAndLeagueRow struct {
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
-	History          []byte
+	Score0           pgtype.Int4
+	Score1           pgtype.Int4
+	TurnEvents       [][]byte
 }
 
 func (q *Queries) ListActiveCorrespondenceGamesForUserAndLeague(ctx context.Context, arg ListActiveCorrespondenceGamesForUserAndLeagueParams) ([]ListActiveCorrespondenceGamesForUserAndLeagueRow, error) {
@@ -308,7 +325,9 @@ func (q *Queries) ListActiveCorrespondenceGamesForUserAndLeague(ctx context.Cont
 			&i.LeagueID,
 			&i.SeasonID,
 			&i.LeagueDivisionID,
-			&i.History,
+			&i.Score0,
+			&i.Score1,
+			&i.TurnEvents,
 		); err != nil {
 			return nil, err
 		}
@@ -667,6 +686,49 @@ func (q *Queries) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string,
 	return items, nil
 }
 
+const listOngoingWithoutProgress = `-- name: ListOngoingWithoutProgress :many
+SELECT o.game_uuid, o.letter_distribution,
+    (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
+       FROM game_turns t WHERE t.game_uuid = o.game_uuid)::bytea[] AS turn_events
+FROM ongoing_games o
+WHERE o.score0 IS NULL AND o.game_uuid > $1::text
+ORDER BY o.game_uuid
+LIMIT $2
+`
+
+type ListOngoingWithoutProgressParams struct {
+	After    string
+	MaxGames int32
+}
+
+type ListOngoingWithoutProgressRow struct {
+	GameUuid           string
+	LetterDistribution string
+	TurnEvents         [][]byte
+}
+
+// Live games whose ongoing row has no progress yet, with their turn rows, for
+// cmd/fill-ongoing-progress.
+func (q *Queries) ListOngoingWithoutProgress(ctx context.Context, arg ListOngoingWithoutProgressParams) ([]ListOngoingWithoutProgressRow, error) {
+	rows, err := q.db.Query(ctx, listOngoingWithoutProgress, arg.After, arg.MaxGames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOngoingWithoutProgressRow
+	for rows.Next() {
+		var i ListOngoingWithoutProgressRow
+		if err := rows.Scan(&i.GameUuid, &i.LetterDistribution, &i.TurnEvents); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStartedRealtimeGamePlayers = `-- name: ListStartedRealtimeGamePlayers :many
 SELECT o.game_uuid,
        u0.uuid AS player0_uuid, u0.username AS player0_username,
@@ -752,6 +814,38 @@ func (q *Queries) SetOngoingGameReady(ctx context.Context, arg SetOngoingGameRea
 	return ready_flag, err
 }
 
+const setOngoingProgress = `-- name: SetOngoingProgress :execrows
+UPDATE ongoing_games SET score0 = $1, score1 = $2, tiles_played0 = $3,
+    tiles_played1 = $4, tiles_unplayed = $5
+WHERE game_uuid = $6 AND score0 IS NULL
+`
+
+type SetOngoingProgressParams struct {
+	Score0        pgtype.Int4
+	Score1        pgtype.Int4
+	TilesPlayed0  pgtype.Int2
+	TilesPlayed1  pgtype.Int2
+	TilesUnplayed pgtype.Int2
+	GameUuid      string
+}
+
+// Only a row still without progress: a save since the turn rows were read
+// wrote its own, which is newer.
+func (q *Queries) SetOngoingProgress(ctx context.Context, arg SetOngoingProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setOngoingProgress,
+		arg.Score0,
+		arg.Score1,
+		arg.TilesPlayed0,
+		arg.TilesPlayed1,
+		arg.TilesUnplayed,
+		arg.GameUuid,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertOngoingGame = `-- name: UpsertOngoingGame :exec
 INSERT INTO ongoing_games (
     game_uuid, play_state, on_turn,
@@ -760,6 +854,7 @@ INSERT INTO ongoing_games (
     timers, meta_events, ready_flag, started,
     game_mode, game_type, tournament_id,
     league_id, season_id, league_division_id,
+    score0, score1, tiles_played0, tiles_played1, tiles_unplayed,
     created_at, updated_at
 ) VALUES (
     $1, $2, $3,
@@ -774,10 +869,17 @@ INSERT INTO ongoing_games (
     $13,
     $14, $15, $16,
     $17, $18, $19,
+    $20, $21, $22, $23, $24,
     now(), now()
 )
 ON CONFLICT (game_uuid) DO UPDATE SET
     play_state = EXCLUDED.play_state,
+    -- The game's progress, as of this save (ongoingParams).
+    score0 = EXCLUDED.score0,
+    score1 = EXCLUDED.score1,
+    tiles_played0 = EXCLUDED.tiles_played0,
+    tiles_played1 = EXCLUDED.tiles_played1,
+    tiles_unplayed = EXCLUDED.tiles_unplayed,
     on_turn = EXCLUDED.on_turn,
     timers = EXCLUDED.timers,
     meta_events = EXCLUDED.meta_events,
@@ -819,6 +921,11 @@ type UpsertOngoingGameParams struct {
 	LeagueID           pgtype.UUID
 	SeasonID           pgtype.UUID
 	LeagueDivisionID   pgtype.UUID
+	Score0             pgtype.Int4
+	Score1             pgtype.Int4
+	TilesPlayed0       pgtype.Int2
+	TilesPlayed1       pgtype.Int2
+	TilesUnplayed      pgtype.Int2
 }
 
 // The single write path for a live game's row.
@@ -863,6 +970,11 @@ func (q *Queries) UpsertOngoingGame(ctx context.Context, arg UpsertOngoingGamePa
 		arg.LeagueID,
 		arg.SeasonID,
 		arg.LeagueDivisionID,
+		arg.Score0,
+		arg.Score1,
+		arg.TilesPlayed0,
+		arg.TilesPlayed1,
+		arg.TilesUnplayed,
 	)
 	return err
 }

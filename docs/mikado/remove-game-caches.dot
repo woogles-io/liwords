@@ -3,7 +3,8 @@
 // Checked against the code and production on 2026-11-02; the end-state,
 // stats and infra nodes were added on 2026-11-11; brought up to date on
 // 2026-12-14 (referee phases 1 and 2, zero-downtime work, binary turns) and
-// 2026-12-15 (phase 3a; what stopping the history bytea needs). A node marked done
+// 2026-12-15 (phase 3a; what stopping the history bytea needs) and 2026-12-21
+// (stats in ClickHouse, live history from turn rows). A node marked done
 // means merged AND deployed, unless its label says otherwise. A graph that
 // claims finished work is worse than no graph: an earlier version marked the
 // turns read path done (it was reverted after corrupting ~944 games in May
@@ -68,6 +69,10 @@ digraph RedoGameModel {
     ShadowReferee [label = "Phase 1: xwordgame decides live moves\nalongside macondo, compared, serves nothing ✅\n(SHADOW_REFEREE on 2026-12-02, #2409;\nfixes #2410, #2411; referee_phase1_plan.md)";];
     XwordgameServes [label = "Phase 2: xwordgame serves, position rebuilt\nfrom game_turns ✅ (XWORDGAME_REFEREE, #2412, #2428:\nreal-time 2026-12-11, #2430, clock fix #2433;\nall 2026-12-14, #2444. History bytea still\nwritten: rollback is the flag. referee_phase2_plan.md)";];
     MacondoOffLivePath [label = "Phase 3a: macondo off the live path ✅\n(entity.Game holds the xwordgame position;\nnew games dealt by xwordgame. #2446, 2026-12-15;\nbot challenges fixed by #2461. History bytea\nstill written: rollback is the previous image)";];
+    LiveHistoryFromTurns [label = "Load a live game's GameHistory from\ngame_turns and the games row, not the bytea ✅\n(#2484, deployed 2026-12-21; served only if it\nequals the bytea while that is written)";];
+    ClickHouseServer [label = "Bring up a ClickHouse server ✅\n(clickhouse.woogles.io, 2026-12-16)";];
+    StatsWriterToClickhouse [label = "End-of-game writer also writes\nstats to ClickHouse ✅\n(the finished_games outbox, #2483, 2026-12-20;\nrated games only, plus the ratings outbox)";];
+    StatsBackfill [label = "Recompute all stats into ClickHouse\nfrom every game's history bytea ✅\n(#2485, 2026-12-20; v1 rating history repaired\nand exported to S3, docs/clickhouse_runbook.md)";];
     DeleteBridgeScaffolding [label = "Delete xwordbridge's comparison code ✅\n(StateFromGame, Compare, quirks.go and the\nmacondo parity tests. #2458: merged,\ndeploys with #2464. The rest of the\npackage stays: it reads and writes\nmacondo's GameHistory)";];
     EventStreamPlainSubs [label = "Event-stream API: plain NATS\nsubscriptions for user.> / game.> ✅\n(queueGroup in pkg/bus/bus.go, 2026-11-11)";];
     BroadcastFeedRefresh [label = "Broadcast feed cache refreshed\non every server ✅\n(pkg/broadcasts/feed_store.go)";];
@@ -95,14 +100,16 @@ digraph RedoGameModel {
     OTelObservability [label = "Re-enable the OTel meter provider\n(otel.go — disabled for a heap leak.\nNeeds delta temporality + deny-by-default\nviews + OTLP. Traces are unaffected.)";];
 
     // ── The referee: phase 3b, stop writing the history bytea ────────────
-    // What still reads games.history, checked against the code 2026-12-15:
-    // every load of a live game (its GameHistory; the turn rows only build
-    // the position), the correspondence and league lists' scores, and
-    // archival's check. Stats are the reason not to drop it yet, not to keep
-    // writing it.
+    // What still reads games.history, checked against the code 2026-12-21:
+    // the guard on a live load (#2484 serves the turn rows only if they equal
+    // it), GetHistory for a live game, the correspondence and league lists'
+    // scores and tiles (ScoresOffBytea), archival's check, puzzle generation,
+    // and a league penalty's re-export of a game whose turn rows are gone.
     StopWritingHistoryBytea [label = "Phase 3b: stop writing games.history\nfor new games";];
-    LiveHistoryFromTurns [label = "Load a live game's GameHistory from\ngame_turns and the games row, not the bytea\n(assembleHistory does it for archival but takes\nreal names and last known racks from the bytea)";];
-    ScoresOffBytea [label = "Lists read scores and tiles left from\nturn rows, not the bytea (correspondence lists,\nleague cross-tables and game lists, a player's\nin-progress season games)";];
+    ScoresOffBytea [label = "Lists read scores and tiles left from\nongoing_games, not the bytea (correspondence lists,\nleague cross-tables, a player's in-progress season\ngames; every save writes them) - in review";];
+    LiveGetHistoryFromTurns [label = "GetHistory reads a live game's history\nfrom its turn rows, not the bytea\n(the event API, the gameplay service, memento)";];
+    PuzzlesOffBytea [label = "Puzzle generation reads finished games\nfrom S3, not the bytea (common.GetGameInfo)";];
+    PenaltyReexportFromS3 [label = "A league penalty's re-export of a game\nwhose turn rows are gone reads S3,\nnot the bytea (finishedgames.GamesForStats)";];
     ArchiveWithoutBytea [label = "Archive from turn rows alone\n(verifyHistory compares with the bytea, and\ngames short of turn rows fall back to it;\nretire the bytea-to-S3 and audit queries)";];
 
     // ── Zero-downtime and more than one API server (zdt_plan.md) ──────────
@@ -116,9 +123,6 @@ digraph RedoGameModel {
     ClearLargeFields [label = "Clear large fields in games table\n(history, stats, quickdata, timers)";];
     MigrateStatsToClickhouse [label = "Migrate game stats to ClickHouse\n(replaces liststats + games.stats;\nreads assembled GameHistory at end-of-game)";];
     StatsAudit [label = "Audit which stats to keep\n(list stats and game stats; liststats\nstopped and dropped, #2380, #2381)";];
-    ClickHouseServer [label = "Bring up a ClickHouse server";];
-    StatsBackfill [label = "Recompute all stats into ClickHouse\nfrom every game's history bytea\n(before the bytea is dropped: reading it\nin the DB is faster and cheaper than\nfetching ~11M objects from S3)";];
-    StatsWriterToClickhouse [label = "End-of-game writer also writes\nstats to ClickHouse\n(on before the backfill, so no game\nfinished during it is missed)";];
     StatsReadersOnClickhouse [label = "Stats readers use ClickHouse;\nstop writing games.stats and liststats";];
     OnlyUseNewStorage [label = "Only use new storage\n(game_turns + S3 + game_players + ongoing_games)";];
     ReplaceQuickData [label = "Replace QuickData with JOINs\n(game_players + users)";];
@@ -180,6 +184,9 @@ digraph RedoGameModel {
     StopWritingHistoryBytea -> MacondoOffLivePath;
     StopWritingHistoryBytea -> LiveHistoryFromTurns;
     StopWritingHistoryBytea -> ScoresOffBytea;
+    StopWritingHistoryBytea -> LiveGetHistoryFromTurns;
+    StopWritingHistoryBytea -> PuzzlesOffBytea;
+    StopWritingHistoryBytea -> PenaltyReexportFromS3;
     StopWritingHistoryBytea -> ArchiveWithoutBytea;
     // The stats writer first, so a game finished without a bytea still gets
     // its stats; otherwise the backfill has to fetch those from S3.
