@@ -171,6 +171,11 @@ ClickHouse instead (above), so the switch doesn't wait for it.
 
 ### 3. Rerate tool (`cmd/rerate`)
 
+> **Retired 2026-12-21.** The switch to v2 is done and the rating history is in
+> ClickHouse. The tool read `games.quickdata`, which is being dropped, so it
+> was deleted (it is in git history). A future v3 replay would read
+> ClickHouse's `player_games` instead.
+
 - `rerate extract` reads, read-only, every finished rated game (about 13M,
   from `games`, by id range), users, moderator rating resets and saved
   ratings into a local file. Given an earlier file, it reads only games that
