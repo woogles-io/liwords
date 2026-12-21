@@ -556,6 +556,18 @@ func afterMove(ctx context.Context, entGame *entity.Game, stores *stores.Stores,
 			entGame.SendChange(ctx, wrapped)
 		}
 	}
+	// Spectators of a correspondence or league game were sent its history
+	// without racks. Once the bag is empty they may see them, so they get the
+	// whole history again after each move: the events alone don't say what
+	// was on a rack before.
+	if playing != macondopb.PlayState_GAME_OVER && (entGame.IsCorrespondence() || entGame.LeagueID != nil) &&
+		!censorForTV {
+		refresher := entGame.HistoryRefresherEvent()
+		refresher.History = proto.Clone(mod.CensorHistory(ctx, stores.UserStore, refresher.History)).(*macondopb.GameHistory)
+		tv := entity.WrapEvent(refresher, pb.MessageType_GAME_HISTORY_REFRESHER)
+		tv.AddAudience(entity.AudGameTV, entGame.GameID())
+		entGame.SendChange(ctx, tv)
+	}
 	if playing == macondopb.PlayState_GAME_OVER {
 		if err := performEndgameDuties(ctx, entGame, stores); err != nil {
 			return err
@@ -841,11 +853,14 @@ func addToProfileStats(userID string, profileStats, gameStats *entity.Stats) (*e
 
 // PotentiallySendBotMoveRequest sends a request to the internal Macondo bot to move if user on turn is a bot.
 // shouldCensorRacksForViewers returns true if spectators should not see
-// player racks. This applies to correspondence games, league games, and
-// tournament games with private analysis enabled.
+// player racks: correspondence and league games until their bag is empty
+// (entity.Game.RacksSecret), and tournament games with private analysis.
 func shouldCensorRacksForViewers(ctx context.Context, g *entity.Game, s *stores.Stores) bool {
-	if g.IsCorrespondence() || g.LeagueID != nil {
+	if g.RacksSecret() {
 		return true
+	}
+	if g.IsCorrespondence() || g.LeagueID != nil {
+		return false // the bag is empty
 	}
 	if g.TournamentData != nil && g.TournamentData.Id != "" && s.TournamentStore != nil {
 		private, err := s.TournamentStore.PrivateAnalysis(ctx, g.TournamentData.Id)

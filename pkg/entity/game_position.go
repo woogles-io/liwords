@@ -172,3 +172,19 @@ func (g *Game) AddFinalScoresToHistory() {
 		g.history.Winner = -1
 	}
 }
+
+// BagEmpty is whether the game's bag is empty, as its position says. A game
+// without a position says it isn't.
+func (g *Game) BagEmpty() bool {
+	return g.Referee != nil && g.Referee.State != nil && g.Referee.State.TilesRemaining() == 0
+}
+
+// RacksSecret is whether a live game's racks are kept from its spectators:
+// a correspondence or league game's, while its bag has tiles. A second
+// account watching would otherwise show a player the opponent's rack. Once
+// the bag is empty nothing is secret -- each player can tell the other's
+// rack from the board, their own rack and the distribution -- so spectators
+// see the racks, as in any other game.
+func (g *Game) RacksSecret() bool {
+	return (g.IsCorrespondence() || g.LeagueID != nil) && !g.BagEmpty()
+}

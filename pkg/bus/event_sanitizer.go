@@ -41,8 +41,9 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 		}
 		myPlayerIndex := playerIndexFromUserID(userID, subevt.History.Players)
 		if myPlayerIndex == -1 {
-			// User not found in game — spectator or auth issue.
-			// Censor racks for league games and private-analysis tournaments.
+			// User not found in game — spectator or auth issue. Censor racks
+			// for correspondence and league games while their bag has tiles
+			// (RacksSecret), and for private-analysis tournaments.
 			game, err := gs.Get(context.Background(), subevt.History.Uid)
 			shouldCensor := false
 			if err != nil {
@@ -50,7 +51,7 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 				shouldCensor = true
 			} else if game != nil {
 				if game.IsCorrespondence() || game.LeagueID != nil {
-					shouldCensor = true
+					shouldCensor = game.RacksSecret()
 				} else if game.TournamentData != nil && game.TournamentData.Id != "" && ts != nil {
 					private, err := ts.PrivateAnalysis(context.Background(), game.TournamentData.Id)
 					if err != nil {
