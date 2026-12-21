@@ -83,6 +83,40 @@ Either is stop, change type, start; the data disk stays.
 Grow the data disk online: `aws ec2 modify-volume --volume-id vol-0bc6daf75a2dd9850 --size <GB>`,
 then `sudo xfs_growfs /var/lib/clickhouse`.
 
+## Querying from the API (rules for StatsService)
+
+The box has 3.8 GB of RAM and the server stops at 2.68 GB
+(`max_server_memory_usage_to_ram_ratio` 0.75). There is no per-query limit, so
+one bad query can take all of it, and the live export's inserts with it. These
+queries ran out of memory during the backfill checks; the service must never
+send their like:
+
+- a window or `GROUP BY` over a high-cardinality key across all users
+  (`count() OVER (PARTITION BY game_uuid)` on all of `player_games`);
+- an anti-join between two sets of millions of string ids (hash them:
+  `cityHash64(game_uuid)`);
+- `turns FINAL WHERE game_uuid IN (...)` with no `user_id`: it merges all 300M
+  rows.
+
+The rules:
+
+1. **Every request filters on `user_id`.** `player_games`, `turns` and
+   `rating_history` are all sorted by `user_id` first, so one player's rows are
+   one range. Measured 2026-12-21 for profile queries: 10-500 ms, even for a
+   bot with 1.7M games.
+2. **Never look anything up by `game_uuid` alone.** Pass the player (and
+   `ended_at`, which Postgres has) or add a projection or skip index keyed by
+   `game_uuid` first.
+3. **`FINAL` only with a `user_id` filter.** It keeps a row rewritten but not
+   yet merged from counting twice, at 3-4x the cost; on a whole table it merges
+   everything.
+4. **Anything across all players is precomputed** (leaderboards, records,
+   site-wide rarest bingos): materialized views updated as games arrive, not a
+   query per request.
+5. **The API's user has hard limits:** a settings profile on `liwords_reader`
+   with `max_memory_usage` (~500 MB), `max_execution_time` (~10 s) and
+   `readonly`. A bad query fails fast instead of starving the box.
+
 ## The backfill
 
 `cmd/backfill-stats` writes the stats of every game that finished before the
@@ -137,8 +171,9 @@ fstab entry is by UUID, which a snapshot keeps.
 
 ## Data repairs (2026-12-21)
 
-The backfill copied three faults from Postgres; ClickHouse was repaired, with
-backups of every changed row in `woogles.*_20261221` tables:
+The backfill copied three faults from Postgres; ClickHouse was repaired. The
+changed rows were backed up in `woogles.*_20261221` tables, dropped the same
+day once the repair was checked:
 
 - **v1 ratings reversed in about one game in eight** (2020-10-31 to
   2026-10-23): `Rate` built its player order by ranging over a Go map, and
