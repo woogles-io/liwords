@@ -22,7 +22,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
-	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -1903,11 +1902,10 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			userIsPlayer0 = false
 		}
 
-		// The running scores and tiles: the ongoing row's, or from the game's
-		// turn rows if it doesn't have them yet.
-		pr, tiles := gamestore.LiveProgress(row.Score0, row.Score1, row.TilesPlayed0, row.TilesPlayed1,
-			row.TilesUnplayed, row.TurnEvents, distribution(ls.cfg, row.LetterDistribution))
-		scores := pr.Scores
+		// The running scores and tiles, from the ongoing row.
+		scores := [2]int32{row.Score0, row.Score1}
+		tilesPlayed := [2]int32{int32(row.TilesPlayed0), int32(row.TilesPlayed1)}
+		tilesUnplayed := int32(row.TilesUnplayed)
 		var playerScore, opponentScore int32
 		userIsOnTurn := false
 		if userIsPlayer0 {
@@ -1948,14 +1946,12 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			if onTurn >= 0 && onTurn < len(row.Timers.TimeBank) {
 				psg.OnTurnTimeBankMs = row.Timers.TimeBank[onTurn]
 			}
-			if tiles {
-				if userIsPlayer0 {
-					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = pr.TilesPlayed[0], pr.TilesPlayed[1]
-				} else {
-					psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = pr.TilesPlayed[1], pr.TilesPlayed[0]
-				}
-				psg.TilesUnplayed = pr.TilesUnplayed
+			if userIsPlayer0 {
+				psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = tilesPlayed[0], tilesPlayed[1]
+			} else {
+				psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = tilesPlayed[1], tilesPlayed[0]
 			}
+			psg.TilesUnplayed = tilesUnplayed
 		}
 
 		allGames = append(allGames, psg)

@@ -1238,12 +1238,6 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 	return &pb.GameInfoResponses{GameInfo: responses}, nil
 }
 
-// scoresOf is a listed correspondence game's running scores.
-func scoresOf(score0, score1 pgtype.Int4, turns [][]byte) []int32 {
-	p, _ := LiveProgress(score0, score1, pgtype.Int2{}, pgtype.Int2{}, pgtype.Int2{}, turns, nil)
-	return []int32{p.Scores[0], p.Scores[1]}
-}
-
 // ListActiveCorrespondenceForUser lists active correspondence games for a specific user.
 func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID string) (*pb.GameInfoResponses, error) {
 	var responses []*pb.GameInfoResponse
@@ -1270,7 +1264,7 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 			TournamentRound:     int32(trdata.Round),
 			TournamentGameIndex: int32(trdata.GameIndex),
 			LastUpdate:          timestamppb.New(g.UpdatedAt.Time),
-			Scores:              scoresOf(g.Score0, g.Score1, g.TurnEvents),
+			Scores:              []int32{g.Score0, g.Score1},
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
@@ -1321,7 +1315,7 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 			LastUpdate:  timestamppb.New(g.UpdatedAt.Time),
 			LeagueId:    leagueID.String(),
 			LeagueSlug:  league.Slug,
-			Scores:      scoresOf(g.Score0, g.Score1, g.TurnEvents),
+			Scores:      []int32{g.Score0, g.Score1},
 			TimeBank:    g.Timers.TimeBank,
 		}
 
