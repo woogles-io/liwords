@@ -108,9 +108,9 @@ backup's window (18:00-22:00 UTC), while `history` still exists:
 
 Stats are the only mode now: the v1 rating history was written once and then
 repaired ("Data repairs"), and quickdata must not overwrite it. Raising
-`gamestats.Version` and running the backfill again recomputes every game; it
-must run after `cmd/fix-ended-at`, so the end times it reads from Postgres
-match ClickHouse's. The task runs from a
+`gamestats.Version` and running the backfill again recomputes every game.
+The end times it reads from Postgres agree with ClickHouse's ("Data
+repairs"). The task runs from a
 revision of `liwords-backfill-stats`, a copy of the API's task definition with
 2 vCPU and 4 GB (`CPU` and `MEMORY` change them).
 
@@ -161,8 +161,10 @@ backups of every changed row in `woogles.*_20261221` tables:
   or for a realtime game lost on time, the last move plus the loser's clock
   left plus their overtime.
 
-`cmd/fix-ended-at` copies those end times into Postgres's `games.updated_at`
-and `game_players.updated_at`, so the databases agree.
+`cmd/fix-ended-at` copied those end times into Postgres's `games.updated_at`
+and `game_players.updated_at` (285,538 games, 2026-12-21), so the databases
+agree. It was deleted once its dry run found nothing left; it is in git
+history (#2489).
 
 ## Upgrades
 

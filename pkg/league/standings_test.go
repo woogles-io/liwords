@@ -284,9 +284,6 @@ func (m *mockLeagueStore) GetUnfinishedDivisionGames(ctx context.Context, divisi
 func (m *mockLeagueStore) GetDivisionGamePlayers(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamePlayersRow, error) {
 	return nil, nil
 }
-func (m *mockLeagueStore) GetForceFinishedGamesMissingPlayers(ctx context.Context, seasonID pgtype.UUID) ([]models.GetForceFinishedGamesMissingPlayersRow, error) {
-	return nil, nil
-}
 func (m *mockLeagueStore) GetPlayerSeasonOpponents(ctx context.Context, seasonID uuid.UUID, userUUID string) ([]string, error) {
 	return nil, nil
 }
