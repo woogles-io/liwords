@@ -112,13 +112,53 @@ revision of `liwords-backfill-stats`, a copy of the API's task definition with
 
 ## Restoring
 
-The stats tables can be rebuilt from game histories. Rating history v1 can't
-once quickdata's ratings are dropped, so it is also exported to S3 once (see
-the plan).
+The stats tables can be rebuilt from game histories. Rating history v1 can't:
+ClickHouse holds the only correct copy (see "Data repairs" below), so it was
+exported to S3 once, on 2026-12-21, after the repairs:
+
+- `s3://woogles-gamehistories/exports/rating_history_v1/rating_history_v1_20261221.parquet`
+  (a bucket with no expiry; `woogles-backups` deletes everything after 7 days)
+- 525,232,888 bytes, zstd Parquet, every column of `rating_history`
+- 20,683,836 rows, 10,341,918 games, `system_version = 1`, ts 2020-11-01 to 2026-11-30
+- SHA-256 `fdea13a74565b3537f0f555f7ac2dd529e54ac6fef1cf5d2c6290e96686511c1`
+  (also in the object's metadata, with the row count)
+
+To load it back, download it to the box and:
+
+```bash
+clickhouse-client -q "INSERT INTO woogles.rating_history FORMAT Parquet" < rating_history_v1_20261221.parquet
+```
+
+Rows written again replace themselves, so loading it over existing rows is safe.
 
 From a snapshot: create a volume from it in us-east-2a, stop ClickHouse,
 detach the old data volume, attach the new one as `/dev/sdf`, and start. The
 fstab entry is by UUID, which a snapshot keeps.
+
+## Data repairs (2026-12-21)
+
+The backfill copied three faults from Postgres; ClickHouse was repaired, with
+backups of every changed row in `woogles.*_20261221` tables:
+
+- **v1 ratings reversed in about one game in eight** (2020-10-31 to
+  2026-10-23): `Rate` built its player order by ranging over a Go map, and
+  wrote quickdata's `OriginalRatings`/`NewRatings` in that order while
+  quickdata's players were in the history's (fixed by `9716a6eb6`). Each
+  player's ratings must chain from game to game; votes from those chains, and
+  "same"/"opposite" relations from rematch series, decided 1,264,093 games
+  reversed. Chained links went from 75-79% to 99.6-99.9% a year. 28,801 games
+  (0.28%) couldn't be decided and are as quickdata recorded them. Profiles'
+  ratings were never wrong, nor was the v2 rerate (it doesn't read those
+  arrays). Quickdata itself is still wrong.
+- **Ids 1-4344**: a migration set `updated_at` to 2020-10-07 05:28 for every
+  game. Re-dated to the last move (three no-move timeouts: created + 11 min).
+- **Ids 9,451,874-9,736,636 (2025-09-12 to 2025-10-16)**: `updated_at` was the
+  creation time (`97b1cf5e3`, fixed by `2e40c415c`). Re-dated to the last move,
+  or for a realtime game lost on time, the last move plus the loser's clock
+  left plus their overtime.
+
+`cmd/fix-ended-at` copies those end times into Postgres's `games.updated_at`
+and `game_players.updated_at`, so the databases agree.
 
 ## Upgrades
 

@@ -496,6 +496,10 @@ themselves, so overlapping the outbox, or a rerun, is harmless:
   sample saw 23 lexicons, including NWL18, CSW19, RD28 and OSPS49. Where a KWG
   is gone, write `phony = NULL` rather than guess.
 
+**Rating history v1** is ClickHouse's, repaired, with a copy in S3
+(`docs/clickhouse_runbook.md`, "Restoring" and "Data repairs"): quickdata's
+v1 ratings are reversed in about one game in eight and must not be used.
+
 **When a game ended** is `games.updated_at`, one source for every game, old
 and new. The save that ends a native game sets it; after that no save moves
 it (`UpdateGame` keeps it once `game_end_reason` is set), and a league
