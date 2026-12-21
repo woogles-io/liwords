@@ -23,7 +23,7 @@ trap 'rm -rf "$CTX"' EXIT
 CGO_ENABLED=0 go build \
   -ldflags "-X=main.BuildDate=${BUILD_DATE} -X=main.BuildHash=${GITHUB_SHA}" \
   -o "$CTX/" \
-  ./cmd/liwords-api ./cmd/backfill-stats ./cmd/fix-ended-at ./cmd/puzzlegen ./cmd/socketsrv
+  ./cmd/liwords-api ./cmd/backfill-stats ./cmd/puzzlegen ./cmd/socketsrv
 cp -r db "$CTX/db"
 # Macondo's engine, which the puzzle generator runs (beside it in the image).
 ./deploy/build-macondo-engine.sh "$CTX"

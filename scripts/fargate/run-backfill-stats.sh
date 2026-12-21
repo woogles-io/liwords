@@ -18,8 +18,8 @@ set -euo pipefail
 
 CPU=${CPU:-2048}
 MEMORY=${MEMORY:-4096}
-# BINARY picks another one-off command in the image, e.g.
-#   BINARY=fix-ended-at scripts/fargate/run-backfill-stats.sh -apply
+# BINARY picks another command in the image (deploy/build-and-tag.sh lists
+# them); the arguments go to it instead.
 BINARY=${BINARY:-backfill-stats}
 FAMILY=liwords-$BINARY
 
