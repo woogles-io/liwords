@@ -1238,35 +1238,10 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 	return &pb.GameInfoResponses{GameInfo: responses}, nil
 }
 
-// ScoresFromHistory extracts current scores from a serialized GameHistory proto.
-// Returns scores in order of player index [player0_score, player1_score].
-// Searches backwards from the end of events to find each player's last cumulative score.
-func ScoresFromHistory(historyBytes []byte) []int32 {
-	if len(historyBytes) == 0 {
-		return []int32{0, 0}
-	}
-
-	var history macondopb.GameHistory
-	if err := proto.Unmarshal(historyBytes, &history); err != nil {
-		log.Warn().Err(err).Msg("failed to unmarshal game history for scores")
-		return []int32{0, 0}
-	}
-
-	scores := []int32{0, 0}
-	found := [2]bool{false, false}
-
-	// Search backwards to find each player's last cumulative score
-	for i := len(history.Events) - 1; i >= 0; i-- {
-		evt := history.Events[i]
-		if evt.PlayerIndex < 2 && !found[evt.PlayerIndex] {
-			scores[evt.PlayerIndex] = evt.Cumulative
-			found[evt.PlayerIndex] = true
-			if found[0] && found[1] {
-				break
-			}
-		}
-	}
-	return scores
+// scoresOf is a listed correspondence game's running scores.
+func scoresOf(score0, score1 pgtype.Int4, turns [][]byte) []int32 {
+	p, _ := LiveProgress(score0, score1, pgtype.Int2{}, pgtype.Int2{}, pgtype.Int2{}, turns, nil)
+	return []int32{p.Scores[0], p.Scores[1]}
 }
 
 // ListActiveCorrespondenceForUser lists active correspondence games for a specific user.
@@ -1295,7 +1270,7 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 			TournamentRound:     int32(trdata.Round),
 			TournamentGameIndex: int32(trdata.GameIndex),
 			LastUpdate:          timestamppb.New(g.UpdatedAt.Time),
-			Scores:              ScoresFromHistory(g.History),
+			Scores:              scoresOf(g.Score0, g.Score1, g.TurnEvents),
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
@@ -1346,7 +1321,7 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 			LastUpdate:  timestamppb.New(g.UpdatedAt.Time),
 			LeagueId:    leagueID.String(),
 			LeagueSlug:  league.Slug,
-			Scores:      ScoresFromHistory(g.History),
+			Scores:      scoresOf(g.Score0, g.Score1, g.TurnEvents),
 			TimeBank:    g.Timers.TimeBank,
 		}
 

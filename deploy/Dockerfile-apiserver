@@ -6,6 +6,7 @@ COPY liwords-api /opt/liwords-api
 # One-off: run as a task (scripts/fargate/run-backfill-stats.sh).
 COPY backfill-stats /opt/backfill-stats
 COPY fix-ended-at /opt/fix-ended-at
+COPY fill-ongoing-progress /opt/fill-ongoing-progress
 
 EXPOSE 8001
 

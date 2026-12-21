@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	"connectrpc.com/connect"
+	"github.com/domino14/word-golib/tilemapping"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/config"
@@ -17,7 +19,7 @@ import (
 
 // crosstableGame converts one division game row for the cross-table: final
 // scores for a finished game; for one in progress, its running scores and the
-// tiles not yet played (from its history).
+// tiles not yet played (from its turn rows).
 func crosstableGame(cfg *config.Config, row models.GetDivisionCrosstableGamesRow) *pb.CrosstableGame {
 	g := &pb.CrosstableGame{
 		GameId:        row.GameUuid.String,
@@ -30,18 +32,29 @@ func crosstableGame(cfg *config.Config, row models.GetDivisionCrosstableGamesRow
 		PlayerOnTurn:  -1,
 	}
 	if g.GameEndReason == ipc.GameEndReason_NONE {
-		scores := gamestore.ScoresFromHistory(row.History)
-		g.Player0Score, g.Player1Score = scores[0], scores[1]
+		pr, tiles := gamestore.LiveProgress(row.LiveScore0, row.LiveScore1, pgtype.Int2{Int16: 0, Valid: true},
+			pgtype.Int2{Int16: 0, Valid: true}, row.TilesUnplayed, row.TurnEvents, distribution(cfg, row.LetterDistribution))
+		g.Player0Score, g.Player1Score = pr.Scores[0], pr.Scores[1]
 		if row.PlayerOnTurn.Valid {
 			g.PlayerOnTurn = row.PlayerOnTurn.Int32
 		}
-		if _, unplayed, ok := tileProgressFromBytes(cfg, row.History); ok {
-			g.TilesUnplayed = &unplayed
+		if tiles {
+			g.TilesUnplayed = &pr.TilesUnplayed
 		}
 	} else if row.WinnerIdx.Valid && (row.WinnerIdx.Int32 == 0 || row.WinnerIdx.Int32 == 1) {
 		g.WinnerIndex = row.WinnerIdx.Int32
 	}
 	return g
+}
+
+// distribution loads a letter distribution for LiveProgress's fallback.
+func distribution(cfg *config.Config, name string) func() (*tilemapping.LetterDistribution, error) {
+	if cfg == nil || name == "" {
+		return nil
+	}
+	return func() (*tilemapping.LetterDistribution, error) {
+		return tilemapping.GetDistribution(cfg.WGLConfig(), name)
+	}
 }
 
 func (ls *LeagueService) GetDivisionCrosstable(
