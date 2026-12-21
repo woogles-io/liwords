@@ -18,7 +18,10 @@ set -euo pipefail
 
 CPU=${CPU:-2048}
 MEMORY=${MEMORY:-4096}
-FAMILY=liwords-backfill-stats
+# BINARY picks another one-off command in the image, e.g.
+#   BINARY=fix-ended-at scripts/fargate/run-backfill-stats.sh -apply
+BINARY=${BINARY:-backfill-stats}
+FAMILY=liwords-$BINARY
 
 base_output() {
   aws cloudformation describe-stacks --stack-name liwords-base \
@@ -30,10 +33,10 @@ api_def=$(aws ecs describe-services --cluster "$cluster" --services liwords-api 
   --query 'services[0].taskDefinition' --output text)
 
 def=$(aws ecs describe-task-definition --task-definition "$api_def" --query taskDefinition |
-  jq --arg family "$FAMILY" --arg cpu "$CPU" --arg memory "$MEMORY" --args '
+  jq --arg family "$FAMILY" --arg binary "$BINARY" --arg cpu "$CPU" --arg memory "$MEMORY" --args '
     .family = $family | .cpu = $cpu | .memory = $memory
     | .containerDefinitions[0] |= (
-        .command = (["/opt/backfill-stats"] + $ARGS.positional)
+        .command = (["/opt/\($binary)"] + $ARGS.positional)
         | del(.healthCheck, .portMappings)
         | .environment = ([.environment[] | select(.name != "GOMEMLIMIT")]
             + [{name: "GOMEMLIMIT", value: "\(($memory | tonumber) * 8 / 10 | floor)MiB"}]))
@@ -42,10 +45,10 @@ def=$(aws ecs describe-task-definition --task-definition "$api_def" --query task
 def_arn=$(aws ecs register-task-definition --cli-input-json "$def" \
   --query taskDefinition.taskDefinitionArn --output text)
 image=$(jq -r '.containerDefinitions[0].image' <<<"$def")
-echo "Running backfill-stats $* ($image, ${CPU} CPU, ${MEMORY} MiB) on $cluster"
+echo "Running $BINARY $* ($image, ${CPU} CPU, ${MEMORY} MiB) on $cluster"
 
 task=$(aws ecs run-task --cluster "$cluster" --task-definition "$def_arn" --launch-type FARGATE \
-  --network-configuration "$network" --started-by backfill-stats \
+  --network-configuration "$network" --started-by "$BINARY" \
   --query 'tasks[0].taskArn' --output text)
 if [[ -z "$task" || "$task" == None ]]; then
   echo "the task didn't start" >&2
