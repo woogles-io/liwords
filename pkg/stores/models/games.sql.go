@@ -206,11 +206,11 @@ SELECT
     COALESCE(u0.uuid, gd.document->'players'->0->>'userId', '')::text AS player0_uuid,
     COALESCE(u0.username, gd.document->'players'->0->>'nickname', '')::text AS player0_username,
     COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating, gp0.score AS player0_score,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating, gp0.score AS player0_score,
     COALESCE(u1.uuid, gd.document->'players'->1->>'userId', '')::text AS player1_uuid,
     COALESCE(u1.username, gd.document->'players'->1->>'nickname', '')::text AS player1_username,
     COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating, gp1.score AS player1_score
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating, gp1.score AS player1_score
 FROM games g
 LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
 LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
@@ -346,8 +346,10 @@ SELECT
     -- The players' ratings when the game was made, for a live one. Until
     -- every server writes them (quickdata goes in the next step), a game made
     -- by one still on the old version has them only in its quickdata.
-    COALESCE(og.player0_rating, g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
-    COALESCE(og.player1_rating, g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
+    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END,
+        g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
+    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END,
+        g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
     -- The players, for a live game's history, which is built from its turn
     -- rows (livehistory.go): names as they are now, as in every game list.
     u0.username AS player0_username, u0.uuid AS player0_uuid,

@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/jackc/pgx/v5"
@@ -170,8 +172,10 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		TilesPlayed1:  played1,
 		TilesUnplayed: unplayed,
 
-		Player0Rating: g.StartRatings[0],
-		Player1Rating: g.StartRatings[1],
+		Player0Rating:      startRating(g.StartRatings[0]),
+		Player0Provisional: provisional(g.StartRatings[0]),
+		Player1Rating:      startRating(g.StartRatings[1]),
+		Player1Provisional: provisional(g.StartRatings[1]),
 
 		GameMode:         gameMode,
 		GameType:         gameType,
@@ -246,4 +250,23 @@ func (s *DBStore) BackfillOngoingGame(ctx context.Context, gid string) (bool, er
 // ListLiveGamesWithoutOngoingRow lists the games BackfillOngoingGame is for.
 func (s *DBStore) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string, error) {
 	return s.queries.ListLiveGamesWithoutOngoingRow(ctx)
+}
+
+// startRating is the number in a rating as a game shows it ("1650", "1650?",
+// "-40?"), or none for one without ("UnratedAnon", "").
+func startRating(shown string) pgtype.Int2 {
+	digits := strings.TrimSuffix(shown, "?")
+	n, err := strconv.ParseInt(digits, 10, 16)
+	if err != nil {
+		return pgtype.Int2{}
+	}
+	return pgtype.Int2{Int16: int16(n), Valid: true}
+}
+
+// provisional is whether a rating as a game shows it is provisional ("?").
+func provisional(shown string) pgtype.Bool {
+	if !startRating(shown).Valid {
+		return pgtype.Bool{}
+	}
+	return pgtype.Bool{Bool: strings.HasSuffix(shown, "?"), Valid: true}
 }

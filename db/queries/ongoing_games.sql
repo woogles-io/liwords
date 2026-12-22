@@ -28,7 +28,7 @@ INSERT INTO ongoing_games (
     game_mode, game_type, tournament_id,
     league_id, season_id, league_division_id,
     score0, score1, tiles_played0, tiles_played1, tiles_unplayed,
-    player0_rating, player1_rating,
+    player0_rating, player0_provisional, player1_rating, player1_provisional,
     created_at, updated_at
 ) VALUES (
     @game_uuid, @play_state, @on_turn,
@@ -44,7 +44,7 @@ INSERT INTO ongoing_games (
     @game_mode, @game_type, @tournament_id,
     @league_id, @season_id, @league_division_id,
     @score0, @score1, @tiles_played0, @tiles_played1, @tiles_unplayed,
-    NULLIF(@player0_rating::text, ''), NULLIF(@player1_rating::text, ''),
+    @player0_rating, @player0_provisional, @player1_rating, @player1_provisional,
     now(), now()
 )
 ON CONFLICT (game_uuid) DO UPDATE SET
@@ -57,7 +57,11 @@ ON CONFLICT (game_uuid) DO UPDATE SET
     tiles_unplayed = EXCLUDED.tiles_unplayed,
     -- The ratings are the game's from when it was made: kept, but filled in
     -- for a row made before they were.
+    player0_provisional = CASE WHEN ongoing_games.player0_rating IS NULL
+        THEN EXCLUDED.player0_provisional ELSE ongoing_games.player0_provisional END,
     player0_rating = COALESCE(ongoing_games.player0_rating, EXCLUDED.player0_rating),
+    player1_provisional = CASE WHEN ongoing_games.player1_rating IS NULL
+        THEN EXCLUDED.player1_provisional ELSE ongoing_games.player1_provisional END,
     player1_rating = COALESCE(ongoing_games.player1_rating, EXCLUDED.player1_rating),
     on_turn = EXCLUDED.on_turn,
     timers = EXCLUDED.timers,
@@ -131,9 +135,9 @@ ORDER BY g.id;
 
 -- name: ListActiveGames :many
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -154,9 +158,9 @@ ORDER BY g.id;
 
 -- name: ListActiveTournamentGames :many
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -168,9 +172,9 @@ ORDER BY g.id;
 
 -- name: ListActiveCorrespondenceGames :many
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
@@ -185,9 +189,9 @@ ORDER BY g.id;
 -- Scores come from the ongoing row; its turn rows only for a game whose row
 -- doesn't have them yet.
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
     (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
@@ -206,9 +210,9 @@ ORDER BY g.id;
 
 -- name: ListActiveCorrespondenceGamesForUserAndLeague :many
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
     (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events
@@ -271,9 +275,9 @@ ORDER BY g.id;
 -- increment by more than their bank: deficit > bank, a missing bank counting
 -- as 0 (then any positive deficit). That is RanOut exactly, boundary included.
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
-    COALESCE(o.player0_rating, '')::text AS player0_rating,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
-    COALESCE(o.player1_rating, '')::text AS player1_rating,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
