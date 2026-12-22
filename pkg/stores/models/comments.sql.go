@@ -73,8 +73,10 @@ SELECT game_comments.id, games.uuid as game_uuid, users.uuid as user_uuid,
 FROM game_comments
 JOIN games on game_comments.game_id = games.id
 JOIN users on game_comments.author_id = users.id
-LEFT JOIN users p0 ON p0.id = games.player0_id
-LEFT JOIN users p1 ON p1.id = games.player1_id
+LEFT JOIN game_players gp0 ON gp0.game_uuid = games.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = games.uuid AND gp1.player_index = 1
+LEFT JOIN users p0 ON p0.id = COALESCE(gp0.player_id, games.player0_id)
+LEFT JOIN users p1 ON p1.id = COALESCE(gp1.player_id, games.player1_id)
 LEFT JOIN game_documents gd ON games.type = 1 AND gd.game_id = games.uuid
 ORDER BY game_comments.created_at DESC
 LIMIT $1 OFFSET $2
@@ -97,6 +99,8 @@ type GetCommentsForAllGamesRow struct {
 	Player1Name string
 }
 
+// In the order they moved: game_players' player_index (the games row has
+// them the other way round in about half of the games before 2023).
 func (q *Queries) GetCommentsForAllGames(ctx context.Context, arg GetCommentsForAllGamesParams) ([]GetCommentsForAllGamesRow, error) {
 	rows, err := q.db.Query(ctx, getCommentsForAllGames, arg.Limit, arg.Offset)
 	if err != nil {
@@ -137,8 +141,10 @@ SELECT game_comments.id, games.uuid as game_uuid, users.uuid as user_uuid,
 FROM game_comments
 JOIN games on game_comments.game_id = games.id
 JOIN users on game_comments.author_id = users.id
-LEFT JOIN users p0 ON p0.id = games.player0_id
-LEFT JOIN users p1 ON p1.id = games.player1_id
+LEFT JOIN game_players gp0 ON gp0.game_uuid = games.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = games.uuid AND gp1.player_index = 1
+LEFT JOIN users p0 ON p0.id = COALESCE(gp0.player_id, games.player0_id)
+LEFT JOIN users p1 ON p1.id = COALESCE(gp1.player_id, games.player1_id)
 LEFT JOIN game_documents gd ON games.type = 1 AND gd.game_id = games.uuid
 JOIN collection_games cg on games.uuid = cg.game_id
 JOIN collections c on cg.collection_id = c.id
@@ -165,6 +171,8 @@ type GetCommentsForCollectionGamesRow struct {
 	Player1Name string
 }
 
+// In the order they moved: game_players' player_index (the games row has
+// them the other way round in about half of the games before 2023).
 func (q *Queries) GetCommentsForCollectionGames(ctx context.Context, arg GetCommentsForCollectionGamesParams) ([]GetCommentsForCollectionGamesRow, error) {
 	rows, err := q.db.Query(ctx, getCommentsForCollectionGames, arg.Uuid, arg.Limit, arg.Offset)
 	if err != nil {
