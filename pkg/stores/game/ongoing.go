@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/jackc/pgx/v5"
@@ -126,19 +128,12 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		divisionID = pgtype.UUID{Bytes: *g.LeagueDivisionID, Valid: true}
 	}
 
-	// The game's progress, for the listings. A game always has a position
-	// here (Get and creation build one); without it the columns stay NULL
-	// and the listings read the turn rows.
-	var score0, score1 pgtype.Int4
-	var played0, played1, unplayed pgtype.Int2
-	if g.Referee != nil && g.Referee.Rules != nil && g.Referee.Rules.LetterDistribution != nil && g.History() != nil {
-		pr := ProgressFromEvents(g.History().Events, g.Referee.Rules.LetterDistribution)
-		score0 = pgtype.Int4{Int32: pr.Scores[0], Valid: true}
-		score1 = pgtype.Int4{Int32: pr.Scores[1], Valid: true}
-		played0 = pgtype.Int2{Int16: int16(pr.TilesPlayed[0]), Valid: true}
-		played1 = pgtype.Int2{Int16: int16(pr.TilesPlayed[1]), Valid: true}
-		unplayed = pgtype.Int2{Int16: int16(pr.TilesUnplayed), Valid: true}
+	// The game's progress, for the listings. A live game always has a
+	// position here: Get and creation build one, or fail.
+	if g.Referee == nil || g.Referee.Rules == nil || g.Referee.Rules.LetterDistribution == nil || hist == nil {
+		return p, fmt.Errorf("game: %s has no position to take its progress from", g.GameID())
 	}
+	pr := ProgressFromEvents(hist.Events, g.Referee.Rules.LetterDistribution)
 
 	return models.UpsertOngoingGameParams{
 		GameUuid: g.GameID(),
@@ -164,11 +159,16 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		// that SetReady owns it. The upsert never rewrites it.
 		Started: g.Started,
 
-		Score0:        score0,
-		Score1:        score1,
-		TilesPlayed0:  played0,
-		TilesPlayed1:  played1,
-		TilesUnplayed: unplayed,
+		Score0:        pr.Scores[0],
+		Score1:        pr.Scores[1],
+		TilesPlayed0:  int16(pr.TilesPlayed[0]),
+		TilesPlayed1:  int16(pr.TilesPlayed[1]),
+		TilesUnplayed: int16(pr.TilesUnplayed),
+
+		Player0Rating:      startRating(g.StartRatings[0]),
+		Player0Provisional: provisional(g.StartRatings[0]),
+		Player1Rating:      startRating(g.StartRatings[1]),
+		Player1Provisional: provisional(g.StartRatings[1]),
 
 		GameMode:         gameMode,
 		GameType:         gameType,
@@ -243,4 +243,23 @@ func (s *DBStore) BackfillOngoingGame(ctx context.Context, gid string) (bool, er
 // ListLiveGamesWithoutOngoingRow lists the games BackfillOngoingGame is for.
 func (s *DBStore) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string, error) {
 	return s.queries.ListLiveGamesWithoutOngoingRow(ctx)
+}
+
+// startRating is the number in a rating as a game shows it ("1650", "1650?",
+// "-40?"), or none for one without ("UnratedAnon", "").
+func startRating(shown string) pgtype.Int2 {
+	digits := strings.TrimSuffix(shown, "?")
+	n, err := strconv.ParseInt(digits, 10, 16)
+	if err != nil {
+		return pgtype.Int2{}
+	}
+	return pgtype.Int2{Int16: int16(n), Valid: true}
+}
+
+// provisional is whether a rating as a game shows it is provisional ("?").
+func provisional(shown string) pgtype.Bool {
+	if !startRating(shown).Valid {
+		return pgtype.Bool{}
+	}
+	return pgtype.Bool{Bool: strings.HasSuffix(shown, "?"), Valid: true}
 }

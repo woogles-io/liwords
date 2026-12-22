@@ -182,7 +182,7 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 	h.Events = events
 	h.LastKnownRacks = lastKnownRacks
 	h.PlayState = macondopb.PlayState_GAME_OVER
-	h.FinalScores = g.Quickdata.FinalScores
+	h.FinalScores = loaded.FinalScores
 	h.Winner = int32(g.WinnerIdx)
 	return h, nil
 }

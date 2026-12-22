@@ -41,6 +41,13 @@ SELECT
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
+    -- The players' ratings when the game was made, for a live one. Until
+    -- every server writes them (quickdata goes in the next step), a game made
+    -- by one still on the old version has them only in its quickdata.
+    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END,
+        g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
+    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END,
+        g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
     -- The players, for the history of a game loaded from its turn rows (live,
     -- or finished and not archived yet; livehistory.go): names as they are
     -- now, as in every game list.
@@ -84,14 +91,32 @@ ORDER BY g.updated_at DESC
 LIMIT 1;
 
 -- name: GetGameMetadata :one
+-- The players in the history's order: a finished game's from game_players,
+-- a live one's from the games row, with the ratings they had when it was made
+-- (its ongoing row); an annotated game's from its document. A finished game
+-- shows no rating.
 SELECT
-    id, uuid, type, player0_id, player1_id,
-    timers, started, game_end_reason, winner_idx, loser_idx,
-    quickdata, tournament_data, tournament_id,
-    created_at, updated_at, game_request,
-    league_id, season_id, league_division_id
-FROM games
-WHERE uuid = @uuid;
+    g.id, g.uuid, g.type, g.player0_id, g.player1_id,
+    g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+    g.tournament_data, g.tournament_id,
+    g.created_at, g.updated_at, g.game_request,
+    g.league_id, g.season_id, g.league_division_id,
+    COALESCE(u0.uuid, gd.document->'players'->0->>'userId', '')::text AS player0_uuid,
+    COALESCE(u0.username, gd.document->'players'->0->>'nickname', '')::text AS player0_username,
+    COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating, gp0.score AS player0_score,
+    COALESCE(u1.uuid, gd.document->'players'->1->>'userId', '')::text AS player1_uuid,
+    COALESCE(u1.username, gd.document->'players'->1->>'nickname', '')::text AS player1_username,
+    COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating, gp1.score AS player1_score
+FROM games g
+LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
+LEFT JOIN game_documents gd ON g.type = 1 AND gd.game_id = g.uuid
+WHERE g.uuid = @uuid;
 
 -- name: GetRematchStreak :many
 -- Two rows per game, newest game first. It reads only game_players and users:
@@ -130,7 +155,11 @@ WITH recent_game_uuids AS (
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
-       g.quickdata, g.tournament_data, g.created_at, g.updated_at,
+       COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
+       COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
+       COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
+       COALESCE(u1.internal_bot, false)::boolean AS player1_bot, gp1.score AS player1_score,
+       g.tournament_data, g.created_at, g.updated_at,
        g.game_request, g.league_id, g.season_id, g.league_division_id,
        COALESCE(l.slug, '')::text AS league_slug,
        COALESCE(l.name, '')::text AS league_name,
@@ -138,6 +167,10 @@ SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        COALESCE(t.slug, '')::text AS tournament_slug
 FROM recent_game_uuids rgu
 JOIN games g ON rgu.game_uuid = g.uuid
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
 LEFT JOIN leagues l ON l.uuid = g.league_id
 LEFT JOIN tournaments t ON t.uuid = g.tournament_id
 ORDER BY rgu.updated_at DESC;
@@ -165,7 +198,11 @@ WITH recent_game_uuids AS (
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
-       g.quickdata, g.tournament_data, g.created_at, g.updated_at,
+       COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
+       COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
+       COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
+       COALESCE(u1.internal_bot, false)::boolean AS player1_bot, gp1.score AS player1_score,
+       g.tournament_data, g.created_at, g.updated_at,
        g.game_request, g.league_id, g.season_id, g.league_division_id,
        COALESCE(l.slug, '')::text AS league_slug,
        COALESCE(l.name, '')::text AS league_name,
@@ -173,6 +210,10 @@ SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        COALESCE(t.slug, '')::text AS tournament_slug
 FROM recent_game_uuids rgu
 JOIN games g ON rgu.game_uuid = g.uuid
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
 LEFT JOIN leagues l ON l.uuid = g.league_id
 LEFT JOIN tournaments t ON t.uuid = g.tournament_id
 ORDER BY rgu.updated_at DESC, rgu.game_uuid DESC;
@@ -192,7 +233,11 @@ WITH recent_game_uuids AS (
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
-       g.quickdata, g.tournament_data, g.created_at, g.updated_at,
+       COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
+       COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
+       COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
+       COALESCE(u1.internal_bot, false)::boolean AS player1_bot, gp1.score AS player1_score,
+       g.tournament_data, g.created_at, g.updated_at,
        g.game_request, g.league_id, g.season_id, g.league_division_id,
        COALESCE(l.slug, '')::text AS league_slug,
        COALESCE(l.name, '')::text AS league_name,
@@ -200,6 +245,10 @@ SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        COALESCE(t.slug, '')::text AS tournament_slug
 FROM recent_game_uuids rgu
 JOIN games g ON rgu.game_uuid = g.uuid
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
 LEFT JOIN leagues l ON l.uuid = g.league_id
 LEFT JOIN tournaments t ON t.uuid = g.tournament_id
 ORDER BY rgu.updated_at ASC, rgu.game_uuid ASC;
@@ -216,24 +265,40 @@ WITH recent_game_uuids AS (
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
        g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
-       g.quickdata, g.tournament_data, g.created_at, g.updated_at,
+       COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
+       COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
+       COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
+       COALESCE(u1.internal_bot, false)::boolean AS player1_bot, gp1.score AS player1_score,
+       g.tournament_data, g.created_at, g.updated_at,
        g.game_request, g.league_id, g.season_id, g.league_division_id,
        l.slug as league_slug
 FROM recent_game_uuids rgu
 JOIN games g ON rgu.game_uuid = g.uuid
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
 LEFT JOIN leagues l ON g.league_id = l.uuid
 ORDER BY rgu.updated_at DESC;
 
 -- name: GetRecentTourneyGames :many
 SELECT
-    id, uuid, type, player0_id, player1_id,
-    timers, started, game_end_reason, winner_idx, loser_idx,
-    quickdata, tournament_data, created_at, updated_at, game_request,
-    league_id, season_id, league_division_id
-FROM games
-WHERE tournament_id = @tourney_id::text
-    AND game_end_reason NOT IN (0, 5, 7) -- NONE, ABORTED, CANCELLED
-ORDER BY updated_at DESC
+    g.id, g.uuid, g.type, g.player0_id, g.player1_id,
+    g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+    COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
+    COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
+    COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
+    COALESCE(u1.internal_bot, false)::boolean AS player1_bot, gp1.score AS player1_score,
+    g.tournament_data, g.created_at, g.updated_at, g.game_request,
+    g.league_id, g.season_id, g.league_division_id
+FROM games g
+LEFT JOIN game_players gp0 ON gp0.game_uuid = g.uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON gp1.game_uuid = g.uuid AND gp1.player_index = 1
+LEFT JOIN users u0 ON u0.id = COALESCE(gp0.player_id, g.player0_id)
+LEFT JOIN users u1 ON u1.id = COALESCE(gp1.player_id, g.player1_id)
+WHERE g.tournament_id = @tourney_id::text
+    AND g.game_end_reason NOT IN (0, 5, 7) -- NONE, ABORTED, CANCELLED
+ORDER BY g.updated_at DESC
 LIMIT @num_games::integer
 OFFSET @offset_games::integer;
 
@@ -323,7 +388,7 @@ ORDER BY created_at ASC;
 
 -- name: GetHistory :one
 SELECT history, history_s3_key, game_end_reason, last_known_racks,
-       quickdata, game_request, uuid
+       game_request, uuid
 FROM games
 WHERE uuid = @uuid;
 

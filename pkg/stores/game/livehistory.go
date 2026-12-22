@@ -73,11 +73,25 @@ func historyFromRows(row models.GetGameWithTurnsRow, entGame *entity.Game) (*mac
 	if entGame.GameEndReason != pb.GameEndReason_NONE {
 		h.PlayState = macondopb.PlayState_GAME_OVER
 		h.Winner = int32(entGame.WinnerIdx)
-		if entGame.Quickdata != nil {
-			h.FinalScores = entGame.Quickdata.FinalScores
-		}
+		h.FinalScores = finalScoresFromEvents(events, entGame.GameEndReason)
 	}
 	return h, nil
+}
+
+// finalScoresFromEvents is a finished game's final scores as ending it
+// records them (AddFinalScoresToHistory): each player's score after their
+// last event. An aborted or cancelled game records none.
+func finalScoresFromEvents(events []*macondopb.GameEvent, reason pb.GameEndReason) []int32 {
+	if reason == pb.GameEndReason_ABORTED || reason == pb.GameEndReason_CANCELLED {
+		return nil
+	}
+	scores := make([]int32, xwordgame.MaxPlayers)
+	for _, e := range events {
+		if int(e.PlayerIndex) < len(scores) {
+			scores[e.PlayerIndex] = e.Cumulative
+		}
+	}
+	return scores
 }
 
 // realName is a player's real name as a game shows it: none for a child,

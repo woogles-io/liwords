@@ -73,6 +73,7 @@ digraph RedoGameModel {
     ClickHouseServer [label = "Bring up a ClickHouse server ✅\n(clickhouse.woogles.io, 2026-12-16)";];
     StatsWriterToClickhouse [label = "End-of-game writer also writes\nstats to ClickHouse ✅\n(the finished_games outbox, #2483, 2026-12-20;\nrated games only, plus the ratings outbox)";];
     StatsBackfill [label = "Recompute all stats into ClickHouse\nfrom every game's history bytea ✅\n(#2485, 2026-12-20; v1 rating history repaired\nand exported to S3, docs/clickhouse_runbook.md)";];
+    ScoresOffBytea [label = "Lists read scores and tiles left from\nongoing_games, not the bytea ✅\n(every save writes them, #2492, 2026-12-21;\nthe turn-row fallback dropped once filled)";];
     DeleteBridgeScaffolding [label = "Delete xwordbridge's comparison code ✅\n(StateFromGame, Compare, quirks.go and the\nmacondo parity tests. #2458: merged,\ndeploys with #2464. The rest of the\npackage stays: it reads and writes\nmacondo's GameHistory)";];
     EventStreamPlainSubs [label = "Event-stream API: plain NATS\nsubscriptions for user.> / game.> ✅\n(queueGroup in pkg/bus/bus.go, 2026-11-11)";];
     BroadcastFeedRefresh [label = "Broadcast feed cache refreshed\non every server ✅\n(pkg/broadcasts/feed_store.go)";];
@@ -107,7 +108,6 @@ digraph RedoGameModel {
     // re-export when S3 fails and the stats backfill. Nothing that a new game
     // without a bytea would need.
     StopWritingHistoryBytea [label = "Phase 3b: stop writing games.history\nfor new games";];
-    ScoresOffBytea [label = "Lists read scores and tiles left from\nongoing_games, not the bytea (correspondence lists,\nleague cross-tables, a player's in-progress season\ngames; every save writes them) - in review";];
     LiveGetHistoryFromTurns [label = "GetHistory reads a game's history from its\nturn rows (via Get), not the bytea\n(the event API, the gameplay service, memento)\n- in review";];
     PuzzlesOffBytea [label = "Puzzles read their games from S3,\nnot the bytea - in review";];
     PenaltyReexportFromS3 [label = "A league penalty's re-export of a game\nwith neither turn rows nor a bytea\nreads S3 - in review";];
