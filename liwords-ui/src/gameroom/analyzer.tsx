@@ -782,22 +782,33 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
   if (variant !== "omgnums") {
     return <WordAnalyzer {...props} />;
   }
-  const note = (
-    <>
-      <div className="analyzer-controls">
-        <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
+  // Laid out as the analyzer is, so the button is where it always is.
+  const controls = (
+    <div className="analyzer-controls">
+      <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
+    </div>
+  );
+  const container = (
+    <div className="analyzer-container">
+      <div className="suggestions" style={props.style}>
+        <p className="rack-note">
+          OMGNums games can&apos;t be analyzed here yet, only in Macondo.
+        </p>
       </div>
-      <p>OMGNums games can&apos;t be analyzed here yet, only in Macondo.</p>
-    </>
+      {!props.includeCard ? controls : null}
+    </div>
   );
   return props.includeCard ? (
-    <Card title="Analyzer" className="analyzer-card" tabIndex={-1}>
-      <div className="analyzer-container">{note}</div>
+    <Card
+      title="Analyzer"
+      className="analyzer-card"
+      extra={controls}
+      tabIndex={-1}
+    >
+      {container}
     </Card>
   ) : (
-    <div className="analyzer-container" style={props.style}>
-      {note}
-    </div>
+    container
   );
 });
 
