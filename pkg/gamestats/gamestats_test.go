@@ -407,6 +407,32 @@ func TestMultiLetterTiles(t *testing.T) {
 	is.Equal(int(turns[0].TilesInBag), int(ld.NumTotalLetters())-14)
 }
 
+// OMGNums racks hold 8 tiles, so its bag starts with 84 of the 100.
+func TestOMGNumsBag(t *testing.T) {
+	is := is.New(t)
+	ld, err := tilemapping.GetDistribution(cfg.WGLConfig(), "omgnums")
+	is.NoErr(err)
+	h := &macondopb.GameHistory{
+		Players:     []*macondopb.PlayerInfo{{Nickname: "a"}, {Nickname: "b"}},
+		FinalScores: []int32{19, 0},
+		Events: []*macondopb.GameEvent{{
+			Type: macondopb.GameEvent_TILE_PLACEMENT_MOVE, PlayerIndex: 0,
+			Rack: "5578−×÷=", PlayedTiles: "5÷5=8−7", WordsFormed: []string{"5÷5=8−7"},
+			Position: "8H", Row: 7, Column: 7, Score: 19, Cumulative: 19,
+		}, {
+			Type: macondopb.GameEvent_PASS, PlayerIndex: 1, Rack: "399[10][12][13][14][16]",
+		}},
+	}
+	g := Game{UUID: "omg", History: h, Players: [2]Player{{ID: 1}, {ID: 2}}, Winner: 0, Round: -1,
+		Request: &pb.GameRequest{Lexicon: "OMGNums", ChallengeRule: macondopb.ChallengeRule_VOID,
+			Rules: &pb.GameRules{BoardLayoutName: "OMGNums", LetterDistributionName: "omgnums",
+				VariantName: "omgnums"}, InitialTimeSeconds: 600}}
+	_, turns, err := Rows(g, ld, nil)
+	is.NoErr(err)
+	is.Equal(turns[0].TilesInBag, uint8(84))
+	is.Equal(turns[1].TilesInBag, uint8(77))
+}
+
 // A play challenged off the board never led: the leads leave it out.
 func TestPhonyChallengedOffDoesNotLead(t *testing.T) {
 	is := is.New(t)

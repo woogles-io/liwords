@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -242,6 +243,10 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 	}
 
 	total := int(dist.NumTotalLetters())
+	rackSize := xwordgame.RackTileLimit
+	if xwordgame.Variant(variant) == xwordgame.VarOMGNums {
+		rackSize = xwordgame.OMGNumsRackSize
+	}
 	onBoard := 0
 	var cum [2]int32
 	var lastClock [2]int64
@@ -291,7 +296,7 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 			Cumulative:    int16(cum[p]),
 			OppCumulative: int16(cum[o]),
 			Rack:          e.Rack,
-			TilesInBag:    uint8(max(0, total-onBoard-14)),
+			TilesInBag:    uint8(max(0, total-onBoard-2*rackSize)),
 			WordsFormed:   []string{},
 			PhonyWords:    []string{},
 			StatsVersion:  Version,
