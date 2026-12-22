@@ -214,6 +214,7 @@ it("plays OMGNums against HastyBot, and goes back to the bot picked", async () =
   };
 
   await pick("Game type", "OMGNums");
+  expect(screen.getByText(/memory of Amnuay Ploysangngam/)).toBeVisible();
   expect(await submit()).toMatchObject({
     variant: "omgnums",
     lexicon: "OMGNums",
@@ -221,6 +222,7 @@ it("plays OMGNums against HastyBot, and goes back to the bot picked", async () =
   });
 
   await pick("Game type", "Classic");
+  expect(screen.queryByText(/Amnuay Ploysangngam/)).toBeNull();
   expect(await submit()).toMatchObject({
     variant: "classic",
     lexicon: "NWL23",

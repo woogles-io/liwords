@@ -158,5 +158,7 @@ export const AllLexica: { [code: string]: Lexicon } = {
     code: OMGNUMS_LEXICON,
     shortDescription: "Equations",
     matchName: "OMGNums",
+    longDescription:
+      "This game is dedicated to the memory of Amnuay Ploysangngam, a true giant of our community.",
   },
 };
