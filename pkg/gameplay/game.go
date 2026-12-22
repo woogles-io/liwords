@@ -150,26 +150,10 @@ func InstantiateNewGame(ctx context.Context, gameStore GameStore, cfg *config.Co
 		return nil, err
 	}
 
-	// Create player info in entGame.Quickdata
-	playerinfos := make([]*pb.PlayerInfo, len(players))
-
+	// The ratings the game shows its players with while it is live
+	// (ongoing_games keeps them).
 	for idx, u := range users {
-		playerinfos[idx] = &pb.PlayerInfo{
-			Nickname: u.Username,
-			UserId:   u.UUID,
-			Rating:   LiveRatingSystem(ctx).DisplayRating(u, ratingKey),
-			IsBot:    u.IsBot,
-			First:    idx == 0,
-		}
-	}
-
-	for i := range entGame.StartRatings {
-		entGame.StartRatings[i] = playerinfos[i].Rating
-	}
-	// Create the Quickdata now with the original player info.
-	entGame.Quickdata = &entity.Quickdata{
-		OriginalRequestId: req.OriginalRequestId,
-		PlayerInfo:        playerinfos,
+		entGame.StartRatings[idx] = LiveRatingSystem(ctx).DisplayRating(u, ratingKey)
 	}
 	// This timestamp will be very close to whatever gets saved in the DB
 	// as the CreatedAt date. We need to put it here though in order to

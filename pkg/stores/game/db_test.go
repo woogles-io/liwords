@@ -171,12 +171,6 @@ func createGame(ustore pkguser.Store, gstore *DBStore, p0, p1 string, initTime i
 	// A short, liwords-style ID.
 	entGame.History().Uid = shortuuid.New()[2:10]
 	entGame.PlayerDBIDs = [2]uint{u1.ID, u2.ID}
-	entGame.Quickdata = &entity.Quickdata{
-		PlayerInfo: []*pb.PlayerInfo{
-			{Nickname: u1.Username, Rating: "1500?"},
-			{Nickname: u2.Username, Rating: "1500?"},
-		},
-	}
 	entGame.StartRatings = [2]string{"1500?", "1500?"} // as game creation sets them
 	entGame.ResetTimersAndStart()
 
@@ -193,13 +187,11 @@ func TestCreate(t *testing.T) {
 
 	entGame := createGame(ustore, gstore, "cesar", "mina", int32(60), is)
 
-	is.True(entGame.Quickdata != nil)
-
 	// Make sure we can fetch the game from the DB.
 	log.Debug().Str("entGameID", entGame.GameID()).Msg("trying-to-fetch")
 	cpy, err := gstore.Get(context.Background(), entGame.GameID())
 	is.NoErr(err)
-	is.True(cpy.Quickdata != nil)
+	is.Equal(cpy.GameID(), entGame.GameID())
 
 	// Clean up connections
 	ustore.(*user.DBStore).Disconnect()
@@ -296,6 +288,15 @@ func TestListActive(t *testing.T) {
 	// The fixture game was inserted directly, so it has no ongoing row yet;
 	// every live game in production has one.
 	giveLiveGamesRows(t, gstore)
+	// Its ratings are only in its quickdata, as for a game made before the
+	// ongoing rows kept them: copied as migration 202612230001 copies them.
+	_, err := gstore.dbPool.Exec(context.Background(), `UPDATE ongoing_games o
+		SET player0_rating = substring(g.quickdata->'pi'->0->>'rating' FROM '^-?[0-9]+')::smallint,
+		    player0_provisional = (g.quickdata->'pi'->0->>'rating') LIKE '%?',
+		    player1_rating = substring(g.quickdata->'pi'->1->>'rating' FROM '^-?[0-9]+')::smallint,
+		    player1_provisional = (g.quickdata->'pi'->1->>'rating') LIKE '%?'
+		FROM games g WHERE g.uuid = o.game_uuid AND o.player0_rating IS NULL`)
+	is.NoErr(err)
 
 	games, err := gstore.ListActive(context.Background(), "", true)
 	is.NoErr(err)

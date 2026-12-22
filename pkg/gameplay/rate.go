@@ -83,9 +83,6 @@ func Rate(ctx context.Context, scores map[string]int32, g *entity.Game,
 		}
 	}
 
-	g.Quickdata.OriginalRatings = []float64{before[0].Rating, before[1].Rating}
-	g.Quickdata.NewRatings = []float64{newRat[0], newRat[1]}
-
 	for i, r := range after {
 		if r == nil {
 			continue

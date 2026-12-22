@@ -87,11 +87,19 @@ func playGoldenGames(t *testing.T, st *stores.Stores) goldenGameEnd {
 			is.NoErr(err)
 			users[j] = u
 		}
-		g := &entity.Game{GameReq: &entity.GameRequest{GameRequest: req}, Quickdata: &entity.Quickdata{}}
+		g := &entity.Game{GameReq: &entity.GameRequest{GameRequest: req}}
 		g.SetHistory(proto.Clone(hist).(*macondopb.GameHistory))
 		g.GameEndReason = step.reason
 		ratings, err := gameplay.Rate(ctx, scores, g, winner, users, st.UserStore, step.now)
 		is.NoErr(err)
+		// Each player's rating before and after, in the players' order, as the
+		// rating outbox has them (quickdata did, until it went).
+		orig, newr := make([]float64, 2), make([]float64, 2)
+		for j, p := range hist.Players {
+			is.NoErr(st.DBPool.QueryRow(ctx, `SELECT o.rating_before, o.rating_after FROM rating_outbox o
+				JOIN users u ON u.id = o.user_id WHERE o.game_uuid = $1 AND u.uuid = $2
+				ORDER BY o.id DESC LIMIT 1`, g.GameID(), p.UserId).Scan(&orig[j], &newr[j]))
+		}
 
 		evt := &pb.GameEndedEvent{
 			Scores:     scores,
@@ -106,8 +114,8 @@ func playGoldenGames(t *testing.T, st *stores.Stores) goldenGameEnd {
 			Game:            step.game + "#" + string(rune('1'+i)),
 			EndReason:       step.reason.String(),
 			Ratings:         ratings,
-			OriginalRatings: g.Quickdata.OriginalRatings,
-			NewRatings:      g.Quickdata.NewRatings,
+			OriginalRatings: orig,
+			NewRatings:      newr,
 			GameStats:       gs,
 		})
 	}

@@ -6,7 +6,6 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
 
-	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -90,65 +89,4 @@ func TestListingsWithoutQuickdata(t *testing.T) {
 	is.Equal(len(recent.GameInfo), 1)
 	is.Equal(recent.GameInfo[0].Players, finished)
 	is.Equal(recent.GameInfo[0].Scores, []int32{0, 7})
-}
-
-// A live game made by a server still on the old version has its ratings only
-// in its quickdata: it loads with them, and its next save puts them in its
-// ongoing row, where the listings read them.
-func TestStartRatingsFromQuickdataUntilWritten(t *testing.T) {
-	is := is.New(t)
-	ustore, gstore := recreateDB()
-	defer gstore.Disconnect()
-	defer ustore.(*user.DBStore).Disconnect()
-	ctx := testCtx()
-
-	g := createGame(ustore, gstore, "cesar", "jesse", 600, is)
-	// As the old server makes it: ratings in quickdata, none in its row.
-	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET quickdata = jsonb_set(jsonb_set(quickdata,
-		'{pi,0,rating}', '"1650"'), '{pi,1,rating}', '"1720?"') WHERE uuid = $1`, g.GameID())
-	is.NoErr(err)
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE ongoing_games SET player0_rating = NULL, player1_rating = NULL
-		WHERE game_uuid = $1`, g.GameID())
-	is.NoErr(err)
-
-	var loaded *entity.Game
-	loaded, err = gstore.Get(ctx, g.GameID())
-	is.NoErr(err)
-	is.Equal(loaded.StartRatings, [2]string{"1650", "1720?"})
-	is.NoErr(gstore.Set(ctx, loaded))
-	var r1 string
-	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT concat_ws('/', player0_rating, player0_provisional,
-		player1_rating, player1_provisional) FROM ongoing_games WHERE game_uuid = $1`, g.GameID()).Scan(&r1))
-	is.Equal(r1, "1650/f/1720/t")
-
-	// And once written, a later rating in quickdata changes nothing.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET quickdata = jsonb_set(quickdata, '{pi,0,rating}', '"9"') WHERE uuid = $1`, g.GameID())
-	is.NoErr(err)
-	loaded, err = gstore.Get(ctx, g.GameID())
-	is.NoErr(err)
-	is.Equal(loaded.StartRatings[0], "1650")
-}
-
-// A rating as a game shows it is kept as its number and whether it was
-// provisional, and shown again as it was.
-func TestStartRatingRoundTrip(t *testing.T) {
-	is := is.New(t)
-	for _, c := range []struct {
-		shown string
-		n     int16
-		ok    bool
-		prov  bool
-	}{
-		{"1650", 1650, true, false},
-		{"1650?", 1650, true, true},
-		{"-40?", -40, true, true},
-		{"UnratedAnon", 0, false, false},
-		{"", 0, false, false},
-	} {
-		r, p := startRating(c.shown), provisional(c.shown)
-		is.Equal(r.Valid, c.ok)
-		is.Equal(r.Int16, c.n)
-		is.Equal(p.Valid, c.ok)
-		is.Equal(p.Bool, c.prov)
-	}
 }

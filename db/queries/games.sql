@@ -2,7 +2,7 @@
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id,
     history_s3_key, last_known_racks
@@ -34,20 +34,16 @@ WHERE uuid = @uuid; -- this is not even a uuid, sigh.
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
     g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
-    g.winner_idx, g.loser_idx, g.history, g.stats, g.quickdata,
+    g.winner_idx, g.loser_idx, g.history, g.stats,
     g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
     g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
-    -- The players' ratings when the game was made, for a live one. Until
-    -- every server writes them (quickdata goes in the next step), a game made
-    -- by one still on the old version has them only in its quickdata.
-    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END,
-        g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
-    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END,
-        g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
+    -- The players' ratings when the game was made, for a live one.
+    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_start_rating,
+    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_start_rating,
     -- The players, for the history of a game loaded from its turn rows (live,
     -- or finished and not archived yet; livehistory.go): names as they are
     -- now, as in every game list.
@@ -306,12 +302,12 @@ OFFSET @offset_games::integer;
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    quickdata, history, meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
+    history, meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
     league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     @created_at, @updated_at, @uuid, @type, @player0_id, @player1_id,
     @ready_flag, @timers, @started, @game_end_reason, @winner_idx, @loser_idx,
-    @quickdata, @history, @meta_events, @stats, @tournament_id, @tournament_data, @game_request, @player_on_turn,
+    @history, @meta_events, @stats, @tournament_id, @tournament_data, @game_request, @player_on_turn,
     @league_id, @season_id, @league_division_id, @last_known_racks
 );
 
@@ -332,7 +328,6 @@ UPDATE games SET
     game_end_reason = @game_end_reason,
     winner_idx = @winner_idx,
     loser_idx = @loser_idx,
-    quickdata = @quickdata,
     history = @history,
     -- meta_events is not written: a live game's are in its ongoing_games row,
     -- and nothing reads them after the game ends (see GetGameWithTurns).
@@ -360,9 +355,9 @@ WHERE uuid = @uuid;
 
 -- name: CreateRawGame :exec
 INSERT INTO games (
-    uuid, history, quickdata, timers, game_end_reason, type, game_request
+    uuid, history, timers, game_end_reason, type, game_request
 ) VALUES (
-    @uuid, @history, @quickdata, @timers, @game_end_reason, @type, @game_request
+    @uuid, @history, @timers, @game_end_reason, @type, @game_request
 );
 
 -- name: SetReady :one

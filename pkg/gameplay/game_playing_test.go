@@ -549,7 +549,10 @@ func TestDoubleChallengeGoodWord(t *testing.T) {
 	teardownGame(gs)
 }
 
-func TestQuickdata(t *testing.T) {
+// A game's end is recorded without quickdata: its players' scores and the
+// rematch request in game_players, its final scores in the history, and its
+// players, in the order they moved, in its metadata (no rating: it's over).
+func TestGameEndWithoutQuickdata(t *testing.T) {
 	is := is.New(t)
 	ctx := ctxForTests()
 
@@ -593,14 +596,35 @@ func TestQuickdata(t *testing.T) {
 		})
 	is.NoErr(err)
 
-	// Check the quickdata
-	is.Equal(entGame.Quickdata.PlayerInfo, []*pb.PlayerInfo{
-		{UserId: "3xpEkpRAy3AizbVmDg3kdi", Nickname: "jesse", First: true, Rating: "1500?"},
-		{UserId: "xjCWug7EZtDxDHX5fRZTLo", Nickname: "cesar4", First: false, Rating: "1500?"},
+	is.Equal(entGame.History().FinalScores, []int32{34, 93})
+	var scores [2]int32
+	var origReq [2]string
+	rows, err := gs.stores.DBPool.Query(ctx, `SELECT player_index, score, original_request_id
+		FROM game_players WHERE game_uuid = $1`, gs.g.GameID())
+	is.NoErr(err)
+	n := 0
+	for rows.Next() {
+		var idx int16
+		var score int32
+		var orig string
+		is.NoErr(rows.Scan(&idx, &score, &orig))
+		scores[idx], origReq[idx] = score, orig
+		n++
+	}
+	is.Equal(n, 2)
+	is.Equal(scores, [2]int32{34, 93})
+	is.Equal(origReq, [2]string{gameReq.OriginalRequestId, gameReq.OriginalRequestId})
+	meta, err := gs.stores.GameStore.GetMetadata(ctx, gs.g.GameID())
+	is.NoErr(err)
+	is.Equal(meta.Players, []*pb.PlayerInfo{
+		{UserId: "3xpEkpRAy3AizbVmDg3kdi", Nickname: "jesse", First: true},
+		{UserId: "xjCWug7EZtDxDHX5fRZTLo", Nickname: "cesar4"},
 	})
-	is.Equal(entGame.Quickdata.FinalScores[0], int32(34))
-	is.Equal(entGame.Quickdata.FinalScores[1], int32(93))
-	is.Equal(entGame.Quickdata.OriginalRequestId, gameReq.OriginalRequestId)
+	is.Equal(meta.Scores, []int32{34, 93})
+	var qd *string
+	is.NoErr(gs.stores.DBPool.QueryRow(ctx, `SELECT quickdata::text FROM games WHERE uuid = $1`,
+		gs.g.GameID()).Scan(&qd))
+	is.True(qd == nil) // not written
 
 	// Kill the go-routine
 	gs.cancel()

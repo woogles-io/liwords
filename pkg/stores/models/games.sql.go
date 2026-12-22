@@ -16,13 +16,13 @@ const createGame = `-- name: CreateGame :exec
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    quickdata, history, meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
+    history, meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
     league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    $13, $14, $15, $16, $17, $18, $19, $20,
-    $21, $22, $23, $24
+    $13, $14, $15, $16, $17, $18, $19,
+    $20, $21, $22, $23
 )
 `
 
@@ -39,7 +39,6 @@ type CreateGameParams struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Quickdata        entity.Quickdata
 	History          []byte
 	MetaEvents       entity.MetaEventData
 	Stats            entity.Stats
@@ -67,7 +66,6 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,
-		arg.Quickdata,
 		arg.History,
 		arg.MetaEvents,
 		arg.Stats,
@@ -85,16 +83,15 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 
 const createRawGame = `-- name: CreateRawGame :exec
 INSERT INTO games (
-    uuid, history, quickdata, timers, game_end_reason, type, game_request
+    uuid, history, timers, game_end_reason, type, game_request
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6
 )
 `
 
 type CreateRawGameParams struct {
 	Uuid          pgtype.Text
 	History       []byte
-	Quickdata     entity.Quickdata
 	Timers        entity.Timers
 	GameEndReason pgtype.Int4
 	Type          pgtype.Int4
@@ -105,7 +102,6 @@ func (q *Queries) CreateRawGame(ctx context.Context, arg CreateRawGameParams) er
 	_, err := q.db.Exec(ctx, createRawGame,
 		arg.Uuid,
 		arg.History,
-		arg.Quickdata,
 		arg.Timers,
 		arg.GameEndReason,
 		arg.Type,
@@ -142,7 +138,7 @@ const getGame = `-- name: GetGame :one
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id,
     history_s3_key, last_known_racks
@@ -150,9 +146,38 @@ FROM games
 WHERE uuid = $1
 `
 
-func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (Game, error) {
+type GetGameRow struct {
+	ID               int32
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	DeletedAt        pgtype.Timestamptz
+	Uuid             pgtype.Text
+	Player0ID        pgtype.Int4
+	Player1ID        pgtype.Int4
+	Timers           entity.Timers
+	Started          pgtype.Bool
+	GameEndReason    pgtype.Int4
+	WinnerIdx        pgtype.Int4
+	LoserIdx         pgtype.Int4
+	History          []byte
+	Stats            entity.Stats
+	TournamentData   entity.TournamentData
+	TournamentID     pgtype.Text
+	ReadyFlag        pgtype.Int8
+	MetaEvents       entity.MetaEventData
+	Type             pgtype.Int4
+	GameRequest      entity.GameRequest
+	PlayerOnTurn     pgtype.Int4
+	LeagueID         pgtype.UUID
+	SeasonID         pgtype.UUID
+	LeagueDivisionID pgtype.UUID
+	HistoryS3Key     pgtype.Text
+	LastKnownRacks   []string
+}
+
+func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (GetGameRow, error) {
 	row := q.db.QueryRow(ctx, getGame, uuid)
-	var i Game
+	var i GetGameRow
 	err := row.Scan(
 		&i.ID,
 		&i.CreatedAt,
@@ -168,7 +193,6 @@ func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (Game, error) {
 		&i.LoserIdx,
 		&i.History,
 		&i.Stats,
-		&i.Quickdata,
 		&i.TournamentData,
 		&i.TournamentID,
 		&i.ReadyFlag,
@@ -336,20 +360,16 @@ const getGameWithTurns = `-- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
     g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
-    g.winner_idx, g.loser_idx, g.history, g.stats, g.quickdata,
+    g.winner_idx, g.loser_idx, g.history, g.stats,
     g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
     g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
     -- A live game's meta events are kept in its ongoing_games row only. NULL
     -- for a game with no row (a finished one), which keeps the games copy.
     og.meta_events AS ongoing_meta_events,
-    -- The players' ratings when the game was made, for a live one. Until
-    -- every server writes them (quickdata goes in the next step), a game made
-    -- by one still on the old version has them only in its quickdata.
-    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END,
-        g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
-    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END,
-        g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
+    -- The players' ratings when the game was made, for a live one.
+    COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_start_rating,
+    COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_start_rating,
     -- The players, for the history of a game loaded from its turn rows (live,
     -- or finished and not archived yet; livehistory.go): names as they are
     -- now, as in every game list.
@@ -394,7 +414,6 @@ type GetGameWithTurnsRow struct {
 	LoserIdx           pgtype.Int4
 	History            []byte
 	Stats              entity.Stats
-	Quickdata          entity.Quickdata
 	TournamentData     entity.TournamentData
 	TournamentID       pgtype.Text
 	ReadyFlag          pgtype.Int8
@@ -463,7 +482,6 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.LoserIdx,
 		&i.History,
 		&i.Stats,
-		&i.Quickdata,
 		&i.TournamentData,
 		&i.TournamentID,
 		&i.ReadyFlag,
@@ -1539,13 +1557,12 @@ UPDATE games SET
     game_end_reason = $6,
     winner_idx = $7,
     loser_idx = $8,
-    quickdata = $9,
-    history = $10,
+    history = $9,
     -- meta_events is not written: a live game's are in its ongoing_games row,
     -- and nothing reads them after the game ends (see GetGameWithTurns).
-    stats = $11,
-    tournament_data = $12,
-    tournament_id = $13,
+    stats = $10,
+    tournament_data = $11,
+    tournament_id = $12,
     -- ready_flag is deliberately absent. It is owned by SetReady, which ORs one
     -- bit per player into it inside a single statement, and this UPDATE is
     -- built from the in-memory game -- which has no ready_flag field, so it had
@@ -1557,13 +1574,13 @@ UPDATE games SET
     -- The rule this is an instance of: a column the database accumulates -- an
     -- OR, an increment, a counter -- must never appear in a whole-row UPDATE
     -- built from in-memory state. One owner or the other, never both.
-    game_request = $14,
-    player_on_turn = $15,
-    league_id = $16,
-    season_id = $17,
-    league_division_id = $18,
-    last_known_racks = $19
-WHERE uuid = $20
+    game_request = $13,
+    player_on_turn = $14,
+    league_id = $15,
+    season_id = $16,
+    league_division_id = $17,
+    last_known_racks = $18
+WHERE uuid = $19
 `
 
 type UpdateGameParams struct {
@@ -1575,7 +1592,6 @@ type UpdateGameParams struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Quickdata        entity.Quickdata
 	History          []byte
 	Stats            entity.Stats
 	TournamentData   entity.TournamentData
@@ -1599,7 +1615,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,
-		arg.Quickdata,
 		arg.History,
 		arg.Stats,
 		arg.TournamentData,

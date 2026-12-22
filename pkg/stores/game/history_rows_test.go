@@ -31,7 +31,6 @@ func resign(t *testing.T, gstore *DBStore, g *entity.Game, loser int) {
 	g.SetLoserIdx(loser)
 	g.AddFinalScoresToHistory()
 	g.History().Winner = int32(winner)
-	g.Quickdata.FinalScores = g.History().FinalScores
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
 	g.SetPlaying(macondopb.PlayState_GAME_OVER)
 	if err := gstore.Set(testCtx(), g); err != nil {

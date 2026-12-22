@@ -189,10 +189,6 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	// However we are possibly editing it above.
 	g.History().Winner = int32(g.WinnerIdx)
 
-	// Set the game quickdata
-
-	g.Quickdata.FinalScores = g.History().FinalScores
-
 	// The users are locked below, but each game end loads its own copies,
 	// so that doesn't keep two game ends for a player apart. What does is
 	// the database: ratings and profile stats are changed with both
