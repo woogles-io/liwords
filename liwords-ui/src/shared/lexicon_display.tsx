@@ -1,7 +1,7 @@
 import React from "react";
 
 import { Select, Form } from "antd";
-import { AllLexica } from "./lexica";
+import { AllLexica, OMGNUMS_LEXICON } from "./lexica";
 import { DisplayFlag } from "./display_flag";
 
 type Props = {
@@ -49,6 +49,10 @@ export const lexiconOrder = [
   "OSPS52",
   "SLV26",
 ];
+
+// What the game lists can be filtered by: also OMGNums, which goes with its
+// variant and so isn't offered as a dictionary.
+export const lexiconFilterOrder = [...lexiconOrder, OMGNUMS_LEXICON];
 
 export const puzzleLexica = ["CSW24", "NWL23", "RD29", "FRA24"];
 

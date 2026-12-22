@@ -16,7 +16,10 @@ import { challengeFormat, PlayerDisplay, SoughtGames } from "./sought_games";
 import { ActiveGame, SoughtGame } from "../store/reducers/lobby_reducer";
 import { CorrespondenceTurnIndicator } from "../shared/corres_turn_indicator";
 import { VariantIcon } from "../shared/variant_icons";
-import { lexiconOrder, MatchLexiconDisplay } from "../shared/lexicon_display";
+import {
+  lexiconFilterOrder,
+  MatchLexiconDisplay,
+} from "../shared/lexicon_display";
 import { useLoginStateStoreContext } from "../store/store";
 import { normalizeVariant, VariantSectionHeader } from "./variant_utils";
 import { ProfileUpdate_Rating } from "../gen/api/proto/ipc/users_pb";
@@ -470,7 +473,7 @@ export const CorrespondenceGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
@@ -500,7 +503,7 @@ export const CorrespondenceGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
