@@ -22,6 +22,7 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/xwordgame"
 	"github.com/woogles-io/liwords/pkg/xwordgame/kad"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 )
 
 // ChallengeRuleFromMacondo converts the challenge rule a history or game
@@ -58,7 +59,15 @@ type RulesSpec struct {
 
 // Defaults returns the spec with empty names replaced by the ones macondo
 // applies when a history leaves them unset.
+//
+// OMGNums always has its own board and tiles, whatever a record names or
+// leaves out, as in macondo's HistoryToVariant.
 func (s RulesSpec) Defaults() RulesSpec {
+	if xwordgame.Variant(s.Variant) == xwordgame.VarOMGNums {
+		s.BoardLayout = xwordgame.OMGNumsLayout
+		s.LetterDistribution = omgnums.Distribution
+		return s
+	}
 	if s.BoardLayout == "" {
 		s.BoardLayout = macondoboard.CrosswordGameLayout
 	}
@@ -117,6 +126,12 @@ func RulesFor(cfg *macondoconfig.Config, spec RulesSpec) (*xwordgame.Rules, erro
 		ChallengeRule:      cr,
 		ExchangeLimit:      xwordgame.ExchangeLimitForLexicon(spec.Lexicon),
 	}
+	if r.Variant == xwordgame.VarOMGNums {
+		r.RackSize = xwordgame.OMGNumsRackSize
+		r.BingoBonus = xwordgame.OMGNumsBingoBonus
+		r.ExchangeLimit = xwordgame.OMGNumsExchangeLimit
+		r.TransferEndRack = true
+	}
 	if spec.Lexicon != "" {
 		if lex, err := lexiconFor(cfg, spec); err == nil {
 			r.Lexicon = lex
@@ -149,9 +164,13 @@ func RulesForLive(cfg *macondoconfig.Config, spec RulesSpec) (*xwordgame.Rules, 
 }
 
 // lexiconFor loads the word list a game's variant checks against. WordSmog
-// accepts any anagram of a word, which the .kad answers in one walk; every
-// other variant spells words out, from the .kwg.
+// accepts any anagram of a word, which the .kad answers in one walk; OMGNums
+// has equations to check and no word list; every other variant spells words
+// out, from the .kwg.
 func lexiconFor(cfg *macondoconfig.Config, spec RulesSpec) (xwordgame.Lexicon, error) {
+	if xwordgame.Variant(spec.Variant) == xwordgame.VarOMGNums {
+		return omgnums.Load(cfg.WGLConfig())
+	}
 	if xwordgame.Variant(spec.Variant).MatchesAnagrams() {
 		return kad.Get(cfg.WGLConfig(), spec.Lexicon, spec.LetterDistribution)
 	}

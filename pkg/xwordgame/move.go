@@ -94,11 +94,13 @@ func (m *Move) TilesPlayed() int {
 	return n
 }
 
-// PlayedTiles appends the tiles this play removes from the rack to dst.
-func (m *Move) PlayedTiles(dst []tilemapping.MachineLetter) []tilemapping.MachineLetter {
+// RackTiles appends the tiles this play takes off the rack to dst, as the rack
+// holds them: a designated blank is a blank, and a letter only seen on the
+// board is the tile it was played from (OMGNums' ⊕ is its ±).
+func (m *Move) RackTiles(tm *tilemapping.TileMapping, dst []tilemapping.MachineLetter) []tilemapping.MachineLetter {
 	for _, ml := range m.Tiles {
 		if ml != 0 {
-			dst = append(dst, ml)
+			dst = append(dst, tm.RackLetter(ml))
 		}
 	}
 	return dst

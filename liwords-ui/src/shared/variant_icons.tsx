@@ -1,4 +1,8 @@
-import { BuildTwoTone, CloudTwoTone } from "@ant-design/icons";
+import {
+  BuildTwoTone,
+  CalculatorTwoTone,
+  CloudTwoTone,
+} from "@ant-design/icons";
 import { Tooltip } from "antd";
 import React from "react";
 
@@ -27,6 +31,19 @@ export const VariantIcon = (props: Props) => {
       return (
         <Tooltip title="WordSmog">
           <CloudTwoTone />
+        </Tooltip>
+      );
+    case "omgnums":
+      if (props.withName) {
+        return (
+          <>
+            <CalculatorTwoTone /> OMGNums
+          </>
+        );
+      }
+      return (
+        <Tooltip title="OMGNums">
+          <CalculatorTwoTone />
         </Tooltip>
       );
     case "puzzle":

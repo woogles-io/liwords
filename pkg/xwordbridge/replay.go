@@ -175,7 +175,7 @@ func MoveFromEvent(s *xwordgame.State, evt *macondopb.GameEvent,
 // from the rack will do, since an exchange returns them to an unordered bag.
 func exchangedTiles(evt *macondopb.GameEvent, alph *tilemapping.TileMapping) (tilemapping.MachineWord, error) {
 	if evt.Exchanged != "" {
-		if tiles, err := tilemapping.ToMachineWord(evt.Exchanged, alph); err == nil {
+		if tiles, err := tilemapping.ToRackLetters(evt.Exchanged, alph); err == nil {
 			return tiles, nil
 		}
 		// Not tiles; fall through to the count form below.
@@ -184,7 +184,7 @@ func exchangedTiles(evt *macondopb.GameEvent, alph *tilemapping.TileMapping) (ti
 	if n == 0 {
 		return nil, fmt.Errorf("xwordbridge: exchange event records neither tiles nor a count")
 	}
-	rack, err := tilemapping.ToMachineWord(evt.Rack, alph)
+	rack, err := tilemapping.ToRackLetters(evt.Rack, alph)
 	if err != nil {
 		return nil, fmt.Errorf("xwordbridge: parsing rack %q: %w", evt.Rack, err)
 	}
@@ -248,7 +248,7 @@ func ReplayHistory(hist *macondopb.GameHistory, r *xwordgame.Rules, rng xwordgam
 
 	alph := r.LetterDistribution.TileMapping()
 
-	s, err := xwordgame.NewState(r.Layout.Dim())
+	s, err := xwordgame.NewStateFor(r)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +312,7 @@ func ReplayHistory(hist *macondopb.GameHistory, r *xwordgame.Rules, rng xwordgam
 				break
 			}
 			if int(nxt.PlayerIndex) < xwordgame.MaxPlayers && nxt.Rack != "" {
-				if mw, err := tilemapping.ToMachineWord(nxt.Rack, alph); err == nil {
+				if mw, err := tilemapping.ToRackLetters(nxt.Rack, alph); err == nil {
 					lastRack[nxt.PlayerIndex] = mw
 				}
 			}
@@ -368,7 +368,7 @@ func replayOne(s *xwordgame.State, r *xwordgame.Rules, rng xwordgame.Rand,
 	}
 
 	if evt.Rack != "" {
-		rack, err := tilemapping.ToMachineWord(evt.Rack, alph)
+		rack, err := tilemapping.ToRackLetters(evt.Rack, alph)
 		if err != nil {
 			return fmt.Errorf("parsing rack %q: %w", evt.Rack, err)
 		}
@@ -629,7 +629,7 @@ func assignFinalRacks(s *xwordgame.State, hist *macondopb.GameHistory,
 		if p >= xwordgame.MaxPlayers || str == "" {
 			continue
 		}
-		rack, err := tilemapping.ToMachineWord(str, alph)
+		rack, err := tilemapping.ToRackLetters(str, alph)
 		if err != nil {
 			return fmt.Errorf("xwordbridge: parsing last known rack %q: %w", str, err)
 		}
@@ -685,7 +685,7 @@ func applyStoredEnding(s *xwordgame.State, hist *macondopb.GameHistory) {
 
 // sameRack reports whether player p holds exactly the rack the log names.
 func sameRack(s *xwordgame.State, p int, recorded string, alph *tilemapping.TileMapping) bool {
-	mw, err := tilemapping.ToMachineWord(recorded, alph)
+	mw, err := tilemapping.ToRackLetters(recorded, alph)
 	if err != nil {
 		return false
 	}

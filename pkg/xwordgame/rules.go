@@ -23,6 +23,13 @@ const DefaultExchangeLimit = 7
 // while any tile at all remains in the bag.
 const SpanishExchangeLimit = 1
 
+// OMGNums' rules, where they differ from the crossword game's.
+const (
+	OMGNumsRackSize      = 8
+	OMGNumsBingoBonus    = 40
+	OMGNumsExchangeLimit = 5
+)
+
 // ExchangeLimitForLexicon returns the minimum bag size an exchange requires
 // under the rules that go with a lexicon.
 //
@@ -60,6 +67,14 @@ type Rules struct {
 	// for an exchange to be legal. Zero means DefaultExchangeLimit; Spanish
 	// games need SpanishExchangeLimit. See ExchangeLimitForLexicon.
 	ExchangeLimit int
+	// RackSize is how many tiles a full rack holds, and BingoBonus what playing
+	// all of them earns. Zero means RackTileLimit and BingoBonus.
+	RackSize   int
+	BingoBonus int
+	// TransferEndRack says how a player going out scores the tiles left on the
+	// other rack. Normally they get twice its value. With this set they get its
+	// value once and their opponent loses it, for the same spread.
+	TransferEndRack bool
 	// FivePointMode selects flat or per-word scoring under the five-point
 	// challenge rule, and is ignored by every other rule.
 	FivePointMode FivePointMode
@@ -96,6 +111,22 @@ func (r *Rules) exchangeLimit() int {
 	return r.ExchangeLimit
 }
 
+// rackSize resolves the zero value to the default.
+func (r *Rules) rackSize() int {
+	if r.RackSize == 0 {
+		return RackTileLimit
+	}
+	return r.RackSize
+}
+
+// bingoBonus resolves the zero value to the default.
+func (r *Rules) bingoBonus() int {
+	if r.BingoBonus == 0 {
+		return BingoBonus
+	}
+	return r.BingoBonus
+}
+
 // validate checks that the rules carry what any move needs.
 func (r *Rules) validate() error {
 	if r == nil {
@@ -109,6 +140,9 @@ func (r *Rules) validate() error {
 	}
 	if r.ExchangeLimit < 0 {
 		return fmt.Errorf("xwordgame: exchange limit %d is negative", r.ExchangeLimit)
+	}
+	if n := r.rackSize(); n < 1 || n > MaxRackTiles {
+		return fmt.Errorf("xwordgame: rack size %d out of range [1, %d]", n, MaxRackTiles)
 	}
 	return nil
 }

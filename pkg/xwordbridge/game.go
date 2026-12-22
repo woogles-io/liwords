@@ -20,8 +20,8 @@ const (
 	gameHistoryDescription = "Created with Macondo"
 )
 
-// DealGame starts a game for req: an empty board, a full bag, seven tiles
-// dealt to each player, and the history's header. The caller gives it its ID
+// DealGame starts a game for req: an empty board, a full bag, a full
+// rack dealt to each player, and the history's header. The caller gives it its ID
 // and ID authority.
 func DealGame(cfg *macondoconfig.Config, req *pb.GameRequest, players []*macondopb.PlayerInfo) (
 	*macondopb.GameHistory, *entity.Referee, error) {
@@ -36,7 +36,7 @@ func DealGame(cfg *macondoconfig.Config, req *pb.GameRequest, players []*macondo
 	if err != nil {
 		return nil, nil, err
 	}
-	st, err := xwordgame.NewState(rules.Layout.Dim())
+	st, err := xwordgame.NewStateFor(rules)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -134,7 +134,7 @@ func SetRacks(g *entity.Game, racks ...string) error {
 		}
 	}
 	for p, r := range racks {
-		tiles, err := tilemapping.ToMachineLetters(r, alph)
+		tiles, err := tilemapping.ToRackLetters(r, alph)
 		if err != nil {
 			return err
 		}

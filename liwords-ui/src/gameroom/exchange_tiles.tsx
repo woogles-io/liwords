@@ -19,10 +19,12 @@ import { Modal } from "../utils/focus_modal";
 import {
   Alphabet,
   getMachineLetterForKey,
+  isOMGNums,
   machineWordToRunes,
   scoreFor,
 } from "../constants/alphabets";
 import { MachineWord } from "../utils/cwgame/common";
+import { equationKey, typeNumberTile } from "../utils/cwgame/typing";
 
 // Render an exchange widget.
 
@@ -98,6 +100,8 @@ export const ExchangeTiles = React.memo((props: Props) => {
   );
 
   const [delayInput, setDelayInput] = useState(true);
+  // what has been typed of an OMGNums tile of 10 to 20 (see typeNumberTile)
+  const numberTyped = useRef<string | null>(null);
 
   const propsOnOk = props.onOk;
 
@@ -195,10 +199,19 @@ export const ExchangeTiles = React.memo((props: Props) => {
       }
       // the key as typed: a tile is found by its labels, never by changing
       // the key's case
-      const key = e.key;
+      let key = e.key;
+      if (isOMGNums(props.alphabet)) {
+        const number = typeNumberTile(numberTyped.current, key);
+        numberTyped.current = number.typed;
+        if (number.key === null) {
+          return;
+        }
+        key = number.key;
+      }
 
       // Toggle all. To keep selected tiles, toggle just before exchanging.
-      if (key === "-") {
+      // In OMGNums, "-" is a tile.
+      if (key === "-" && !isOMGNums(props.alphabet)) {
         if (props.rack.length > 0) {
           noteTops();
           setExchangedRackIndices((prev) => {
@@ -214,7 +227,10 @@ export const ExchangeTiles = React.memo((props: Props) => {
         return;
       }
 
-      const ml = getMachineLetterForKey(key, props.alphabet);
+      const ml = getMachineLetterForKey(
+        (isOMGNums(props.alphabet) && equationKey(key)) || key,
+        props.alphabet,
+      );
 
       noteTops();
       setExchangedRackIndices((prev) => {
@@ -275,6 +291,7 @@ export const ExchangeTiles = React.memo((props: Props) => {
     // to wipe out any tile clicked during that first 100ms. Nothing slides as
     // it opens.
     topsBefore.current = null;
+    numberTyped.current = null;
     setExchangedRackIndices(new Set<number>());
     setDelayInput(true);
     const timeout = window.setTimeout(() => {

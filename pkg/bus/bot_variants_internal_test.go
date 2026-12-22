@@ -32,3 +32,15 @@ func TestBestBotDeclinesClassicSuper(t *testing.T) {
 		is.Equal(err.Error(), "that variant is not supported for BestBot yet")
 	}
 }
+
+// Only HastyBot plays WordSmog and OMGNums; the other bots play the rest.
+func TestValidateBotVariant(t *testing.T) {
+	is := is.New(t)
+	for code := range macondopb.BotRequest_BotCode_name {
+		bot := macondopb.BotRequest_BotCode(code)
+		hasty := bot == macondopb.BotRequest_HASTY_BOT
+		is.Equal(validateBotVariant("omgnums", bot) == nil, hasty)
+		is.Equal(validateBotVariant("wordsmog", bot) == nil, hasty)
+		is.NoErr(validateBotVariant("classic", bot))
+	}
+}

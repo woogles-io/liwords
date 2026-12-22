@@ -20,7 +20,7 @@ require (
 	github.com/aws/smithy-go v1.27.7
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/domino14/macondo v1.0.6 // v0.13.5 + analysis proto fields only: macondo branch liwords/v0.13.5-analysis-fields
-	github.com/domino14/word-golib v0.3.0
+	github.com/domino14/word-golib v0.4.0
 	github.com/exaring/otelpgx v0.11.1
 	github.com/gdamore/tcell/v2 v2.13.10
 	github.com/golang-jwt/jwt/v5 v5.3.1

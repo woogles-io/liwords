@@ -1820,6 +1820,15 @@ p.streak-loss {
       background-color: ub($board-tls);
     }
 
+    // OMGNums' center
+    .anticon-star {
+      color: m($white);
+
+      @include userboard() {
+        color: ub($board-center-icon);
+      }
+    }
+
     .bonus-label {
       color: m($white);
 
@@ -1843,6 +1852,10 @@ p.streak-loss {
         @include userboard() {
           color: ub($board-selection-color);
         }
+      }
+
+      .anticon-star {
+        display: none;
       }
     }
   }
@@ -2146,6 +2159,7 @@ p.streak-loss {
   }
 
   p.rune,
+  p.choice-mark,
   p.point-value {
     color: m($tile-last-text);
 
@@ -2253,6 +2267,41 @@ p.rune {
 
 .tile.blank p.rune {
   font-size: calc($tile-font-size-mobile * 0.9);
+}
+
+// The ± or ×÷ a tile was played from (OMGNums), opposite its value, sized to
+// the tile as in Macondo (FlatBoard.css): a ± is shorter than a digit, so
+// larger, and ×÷ is clear of the × or ÷ it's played as.
+@mixin choice-mark-size($tile) {
+  font-size: calc($tile * 0.4);
+  top: calc($tile * 7 / 34);
+
+  &[data-length="2"] {
+    font-size: calc($tile * 0.272);
+    top: calc($tile * 5 / 34);
+  }
+}
+
+.tile .choice-mark {
+  position: absolute;
+  left: 0;
+  padding: 3px 2px;
+  margin: 0;
+  line-height: 0;
+  font-weight: 600;
+  pointer-events: none;
+
+  @include choice-mark-size($tile-size-mobile);
+
+  color: m($background);
+
+  @include userTile() {
+    color: ut($tile-text);
+  }
+
+  &[data-length="2"] {
+    letter-spacing: -0.08em;
+  }
 }
 
 .tile .point-value {
@@ -3727,6 +3776,10 @@ p.rune {
     font-size: calc($tile-font-size-tablet * 0.9);
   }
 
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-tablet);
+  }
+
   .tile .point-value {
     font-size: $point-size-tablet;
     padding: 5px 2px;
@@ -3987,6 +4040,10 @@ p.rune {
     font-size: calc($tile-font-size-laptop * 0.9);
   }
 
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-laptop);
+  }
+
   .tile .point-value {
     font-size: $point-size-laptop;
     padding: 5px 3px;
@@ -4081,6 +4138,10 @@ p.rune {
 
   .tile.blank p.rune {
     font-size: calc($tile-font-size-desktop * 0.9);
+  }
+
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-desktop);
   }
 
   .tile .point-value {

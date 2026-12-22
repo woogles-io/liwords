@@ -168,3 +168,107 @@ it("sends Void for a bot that only plays Void", async () => {
   expect(sent!.challengeRule).toBe(ChallengeRule.VOID);
   expect(() => sendSeek(sent!, () => {})).not.toThrow();
 });
+
+// Picks an option of a select by its label, as a click does.
+const pick = async (label: string, option: string) => {
+  const select = screen.getByLabelText(label);
+  fireEvent.mouseDown(select);
+  const found = await waitFor(() => {
+    const el = Array.from(
+      document.querySelectorAll(
+        ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option",
+      ),
+    ).find((o) => o.textContent?.trim() === option);
+    expect(el).toBeDefined();
+    return el!;
+  });
+  await act(async () => {
+    fireEvent.click(found);
+  });
+};
+
+it("plays OMGNums against HastyBot, and goes back to the bot picked", async () => {
+  let sent: SoughtGame | undefined;
+  formProps = {
+    id: "bot-seek",
+    loggedIn: true,
+    onFormSubmit: (g) => {
+      sent = g;
+    },
+    showFriendInput: false,
+    vsBot: true,
+  };
+  localStorage.setItem(
+    "lastBotForm",
+    JSON.stringify({ lexicon: "NWL23", botType: BotTypesEnum.EXPERT }),
+  );
+  renderStore();
+  openForm();
+  const submit = async () => {
+    sent = undefined;
+    await act(async () => {
+      fireEvent.submit(document.getElementById("bot-seek")!);
+    });
+    await waitFor(() => expect(sent).toBeDefined());
+    return sent!;
+  };
+
+  await pick("Game type", "OMGNums");
+  expect(screen.getByText(/memory of Amnuay Ploysangngam/)).toBeVisible();
+  expect(await submit()).toMatchObject({
+    variant: "omgnums",
+    lexicon: "OMGNums",
+    botType: BotTypesEnum.MASTER,
+  });
+
+  await pick("Game type", "Classic");
+  expect(screen.queryByText(/Amnuay Ploysangngam/)).toBeNull();
+  expect(await submit()).toMatchObject({
+    variant: "classic",
+    lexicon: "NWL23",
+    botType: BotTypesEnum.EXPERT,
+  });
+});
+
+it("doesn't bring a saved OMGNums game to a club with its own lexicon", async () => {
+  localStorage.setItem(
+    "lastMatchForm",
+    JSON.stringify({ variant: "omgnums", lexicon: "OMGNums" }),
+  );
+  let sent: SoughtGame | undefined;
+  renderStore();
+  act(() => {
+    dispatchTournament({
+      actionType: ActionType.SetTourneyMetadata,
+      payload: {
+        directors: [],
+        metadata: create(TournamentMetadataSchema, {
+          id: "club",
+          defaultClubSettings: create(GameRequestSchema, {
+            challengeRule: ChallengeRule.FIVE_POINT,
+            initialTimeSeconds: 1200,
+            lexicon: "NWL23",
+            maxOvertimeMinutes: 1,
+            ratingMode: RatingMode.RATED,
+            rules: create(GameRulesSchema, { variantName: "classic" }),
+          }),
+          freeformClubSettingFields: ["variant_name"],
+        }),
+      },
+    });
+  });
+  formProps = {
+    ...lobbySeek,
+    id: "match-seek",
+    onFormSubmit: (g) => {
+      sent = g;
+    },
+    tournamentID: "club",
+  };
+  openForm();
+  await act(async () => {
+    fireEvent.submit(document.getElementById("match-seek")!);
+  });
+  await waitFor(() => expect(sent).toBeDefined());
+  expect(sent).toMatchObject({ variant: "classic", lexicon: "NWL23" });
+});

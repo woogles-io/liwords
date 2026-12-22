@@ -12,11 +12,16 @@ import { calculateTemporaryScore } from "./scoring";
 import { Board } from "./board";
 import {
   Alphabet,
+  asShownOnRack,
   getMachineLetterForKey,
+  isOMGNums,
+  isUndecided,
   machineLetterToRune,
+  rackTileOf,
 } from "../../constants/alphabets";
 import { isDesignatedBlankMachineLetter } from "./common";
 import { BlankMachineLetter, isRackBlank } from "./common";
+import { equationKey } from "./typing";
 
 const NormalizedBackspace = "BACKSPACE";
 const NormalizedSpace = " ";
@@ -95,7 +100,7 @@ export const handleTileDeletion = (
       newPlacedTiles.delete(t);
       // can't exit early but w/e, this is fast
       // a blank goes back showing the letter it had (see isRackBlank)
-      const { letter } = t;
+      const letter = asShownOnRack(t.letter, alphabet);
       const emptyIndex = newUnplacedTiles.indexOf(EmptyRackSpaceMachineLetter);
       if (emptyIndex >= 0) {
         // There's an empty slot, so this tile came from the rack - return it
@@ -165,7 +170,24 @@ export const handleKeyPress = (
   boardEditingMode?: boolean, // If true, allow placing tiles from bag when rack is empty
   pool?: { [ml: MachineLetter]: number }, // Tile bag/pool for editor mode validation
 ): KeypressHandlerReturn | null => {
-  const normalizedKey = key.toUpperCase();
+  let normalizedKey = key.toUpperCase();
+  if (isOMGNums(alphabet)) {
+    normalizedKey = equationKey(key) ?? normalizedKey;
+    const joined = joinDigits(
+      arrowProperty,
+      normalizedKey,
+      unplacedTiles,
+      currentlyPlacedTiles,
+      board,
+      alphabet,
+    );
+    if (joined !== null) {
+      return joined;
+    }
+    // Shift types + and *: it asks for no blank here, and a tile the rack
+    // lacks comes from a choice tile before a blank.
+    key = normalizedKey;
+  }
 
   const newPlacedTiles = new Set(currentlyPlacedTiles);
 
@@ -306,6 +328,27 @@ export const handleKeyPress = (
     }
   }
 
+  if (!existed && typedML != null) {
+    // A choice tile on the rack that can be played as it: ± for +.
+    const face = alphabet.letters[typedML].rune;
+    const choice = alphabet.letters.findIndex(
+      (l) =>
+        l.rackTile !== undefined &&
+        l.tileDisplay === face &&
+        unplacedTiles.includes(alphabet.machineLetterMap[l.rackTile]),
+    );
+    if (choice !== -1) {
+      newPlacedTiles.add({
+        row: arrowProperty.row,
+        col: arrowProperty.col,
+        letter: choice,
+      });
+      newUnplacedTiles[unplacedTiles.indexOf(rackTileOf(choice, alphabet))] =
+        EmptyRackSpaceMachineLetter;
+      existed = true;
+    }
+  }
+
   if (!existed) {
     // Tile did not exist on rack. Try alternatives.
     if (blankIdx !== -1 && typedML != null) {
@@ -338,6 +381,48 @@ export const handleKeyPress = (
 
   return {
     newArrow: newArrowProperty,
+    newPlacedTiles,
+    newDisplayedRack: newUnplacedTiles,
+    playScore: calculateTemporaryScore(newPlacedTiles, board, alphabet),
+  };
+};
+
+// In OMGNums, a digit typed just after one placed makes one tile of the two
+// (1 and 3 the 13) when the rack holds that tile and not the second digit.
+// Null when it doesn't.
+const joinDigits = (
+  arrowProperty: PlacementArrow,
+  key: string,
+  unplacedTiles: Array<MachineLetter>,
+  currentlyPlacedTiles: Set<EphemeralTile>,
+  board: Board,
+  alphabet: Alphabet,
+): KeypressHandlerReturn | null => {
+  if (!arrowProperty.show || !/^[0-9]$/.test(key)) {
+    return null;
+  }
+  const row = arrowProperty.row - (arrowProperty.horizontal ? 0 : 1);
+  const col = arrowProperty.col - (arrowProperty.horizontal ? 1 : 0);
+  const last = Array.from(currentlyPlacedTiles).find(
+    (t) => t.row === row && t.col === col,
+  );
+  // a blank, or a digit already on the board, joins nothing
+  const digit = last && alphabet.letters[last.letter]?.rune;
+  if (!last || !digit || !/^[0-9]$/.test(digit)) {
+    return null;
+  }
+  const joined = alphabet.machineLetterMap[`[${digit}${key}]`];
+  const at = joined === undefined ? -1 : unplacedTiles.indexOf(joined);
+  if (at === -1 || unplacedTiles.includes(alphabet.machineLetterMap[key])) {
+    return null;
+  }
+  const newUnplacedTiles = [...unplacedTiles];
+  newUnplacedTiles[at] = last.letter;
+  const newPlacedTiles = new Set(currentlyPlacedTiles);
+  newPlacedTiles.delete(last);
+  newPlacedTiles.add({ row, col, letter: joined });
+  return {
+    newArrow: arrowProperty,
     newPlacedTiles,
     newDisplayedRack: newUnplacedTiles,
     playScore: calculateTemporaryScore(newPlacedTiles, board, alphabet),
@@ -410,7 +495,9 @@ export const returnTileToRack = (
   let letter;
   if (tileIndex > -1) {
     // a blank goes back showing the letter it had (see isRackBlank)
-    letter = ephTileMap[tileIndex] ? ephTileMap[tileIndex].letter : undefined;
+    letter = ephTileMap[tileIndex]
+      ? asShownOnRack(ephTileMap[tileIndex].letter, alphabet)
+      : undefined;
     newPlacedTiles.delete(ephTileMap[tileIndex]);
   } else {
     return null;
@@ -457,7 +544,7 @@ export const handleDroppedTile = (
       newUnplacedTiles = unplacedTiles
         .slice(0, rackIndex)
         // a blank goes back showing the letter it had (see isRackBlank)
-        .concat(targetSquare.letter)
+        .concat(asShownOnRack(targetSquare.letter, alphabet))
         .concat(unplacedTiles.slice(rackIndex + 1));
     } else {
       newUnplacedTiles = unplacedTiles
@@ -496,7 +583,7 @@ export const handleDroppedTile = (
     newPlacedTiles,
     newDisplayedRack: newUnplacedTiles,
     playScore: calculateTemporaryScore(newPlacedTiles, board, alphabet),
-    isUndesignated: letter === BlankMachineLetter,
+    isUndesignated: isUndecided(letter, alphabet),
   };
 };
 
@@ -507,11 +594,14 @@ export const designateBlank = (
   letter: MachineLetter,
   alphabet: Alphabet,
 ): PlacementHandlerReturn | null => {
-  // Find the undesignated blank
+  // Find the undesignated blank, or, for one of the tiles a choice tile is
+  // played as, the choice tile
+  const rackTile = rackTileOf(letter, alphabet);
+  const undesignated = rackTile === letter ? BlankMachineLetter : rackTile;
   const newPlacedTiles = new Set(currentlyPlacedTiles);
   newPlacedTiles.forEach((t) => {
-    if (t.letter === BlankMachineLetter) {
-      t.letter = makeBlank(letter);
+    if (t.letter === undesignated) {
+      t.letter = rackTile === letter ? makeBlank(letter) : letter;
     }
   });
   return {

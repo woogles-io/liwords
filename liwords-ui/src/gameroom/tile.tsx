@@ -10,7 +10,11 @@ import {
   uniqueTileIdx,
 } from "../utils/cwgame/common";
 import { Popover } from "antd";
-import { Alphabet, machineLetterToDisplayedTile } from "../constants/alphabets";
+import {
+  Alphabet,
+  machineLetterToDisplayedTile,
+  rackTileOf,
+} from "../constants/alphabets";
 
 let bicolorMode = localStorage.getItem("enableBicolorMode") === "true";
 
@@ -37,6 +41,22 @@ export const TileLetter = React.memo((props: TileLetterProps) => {
   return (
     <p className="rune">
       <span>{rune}</span>
+    </p>
+  );
+});
+
+// In the corner of a choice tile played (OMGNums' ± as +), the tile it is, so
+// that it isn't taken for the tile it's played as.
+const ChoiceMark = React.memo((props: TileLetterProps) => {
+  const { letter, alphabet } = props;
+  const rackTile = rackTileOf(letter, alphabet);
+  if (rackTile === letter || isDesignatedBlankMachineLetter(letter)) {
+    return null;
+  }
+  const mark = machineLetterToDisplayedTile(rackTile, alphabet);
+  return (
+    <p className="choice-mark" data-length={mark.length}>
+      {mark}
     </p>
   );
 });
@@ -284,6 +304,7 @@ const Tile = React.memo((props: TileProps) => {
         {props.letter !== EmptyRackSpaceMachineLetter && (
           <React.Fragment>
             <TileLetter letter={props.letter} alphabet={props.alphabet} />
+            <ChoiceMark letter={props.letter} alphabet={props.alphabet} />
             <PointValue value={props.value} />
           </React.Fragment>
         )}

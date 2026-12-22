@@ -13,7 +13,10 @@ import { challengeFormat, PlayerDisplay, timeFormat } from "./sought_games";
 import { ActiveGame } from "../store/reducers/lobby_reducer";
 import { calculateTotalTime } from "../store/constants";
 import { VariantIcon } from "../shared/variant_icons";
-import { lexiconOrder, MatchLexiconDisplay } from "../shared/lexicon_display";
+import {
+  lexiconFilterOrder,
+  MatchLexiconDisplay,
+} from "../shared/lexicon_display";
 import {
   useLoginStateStoreContext,
   useLobbyStoreContext,
@@ -186,7 +189,7 @@ export const ActiveGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
@@ -283,8 +286,8 @@ export const ActiveGames = (props: Props) => {
   // For WATCH mode, group by variant
   const groupedGames = groupGamesByVariant(formattedGames);
 
-  // Define variant order: classic, wordsmog, classic_super
-  const variantOrder = ["classic", "wordsmog", "classic_super"];
+  // Define variant order: classic, wordsmog, classic_super, omgnums
+  const variantOrder = ["classic", "wordsmog", "classic_super", "omgnums"];
   const sortedVariants = Object.keys(groupedGames).sort((a, b) => {
     const indexA = variantOrder.indexOf(a);
     const indexB = variantOrder.indexOf(b);

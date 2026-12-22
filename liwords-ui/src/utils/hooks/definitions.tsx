@@ -66,6 +66,9 @@ export const useDefinitionAndPhonyChecker = ({
   const [willHideDefinitionHover, setWillHideDefinitionHover] = useState(false);
 
   const anagrams = variant === "wordsmog";
+  // OMGNums' equations have no definitions, and no word list to look them
+  // up in.
+  const definable = variant !== "omgnums";
   const [definedAnagram, setDefinedAnagram] = useState(0);
   const definedAnagramRef = useRef(definedAnagram);
   definedAnagramRef.current = definedAnagram;
@@ -203,7 +206,7 @@ export const useDefinitionAndPhonyChecker = ({
 
   const handleSetHover = useCallback(
     (x: number, y: number, words: Array<string> | undefined) => {
-      if (enableHoverDefine && words) {
+      if (enableHoverDefine && definable && words) {
         console.log("words", words);
         setWillHideDefinitionHover(false);
         setShowDefinitionHover((oldValue) => {
@@ -224,7 +227,7 @@ export const useDefinitionAndPhonyChecker = ({
         setWillHideDefinitionHover(true);
       }
     },
-    [enableHoverDefine, definedAnagram],
+    [enableHoverDefine, definable, definedAnagram],
   );
 
   // The current game's played words, derived straight from gameContext.turns.
@@ -239,7 +242,7 @@ export const useDefinitionAndPhonyChecker = ({
       gameContext.turns.length,
     );
     const words = new Set<string>();
-    for (const turn of gameContext.turns) {
+    for (const turn of definable ? gameContext.turns : []) {
       for (const word of turn.wordsFormed) {
         words.add(word);
       }
@@ -260,7 +263,7 @@ export const useDefinitionAndPhonyChecker = ({
     }
     playedWordsRef.current = words;
     return words;
-  }, [gameContext]);
+  }, [definable, gameContext]);
 
   // What everything below is about: the game being looked at, and the lexicon
   // its words are judged against.

@@ -8,6 +8,8 @@ import { TILE_TYPE } from "./tile";
 
 type Props = {
   gridDim: number;
+  // whether the board is for equations (OMGNums)
+  equations?: boolean;
   handleTileDrop?: (
     row: number,
     col: number,
@@ -33,8 +35,14 @@ const calculatePosition = (
 };
 
 const BoardSpaces = React.memo((props: Props) => {
-  const { gridDim, gridLayout, placementArrow, squareClicked, handleTileDrop } =
-    props;
+  const {
+    gridDim,
+    gridLayout,
+    equations,
+    placementArrow,
+    squareClicked,
+    handleTileDrop,
+  } = props;
 
   const boardRef = useRef(null);
 
@@ -93,6 +101,7 @@ const BoardSpaces = React.memo((props: Props) => {
           hooks?.dim === gridDim ? hooks.squares[y * gridDim + x] : undefined;
         spaces.push(
           <BoardSpace
+            equations={equations}
             bonusType={sq as BonusType}
             key={`sq_${x}_${y}`}
             arrow={showArrow}
@@ -114,6 +123,7 @@ const BoardSpaces = React.memo((props: Props) => {
     midway,
     gridDim,
     gridLayout,
+    equations,
     placementArrow,
     squareClicked,
     handleTileDrop,

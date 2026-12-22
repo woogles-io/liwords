@@ -47,6 +47,7 @@ import { MetaEventState, MetaStates } from "./meta_game_events";
 import {
   StandardEnglishAlphabet,
   machineWordToRunes,
+  rackToMachineWord,
   runesToMachineWord,
 } from "../constants/alphabets";
 import {
@@ -860,7 +861,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
         }
         const turnPlayerOrder = indexToPlayerOrder(turn.playerIndex);
         if (turnPlayerOrder === playerOrder) {
-          rack = runesToMachineWord(turn.rack, gameContext.alphabet);
+          rack = rackToMachineWord(turn.rack, gameContext.alphabet);
           break;
         }
       }
@@ -1322,7 +1323,7 @@ const RealStore = ({ children, ...props }: Props) => {
       }
       const message = sge.valid
         ? "Challenged play was valid"
-        : `Play was challenged off the board! Returned tiles: ${machineWordToRunes(sortTiles(runesToMachineWord(sge.returnedTiles, gameContext.alphabet), gameContext.alphabet), gameContext.alphabet)}`;
+        : `Play was challenged off the board! Returned tiles: ${machineWordToRunes(sortTiles(rackToMachineWord(sge.returnedTiles, gameContext.alphabet), gameContext.alphabet), gameContext.alphabet)}`;
       console.log(
         "[phony-debug] challengeResultEvent addChat, message:",
         message,

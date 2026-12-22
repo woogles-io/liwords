@@ -8,7 +8,6 @@ import (
 
 	"github.com/rs/zerolog/log"
 
-	"github.com/domino14/macondo/board"
 	"github.com/domino14/macondo/game"
 	pb "github.com/domino14/macondo/gen/api/proto/macondo"
 	wglconfig "github.com/domino14/word-golib/config"
@@ -16,6 +15,8 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -342,7 +343,8 @@ func addBlanksPlayed(info *IncrementInfo) error {
 	tiles := event.PlayedTiles
 
 	for _, char := range tiles {
-		if unicode.IsLower(char) {
+		// A blank is a lowercase letter, or "?" before one without a lowercase.
+		if unicode.IsLower(char) || char == tilemapping.BlankToken {
 			info.StatItem.Total++
 		}
 	}
@@ -864,20 +866,18 @@ func countBonusSquares(info *IncrementInfo,
 	event *pb.GameEvent,
 	bonusSquare byte) (int, error) {
 	occupiedIndexes := getOccupiedIndexes(info, event)
-	boardLayout, _, _ := game.HistoryToVariant(info.History)
-	var bd []string
-	switch boardLayout {
-	case "", board.CrosswordGameLayout:
-		bd = board.CrosswordGameBoard
-	case board.SuperCrosswordGameLayout:
-		bd = board.SuperCrosswordGameBoard
-	default:
-		return 0, errors.New("board not supported")
+	layoutName := info.History.BoardLayout
+	if layoutName == "" {
+		layoutName = xwordgame.CrosswordGameLayout
+	}
+	layout, err := xwordgame.NamedLayout(layoutName)
+	if err != nil {
+		return 0, err
 	}
 	count := 0
 	for j := 0; j < len(occupiedIndexes); j++ {
 		rowAndColumn := occupiedIndexes[j]
-		if bd[rowAndColumn[0]][rowAndColumn[1]] == bonusSquare {
+		if layout.Bonus(rowAndColumn[0], rowAndColumn[1]) == xwordgame.BonusSquare(bonusSquare) {
 			count++
 		}
 	}
@@ -889,6 +889,18 @@ func isUnchallengedPhonyEvent(event *pb.GameEvent,
 	cfg *wglconfig.Config) (bool, error) {
 	phony := false
 	if event.Type == pb.GameEvent_TILE_PLACEMENT_MOVE {
+		if history.Variant == string(xwordgame.VarOMGNums) {
+			lex, err := omgnums.Load(cfg)
+			if err != nil {
+				return false, err
+			}
+			for _, line := range event.WordsFormed {
+				if !lex.Valid(line) {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
 		kwg, err := kwg.GetKWG(cfg, history.Lexicon)
 		if err != nil {
 			return phony, err

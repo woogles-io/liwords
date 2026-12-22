@@ -23,6 +23,9 @@ type AlphabetLetter = {
   shortcut?: string; // a character that can be used to enter this rune.
   // for example:  'AEIOU,DGLNRT,BCFHMPVWY,JKQXZS?'
   tileDisplay?: string; // in cases like Spanish, this is what actually gets displayed to the user in a tile
+  // The rune of the rack tile this one is played from, if that is another: in
+  // OMGNums the ± tile is played as a ⊕ or a ⊖, which are only on the board.
+  rackTile?: string;
 };
 
 export type Alphabet = {
@@ -983,6 +986,66 @@ export const StandardSloveneAlphabet: Alphabet = {
   name: "slovene",
 };
 
+const omgNumsTile = (
+  rune: string,
+  score: number,
+  count: number,
+  category: number,
+  extra: Partial<AlphabetLetter> = {},
+): AlphabetLetter => ({ rune, score, count, vowel: false, category, ...extra });
+
+// OMGNums, the crossword game of equations. The tiles, in the server's order
+// (letterdistributions/omgnums): the digits, 10 to 20 on one tile each, the
+// operators, the two choice tiles, and what those are played as.
+export const OMGNumsAlphabet: Alphabet = {
+  letters: [
+    omgNumsTile(Blank, 0, 4, 3),
+    ...[
+      [1, 5],
+      [1, 6],
+      [1, 6],
+      [1, 5],
+      [2, 5],
+      [2, 4],
+      [2, 4],
+      [2, 4],
+      [2, 4],
+      [2, 4],
+    ].map(([score, count], n) => omgNumsTile(`${n}`, score, count, 0)),
+    ...[
+      [3, 2],
+      [4, 1],
+      [3, 2],
+      [6, 1],
+      [4, 1],
+      [4, 1],
+      [4, 1],
+      [6, 1],
+      [4, 1],
+      [7, 1],
+      [5, 1],
+    ].map(([score, count], n) =>
+      omgNumsTile(`[${n + 10}]`, score, count, 1, { tileDisplay: `${n + 10}` }),
+    ),
+    omgNumsTile("+", 2, 4, 2),
+    omgNumsTile("−", 2, 4, 2),
+    omgNumsTile("×", 2, 4, 2),
+    omgNumsTile("÷", 2, 4, 2),
+    omgNumsTile("=", 1, 11, 2),
+    omgNumsTile("±", 1, 5, 2),
+    omgNumsTile("[×÷]", 1, 4, 2, { tileDisplay: "×÷" }),
+    omgNumsTile("⊕", 1, 0, -1, { tileDisplay: "+", rackTile: "±" }),
+    omgNumsTile("⊖", 1, 0, -1, { tileDisplay: "−", rackTile: "±" }),
+    omgNumsTile("⊗", 1, 0, -1, { tileDisplay: "×", rackTile: "[×÷]" }),
+    omgNumsTile("⊘", 1, 0, -1, { tileDisplay: "÷", rackTile: "[×÷]" }),
+  ],
+  letterMap: {},
+  machineLetterMap: {},
+  shortcutMap: {},
+  longestPossibleTileRune: 4,
+  name: "omgnums",
+};
+
 // Create letter maps for faster access.
 [
   StandardEnglishAlphabet,
@@ -996,6 +1059,7 @@ export const StandardSloveneAlphabet: Alphabet = {
   StandardSpanishAlphabet,
   StandardPolishAlphabet,
   StandardSloveneAlphabet,
+  OMGNumsAlphabet,
 ].forEach((alph) => {
   alph.letters.forEach((letter, idx) => {
     alph.letterMap[letter.rune] = letter;
@@ -1032,9 +1096,71 @@ export const alphabetFromName = (
       return StandardPolishAlphabet;
     case "slovene":
       return StandardSloveneAlphabet;
+    case "omgnums":
+      return OMGNumsAlphabet;
     default:
       return StandardEnglishAlphabet;
   }
+};
+
+export const isOMGNums = (alphabet: Alphabet): boolean =>
+  alphabet.name === OMGNumsAlphabet.name;
+
+// The rack tile a tile on the board was played from: the blank for a blank
+// given a letter, ± for a ⊕, else the tile itself.
+export const rackTileOf = (
+  ml: MachineLetter,
+  alphabet: Alphabet,
+): MachineLetter => {
+  if (ml > EmptyRackSpaceMachineLetter) {
+    return 0;
+  }
+  const rackTile = alphabet.letters[ml]?.rackTile;
+  return rackTile === undefined ? ml : alphabet.machineLetterMap[rackTile];
+};
+
+// A tile taken off the board, as the rack shows it: a blank keeps showing the
+// letter it had (see isRackBlank), a ⊕ is the ± again.
+export const asShownOnRack = (
+  ml: MachineLetter,
+  alphabet: Alphabet,
+): MachineLetter =>
+  ml > EmptyRackSpaceMachineLetter ? ml : rackTileOf(ml, alphabet);
+
+// The tiles a choice tile can be played as (⊕ and ⊖ for ±); none for any
+// other tile.
+export const choicesOf = (
+  ml: MachineLetter,
+  alphabet: Alphabet,
+): Array<MachineLetter> => {
+  const rune = alphabet.letters[ml]?.rune;
+  if (ml === 0 || rune === undefined) {
+    return [];
+  }
+  return alphabet.letters.flatMap((l, idx) =>
+    l.rackTile === rune ? [idx] : [],
+  );
+};
+
+// Whether a tile placed on the board still has to be told what it is: a blank
+// with no letter, or a choice tile.
+export const isUndecided = (ml: MachineLetter, alphabet: Alphabet): boolean =>
+  ml === 0 || choicesOf(ml, alphabet).length > 0;
+
+// The letters a blank can be: any but a choice tile, or one played from one.
+// They come first in an alphabet, so there are as many steps through them.
+export const blankLetters = (alphabet: Alphabet): Array<MachineLetter> =>
+  alphabet.letters.flatMap((l, idx) =>
+    idx > 0 && l.rackTile === undefined && !choicesOf(idx, alphabet).length
+      ? [idx]
+      : [],
+  );
+
+// A letter as a blank played as it is written: in lowercase, or, where it has
+// none (OMGNums' 5), after a "?".
+const onBlank = (rune: string): string => {
+  const lower = rune.toLowerCase();
+  return lower === rune ? `${Blank}${rune}` : lower;
 };
 
 export const scoreFor = (
@@ -1101,15 +1227,11 @@ export const machineLetterToRune = (
   const isBlank = i > 0x80;
   const unblanked = i & 0x07f;
 
-  if (isBlank) {
-    rn = alphabet.letters[unblanked]?.rune?.toLowerCase() ?? "";
-  } else {
-    rn = alphabet.letters[i]?.rune ?? "";
-  }
+  rn = alphabet.letters[isBlank ? unblanked : i]?.rune ?? "";
   if (useBracketsForMultichar && rn.length > 1 && rn[0] !== "[") {
     rn = `[${rn}]`;
   }
-  return rn;
+  return isBlank && rn !== "" ? onBlank(rn) : rn;
 };
 
 export const machineWordToRunes = (
@@ -1142,9 +1264,24 @@ export const machineWordToRuneArray = (
   return s;
 };
 
+// runesToMachineWord reads tiles as the board has them, where a "?" before a
+// letter without a lowercase is a blank played as it (OMGNums' "?5").
 export const runesToMachineWord = (
   runes: string,
   alphabet: Alphabet,
+): MachineWord => readRunes(runes, alphabet, true);
+
+// rackToMachineWord reads tiles as a rack or an exchange has them, where a "?"
+// is always a blank by itself: "?5" is a blank and a 5.
+export const rackToMachineWord = (
+  runes: string,
+  alphabet: Alphabet,
+): MachineWord => readRunes(runes, alphabet, false);
+
+const readRunes = (
+  runes: string,
+  alphabet: Alphabet,
+  onBoard: boolean,
 ): MachineWord => {
   const bts: Array<MachineLetter> = [];
   const chars = Array.from(runes);
@@ -1152,6 +1289,21 @@ export const runesToMachineWord = (
   let match;
   while (i < chars.length) {
     match = false;
+    if (onBoard && chars[i] === Blank) {
+      for (let j = i + 1 + alphabet.longestPossibleTileRune; j > i + 1; j--) {
+        const rune = chars.slice(i + 1, j).join("");
+        const ml = alphabet.machineLetterMap[rune];
+        if (j <= chars.length && ml > 0 && rune.toLowerCase() === rune) {
+          bts.push(0x80 | ml);
+          i = j;
+          match = true;
+          break;
+        }
+      }
+      if (match) {
+        continue;
+      }
+    }
     for (let j = i + alphabet.longestPossibleTileRune; j > i; j--) {
       if (j > chars.length) {
         continue;

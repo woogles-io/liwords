@@ -7,6 +7,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/cwgame"
 	"github.com/woogles-io/liwords/pkg/cwgame/board"
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -18,6 +19,9 @@ import (
 // tiles have a 200-tile set, so a super variant takes only a lexicon that
 // uses one of those.
 func setAnnotatedGameBoard(lexicon string, rules *ipc.GameRules) error {
+	if lexicon == omgnums.LexiconName {
+		return apiserver.InvalidArg("OMGNums games can't be annotated yet")
+	}
 	ld, err := entity.LetterDistributionForLexicon(lexicon)
 	if err != nil {
 		return apiserver.InvalidArg(err.Error())

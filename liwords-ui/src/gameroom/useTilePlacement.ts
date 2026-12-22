@@ -6,9 +6,11 @@ import {
   EmptyRackSpaceMachineLetter,
 } from "../utils/cwgame/common";
 import { Board } from "../utils/cwgame/board";
-import { recalledRack } from "./board_panel_utils";
+import { Alphabet } from "../constants/alphabets";
+import { placedAsRackTiles, recalledRack } from "./board_panel_utils";
 
 type UseTilePlacementParams = {
+  alphabet: Alphabet;
   arrowProperties: {
     row: number;
     col: number;
@@ -42,6 +44,7 @@ type UseTilePlacementParams = {
 
 export function useTilePlacement(params: UseTilePlacementParams) {
   const {
+    alphabet,
     arrowProperties,
     setArrowProperties,
     placedTiles,
@@ -127,7 +130,7 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     setDisplayedRack(
       recalledRack(
         displayedRack,
-        placedTiles,
+        placedAsRackTiles(placedTiles, alphabet),
         currentRack,
         !!keepOrder && !refused,
       ),
@@ -137,6 +140,7 @@ export function useTilePlacement(params: UseTilePlacementParams) {
       setPendingExchangeTiles(null);
     }
   }, [
+    alphabet,
     arrowProperties,
     placedTiles,
     board.dim,

@@ -23,7 +23,10 @@ import { DisplayUserFlag } from "../shared/display_flag";
 import { DisplayUserTitle } from "../shared/display_title";
 import { RatingBadge } from "./rating_badge";
 import { VariantIcon } from "../shared/variant_icons";
-import { lexiconOrder, MatchLexiconDisplay } from "../shared/lexicon_display";
+import {
+  lexiconFilterOrder,
+  MatchLexiconDisplay,
+} from "../shared/lexicon_display";
 import { ProfileUpdate_Rating } from "../gen/api/proto/ipc/users_pb";
 import { useLobbyStoreContext } from "../store/store";
 import { ActionType } from "../actions/actions";
@@ -131,7 +134,7 @@ export const SoughtGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
@@ -336,8 +339,8 @@ export const SoughtGames = (props: Props) => {
   const formattedGames = formatGameData(props.requests);
   const groupedGames = groupGamesByVariant(formattedGames);
 
-  // Define variant order: classic, wordsmog, classic_super
-  const variantOrder = ["classic", "wordsmog", "classic_super"];
+  // Define variant order: classic, wordsmog, classic_super, omgnums
+  const variantOrder = ["classic", "wordsmog", "classic_super", "omgnums"];
   const sortedVariants = Object.keys(groupedGames).sort((a, b) => {
     const indexA = variantOrder.indexOf(a);
     const indexB = variantOrder.indexOf(b);

@@ -51,7 +51,7 @@ func PositionBeforeLastPlay(hist *macondopb.GameHistory, r *xwordgame.Rules,
 	if challengee >= xwordgame.MaxPlayers {
 		return nil, fmt.Errorf("xwordbridge: play by player %d", challengee)
 	}
-	rack, err := tilemapping.ToMachineWord(play.Rack, r.LetterDistribution.TileMapping())
+	rack, err := tilemapping.ToRackLetters(play.Rack, r.LetterDistribution.TileMapping())
 	if err != nil {
 		return nil, fmt.Errorf("xwordbridge: the play's rack %q: %w", play.Rack, err)
 	}
@@ -88,14 +88,8 @@ func ReturnedTiles(prev, current *xwordgame.State, challengee int, m *xwordgame.
 	for _, ml := range prev.Rack(challengee) {
 		counts[ml]--
 	}
-	for _, ml := range m.Tiles {
-		switch {
-		case ml == 0:
-		case ml.IsBlanked():
-			counts[0]++
-		default:
-			counts[ml]++
-		}
+	for _, ml := range m.RackTiles(alph, nil) {
+		counts[ml]++
 	}
 	var mw tilemapping.MachineWord
 	for ml, n := range counts {

@@ -2,7 +2,12 @@ import React from "react";
 import { Card, Dropdown } from "antd";
 import { PoolFormatType, PoolFormats } from "../constants/pool_formats";
 import { singularCount } from "../utils/plural";
-import { Alphabet, machineLetterToRune } from "../constants/alphabets";
+import {
+  Alphabet,
+  isOMGNums,
+  machineLetterToRune,
+} from "../constants/alphabets";
+import { tileRules } from "../constants/game_rules";
 import { Blank, MachineLetter, MachineWord } from "../utils/cwgame/common";
 import { useLocalStorageBool } from "../utils/use_local_storage";
 
@@ -98,7 +103,12 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
   const letterSections = letterOrder.map((section, idx) => {
     return renderLetters(pool, props.alphabet, section, idx);
   });
-  const poolMenuItems = PoolFormats.map((pf) => ({
+  const poolMenuItems = PoolFormats.filter(
+    // nothing in OMGNums is a vowel
+    (pf) =>
+      !isOMGNums(props.alphabet) ||
+      pf.poolFormatType !== PoolFormatType.VowelConsonant,
+  ).map((pf) => ({
     label: pf.displayName,
     key: pf.poolFormatType.toString(),
   }));
@@ -147,6 +157,16 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
     }, new Array<MachineLetter>());
   };
 
+  // OMGNums' tiles are numbers and symbols, not vowels and consonants.
+  const equations = isOMGNums(props.alphabet);
+  const isNumber = (rune: string) => /^\[?[0-9]+\]?$/.test(rune);
+  const numbers = (a: Alphabet): Array<MachineLetter> =>
+    a.letters.flatMap((l, idx) => (isNumber(l.rune) ? [idx] : []));
+  const symbols = (a: Alphabet): Array<MachineLetter> =>
+    a.letters.flatMap((l, idx) =>
+      isNumber(l.rune) || l.rune === Blank ? [] : [idx],
+    );
+
   const renderContents = (title?: string) =>
     (!props.hidePool || title) && (
       <div className="pool">
@@ -157,16 +177,24 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
             <div className="vc-distribution">
               <div>
                 {singularCount(
-                  getPoolCount(pool, props.alphabet, vowels),
-                  "vowel",
-                  "vowels",
+                  getPoolCount(
+                    pool,
+                    props.alphabet,
+                    equations ? numbers : vowels,
+                  ),
+                  equations ? "number" : "vowel",
+                  equations ? "numbers" : "vowels",
                 )}
               </div>
               <div>
                 {singularCount(
-                  getPoolCount(pool, props.alphabet, consonants),
-                  "consonant",
-                  "consonants",
+                  getPoolCount(
+                    pool,
+                    props.alphabet,
+                    equations ? symbols : consonants,
+                  ),
+                  equations ? "symbol" : "consonant",
+                  equations ? "symbols" : "consonants",
                 )}
               </div>
             </div>
@@ -178,9 +206,12 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
   const unseen = getPoolCount(pool, props.alphabet, (a: Alphabet) =>
     a.letters.map((l, idx) => idx),
   );
-  // Both racks hold 7 while the bag has tiles. An annotated rack can be
+  // Both racks are full (7, or OMGNums' 8) while the bag has tiles. An annotated rack can be
   // shorter; its unknown tiles are in the unseen pool, not the bag.
-  const inbag = Math.max(unseen + props.currentRack.length - 14, 0);
+  const inbag = Math.max(
+    unseen + props.currentRack.length - 2 * tileRules(props.alphabet).rackSize,
+    0,
+  );
 
   let title: string;
   if (props.tilesHidden) {

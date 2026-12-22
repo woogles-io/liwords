@@ -1,5 +1,7 @@
 import { BotRequest_BotCode } from "../gen/api/proto/vendored/macondo/macondo_pb";
 
+import { OMGNUMS_LEXICON } from "../shared/lexica";
+
 import bestbot from "../assets/bots/best.png";
 import hastybot from "../assets/bots/macondog.png";
 import steebot from "../assets/bots/stee.png";
@@ -21,6 +23,10 @@ const hasCommonWordSublexicon = (lexicon: string) =>
   lexicon.startsWith("NWL") ||
   lexicon.startsWith("RD");
 
+// The bots that play a variant: only HastyBot plays OMGNums.
+export const botPlaysVariant = (bot: BotTypesEnum, variant: string) =>
+  variant !== "omgnums" || bot === BotTypesEnum.MASTER;
+
 export const BotTypesEnumProperties = {
   [BotTypesEnum.GRANDMASTER]: {
     userVisible: "BestBot",
@@ -38,7 +44,9 @@ export const BotTypesEnumProperties = {
     botName: "HastyBot",
     shortDescription: "460 point average",
     description: (lexicon: string) =>
-      "Knows all the words; always makes the best play before simulation",
+      lexicon === OMGNUMS_LEXICON
+        ? "Knows all the equations; always makes the best play before simulation"
+        : "Knows all the words; always makes the best play before simulation",
     botCode: (lexicon: string) => BotRequest_BotCode.HASTY_BOT,
     image: hastybot,
     dog: true,

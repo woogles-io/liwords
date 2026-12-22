@@ -170,3 +170,19 @@ func TestWordCheckLimiterSweep(t *testing.T) {
 	_, kept := l.recent["idle"]
 	is.True(!kept)
 }
+
+// OMGNums checks equations, its operators typed as a keyboard has them.
+func TestCheckWordOMGNums(t *testing.T) {
+	is := is.New(t)
+	g := wordCheckGameIn(t, macondopb.ChallengeRule_VOID, "omgnums", "OMGNums", "omgnums")
+	for typed, want := range map[string]bool{
+		"2*[13]=52/2": true, "9-3+4=7+3": true, "3+4=8": false, "7": false,
+	} {
+		_, valid, err := checkWord(g, typed)
+		is.NoErr(err)
+		is.Equal(valid, want) // typed
+	}
+	word, _, err := checkWord(g, "8/2=6-2")
+	is.NoErr(err)
+	is.Equal(word, "8÷2=6−2")
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -242,6 +243,10 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 	}
 
 	total := int(dist.NumTotalLetters())
+	rackSize := xwordgame.RackTileLimit
+	if xwordgame.Variant(variant) == xwordgame.VarOMGNums {
+		rackSize = xwordgame.OMGNumsRackSize
+	}
 	onBoard := 0
 	var cum [2]int32
 	var lastClock [2]int64
@@ -291,7 +296,7 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 			Cumulative:    int16(cum[p]),
 			OppCumulative: int16(cum[o]),
 			Rack:          e.Rack,
-			TilesInBag:    uint8(max(0, total-onBoard-14)),
+			TilesInBag:    uint8(max(0, total-onBoard-2*rackSize)),
 			WordsFormed:   []string{},
 			PhonyWords:    []string{},
 			StatsVersion:  Version,
@@ -354,7 +359,9 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 		case macondopb.GameEvent_EXCHANGE:
 			pg.Exchanges++
 			t.Tiles = e.Exchanged
-			t.NTiles = uint8(max(len(tileString(e.Exchanged, tm)), int(e.NumTilesFromRack)))
+			// Rack letters: there "?5" is a blank and a 5. Nil if unreadable.
+			exchanged, _ := tilemapping.ToRackLetters(e.Exchanged, tm)
+			t.NTiles = uint8(max(len(exchanged), int(e.NumTilesFromRack)))
 		case macondopb.GameEvent_PASS:
 			pg.Passes++
 		case macondopb.GameEvent_END_RACK_PTS:
@@ -362,7 +369,12 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 			pg.EndRackPoints += int16(delta)
 			pgs[o].EndRackPoints -= int16(delta)
 		case macondopb.GameEvent_END_RACK_PENALTY:
-			pg.EndRackPoints += int16(delta)
+			// After the opponent went out (OMGNums, which moves the rack's
+			// points rather than doubling them), these are the points the
+			// END_RACK_PTS before it already took from this player.
+			if !pgs[o].WentOut {
+				pg.EndRackPoints += int16(delta)
+			}
 		}
 
 		// The lead after the event, for comebacks and blown leads.

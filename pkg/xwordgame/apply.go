@@ -108,11 +108,13 @@ type ApplyResult struct {
 	// and flip back. A caller reading this field does not have to.
 	TimeAttributedTo int8
 
-	// EndRackBonus is the two-times-the-opponent's-rack bonus awarded to the
-	// player who went out, and EndRackBonusPlayer is who received it.
-	// EndRackBonusPlayer is -1 when no bonus was awarded.
+	// EndRackBonus is the bonus awarded to the player who went out, normally
+	// two times the opponent's rack, and EndRackBonusPlayer is who received it.
+	// EndRackBonusPlayer is -1 when no bonus was awarded. EndRackTransferred
+	// says the opponent also lost those points (Rules.TransferEndRack).
 	EndRackBonus       int32
 	EndRackBonusPlayer int8
+	EndRackTransferred bool
 
 	// ScorelessPenalties is set when the six-scoreless-turns rule ended the
 	// game, holding the points deducted from each player for their own
@@ -152,9 +154,9 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 		if len(m.Tiles) == 0 {
 			return nil, errors.New("an exchange must name at least one tile")
 		}
-		if len(m.Tiles) > RackTileLimit {
+		if len(m.Tiles) > s.RackSize() {
 			return nil, fmt.Errorf("cannot exchange %d tiles, a rack holds %d",
-				len(m.Tiles), RackTileLimit)
+				len(m.Tiles), s.RackSize())
 		}
 		if remaining := s.TilesRemaining(); remaining < r.exchangeLimit() {
 			return nil, fmt.Errorf("not allowed to exchange with fewer than %d tiles in the bag",
@@ -180,13 +182,13 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 		if err := checkTileCodes(r.LetterDistribution, m); err != nil {
 			return nil, err
 		}
-		played := m.TilesPlayed()
-		if played > RackTileLimit {
+		if m.TilesPlayed() > s.RackSize() {
 			return nil, errors.New("your play contained too many tiles")
 		}
-		var buf [RackTileLimit]tilemapping.MachineLetter
-		if played <= RackTileLimit && !s.RackHas(int(s.OnTurn), m.PlayedTiles(buf[:0])) {
-			return nil, s.errTileNotOnRack(r, m.PlayedTiles(buf[:0]))
+		var buf [MaxRackTiles]tilemapping.MachineLetter
+		played := m.RackTiles(r.LetterDistribution.TileMapping(), buf[:0])
+		if !s.RackHas(int(s.OnTurn), played) {
+			return nil, s.errTileNotOnRack(r, played)
 		}
 		if err := s.errorIfIllegalPlay(r.Layout, m, r.TrustRecordedPlays); err != nil {
 			return nil, err
@@ -222,11 +224,15 @@ func (s *State) ValidateMove(r *Rules, m *Move) ([]tilemapping.MachineWord, erro
 // no word can contain. The client's letters reach here through ToMachineWord,
 // which cannot produce one, but nothing here may rely on that.
 //
+// A choice tile (OMGNums' ±) must be played as one of its choices, and a blank
+// stands for an ordinary tile, not a choice tile or a choice made on one.
+//
 // In a play, the zero tile marks a played-through square. In an exchange it
 // is the blank, and a designated blank is taken as the blank, as racks store
 // it.
 func checkTileCodes(ld *tilemapping.LetterDistribution, m *Move) error {
-	n := int(ld.TileMapping().NumLetters())
+	tm := ld.TileMapping()
+	n := int(tm.NumLetters())
 	for _, ml := range m.Tiles {
 		letter := int(ml.Unblank())
 		switch {
@@ -239,9 +245,27 @@ func checkTileCodes(ld *tilemapping.LetterDistribution, m *Move) error {
 			return errors.New("a blank must be played as a letter")
 		case letter >= n:
 			return fmt.Errorf("tile %d is not in the alphabet", ml)
+		case m.Type == MoveTypeExchange:
+			continue
+		case isChoiceTile(tm, ml.Unblank()):
+			return fmt.Errorf("the %s tile must be played as one of its choices",
+				tm.Letter(ml.Unblank()))
+		case ml.IsBlanked() && tm.RackLetter(ml.Unblank()) != ml.Unblank():
+			return fmt.Errorf("a blank can't be played as %s", tm.Letter(ml.Unblank()))
 		}
 	}
 	return nil
+}
+
+// isChoiceTile reports whether other letters are played from this tile, so that
+// the tile itself never appears on the board.
+func isChoiceTile(tm *tilemapping.TileMapping, ml tilemapping.MachineLetter) bool {
+	for l := range tilemapping.MachineLetter(tm.NumLetters()) {
+		if l != ml && tm.RackLetter(l) == ml {
+			return true
+		}
+	}
+	return false
 }
 
 // ApplyMove validates and applies a move by the player on turn.
@@ -271,7 +295,7 @@ func (s *State) ApplyPlacement(r *Rules, rng Rand, m *Move) (*ApplyResult, error
 	if err != nil {
 		return nil, err
 	}
-	score, err := s.ScoreMove(r.Layout, r.LetterDistribution, m)
+	score, err := s.scoreMove(r.Layout, r.LetterDistribution, r.bingoBonus(), m)
 	if err != nil {
 		return nil, err
 	}
@@ -290,8 +314,8 @@ func (s *State) ApplyPlacement(r *Rules, rng Rand, m *Move) (*ApplyResult, error
 	//
 	// Validated above, so this cannot fail; checking keeps a future change from
 	// silently desynchronising the rack from the board.
-	var played [RackTileLimit]tilemapping.MachineLetter
-	if err := s.TakeFromRack(p, m.PlayedTiles(played[:0])); err != nil {
+	var played [MaxRackTiles]tilemapping.MachineLetter
+	if err := s.TakeFromRack(p, m.RackTiles(r.LetterDistribution.TileMapping(), played[:0])); err != nil {
 		return nil, err
 	}
 
@@ -300,7 +324,7 @@ func (s *State) ApplyPlacement(r *Rules, rng Rand, m *Move) (*ApplyResult, error
 	// always is while the bag still has tiles: once a draw comes up short the
 	// bag is empty and neither draws anything. Matching macondo keeps the
 	// shadow comparison quiet.
-	var buf [RackTileLimit]tilemapping.MachineLetter
+	var buf [MaxRackTiles]tilemapping.MachineLetter
 	drawn, n := s.DrawAtMost(rng, m.TilesPlayed(), buf[:0])
 	if n > 0 {
 		if err := s.AddToRack(p, drawn); err != nil {
@@ -311,7 +335,7 @@ func (s *State) ApplyPlacement(r *Rules, rng Rand, m *Move) (*ApplyResult, error
 
 	s.Scores[p] += res.Score
 	s.PlayerTurns[p]++
-	if m.TilesPlayed() == RackTileLimit {
+	if m.TilesPlayed() == s.RackSize() {
 		s.Bingos[p]++
 		res.Bingo = true
 	}
@@ -334,13 +358,9 @@ func (s *State) ApplyPlacement(r *Rules, rng Rand, m *Move) (*ApplyResult, error
 			// losing it is what corrupted 944 games.
 			s.PlayState = WaitingForFinalPass
 		} else {
-			bonus, err := s.ApplyOutBonus(r.LetterDistribution, p)
-			if err != nil {
+			if err := s.goOut(r, p, res); err != nil {
 				return nil, err
 			}
-			res.GameOver = true
-			res.EndRackBonus = bonus
-			res.EndRackBonusPlayer = int8(p)
 		}
 	}
 
@@ -370,7 +390,7 @@ func (s *State) ApplyExchange(r *Rules, rng Rand, m *Move) (*ApplyResult, error)
 	// the bag afterwards would be whatever landed in those slots. The tiles
 	// returned would not be the tiles exchanged, and the count would still
 	// balance, so only a conservation check would notice.
-	var discards [RackTileLimit]tilemapping.MachineLetter
+	var discards [MaxRackTiles]tilemapping.MachineLetter
 	n := copy(discards[:], m.Tiles)
 	exchanged := discards[:n]
 
@@ -379,7 +399,7 @@ func (s *State) ApplyExchange(r *Rules, rng Rand, m *Move) (*ApplyResult, error)
 	if err := s.TakeFromRack(p, exchanged); err != nil {
 		return nil, err
 	}
-	var buf [RackTileLimit]tilemapping.MachineLetter
+	var buf [MaxRackTiles]tilemapping.MachineLetter
 	drawn, err := s.Exchange(rng, exchanged, buf[:0])
 	if err != nil {
 		return nil, err
@@ -419,14 +439,9 @@ func (s *State) ApplyPass(r *Rules) (*ApplyResult, error) {
 		// The opponent played out their rack and this pass confirms it. The
 		// bonus goes to the player who went out, not to the one passing: this
 		// pass is a virtual turn that exists only to close the game.
-		out := int(otherPlayer(s.OnTurn))
-		bonus, err := s.ApplyOutBonus(r.LetterDistribution, out)
-		if err != nil {
+		if err := s.goOut(r, int(otherPlayer(s.OnTurn)), res); err != nil {
 			return nil, err
 		}
-		res.GameOver = true
-		res.EndRackBonus = bonus
-		res.EndRackBonusPlayer = int8(out)
 		// The turn still passes. Whose turn it is means nothing once the game
 		// is over, but macondo flips here -- its playMove flips unconditionally
 		// unless the scoreless rule ended the game -- and ApplyScorelessPenalties

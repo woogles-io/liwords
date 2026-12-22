@@ -54,7 +54,11 @@ import {
   retainedLeave,
 } from "../utils/cwgame/game_event";
 import { Board } from "../utils/cwgame/board";
-import { isAltTileKey, isTileKey } from "../utils/cwgame/typing";
+import {
+  isAltTileKey,
+  isTileKey,
+  typeNumberTile,
+} from "../utils/cwgame/typing";
 import { encodeToSocketFmt } from "../utils/protobuf";
 import { isSpanish, sharedEnableAutoShuffle } from "../store/constants";
 import { BlankSelector } from "./blank_selector";
@@ -69,9 +73,15 @@ import {
 import { TilePreview } from "./tile";
 import {
   Alphabet,
+  blankLetters,
+  isOMGNums,
+  isUndecided,
   machineLetterToDisplayedTile,
-  runesToMachineWord,
+  machineLetterToRune,
+  rackToMachineWord,
 } from "../constants/alphabets";
+import { tileRules } from "../constants/game_rules";
+import { singularCount } from "../utils/plural";
 import { MessageType } from "../gen/api/proto/ipc/ipc_pb";
 import {
   MatchUserSchema,
@@ -107,6 +117,7 @@ import {
   checkedRack,
   keptThenDrawn,
   needsFullReset,
+  placedAsRackTiles,
 } from "./board_panel_utils";
 import { handleBlindfoldKeydown } from "./blindfold_mode";
 import { useBoardPanelState } from "./useBoardPanelState";
@@ -288,6 +299,7 @@ export const BoardPanel = React.memo((props: Props) => {
   const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
 
   const { recallTiles, shuffleTiles, rearrangeRack } = useTilePlacement({
+    alphabet: props.alphabet,
     arrowProperties,
     setArrowProperties,
     placedTiles,
@@ -388,7 +400,12 @@ export const BoardPanel = React.memo((props: Props) => {
             // Clear the pending exchange tiles
             setPendingExchangeTiles(null);
           } else {
-            moveEvt = tilesetToMoveEvent(placedTiles, board, gameID);
+            moveEvt = tilesetToMoveEvent(
+              placedTiles,
+              board,
+              gameID,
+              props.alphabet,
+            );
             if (!moveEvt) {
               // this is an invalid play
               return;
@@ -427,6 +444,7 @@ export const BoardPanel = React.memo((props: Props) => {
       message,
       pendingExchangeTiles,
       setPendingExchangeTiles,
+      props.alphabet,
       props.challengeRule,
       lastWordsFormed,
     ],
@@ -692,8 +710,8 @@ export const BoardPanel = React.memo((props: Props) => {
     const tilesRemaining =
       Object.values(bag).reduce((acc, cur) => {
         return acc + cur;
-      }, 0) - 7;
-    // Subtract 7 for opponent rack, won't matter when the
+      }, 0) - tileRules(props.alphabet).rackSize;
+    // Subtract a full opponent rack, won't matter when the
     // rack is smaller than that because past the threshold by then
     if (isSpanish(props.lexicon)) {
       setExchangeAllowed(
@@ -701,11 +719,13 @@ export const BoardPanel = React.memo((props: Props) => {
       );
     } else {
       setExchangeAllowed(
-        tilesRemaining >= 7 || props.boardEditingMode === true,
+        tilesRemaining >= tileRules(props.alphabet).exchangeLimit ||
+          props.boardEditingMode === true,
       );
     }
   }, [
     gameContext.pool,
+    props.alphabet,
     props.currentRack,
     props.boardEditingMode,
     props.lexicon,
@@ -766,7 +786,10 @@ export const BoardPanel = React.memo((props: Props) => {
         break;
       case GameEvent_Type.EXCHANGE:
         boardMessage = `${evtNickname} exchanged ${
-          evt.exchanged || evt.numTilesFromRack
+          evt.exchanged ||
+          (isOMGNums(props.alphabet)
+            ? singularCount(evt.numTilesFromRack, "tile", "tiles")
+            : evt.numTilesFromRack)
         }`;
         break;
     }
@@ -782,12 +805,18 @@ export const BoardPanel = React.memo((props: Props) => {
       );
     }
   }, [
+    props.alphabet,
     props.events,
     props.playerMeta,
     props.username,
     props.puzzleMode,
     message,
   ]);
+
+  // In OMGNums the digits are tiles, and so no shortcuts.
+  const equations = isOMGNums(props.alphabet);
+  // The digits typed after a "[", for a tile of 10 to 20; null when none are.
+  const numberTyped = useRef<string | null>(null);
 
   const numTurns = examinableGameContext.turns.length;
   // Rack editor prefill when opened with Space; null shows the current rack.
@@ -798,6 +827,7 @@ export const BoardPanel = React.memo((props: Props) => {
   const { setRackWhatIf } = useExamineStoreContext();
   // Never in one's own game in play, which shows no analysis.
   const whatIfRackEditing =
+    !equations &&
     !props.boardEditingMode &&
     isExamining &&
     analyzerLab &&
@@ -910,12 +940,21 @@ export const BoardPanel = React.memo((props: Props) => {
           setCurrentMode("BLIND");
           return;
         }
-        if (key === "6") {
+        if (equations) {
+          const number = typeNumberTile(numberTyped.current, key);
+          numberTyped.current = number.typed;
+          if (number.key === null) {
+            if (key.length === 1) evt.preventDefault();
+            return;
+          }
+          key = number.key;
+        }
+        if (key === "6" && !equations) {
           evt.preventDefault();
           flipBoard();
           return;
         }
-        if (isMyTurn && !props.gameDone) {
+        if (isMyTurn && !props.gameDone && !equations) {
           if (key === "2") {
             evt.preventDefault();
             if (handlePassShortcut.current) handlePassShortcut.current();
@@ -962,7 +1001,7 @@ export const BoardPanel = React.memo((props: Props) => {
           evt.preventDefault();
           let leave: MachineWord = [];
           try {
-            leave = runesToMachineWord(
+            leave = rackToMachineWord(
               retainedLeave(
                 examinableGameContext.turns,
                 examinableGameContext.onturn,
@@ -1047,6 +1086,7 @@ export const BoardPanel = React.memo((props: Props) => {
       props.alphabet,
       props.boardEditingMode,
       whatIfRackEditing,
+      equations,
       playerMeta,
       username,
       currentMode,
@@ -1142,22 +1182,22 @@ export const BoardPanel = React.memo((props: Props) => {
       rack[rackIndex] = stepBlankLabel(
         ml,
         delta,
-        props.alphabet.letters.length,
+        blankLetters(props.alphabet).length + 1,
       );
       setDisplayedRack(rack);
     },
-    [displayedRack, props.alphabet.letters.length, setDisplayedRack],
+    [displayedRack, props.alphabet, setDisplayedRack],
   );
 
-  const [blankLetters] = useLocalStorageBool(BLANK_LETTERS_KEY);
+  const [labelBlanks] = useLocalStorageBool(BLANK_LETTERS_KEY);
   // turned off, here or in another tab, the blanks on the rack show no
   // letter again, before the rack is drawn
   useLayoutEffect(() => {
-    if (blankLetters) return;
+    if (labelBlanks) return;
     if (displayedRack.some((ml) => ml > EmptyRackSpaceMachineLetter)) {
       setDisplayedRack(displayedRack.map(plainRackTile));
     }
-  }, [blankLetters, displayedRack, setDisplayedRack]);
+  }, [labelBlanks, displayedRack, setDisplayedRack]);
 
   const clickToBoard = useCallback(
     (rackIndex: number) => {
@@ -1218,11 +1258,21 @@ export const BoardPanel = React.memo((props: Props) => {
 
   const handleBoardTileClick = useCallback(
     (ml: MachineLetter) => {
-      if (ml === BlankMachineLetter) {
+      if (isUndecided(ml, props.alphabet)) {
         setCurrentMode("BLANK_MODAL");
       }
     },
-    [setCurrentMode],
+    [props.alphabet, setCurrentMode],
+  );
+
+  // What the blank modal asks about: the blank, or the choice tile, that was
+  // placed and not yet told what it is, the last one placed first.
+  const undecidedTile = useMemo(
+    () =>
+      Array.from(placedTiles)
+        .reverse()
+        .find((t) => isUndecided(t.letter, props.alphabet))?.letter,
+    [placedTiles, props.alphabet],
   );
 
   const handleBlankSelection = useCallback(
@@ -1365,7 +1415,7 @@ export const BoardPanel = React.memo((props: Props) => {
               handleDrawingKeyDown(e);
               return;
             }
-            if (e.key === "0") {
+            if (e.key === "0" && !equations) {
               e.preventDefault();
               setCurrentMode("DRAWING_HOTKEY");
               console.log(drawingConsoleInstructions);
@@ -1387,6 +1437,7 @@ export const BoardPanel = React.memo((props: Props) => {
     [
       currentMode,
       drawingCanBeEnabled,
+      equations,
       handleDrawingKeyDown,
       keydown,
       setCurrentMode,
@@ -1584,11 +1635,15 @@ export const BoardPanel = React.memo((props: Props) => {
         // as arranged, tiles on the board after it (New tiles apart on)
         rack={checkedRack(
           displayedRack,
-          placedTiles,
+          placedAsRackTiles(placedTiles, props.alphabet),
           props.currentRack,
           drawnApart,
         )
-          .map((ml) => machineLetterToDisplayedTile(ml, props.alphabet))
+          .map((ml) =>
+            equations
+              ? machineLetterToRune(plainRackTile(ml), props.alphabet)
+              : machineLetterToDisplayedTile(ml, props.alphabet),
+          )
           .join("")}
         showExchangeModal={showExchangeModal}
         onPass={handlePass}
@@ -1795,7 +1850,7 @@ export const BoardPanel = React.memo((props: Props) => {
               returnToRack={returnToRack}
               onTileClick={clickToBoard}
               onBlankStep={
-                blankLetters && !arrowProperties.show ? stepBlank : undefined
+                labelBlanks && !arrowProperties.show ? stepBlank : undefined
               }
               rearrangeRack={rearrangeRack}
               alphabet={props.alphabet}
@@ -1840,7 +1895,11 @@ export const BoardPanel = React.memo((props: Props) => {
       />
       <Modal
         className="blank-modal"
-        title="Designate your blank"
+        title={
+          undecidedTile === undefined || undecidedTile === BlankMachineLetter
+            ? "Designate your blank"
+            : `Play the ${machineLetterToDisplayedTile(undecidedTile, props.alphabet)} as`
+        }
         open={currentMode === "BLANK_MODAL"}
         onCancel={handleBlankModalCancel}
         width={360}
@@ -1850,6 +1909,7 @@ export const BoardPanel = React.memo((props: Props) => {
           tileColorId={tileColorId}
           handleSelection={handleBlankSelection}
           alphabet={props.alphabet}
+          tile={undecidedTile}
         />
       </Modal>
     </div>

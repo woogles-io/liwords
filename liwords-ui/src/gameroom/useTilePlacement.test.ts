@@ -1,3 +1,4 @@
+import { StandardEnglishAlphabet } from "../constants/alphabets";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useTilePlacement } from "./useTilePlacement";
@@ -34,6 +35,7 @@ describe("useTilePlacement recall", () => {
     const setDisplayedRack = vi.fn<(rack: Array<MachineLetter>) => void>();
     const { result } = renderHook(() =>
       useTilePlacement({
+        alphabet: StandardEnglishAlphabet,
         arrowProperties: { row: 0, col: 0, horizontal: true, show: false },
         setArrowProperties: () => {},
         placedTiles: placed,

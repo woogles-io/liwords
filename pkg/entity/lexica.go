@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/domino14/word-golib/tilemapping"
+
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 )
 
 var AllowedNewGameLexica []string
@@ -22,6 +24,7 @@ func init() {
 		"DISC2",
 		"OSPS52",
 		"SLV26",
+		omgnums.LexiconName, // for the omgnums variant only; see ValidateGameRequest
 	)
 }
 
@@ -36,6 +39,9 @@ func init() {
 // Because the distribution is fully determined by the lexicon, it should be
 // derived here rather than taken from a client.
 func LetterDistributionForLexicon(lexicon string) (string, error) {
+	if lexicon == omgnums.LexiconName {
+		return omgnums.Distribution, nil
+	}
 	ld, err := tilemapping.ProbableLetterDistributionName(lexicon)
 	if err != nil {
 		return "", fmt.Errorf("no letter distribution is known for lexicon %s", lexicon)

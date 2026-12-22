@@ -4,7 +4,6 @@ import {
   Blank,
   EmptySpace,
   isBlank,
-  BlankMachineLetter,
   MachineLetter,
 } from "./common";
 import { contiguousTilesFromTileSet } from "./scoring";
@@ -21,6 +20,7 @@ import {
 } from "../../gen/api/proto/ipc/omgwords_pb";
 import {
   Alphabet,
+  isUndecided,
   machineLetterToRune,
   runesToMachineWord,
 } from "../../constants/alphabets";
@@ -32,6 +32,7 @@ export const tilesetToMoveEvent = (
   tiles: Set<EphemeralTile>,
   board: Board,
   gameID: string,
+  alphabet: Alphabet,
 ) => {
   const ret = contiguousTilesFromTileSet(tiles, board);
   if (ret === null) {
@@ -45,7 +46,7 @@ export const tilesetToMoveEvent = (
   let undesignatedBlank = false;
   wordTiles.forEach((t) => {
     letArr.push(t.fresh ? t.letter : 0);
-    if (t.fresh && t.letter === BlankMachineLetter) {
+    if (t.fresh && isUndecided(t.letter, alphabet)) {
       undesignatedBlank = true;
     }
   });
@@ -86,7 +87,7 @@ export const tilesetToMoveDisplay = (
     return null;
   }
   const [wordTiles, wordDir] = ret;
-  if (wordTiles.some((t) => t.fresh && t.letter === BlankMachineLetter)) {
+  if (wordTiles.some((t) => t.fresh && isUndecided(t.letter, alphabet))) {
     return null;
   }
   const row = String(wordTiles[0].row + 1);

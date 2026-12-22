@@ -60,6 +60,7 @@ func (b BonusSquare) WordMultiplier() int {
 const (
 	CrosswordGameLayout      = "CrosswordGame"
 	SuperCrosswordGameLayout = "SuperCrosswordGame"
+	OMGNumsLayout            = "OMGNums"
 )
 
 // BoardLayout is the immutable premium-square arrangement for a board. It is
@@ -112,6 +113,7 @@ func initLayouts() {
 	for name, desc := range map[string][]string{
 		CrosswordGameLayout:      crosswordGameBoard,
 		SuperCrosswordGameLayout: superCrosswordGameBoard,
+		OMGNumsLayout:            omgNumsBoard,
 	} {
 		l, err := parseLayout(name, desc)
 		if err != nil {
@@ -162,6 +164,26 @@ var crosswordGameBoard = []string{
 	`  '   ' '   '  `,
 	` "   "   "   " `,
 	`    -     -    `,
+	`'  -   '   -  '`,
+	`  -   ' '   -  `,
+	` -   "   "   - `,
+	`=  '   =   '  =`,
+}
+
+// omgNumsBoard is the standard board with triple letters in place of four
+// double words, and on the centre square.
+var omgNumsBoard = []string{
+	`=  '   =   '  =`,
+	` -   "   "   - `,
+	`  -   ' '   -  `,
+	`'  -   '   -  '`,
+	`    "     "    `,
+	` "   "   "   " `,
+	`  '   ' '   '  `,
+	`=  '   "   '  =`,
+	`  '   ' '   '  `,
+	` "   "   "   " `,
+	`    "     "    `,
 	`'  -   '   -  '`,
 	`  -   ' '   -  `,
 	` -   "   "   - `,

@@ -90,6 +90,9 @@ const (
 	VarWordSmog      Variant = "wordsmog"
 	VarClassicSuper  Variant = "classic_super"
 	VarWordSmogSuper Variant = "wordsmog_super"
+	// VarOMGNums is OMGNums, the crossword game of equations. Its Lexicon
+	// says which lines are equations (package omgnums).
+	VarOMGNums Variant = "omgnums"
 )
 
 // MatchesAnagrams reports whether the variant accepts any anagram of a valid
@@ -234,11 +237,12 @@ type ChallengeOutcome struct {
 	// here on score.
 	Winner int8
 
-	// EndRackBonus, EndRackBonusPlayer and ScorelessPenalties carry the same
+	// EndRackBonus, EndRackBonusPlayer, EndRackTransferred and ScorelessPenalties carry the same
 	// end-of-game adjustments an ApplyResult does, for the cases where a
 	// challenge finishes the game.
 	EndRackBonus       int32
 	EndRackBonusPlayer int8
+	EndRackTransferred bool
 	ScorelessPenalties *[MaxPlayers]int32
 
 	// TimeAttributedTo is the player whose clock this challenge should be
@@ -336,6 +340,7 @@ func (s *State) AdjudicateChallenge(p ChallengeParams) (*ChallengeOutcome, error
 		out.GameOver = res.GameOver
 		out.EndRackBonus = res.EndRackBonus
 		out.EndRackBonusPlayer = res.EndRackBonusPlayer
+		out.EndRackTransferred = res.EndRackTransferred
 		out.ScorelessPenalties = res.ScorelessPenalties
 
 	default:
@@ -363,6 +368,7 @@ func (s *State) AdjudicateChallenge(p ChallengeParams) (*ChallengeOutcome, error
 		out.GameOver = res.GameOver
 		out.EndRackBonus = res.EndRackBonus
 		out.EndRackBonusPlayer = res.EndRackBonusPlayer
+		out.EndRackTransferred = res.EndRackTransferred
 	}
 
 	// The words are spent either way: they cannot be challenged twice.

@@ -23,6 +23,8 @@ import {
   Alphabet,
   alphabetFromName,
   machineWordToRunes,
+  rackTileOf,
+  rackToMachineWord,
   runesToMachineWord,
   StandardEnglishAlphabet,
 } from "../../constants/alphabets";
@@ -39,7 +41,7 @@ import {
 } from "../../gen/api/proto/ipc/omgwords_pb";
 import {
   CrosswordGameGridLayout,
-  SuperCrosswordGameGridLayout,
+  gridLayoutFromName,
 } from "../../constants/board_layout";
 import { clone, create } from "@bufbuild/protobuf";
 
@@ -177,7 +179,7 @@ const newGameStateFromGameplayEvent = (
       const toUnplace = turns[turns.length - 2];
       pool = unplaceOnBoard(board, pool, toUnplace, state.alphabet);
       // Set the user's rack back to what it used to be.
-      players[onturn].currentRack = runesToMachineWord(
+      players[onturn].currentRack = rackToMachineWord(
         toUnplace.rack,
         state.alphabet,
       );
@@ -189,7 +191,7 @@ const newGameStateFromGameplayEvent = (
     evt.type === GameEvent_Type.TILE_PLACEMENT_MOVE ||
     evt.type === GameEvent_Type.EXCHANGE
   ) {
-    players[onturn].currentRack = runesToMachineWord(
+    players[onturn].currentRack = rackToMachineWord(
       sge.newRack,
       state.alphabet,
     );
@@ -199,7 +201,7 @@ const newGameStateFromGameplayEvent = (
   // This keeps frontend in sync when rack inference borrows from opponent
   if (sge.opponentRack && sge.opponentRack.length > 0) {
     const opponentIdx = 1 - onturn;
-    players[opponentIdx].currentRack = runesToMachineWord(
+    players[opponentIdx].currentRack = rackToMachineWord(
       sge.opponentRack,
       state.alphabet,
     );
@@ -258,7 +260,7 @@ const placeOnBoard = (
       if (isDesignatedBlankMachineLetter(tile.ml)) {
         newPool[0] -= 1;
       } else {
-        newPool[tile.ml] -= 1;
+        newPool[rackTileOf(tile.ml, alphabet)] -= 1;
       }
       playedTiles[`R${row}C${col}`] = true;
     } // Otherwise, we played through a letter.
@@ -290,7 +292,7 @@ const unplaceOnBoard = (
       if (isDesignatedBlankMachineLetter(tile.ml)) {
         newPool[0] += 1;
       } else {
-        newPool[tile.ml] += 1;
+        newPool[rackTileOf(tile.ml, alphabet)] += 1;
       }
     }
   }
@@ -440,9 +442,7 @@ const stateFromHistory = (history: GameHistory): GameState => {
     alphabet,
     initialExpandToFull(playerList),
     history.uid,
-    history.boardLayout === "SuperCrosswordGame"
-      ? SuperCrosswordGameGridLayout
-      : CrosswordGameGridLayout,
+    gridLayoutFromName(history.boardLayout),
   );
   gs.nickToPlayerOrder = nickToPlayerOrder;
   gs.uidToPlayerOrder = uidToPlayerOrder;
@@ -451,7 +451,7 @@ const stateFromHistory = (history: GameHistory): GameState => {
 
   // Assign racks. Remember that the player listed first goes first.
   for (let i = 0; i < gs.players.length; i++) {
-    gs.players[i].currentRack = runesToMachineWord(racks[i], alphabet);
+    gs.players[i].currentRack = rackToMachineWord(racks[i], alphabet);
   }
   // [gs.players[0].timeMillis, gs.players[1].timeMillis] = timers;
   gs.players[gs.onturn].onturn = true;
@@ -484,9 +484,7 @@ const stateFromDocument = (gdoc: GameDocument): GameState => {
     alphabet,
     initialExpandToFull(compatiblePlayerList),
     gdoc.uid,
-    gdoc.boardLayout === "SuperCrosswordGame"
-      ? SuperCrosswordGameGridLayout
-      : CrosswordGameGridLayout,
+    gridLayoutFromName(gdoc.boardLayout),
   );
   gs.nickToPlayerOrder = nickToPlayerOrder;
   gs.uidToPlayerOrder = uidToPlayerOrder;

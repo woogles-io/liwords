@@ -469,6 +469,9 @@ export const AnalyzerContextProvider = (
   }, [examinableGameContext.gameID]);
 
   const parsedEgc = React.useMemo(() => {
+    if (variant === "omgnums") {
+      return null; // the analyzer doesn't know it
+    }
     try {
       return parseExaminableGameContext(
         examinableGameContext,
@@ -749,7 +752,67 @@ const CHAT_ABOVE_ANALYSIS: Giver = {
   list: ".ca-turns",
 };
 
+// Opens the game, at the turn shown, in Macondo. `unfinished` is for games
+// it can open before they're over: annotated ones.
+const OpenInMacondo = (props: { unfinished?: boolean }) => {
+  const { gameContext: examinableGameContext } =
+    useExaminableGameContextStoreContext();
+  const { gameContext } = useGameContextStoreContext();
+  const { gameID, playState } = gameContext;
+  if (!gameID || !(props.unfinished || playState === PlayState.GAME_OVER)) {
+    return null;
+  }
+  return (
+    <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
+      <Button
+        className="macondo-btn"
+        type="link"
+        aria-label="Open in Macondo"
+        icon={<MacondoIcon className="macondo-icon" />}
+        onClick={() =>
+          openAnalysisBoard(gameID, examinableGameContext.turns.length)
+        }
+      />
+    </Tooltip>
+  );
+};
+
 export const Analyzer = React.memo((props: AnalyzerProps) => {
+  const { variant } = useContext(AnalyzerContext);
+  if (variant !== "omgnums") {
+    return <WordAnalyzer {...props} />;
+  }
+  // Laid out as the analyzer is, so the button is where it always is.
+  const controls = (
+    <div className="analyzer-controls">
+      <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
+    </div>
+  );
+  const container = (
+    <div className="analyzer-container">
+      <div className="suggestions" style={props.style}>
+        <p className="rack-note">
+          OMGNums games can&apos;t be analyzed here yet, only in Macondo.
+        </p>
+      </div>
+      {!props.includeCard ? controls : null}
+    </div>
+  );
+  return props.includeCard ? (
+    <Card
+      title="Analyzer"
+      className="analyzer-card"
+      extra={controls}
+      tabIndex={-1}
+    >
+      {container}
+    </Card>
+  ) : (
+    container
+  );
+});
+
+const WordAnalyzer = React.memo((props: AnalyzerProps) => {
   const {
     autoMode,
     setAutoMode,
@@ -1204,19 +1267,7 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
           size="small"
         />
       </div>
-      {(gameDone || props.annotated || props.boardEditingMode) && !!gameID && (
-        <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
-          <Button
-            className="macondo-btn"
-            type="link"
-            aria-label="Open in Macondo"
-            icon={<MacondoIcon className="macondo-icon" />}
-            onClick={() =>
-              openAnalysisBoard(gameID, examinableGameContext.turns.length)
-            }
-          />
-        </Tooltip>
-      )}
+      <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
       {gameDone && !variant?.includes("wordsmog") && (
         <Tooltip title={analysisButtonLabel()}>
           <Button

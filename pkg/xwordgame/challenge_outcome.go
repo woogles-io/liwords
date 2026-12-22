@@ -80,13 +80,9 @@ func (s *State) ApplyChallengeBonus(r *Rules, challengee int, bonus int32) (*App
 	s.Scores[challengee] += bonus
 
 	if s.PlayState == WaitingForFinalPass {
-		out, err := s.ApplyOutBonus(r.LetterDistribution, challengee)
-		if err != nil {
+		if err := s.goOut(r, challengee, res); err != nil {
 			return nil, err
 		}
-		res.GameOver = true
-		res.EndRackBonus = out
-		res.EndRackBonusPlayer = int8(challengee)
 	}
 	s.LastWordsFormed = nil
 	return res, nil

@@ -102,6 +102,8 @@ github.com/domino14/macondo v1.0.6 h1:qvYvJwBJXxDZY0+xSvn2ZwIQ6fafExAEpvkiOMLpdz
 github.com/domino14/macondo v1.0.6/go.mod h1:xEd2BGubqvbG18S7Mnnzapm5eWr+TCEnSroSh1q7ga0=
 github.com/domino14/word-golib v0.3.0 h1:SN/kO141U8/jnSxFUTQgrZuQJ9CXgO2uO2cbxeZ6Dgg=
 github.com/domino14/word-golib v0.3.0/go.mod h1:38YHBSjV/RSonvbKmtCuLRXTmr03nJZUwnArYvFZCc4=
+github.com/domino14/word-golib v0.4.0 h1:nr1+B/yCnmU0iy1q5XYvNBtbJeMrUyeA/SyhNZBf6nQ=
+github.com/domino14/word-golib v0.4.0/go.mod h1:38YHBSjV/RSonvbKmtCuLRXTmr03nJZUwnArYvFZCc4=
 github.com/exaring/otelpgx v0.11.1 h1:pE79fIg/qh/Lpu00kvswFC5dKfqyJJhMJ4Y4N3w5Lj4=
 github.com/exaring/otelpgx v0.11.1/go.mod h1:3OojrUKhhy3lTbYIMBijP3YjMey/jo14eHAW5cXcUdk=
 github.com/felixge/httpsnoop v1.1.0 h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=

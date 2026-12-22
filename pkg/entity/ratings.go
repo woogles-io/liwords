@@ -113,6 +113,7 @@ var RatingPools = []struct{ Prefix, Pool string }{
 	{"OSPS", "OSPS"},
 	{"FILE", "FILE"},
 	{"SLV", "SLV"},
+	{"OMGNums", "OMGNums"}, // equations, not words
 }
 
 // RatingPool is the rating pool a lexicon's games are rated in.

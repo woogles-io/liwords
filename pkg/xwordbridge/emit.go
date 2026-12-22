@@ -86,7 +86,7 @@ func MoveEvents(before, after *xwordgame.State, m *xwordgame.Move, res *xwordgam
 	scores := before.Scores
 	scores[p] += res.Score
 	out.Events = append(out.Events, endingEvents(scores, after, p,
-		res.EndRackBonusPlayer, res.EndRackBonus, res.ScorelessPenalties, alph)...)
+		res.EndRackBonusPlayer, res.EndRackBonus, res.EndRackTransferred, res.ScorelessPenalties, alph)...)
 	if res.GameOver {
 		out.setFinal(after, res.Winner)
 	}
@@ -94,11 +94,12 @@ func MoveEvents(before, after *xwordgame.State, m *xwordgame.Move, res *xwordgam
 }
 
 // endingEvents are the end-of-game adjustments a move triggered, in the order
-// macondo writes them: the rack bonus to the player who went out, or a rack
-// penalty for each player, the mover first. score is each player's total
+// macondo writes them: the rack bonus to the player who went out, and what the
+// other player lost for that rack if the rules transfer it; or a rack penalty
+// for each player, the mover first. score is each player's total
 // before the adjustments.
 func endingEvents(score [xwordgame.MaxPlayers]int32, after *xwordgame.State, mover int,
-	bonusPlayer int8, bonus int32, penalties *[xwordgame.MaxPlayers]int32,
+	bonusPlayer int8, bonus int32, transferred bool, penalties *[xwordgame.MaxPlayers]int32,
 	alph *tilemapping.TileMapping) []*macondopb.GameEvent {
 
 	var evts []*macondopb.GameEvent
@@ -111,6 +112,15 @@ func endingEvents(score [xwordgame.MaxPlayers]int32, after *xwordgame.State, mov
 			Rack:          rackString(after, 1-b, alph),
 			EndRackPoints: bonus,
 		})
+		if transferred {
+			evts = append(evts, &macondopb.GameEvent{
+				Type:        macondopb.GameEvent_END_RACK_PENALTY,
+				PlayerIndex: uint32(1 - b),
+				Cumulative:  score[1-b] - bonus,
+				Rack:        rackString(after, 1-b, alph),
+				LostScore:   bonus,
+			})
+		}
 	}
 	if penalties != nil {
 		for _, q := range []int{mover, 1 - mover} {
@@ -184,6 +194,9 @@ func ChallengeEvents(before, after *xwordgame.State, play *macondopb.GameEvent,
 	scores := after.Scores
 	if out.EndRackBonusPlayer >= 0 {
 		scores[out.EndRackBonusPlayer] -= out.EndRackBonus
+		if out.EndRackTransferred {
+			scores[1-out.EndRackBonusPlayer] += out.EndRackBonus
+		}
 	}
 	if out.ScorelessPenalties != nil {
 		for q := range scores {
@@ -191,7 +204,7 @@ func ChallengeEvents(before, after *xwordgame.State, play *macondopb.GameEvent,
 		}
 	}
 	em.Events = append(em.Events, endingEvents(scores, after, challenger,
-		out.EndRackBonusPlayer, out.EndRackBonus, out.ScorelessPenalties, alph)...)
+		out.EndRackBonusPlayer, out.EndRackBonus, out.EndRackTransferred, out.ScorelessPenalties, alph)...)
 	if out.GameOver {
 		em.setFinal(after, out.Winner)
 	}

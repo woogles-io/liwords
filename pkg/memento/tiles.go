@@ -20,7 +20,7 @@ import (
 	"github.com/domino14/macondo/game"
 )
 
-// The "*" is a double-word with a star. Rework needed if the star isn't a double-word square.
+// The "*" is the center, a star on a double-word, or on a triple-letter in OMGNums' tiles.
 // Also, we use runes for consistency.
 var standardBoardConfig = [][]rune{
 	[]rune("=  '   =   '  ="),
@@ -64,6 +64,24 @@ var superBoardConfig = [][]rune{
 	[]rune("~  '   =  '  =   '  ~"),
 }
 
+var omgnumsBoardConfig = [][]rune{
+	[]rune("=  '   =   '  ="),
+	[]rune(" -   \"   \"   - "),
+	[]rune("  -   ' '   -  "),
+	[]rune("'  -   '   -  '"),
+	[]rune("    \"     \"    "),
+	[]rune(" \"   \"   \"   \" "),
+	[]rune("  '   ' '   '  "),
+	[]rune("=  '   *   '  ="),
+	[]rune("  '   ' '   '  "),
+	[]rune(" \"   \"   \"   \" "),
+	[]rune("    \"     \"    "),
+	[]rune("'  -   '   -  '"),
+	[]rune("  -   ' '   -  "),
+	[]rune(" -   \"   \"   - "),
+	[]rune("=  '   =   '  ="),
+}
+
 // These files must be kept in sync with macondo's data/letterdistribution/.
 //
 //go:embed letterdistributions/english
@@ -99,6 +117,9 @@ var spanishLetterDistributionCSVBytes []byte
 //go:embed letterdistributions/slovene
 var sloveneLetterDistributionCSVBytes []byte
 
+//go:embed letterdistributions/omgnums
+var omgnumsLetterDistributionCSVBytes []byte
+
 // header should be pre-quantized to very few colors (ideally 8)
 //
 //go:embed header.png
@@ -132,6 +153,9 @@ var spanishTilesBytes []byte
 
 //go:embed tiles-slovene.png
 var sloveneTilesBytes []byte
+
+//go:embed tiles-omgnums.png
+var omgnumsTilesBytes []byte
 
 const squareDim = 68
 const monospacedFontDimX = 24
@@ -1246,6 +1270,118 @@ var tilesMeta = map[string]*TilePainterTilesMeta{
 		},
 		ExpDimXY:    [2]int{1360, 836},
 		BoardConfig: standardBoardConfig,
+	}, "omgnums": {
+		TilesBytes: omgnumsTilesBytes,
+		Tile0Src: map[byte][2]int{
+			1: {0, 0}, 2: {68, 0}, 3: {136, 0}, 4: {204, 0}, 5: {272, 0},
+			6: {340, 0}, 7: {408, 0}, 8: {476, 0}, 9: {544, 0}, 10: {612, 0},
+			11: {680, 0}, 12: {748, 0}, 13: {816, 0}, 14: {884, 0}, 15: {952, 0},
+			16: {1020, 0}, 17: {1088, 0}, 18: {1156, 0}, 19: {1224, 0}, 20: {1292, 0},
+			21: {0, 68}, 22: {68, 68}, 23: {136, 68}, 24: {204, 68}, 25: {272, 68},
+			26: {340, 68}, 27: {408, 68}, 28: {476, 68}, 29: {544, 68}, 30: {612, 68},
+			31: {680, 68}, 32: {748, 68}, 129: {816, 68}, 130: {884, 68}, 131: {952, 68},
+			132: {1020, 68}, 133: {1088, 68}, 134: {1156, 68}, 135: {1224, 68}, 136: {1292, 68},
+			137: {0, 136}, 138: {68, 136}, 139: {136, 136}, 140: {204, 136}, 141: {272, 136},
+			142: {340, 136}, 143: {408, 136}, 144: {476, 136}, 145: {544, 136}, 146: {612, 136},
+			147: {680, 136}, 148: {748, 136}, 149: {816, 136}, 150: {884, 136}, 151: {952, 136},
+			152: {1020, 136}, 153: {1088, 136}, 154: {1156, 136}, 0: {1224, 136},
+		},
+		Tile1Src: map[byte][2]int{
+			1: {1292, 136},
+			2: {0, 204}, 3: {68, 204}, 4: {136, 204}, 5: {204, 204}, 6: {272, 204},
+			7: {340, 204}, 8: {408, 204}, 9: {476, 204}, 10: {544, 204}, 11: {612, 204},
+			12: {680, 204}, 13: {748, 204}, 14: {816, 204}, 15: {884, 204}, 16: {952, 204},
+			17: {1020, 204}, 18: {1088, 204}, 19: {1156, 204}, 20: {1224, 204}, 21: {1292, 204},
+			22: {0, 272}, 23: {68, 272}, 24: {136, 272}, 25: {204, 272}, 26: {272, 272},
+			27: {340, 272}, 28: {408, 272}, 29: {476, 272}, 30: {544, 272}, 31: {612, 272},
+			32: {680, 272}, 129: {748, 272}, 130: {816, 272}, 131: {884, 272}, 132: {952, 272},
+			133: {1020, 272}, 134: {1088, 272}, 135: {1156, 272}, 136: {1224, 272}, 137: {1292, 272},
+			138: {0, 340}, 139: {68, 340}, 140: {136, 340}, 141: {204, 340}, 142: {272, 340},
+			143: {340, 340}, 144: {408, 340}, 145: {476, 340}, 146: {544, 340}, 147: {612, 340},
+			148: {680, 340}, 149: {748, 340}, 150: {816, 340}, 151: {884, 340}, 152: {952, 340},
+			153: {1020, 340}, 154: {1088, 340}, 0: {1156, 340},
+		},
+		BoardSrc: map[rune][2]int{
+			'-': {1224, 340}, '=': {1292, 340},
+			'~': {0, 408}, '\'': {68, 408}, '"': {136, 408}, '^': {204, 408}, '*': {272, 408},
+			' ': {340, 408},
+		},
+		TextXSrc: map[rune][2]int{
+			'0': {0, 476}, '1': {24, 476}, '2': {48, 476}, '3': {72, 476}, '4': {96, 476},
+			'5': {120, 476}, '6': {144, 476}, '7': {168, 476}, '8': {192, 476}, '9': {216, 476},
+			'[': {240, 476}, ']': {264, 476}, '+': {288, 476}, '−': {312, 476}, '×': {336, 476},
+			'÷': {360, 476}, '=': {384, 476}, '±': {408, 476}, '⊕': {432, 476}, '⊖': {456, 476},
+			'⊗': {480, 476}, '⊘': {504, 476}, ' ': {528, 476}, '!': {552, 476}, '"': {576, 476},
+			'#': {600, 476}, '$': {624, 476}, '%': {648, 476}, '&': {672, 476}, '\'': {696, 476},
+			'(': {720, 476}, ')': {744, 476}, '*': {768, 476}, ',': {792, 476}, '-': {816, 476},
+			'.': {840, 476}, '/': {864, 476}, ':': {888, 476}, ';': {912, 476}, '<': {936, 476},
+			'>': {960, 476}, '?': {984, 476}, '@': {1008, 476}, 'A': {1032, 476}, 'B': {1056, 476},
+			'C': {1080, 476}, 'D': {1104, 476}, 'E': {1128, 476}, 'F': {1152, 476}, 'G': {1176, 476},
+			'H': {1200, 476}, 'I': {1224, 476}, 'J': {1248, 476}, 'K': {1272, 476}, 'L': {1296, 476},
+			'M': {1320, 476},
+			'N': {0, 536}, 'O': {24, 536}, 'P': {48, 536}, 'Q': {72, 536}, 'R': {96, 536},
+			'S': {120, 536}, 'T': {144, 536}, 'U': {168, 536}, 'V': {192, 536}, 'W': {216, 536},
+			'X': {240, 536}, 'Y': {264, 536}, 'Z': {288, 536}, '\\': {312, 536}, '^': {336, 536},
+			'_': {360, 536}, '`': {384, 536}, 'a': {408, 536}, 'b': {432, 536}, 'c': {456, 536},
+			'd': {480, 536}, 'e': {504, 536}, 'f': {528, 536}, 'g': {552, 536}, 'h': {576, 536},
+			'i': {600, 536}, 'j': {624, 536}, 'k': {648, 536}, 'l': {672, 536}, 'm': {696, 536},
+			'n': {720, 536}, 'o': {744, 536}, 'p': {768, 536}, 'q': {792, 536}, 'r': {816, 536},
+			's': {840, 536}, 't': {864, 536}, 'u': {888, 536}, 'v': {912, 536}, 'w': {936, 536},
+			'x': {960, 536}, 'y': {984, 536}, 'z': {1008, 536}, '{': {1032, 536}, '|': {1056, 536},
+			'}': {1080, 536}, '~': {1104, 536},
+		},
+		Text0Src: map[rune][2]int{
+			'0': {1128, 536}, '1': {1152, 536}, '2': {1176, 536},
+			'3': {1200, 536}, '4': {1224, 536}, '5': {1248, 536}, '6': {1272, 536}, '7': {1296, 536},
+			'8': {1320, 536},
+			'9': {0, 596}, '[': {24, 596}, ']': {48, 596}, '+': {72, 596}, '−': {96, 596},
+			'×': {120, 596}, '÷': {144, 596}, '=': {168, 596}, '±': {192, 596}, '⊕': {216, 596},
+			'⊖': {240, 596}, '⊗': {264, 596}, '⊘': {288, 596}, ' ': {312, 596}, '!': {336, 596},
+			'"': {360, 596}, '#': {384, 596}, '$': {408, 596}, '%': {432, 596}, '&': {456, 596},
+			'\'': {480, 596}, '(': {504, 596}, ')': {528, 596}, '*': {552, 596}, ',': {576, 596},
+			'-': {600, 596}, '.': {624, 596}, '/': {648, 596}, ':': {672, 596}, ';': {696, 596},
+			'<': {720, 596}, '>': {744, 596}, '?': {768, 596}, '@': {792, 596}, 'A': {816, 596},
+			'B': {840, 596}, 'C': {864, 596}, 'D': {888, 596}, 'E': {912, 596}, 'F': {936, 596},
+			'G': {960, 596}, 'H': {984, 596}, 'I': {1008, 596}, 'J': {1032, 596}, 'K': {1056, 596},
+			'L': {1080, 596}, 'M': {1104, 596}, 'N': {1128, 596}, 'O': {1152, 596}, 'P': {1176, 596},
+			'Q': {1200, 596}, 'R': {1224, 596}, 'S': {1248, 596}, 'T': {1272, 596}, 'U': {1296, 596},
+			'V': {1320, 596},
+			'W': {0, 656}, 'X': {24, 656}, 'Y': {48, 656}, 'Z': {72, 656}, '\\': {96, 656},
+			'^': {120, 656}, '_': {144, 656}, '`': {168, 656}, 'a': {192, 656}, 'b': {216, 656},
+			'c': {240, 656}, 'd': {264, 656}, 'e': {288, 656}, 'f': {312, 656}, 'g': {336, 656},
+			'h': {360, 656}, 'i': {384, 656}, 'j': {408, 656}, 'k': {432, 656}, 'l': {456, 656},
+			'm': {480, 656}, 'n': {504, 656}, 'o': {528, 656}, 'p': {552, 656}, 'q': {576, 656},
+			'r': {600, 656}, 's': {624, 656}, 't': {648, 656}, 'u': {672, 656}, 'v': {696, 656},
+			'w': {720, 656}, 'x': {744, 656}, 'y': {768, 656}, 'z': {792, 656}, '{': {816, 656},
+			'|': {840, 656}, '}': {864, 656}, '~': {888, 656},
+		},
+		Text1Src: map[rune][2]int{
+			'0': {912, 656}, '1': {936, 656},
+			'2': {960, 656}, '3': {984, 656}, '4': {1008, 656}, '5': {1032, 656}, '6': {1056, 656},
+			'7': {1080, 656}, '8': {1104, 656}, '9': {1128, 656}, '[': {1152, 656}, ']': {1176, 656},
+			'+': {1200, 656}, '−': {1224, 656}, '×': {1248, 656}, '÷': {1272, 656}, '=': {1296, 656},
+			'±': {1320, 656},
+			'⊕': {0, 716}, '⊖': {24, 716}, '⊗': {48, 716}, '⊘': {72, 716}, ' ': {96, 716},
+			'!': {120, 716}, '"': {144, 716}, '#': {168, 716}, '$': {192, 716}, '%': {216, 716},
+			'&': {240, 716}, '\'': {264, 716}, '(': {288, 716}, ')': {312, 716}, '*': {336, 716},
+			',': {360, 716}, '-': {384, 716}, '.': {408, 716}, '/': {432, 716}, ':': {456, 716},
+			';': {480, 716}, '<': {504, 716}, '>': {528, 716}, '?': {552, 716}, '@': {576, 716},
+			'A': {600, 716}, 'B': {624, 716}, 'C': {648, 716}, 'D': {672, 716}, 'E': {696, 716},
+			'F': {720, 716}, 'G': {744, 716}, 'H': {768, 716}, 'I': {792, 716}, 'J': {816, 716},
+			'K': {840, 716}, 'L': {864, 716}, 'M': {888, 716}, 'N': {912, 716}, 'O': {936, 716},
+			'P': {960, 716}, 'Q': {984, 716}, 'R': {1008, 716}, 'S': {1032, 716}, 'T': {1056, 716},
+			'U': {1080, 716}, 'V': {1104, 716}, 'W': {1128, 716}, 'X': {1152, 716}, 'Y': {1176, 716},
+			'Z': {1200, 716}, '\\': {1224, 716}, '^': {1248, 716}, '_': {1272, 716}, '`': {1296, 716},
+			'a': {1320, 716},
+			'b': {0, 776}, 'c': {24, 776}, 'd': {48, 776}, 'e': {72, 776}, 'f': {96, 776},
+			'g': {120, 776}, 'h': {144, 776}, 'i': {168, 776}, 'j': {192, 776}, 'k': {216, 776},
+			'l': {240, 776}, 'm': {264, 776}, 'n': {288, 776}, 'o': {312, 776}, 'p': {336, 776},
+			'q': {360, 776}, 'r': {384, 776}, 's': {408, 776}, 't': {432, 776}, 'u': {456, 776},
+			'v': {480, 776}, 'w': {504, 776}, 'x': {528, 776}, 'y': {552, 776}, 'z': {576, 776},
+			'{': {600, 776}, '|': {624, 776}, '}': {648, 776}, '~': {672, 776},
+		},
+		ExpDimXY:    [2]int{1360, 836},
+		BoardConfig: omgnumsBoardConfig,
 	},
 }
 
@@ -1453,6 +1589,9 @@ func init() {
 	if err := validateBoardConfig(superBoardConfig); err != nil {
 		panic(fmt.Errorf("invalid boardConfig: %v", err))
 	}
+	if err := validateBoardConfig(omgnumsBoardConfig); err != nil {
+		panic(fmt.Errorf("invalid boardConfig: %v", err))
+	}
 
 	lds := make(map[string]*tilemapping.LetterDistribution)
 	for _, entry := range []struct {
@@ -1470,6 +1609,7 @@ func init() {
 		{name: "polish", csvBytes: polishLetterDistributionCSVBytes},
 		{name: "spanish", csvBytes: spanishLetterDistributionCSVBytes},
 		{name: "slovene", csvBytes: sloveneLetterDistributionCSVBytes},
+		{name: "omgnums", csvBytes: omgnumsLetterDistributionCSVBytes},
 	} {
 		ld, err := tilemapping.ScanLetterDistribution(bytes.NewReader(entry.csvBytes))
 		if err != nil {
@@ -1646,14 +1786,9 @@ func playerIndex(history *macondopb.GameHistory, evt *macondopb.GameEvent) int {
 	return int(evt.PlayerIndex)
 }
 
-// Blank tiles are undeclared unless they are on board.
-func reblank(ml tilemapping.MachineLetter) tilemapping.MachineLetter {
-	return tilemapping.MachineLetter(byte(ml) &^ byte(int8(ml)>>7))
-}
-
 func sortRack(rack string, tm *tilemapping.TileMapping) ([]tilemapping.MachineLetter, error) {
 	// Sort the rack according to its letter distribution's ordering.
-	mls, err := tilemapping.ToMachineLetters(rack, tm)
+	mls, err := tilemapping.ToRackLetters(rack, tm)
 	if err != nil {
 		return nil, err
 	}
@@ -1859,6 +1994,9 @@ func RenderImage(ctx context.Context, history *macondopb.GameHistory, wf WhichFi
 	fastSpriteDrawSrc(canvasPalImg, image.Pt(boardOrigin.X, boardOrigin.Y-1), emptyBoardPalImg)
 	rackY := desiredBounds.Dy() - (squareDim + bd.PadSpread + bd.SpreadHeight + bd.PadBottom)
 
+	// RackLetter is a played tile as it is on the rack: a blank undeclared, and
+	// OMGNums' choice tile (a ± played as +) unchosen.
+	tm := bd.LetterDistribution.TileMapping()
 	patchImage := func(evt *macondopb.GameEvent, callback func(r, c int, ml tilemapping.MachineLetter)) {
 		r, c := int(evt.Row), int(evt.Column)
 		dr, dc := 0, 1
@@ -2140,7 +2278,7 @@ func RenderImage(ctx context.Context, history *macondopb.GameHistory, wf WhichFi
 				lastPlaceIndex = i
 				patchImage(evt, func(r, c int, ml tilemapping.MachineLetter) {
 					pt := image.Pt(boardOrigin.X+c*squareDim, boardOrigin.Y+r*squareDim)
-					ml = reblank(ml)
+					ml = tm.RackLetter(ml)
 					for k := range flyingSpritesBuf {
 						// This is quadratic, but rack length is small.
 						if ml == flyingSpritesBuf[k].ml && flyingSpritesBuf[k].pt0 == flyingSpritesBuf[k].pt1 {
@@ -2158,7 +2296,7 @@ func RenderImage(ctx context.Context, history *macondopb.GameHistory, wf WhichFi
 				patchImage(withdrawnEvt, func(r, c int, ml tilemapping.MachineLetter) { numRet++ })
 				pt := image.Pt((bd.PadLeft+canvasPalImg.Bounds().Dx()-bd.PadRight-numRet*squareDim)/2, bd.PadTop)
 				patchImage(withdrawnEvt, func(r, c int, ml tilemapping.MachineLetter) {
-					ml = reblank(ml)
+					ml = tm.RackLetter(ml)
 					flyingSpritesBuf = append(flyingSpritesBuf, flyingSprite{
 						pt0: image.Pt(boardOrigin.X+c*squareDim, boardOrigin.Y+r*squareDim),
 						pt1: pt, src: getTileSprite(sprites, ml), ml: ml})
@@ -2168,7 +2306,7 @@ func RenderImage(ctx context.Context, history *macondopb.GameHistory, wf WhichFi
 				// Set aside unwanted tiles.
 				// Only affect exchanged tiles found on rack.
 				numRet := 0
-				mls, err := tilemapping.ToMachineLetters(evt.Exchanged, bd.LetterDistribution.TileMapping()) // this allocates :-(
+				mls, err := tilemapping.ToRackLetters(evt.Exchanged, bd.LetterDistribution.TileMapping()) // this allocates :-(
 				if err != nil {
 					mls = nil // cannot return error here :-(
 				}

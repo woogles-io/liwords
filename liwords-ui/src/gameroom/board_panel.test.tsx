@@ -1,3 +1,5 @@
+import React from "react";
+import { Store } from "../store/store";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { BoardPanel } from "./board_panel";
 import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
@@ -6,6 +8,7 @@ import { Board } from "../utils/cwgame/board";
 import { PlayerInfoSchema } from "../gen/api/proto/ipc/omgwords_pb";
 import {
   Alphabet,
+  OMGNumsAlphabet,
   runesToMachineWord,
   StandardEnglishAlphabet,
   StandardGermanAlphabet,
@@ -37,6 +40,8 @@ function renderBoardPanel(
   boardEditingMode = false,
   alphabet: Alphabet = StandardEnglishAlphabet,
   rack: Array<number> = [0, 1, 5, 9, 14, 19, 20],
+  // the app's store, which keeps the tiles placed, or nothing around it
+  Wrapper: React.ComponentType<{ children: React.ReactNode }> = React.Fragment,
 ) {
   const dummyFunction = () => {};
 
@@ -55,25 +60,27 @@ function renderBoardPanel(
   ];
   return render(
     <BrowserRouter>
-      <BoardPanel
-        anonymousViewer={false}
-        username="cesar"
-        currentRack={rack}
-        events={[]}
-        gameID={"abcdef"}
-        challengeRule={ChallengeRule.DOUBLE}
-        board={board}
-        sendSocketMsg={() => {}}
-        sendGameplayEvent={() => {}}
-        gameDone={false}
-        playerMeta={playerInfo}
-        lexicon="NWL20"
-        alphabet={alphabet}
-        handleAcceptRematch={dummyFunction}
-        handleAcceptAbort={dummyFunction}
-        vsBot={false}
-        boardEditingMode={boardEditingMode}
-      />
+      <Wrapper>
+        <BoardPanel
+          anonymousViewer={false}
+          username="cesar"
+          currentRack={rack}
+          events={[]}
+          gameID={"abcdef"}
+          challengeRule={ChallengeRule.DOUBLE}
+          board={board}
+          sendSocketMsg={() => {}}
+          sendGameplayEvent={() => {}}
+          gameDone={false}
+          playerMeta={playerInfo}
+          lexicon="NWL20"
+          alphabet={alphabet}
+          handleAcceptRematch={dummyFunction}
+          handleAcceptAbort={dummyFunction}
+          vsBot={false}
+          boardEditingMode={boardEditingMode}
+        />
+      </Wrapper>
     </BrowserRouter>,
   );
 }
@@ -241,11 +248,16 @@ it("flips the board on a double tap on the coordinate labels", () => {
 });
 
 // A board with its arrow on the first square, ready to be typed on.
-const typeable = (alphabet: Alphabet, rack: string) => {
+const typeable = (
+  alphabet: Alphabet,
+  rack: string,
+  Wrapper?: React.ComponentType<{ children: React.ReactNode }>,
+) => {
   const rendered = renderBoardPanel(
     true,
     alphabet,
     runesToMachineWord(rack, alphabet),
+    Wrapper,
   );
   fireEvent.click(rendered.container.querySelectorAll(".board-space")[0]);
   return rendered;
@@ -329,4 +341,34 @@ it("leaves the board's typing field named for a screen reader", () => {
   const field = container.querySelector(".board-typing-field")!;
   expect(field.getAttribute("aria-hidden")).toBeNull();
   expect(field.getAttribute("aria-label")).toBe("Board");
+});
+
+it("types OMGNums' digits as tiles, never as shortcuts", () => {
+  const press = (container: HTMLElement, keys: Array<string>) =>
+    keys.forEach((key) =>
+      fireEvent.keyDown(container.querySelector(".board-container")!, { key }),
+    );
+  const onBoard = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".tiles .tile .rune")).map(
+      (el) => el.textContent,
+    );
+  // in a word game, 6 flips the board
+  mockSpins("finished");
+  const english = typeable(StandardEnglishAlphabet, "AEIOURS").container;
+  press(english, ["6"]);
+  expect(english.querySelector(".board-flipped")).not.toBeNull();
+  cleanup();
+
+  const { container } = typeable(OMGNumsAlphabet, "246[13]±=[×÷]3", Store);
+  // Shift is held for the 13's digits, as some keyboards need
+  press(container, ["2", "*", "[", "Shift", "1", "Shift", "3"]);
+  press(container, ["=", "6", "+", "4", "3"]);
+  expect(onBoard(container)).toEqual(["2", "×", "13", "=", "6", "+", "4", "3"]);
+  expect(container.querySelector(".board-flipped")).toBeNull();
+  // the choice tiles say what they are
+  expect(
+    Array.from(container.querySelectorAll(".tiles .choice-mark")).map(
+      (el) => el.textContent,
+    ),
+  ).toEqual(["×÷", "±"]);
 });
