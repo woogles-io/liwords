@@ -135,7 +135,9 @@ const PlayerCard = React.memo((props: CardProps) => {
           </p>
           <div className="player-details">
             <DisplayUserFlag uuid={props.player.userID} />
-            {meta?.rating || "Unrated"}
+            {/* A live game's rating from when it began; a finished game
+                shows none (its rating change is looked up on request). */}
+            {meta?.rating || null}
             {props.hideProfileLink ? null : (
               <>
                 {" "}

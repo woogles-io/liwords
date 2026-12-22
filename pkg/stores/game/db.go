@@ -312,7 +312,6 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		return nil, err
 	}
 
-
 	gamereq := &g.GameRequest
 
 	timefmt := safeTimeControlFromGameReq(gamereq, id)
@@ -1614,15 +1613,14 @@ func (s *DBStore) InsertGamePlayers(ctx context.Context, g *entity.Game) error {
 	})
 }
 
-// listedPlayers is a listed game's players, in the history's order (the
+// listedPlayers is a listed game's two players, in the history's order (the
 // first to move first), as they are now: names from users, not the game's
 // snapshot. rating is the rating the game shows, for a live one; a finished
 // game shows none.
 func listedPlayers(uuid0, name0 string, bot0 bool, rating0 string,
 	uuid1, name1 string, bot1 bool, rating1 string) []*pb.PlayerInfo {
-	if uuid0 == "" && uuid1 == "" {
-		return nil
-	}
+	// Always two: callers read Players[0] and [1], even for a game with no
+	// players recorded anywhere.
 	return []*pb.PlayerInfo{
 		{UserId: uuid0, Nickname: name0, IsBot: bot0, Rating: rating0, First: true},
 		{UserId: uuid1, Nickname: name1, IsBot: bot1, Rating: rating1},
@@ -1631,7 +1629,7 @@ func listedPlayers(uuid0, name0 string, bot0 bool, rating0 string,
 
 // finalScores is a finished game's scores, as game_players keeps them (the
 // official ones: a league penalty changes them), or none for a game without
-// them (aborted).
+// game_players rows (cancelled, or annotated). An aborted game has them.
 func finalScores(score0, score1 pgtype.Int4) []int32 {
 	if !score0.Valid || !score1.Valid {
 		return nil
