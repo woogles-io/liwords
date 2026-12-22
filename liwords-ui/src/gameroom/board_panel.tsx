@@ -145,6 +145,7 @@ type Props = {
   leagueID?: string;
   leagueSlug?: string;
   lexicon: string;
+  variant?: string;
   alphabet: Alphabet;
   handleAcceptRematch: (() => void) | null;
   handleAcceptAbort: (() => void) | null;
@@ -1622,6 +1623,7 @@ export const BoardPanel = React.memo((props: Props) => {
         isLeagueGame={!!props.leagueID}
         examineInPlay={!authedSolvingPuzzle}
         lexicon={props.lexicon}
+        variant={props.variant}
         challengeRule={props.challengeRule}
         setHandlePassShortcut={setHandlePassShortcut}
         setHandlePlayShortcut={setHandlePlayShortcut}

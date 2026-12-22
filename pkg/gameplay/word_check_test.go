@@ -14,39 +14,47 @@ import (
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
 
-	"github.com/woogles-io/liwords/pkg/entity"
-	"github.com/woogles-io/liwords/pkg/xwordbridge"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// wordCheckGame is a CSW21 game between u1 and u2 under rule, in variant.
-func wordCheckGame(t *testing.T, rule macondopb.ChallengeRule, variant macondogame.Variant) *entity.Game {
+// wordCheckGame is the info of a CSW21 game between u1 and u2 under rule, in
+// variant, in play.
+func wordCheckGame(t *testing.T, rule macondopb.ChallengeRule, variant macondogame.Variant) *ipc.GameInfoResponse {
 	t.Helper()
 	return wordCheckGameIn(t, rule, variant, "CSW21", "english")
 }
 
-// wordCheckGameIn is a game between u1 and u2 under rule, in variant, with
-// the lexicon and the letter distribution named.
-func wordCheckGameIn(t *testing.T, rule macondopb.ChallengeRule, variant macondogame.Variant, lexicon, dist string) *entity.Game {
+// wordCheckGameIn is the info of a game between u1 and u2 under rule, in
+// variant, with the lexicon and the letter distribution named, in play.
+func wordCheckGameIn(t *testing.T, rule macondopb.ChallengeRule, variant macondogame.Variant, lexicon, dist string) *ipc.GameInfoResponse {
+	t.Helper()
+	return &ipc.GameInfoResponse{
+		GameRequest: &ipc.GameRequest{
+			Lexicon:       lexicon,
+			ChallengeRule: rule,
+			Rules: &ipc.GameRules{BoardLayoutName: board.CrosswordGameLayout,
+				LetterDistributionName: dist, VariantName: string(variant)},
+		},
+		Players: []*ipc.PlayerInfo{
+			{Nickname: "one", UserId: "u1"},
+			{Nickname: "two", UserId: "u2"},
+		},
+	}
+}
+
+// wordCheckRulesFor are the rules info's game checks words by.
+func wordCheckRulesFor(t *testing.T, info *ipc.GameInfoResponse) *xwordgame.Rules {
 	t.Helper()
 	cfg := macondoconfig.DefaultConfig()
 	if p := os.Getenv("MACONDO_DATA_PATH"); p != "" {
 		cfg.Set(macondoconfig.ConfigDataPath, p)
 	}
-	req := &ipc.GameRequest{
-		Lexicon:       lexicon,
-		ChallengeRule: rule,
-		Rules: &ipc.GameRules{BoardLayoutName: board.CrosswordGameLayout,
-			LetterDistributionName: dist, VariantName: string(variant)},
-	}
-	hist, ref, err := xwordbridge.DealGame(cfg, req, []*macondopb.PlayerInfo{
-		{Nickname: "one", UserId: "u1"},
-		{Nickname: "two", UserId: "u2"},
-	})
+	rules, err := wordCheckRules(cfg, info.GameRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return entity.NewGame(hist, ref, req)
+	return rules
 }
 
 func deniedFor(err error) bool {
@@ -65,13 +73,13 @@ func TestWordCheckAllowed(t *testing.T) {
 	five := wordCheckGame(t, macondopb.ChallengeRule_FIVE_POINT, macondogame.VarClassic)
 	is.True(deniedFor(wordCheckAllowed(five, "u1")))
 	// over
-	g.SetGameEndReason(ipc.GameEndReason_RESIGNED)
+	g.GameEndReason = ipc.GameEndReason_RESIGNED
 	is.True(deniedFor(wordCheckAllowed(g, "u1")))
 }
 
 func TestCheckWord(t *testing.T) {
 	is := is.New(t)
-	g := wordCheckGame(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic)
+	g := wordCheckRulesFor(t, wordCheckGame(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic))
 	word, valid, err := checkWord(g, " qi ")
 	is.NoErr(err)
 	is.Equal(word, "QI")
@@ -87,7 +95,7 @@ func TestCheckWord(t *testing.T) {
 		is.True(errors.As(err, &ce) && ce.Code() == connect.CodeInvalidArgument)
 	}
 	// WordSmog takes any anagram of a word, as its plays do
-	smog := wordCheckGame(t, macondopb.ChallengeRule_VOID, macondogame.VarWordSmog)
+	smog := wordCheckRulesFor(t, wordCheckGame(t, macondopb.ChallengeRule_VOID, macondogame.VarWordSmog))
 	_, valid, err = checkWord(smog, "IQ")
 	is.NoErr(err)
 	is.True(valid)
@@ -98,7 +106,7 @@ func TestCheckWord(t *testing.T) {
 
 func TestCheckWordReadsTiles(t *testing.T) {
 	is := is.New(t)
-	valid := func(g *entity.Game, w string) bool {
+	valid := func(g *xwordgame.Rules, w string) bool {
 		t.Helper()
 		_, ok, err := checkWord(g, w)
 		is.NoErr(err)
@@ -106,7 +114,7 @@ func TestCheckWordReadsTiles(t *testing.T) {
 	}
 	// Spanish: the CH tile is written [CH], as the game writes it; CH is a C
 	// and an H, another spelling
-	spanish := wordCheckGameIn(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic, "FILE2017", "spanish")
+	spanish := wordCheckRulesFor(t, wordCheckGameIn(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic, "FILE2017", "spanish"))
 	is.True(valid(spanish, "[CH]ICO"))
 	is.True(valid(spanish, "[ch]ico"))
 	is.True(!valid(spanish, "chico"))
@@ -124,7 +132,7 @@ func TestCheckWordReadsTiles(t *testing.T) {
 	is.True(errors.As(err, &ce) && ce.Code() == connect.CodeInvalidArgument)
 	// Catalan: L·L, NY and QU are tiles as written; LL is two L tiles; a
 	// period is a gap, not the dot
-	catalan := wordCheckGameIn(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic, "DISC2", "catalan")
+	catalan := wordCheckRulesFor(t, wordCheckGameIn(t, macondopb.ChallengeRule_VOID, macondogame.VarClassic, "DISC2", "catalan"))
 	for _, w := range []string{"COL·LEGI", "anys", "QUATRE", "LLIBRE"} {
 		is.True(valid(catalan, w))
 	}
