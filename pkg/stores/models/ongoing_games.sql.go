@@ -198,7 +198,6 @@ func (q *Queries) ListActiveCorrespondenceGames(ctx context.Context) ([]ListActi
 const listActiveCorrespondenceGamesForUser = `-- name: ListActiveCorrespondenceGamesForUser :many
 SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -223,14 +222,12 @@ type ListActiveCorrespondenceGamesForUserRow struct {
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
-	Score0           pgtype.Int4
-	Score1           pgtype.Int4
-	TurnEvents       [][]byte
+	Score0           int32
+	Score1           int32
 	LeagueSlug       string
 }
 
-// Scores come from the ongoing row; its turn rows only for a game whose row
-// doesn't have them yet.
+// Scores come from the ongoing row, which every save writes.
 func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, userUuid string) ([]ListActiveCorrespondenceGamesForUserRow, error) {
 	rows, err := q.db.Query(ctx, listActiveCorrespondenceGamesForUser, userUuid)
 	if err != nil {
@@ -254,7 +251,6 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 			&i.LeagueDivisionID,
 			&i.Score0,
 			&i.Score1,
-			&i.TurnEvents,
 			&i.LeagueSlug,
 		); err != nil {
 			return nil, err
@@ -269,8 +265,7 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 
 const listActiveCorrespondenceGamesForUserAndLeague = `-- name: ListActiveCorrespondenceGamesForUserAndLeague :many
 SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
-    o.score0, o.score1,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events
+    o.score0, o.score1
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 WHERE o.league_id = $1::uuid
@@ -299,9 +294,8 @@ type ListActiveCorrespondenceGamesForUserAndLeagueRow struct {
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
-	Score0           pgtype.Int4
-	Score1           pgtype.Int4
-	TurnEvents       [][]byte
+	Score0           int32
+	Score1           int32
 }
 
 func (q *Queries) ListActiveCorrespondenceGamesForUserAndLeague(ctx context.Context, arg ListActiveCorrespondenceGamesForUserAndLeagueParams) ([]ListActiveCorrespondenceGamesForUserAndLeagueRow, error) {
@@ -327,7 +321,6 @@ func (q *Queries) ListActiveCorrespondenceGamesForUserAndLeague(ctx context.Cont
 			&i.LeagueDivisionID,
 			&i.Score0,
 			&i.Score1,
-			&i.TurnEvents,
 		); err != nil {
 			return nil, err
 		}
@@ -686,49 +679,6 @@ func (q *Queries) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string,
 	return items, nil
 }
 
-const listOngoingWithoutProgress = `-- name: ListOngoingWithoutProgress :many
-SELECT o.game_uuid, o.letter_distribution,
-    (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
-       FROM game_turns t WHERE t.game_uuid = o.game_uuid)::bytea[] AS turn_events
-FROM ongoing_games o
-WHERE o.score0 IS NULL AND o.game_uuid > $1::text
-ORDER BY o.game_uuid
-LIMIT $2
-`
-
-type ListOngoingWithoutProgressParams struct {
-	After    string
-	MaxGames int32
-}
-
-type ListOngoingWithoutProgressRow struct {
-	GameUuid           string
-	LetterDistribution string
-	TurnEvents         [][]byte
-}
-
-// Live games whose ongoing row has no progress yet, with their turn rows, for
-// cmd/fill-ongoing-progress.
-func (q *Queries) ListOngoingWithoutProgress(ctx context.Context, arg ListOngoingWithoutProgressParams) ([]ListOngoingWithoutProgressRow, error) {
-	rows, err := q.db.Query(ctx, listOngoingWithoutProgress, arg.After, arg.MaxGames)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListOngoingWithoutProgressRow
-	for rows.Next() {
-		var i ListOngoingWithoutProgressRow
-		if err := rows.Scan(&i.GameUuid, &i.LetterDistribution, &i.TurnEvents); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listStartedRealtimeGamePlayers = `-- name: ListStartedRealtimeGamePlayers :many
 SELECT o.game_uuid,
        u0.uuid AS player0_uuid, u0.username AS player0_username,
@@ -814,38 +764,6 @@ func (q *Queries) SetOngoingGameReady(ctx context.Context, arg SetOngoingGameRea
 	return ready_flag, err
 }
 
-const setOngoingProgress = `-- name: SetOngoingProgress :execrows
-UPDATE ongoing_games SET score0 = $1, score1 = $2, tiles_played0 = $3,
-    tiles_played1 = $4, tiles_unplayed = $5
-WHERE game_uuid = $6 AND score0 IS NULL
-`
-
-type SetOngoingProgressParams struct {
-	Score0        pgtype.Int4
-	Score1        pgtype.Int4
-	TilesPlayed0  pgtype.Int2
-	TilesPlayed1  pgtype.Int2
-	TilesUnplayed pgtype.Int2
-	GameUuid      string
-}
-
-// Only a row still without progress: a save since the turn rows were read
-// wrote its own, which is newer.
-func (q *Queries) SetOngoingProgress(ctx context.Context, arg SetOngoingProgressParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setOngoingProgress,
-		arg.Score0,
-		arg.Score1,
-		arg.TilesPlayed0,
-		arg.TilesPlayed1,
-		arg.TilesUnplayed,
-		arg.GameUuid,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const upsertOngoingGame = `-- name: UpsertOngoingGame :exec
 INSERT INTO ongoing_games (
     game_uuid, play_state, on_turn,
@@ -921,11 +839,11 @@ type UpsertOngoingGameParams struct {
 	LeagueID           pgtype.UUID
 	SeasonID           pgtype.UUID
 	LeagueDivisionID   pgtype.UUID
-	Score0             pgtype.Int4
-	Score1             pgtype.Int4
-	TilesPlayed0       pgtype.Int2
-	TilesPlayed1       pgtype.Int2
-	TilesUnplayed      pgtype.Int2
+	Score0             int32
+	Score1             int32
+	TilesPlayed0       int16
+	TilesPlayed1       int16
+	TilesUnplayed      int16
 }
 
 // The single write path for a live game's row.

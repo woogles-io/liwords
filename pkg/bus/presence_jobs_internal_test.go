@@ -104,9 +104,9 @@ func TestReconcileActiveGames(t *testing.T) {
 	ongoing := func(gid string, mode int, started bool, p0, p1 string) {
 		_, err := st.DBPool.Exec(ctx, `INSERT INTO ongoing_games
 			(game_uuid, lexicon, letter_distribution, board_layout, variant, timers,
-			 game_mode, started, player0_id, player1_id)
+			 game_mode, started, player0_id, player1_id, score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
 			VALUES ($1, 'NWL23', 'english', 'CrosswordGame', 'classic', '{}', $2, $3,
-			 (SELECT id FROM users WHERE uuid = $4), (SELECT id FROM users WHERE uuid = $5))`,
+			 (SELECT id FROM users WHERE uuid = $4), (SELECT id FROM users WHERE uuid = $5), 0, 0, 0, 0, 100)`,
 			gid, mode, started, p0, p1)
 		is.NoErr(err)
 	}
