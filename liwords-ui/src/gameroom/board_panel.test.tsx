@@ -360,7 +360,9 @@ it("types OMGNums' digits as tiles, never as shortcuts", () => {
   cleanup();
 
   const { container } = typeable(OMGNumsAlphabet, "246[13]±=[×÷]3", Store);
-  press(container, ["2", "*", "[", "1", "3", "=", "6", "+", "4", "3"]);
+  // Shift is held for the 13's digits, as some keyboards need
+  press(container, ["2", "*", "[", "Shift", "1", "Shift", "3"]);
+  press(container, ["=", "6", "+", "4", "3"]);
   expect(onBoard(container)).toEqual(["2", "×", "13", "=", "6", "+", "4", "3"]);
   expect(container.querySelector(".board-flipped")).toBeNull();
   // the choice tiles say what they are

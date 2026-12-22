@@ -39,7 +39,7 @@ import {
 import { VariantIcon } from "../shared/variant_icons";
 import { excludedLexica, LexiconFormItem } from "../shared/lexicon_display";
 import { AllLexica, OMGNUMS_LEXICON } from "../shared/lexica";
-import { lexiconForVariant } from "./variant_utils";
+import { lexiconForVariant, matchVariantAndLexicon } from "./variant_utils";
 import { BotTypesEnum, BotTypesEnumProperties, botPlaysVariant } from "./bots";
 import {
   GameMode,
@@ -335,6 +335,19 @@ export const SeekForm = (props: Props) => {
       ...valuesToPassThrough,
       friend: givenFriend,
     };
+    Object.assign(
+      initialValues,
+      matchVariantAndLexicon(
+        initialValues.variant,
+        initialValues.lexicon,
+        disableLexiconControls,
+        defaultValues.lexicon,
+      ),
+    );
+    if (disableLexiconControls && initialValues.lexicon === OMGNUMS_LEXICON) {
+      // It has only the one variant.
+      disableVariantControls = true;
+    }
   } else {
     initialValues = {
       ...defaultValues,

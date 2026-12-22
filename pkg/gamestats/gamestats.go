@@ -369,7 +369,12 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 			pg.EndRackPoints += int16(delta)
 			pgs[o].EndRackPoints -= int16(delta)
 		case macondopb.GameEvent_END_RACK_PENALTY:
-			pg.EndRackPoints += int16(delta)
+			// After the opponent went out (OMGNums, which moves the rack's
+			// points rather than doubling them), these are the points the
+			// END_RACK_PTS before it already took from this player.
+			if !pgs[o].WentOut {
+				pg.EndRackPoints += int16(delta)
+			}
 		}
 
 		// The lead after the event, for comebacks and blown leads.

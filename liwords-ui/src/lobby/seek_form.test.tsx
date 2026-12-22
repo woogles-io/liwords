@@ -229,3 +229,46 @@ it("plays OMGNums against HastyBot, and goes back to the bot picked", async () =
     botType: BotTypesEnum.EXPERT,
   });
 });
+
+it("doesn't bring a saved OMGNums game to a club with its own lexicon", async () => {
+  localStorage.setItem(
+    "lastMatchForm",
+    JSON.stringify({ variant: "omgnums", lexicon: "OMGNums" }),
+  );
+  let sent: SoughtGame | undefined;
+  renderStore();
+  act(() => {
+    dispatchTournament({
+      actionType: ActionType.SetTourneyMetadata,
+      payload: {
+        directors: [],
+        metadata: create(TournamentMetadataSchema, {
+          id: "club",
+          defaultClubSettings: create(GameRequestSchema, {
+            challengeRule: ChallengeRule.FIVE_POINT,
+            initialTimeSeconds: 1200,
+            lexicon: "NWL23",
+            maxOvertimeMinutes: 1,
+            ratingMode: RatingMode.RATED,
+            rules: create(GameRulesSchema, { variantName: "classic" }),
+          }),
+          freeformClubSettingFields: ["variant_name"],
+        }),
+      },
+    });
+  });
+  formProps = {
+    ...lobbySeek,
+    id: "match-seek",
+    onFormSubmit: (g) => {
+      sent = g;
+    },
+    tournamentID: "club",
+  };
+  openForm();
+  await act(async () => {
+    fireEvent.submit(document.getElementById("match-seek")!);
+  });
+  await waitFor(() => expect(sent).toBeDefined());
+  expect(sent).toMatchObject({ variant: "classic", lexicon: "NWL23" });
+});

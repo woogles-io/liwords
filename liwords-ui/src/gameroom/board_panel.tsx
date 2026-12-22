@@ -54,7 +54,11 @@ import {
   retainedLeave,
 } from "../utils/cwgame/game_event";
 import { Board } from "../utils/cwgame/board";
-import { isAltTileKey, isTileKey } from "../utils/cwgame/typing";
+import {
+  isAltTileKey,
+  isTileKey,
+  typeNumberTile,
+} from "../utils/cwgame/typing";
 import { encodeToSocketFmt } from "../utils/protobuf";
 import { isSpanish, sharedEnableAutoShuffle } from "../store/constants";
 import { BlankSelector } from "./blank_selector";
@@ -937,21 +941,13 @@ export const BoardPanel = React.memo((props: Props) => {
           return;
         }
         if (equations) {
-          const typed = numberTyped.current;
-          numberTyped.current = null;
-          if (key === "[") {
-            evt.preventDefault();
-            numberTyped.current = "";
+          const number = typeNumberTile(numberTyped.current, key);
+          numberTyped.current = number.typed;
+          if (number.key === null) {
+            if (key.length === 1) evt.preventDefault();
             return;
           }
-          if (typed !== null && /^[0-9]$/.test(key)) {
-            if (typed === "") {
-              evt.preventDefault();
-              numberTyped.current = key;
-              return;
-            }
-            key = `[${typed}${key}]`;
-          }
+          key = number.key;
         }
         if (key === "6" && !equations) {
           evt.preventDefault();

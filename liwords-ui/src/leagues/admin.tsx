@@ -44,11 +44,16 @@ import {
   dayjs,
 } from "../utils/datetime";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { AllLexica } from "../shared/lexica";
+import { AllLexica, OMGNUMS_LEXICON } from "../shared/lexica";
 import "./leagues.scss";
 
 const { TextArea } = Input;
 const { Option } = Select;
+
+// OMGNums can't be played in a league: a season starts only word games.
+const leagueLexica = Object.entries(AllLexica).filter(
+  ([code]) => code !== OMGNUMS_LEXICON,
+);
 
 export const LeagueAdmin = () => {
   const { loginState } = useLoginStateStoreContext();
@@ -650,7 +655,7 @@ export const LeagueAdmin = () => {
                     ]}
                   >
                     <Select placeholder="Select a lexicon">
-                      {Object.entries(AllLexica).map(([code, lexicon]) => (
+                      {leagueLexica.map(([code, lexicon]) => (
                         <Option key={code} value={code}>
                           {lexicon.shortDescription}
                         </Option>
@@ -835,7 +840,7 @@ export const LeagueAdmin = () => {
                       ]}
                     >
                       <Select placeholder="Select a lexicon">
-                        {Object.entries(AllLexica).map(([code, lexicon]) => (
+                        {leagueLexica.map(([code, lexicon]) => (
                           <Option key={code} value={code}>
                             {lexicon.shortDescription}
                           </Option>

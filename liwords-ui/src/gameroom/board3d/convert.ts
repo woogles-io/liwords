@@ -6,16 +6,19 @@ import {
   GameEvent_Direction,
 } from "../../gen/api/proto/vendored/macondo/macondo_pb";
 import { MachineLetter } from "../../utils/cwgame/common";
-import { Board3DData } from "./types";
+import { Board3DData, Tile3D } from "./types";
 
-function mlToDisplay(ml: MachineLetter, alphabet: Alphabet): string {
+function mlToTile(ml: MachineLetter, alphabet: Alphabet): Tile3D | null {
   const isBlank = (ml & 0x80) !== 0;
-  const idx = isBlank ? ml & 0x7f : ml;
-  if (idx === 0) return "?"; // blank tile display
+  const idx = ml & 0x7f;
+  if (idx === 0) return { face: "?", score: 0, isBlank: false };
   const letter = alphabet.letters[idx];
-  if (!letter) return "";
-  const display = letter.tileDisplay ?? letter.rune;
-  return isBlank ? display.toLowerCase() : display;
+  if (!letter) return null;
+  return {
+    face: letter.tileDisplay ?? letter.rune,
+    score: isBlank ? 0 : letter.score,
+    isBlank,
+  };
 }
 
 export function convertGameStateTo3DData(
@@ -30,16 +33,12 @@ export function convertGameStateTo3DData(
   const dim = board.dim;
 
   // Build 2D boardArray
-  const boardArray: string[][] = [];
+  const boardArray: (Tile3D | null)[][] = [];
   for (let row = 0; row < dim; row++) {
-    const rowArr: string[] = [];
+    const rowArr: (Tile3D | null)[] = [];
     for (let col = 0; col < dim; col++) {
       const ml = board.letters[row * dim + col];
-      if (ml === 0) {
-        rowArr.push("");
-      } else {
-        rowArr.push(mlToDisplay(ml, alphabet));
-      }
+      rowArr.push(ml === 0 ? null : mlToTile(ml, alphabet));
     }
     boardArray.push(rowArr);
   }
@@ -54,9 +53,9 @@ export function convertGameStateTo3DData(
     const onturn = gameContext.onturn;
     currentRack = gameContext.players[onturn]?.currentRack ?? [];
   }
-  const rack: string[] = currentRack
+  const rack = currentRack
     .filter((ml) => ml !== 0x80)
-    .map((ml) => mlToDisplay(ml, alphabet));
+    .flatMap((ml) => mlToTile(ml, alphabet) ?? []);
 
   // Remaining tiles: pool minus current rack
   const poolCopy: Record<number, number> = { ...gameContext.pool };
@@ -65,23 +64,11 @@ export function convertGameStateTo3DData(
     const idx = ml & 0x7f;
     poolCopy[idx] = (poolCopy[idx] ?? 0) - 1;
   }
-  const remainingTiles: Record<string, number> = {};
+  const remainingTiles: Board3DData["remainingTiles"] = [];
   for (const [mlStr, count] of Object.entries(poolCopy)) {
     if (count <= 0) continue;
-    const ml = parseInt(mlStr, 10);
-    const letter = alphabet.letters[ml];
-    if (!letter) continue;
-    const display = letter.tileDisplay ?? letter.rune;
-    remainingTiles[display] = (remainingTiles[display] ?? 0) + count;
-  }
-
-  // Alphabet scores
-  const alphabetScores: Record<string, number> = {};
-  for (const letter of alphabet.letters) {
-    const display = letter.tileDisplay ?? letter.rune;
-    if (display) {
-      alphabetScores[display.toUpperCase()] = letter.score;
-    }
+    const tile = mlToTile(parseInt(mlStr, 10), alphabet);
+    if (tile) remainingTiles.push({ tile, count });
   }
 
   // Player names: prefer nickToPlayerOrder (always populated from history/document),
@@ -131,7 +118,6 @@ export function convertGameStateTo3DData(
     boardDimension: dim,
     rack,
     remainingTiles,
-    alphabetScores,
     player0Name,
     player1Name,
     player0Score,

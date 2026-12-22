@@ -78,6 +78,27 @@ export const lexiconForVariant = (
   return lexicon === OMGNUMS_LEXICON ? wordLexicon : lexicon;
 };
 
+// A variant and lexicon that go together, from ones that may not: a form's
+// saved choices, one of them replaced by a club's fixed setting. A fixed
+// lexicon is kept, and decides whether the variant can be OMGNums.
+export const matchVariantAndLexicon = (
+  variant: string,
+  lexicon: string,
+  lexiconFixed: boolean,
+  wordLexicon: string,
+): { variant: string; lexicon: string } => {
+  if (!lexiconFixed) {
+    return {
+      variant,
+      lexicon: lexiconForVariant(variant, lexicon, wordLexicon),
+    };
+  }
+  if (lexicon === OMGNUMS_LEXICON) {
+    return { variant: "omgnums", lexicon };
+  }
+  return { variant: variant === "omgnums" ? "classic" : variant, lexicon };
+};
+
 // Get display name for a variant
 export const getVariantDisplayName = (variant: string): string => {
   switch (variant) {

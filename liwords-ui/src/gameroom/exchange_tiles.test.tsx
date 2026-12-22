@@ -5,6 +5,8 @@ import { ExchangeTiles } from "./exchange_tiles";
 import { setPreferredSortOrder } from "../store/constants";
 import { MachineLetter, MachineWord } from "../utils/cwgame/common";
 import {
+  OMGNumsAlphabet,
+  rackToMachineWord,
   StandardCatalanAlphabet,
   StandardEnglishAlphabet,
   Alphabet,
@@ -300,4 +302,20 @@ it("shows the unseen tiles only where asked", async () => {
   expect(document.querySelector(".ant-modal-body")?.textContent).toMatch(
     /vowels/i,
   );
+});
+
+it("takes an OMGNums tile of 10 to 20 typed as [ and two digits", async () => {
+  await renderExchangeTiles(
+    () => {},
+    rackToMachineWord("13[13]+", OMGNumsAlphabet),
+    OMGNumsAlphabet,
+  );
+  for (const key of ["[", "Shift", "1", "Shift", "3"]) {
+    pressKey(key);
+    await settle();
+  }
+  expect(row("exchange")).toEqual([2]);
+  pressKey("1");
+  await settle();
+  expect(row("exchange")).toEqual([0, 2]);
 });

@@ -1,10 +1,15 @@
-import { MachineLetter, MachineWord } from "../utils/cwgame/common";
+import {
+  EmptyRackSpaceMachineLetter,
+  MachineLetter,
+  MachineWord,
+} from "../utils/cwgame/common";
 import {
   PlayState,
   GameEvent,
   GameEvent_Type,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import {
+  equationToSayString,
   wordToSayString,
   say,
   parseBlindfoldCoordinates,
@@ -12,8 +17,10 @@ import {
 import { singularCount } from "../utils/plural";
 import {
   Alphabet,
+  isOMGNums,
   machineLetterToRune,
   machineWordToRunes,
+  rackToMachineWord,
   runesToMachineWord,
 } from "../constants/alphabets";
 import { PlayerInfo } from "../gen/api/proto/ipc/omgwords_pb";
@@ -145,6 +152,26 @@ export function handleBlindfoldKeydown(
     ];
   }
 
+  // The main word of a play, its blanks named as such.
+  function playedWordToSay(ge: GameEvent): string {
+    const mainWord = ge.wordsFormed[0];
+    if (isOMGNums(alphabet)) {
+      const main = runesToMachineWord(mainWord, alphabet);
+      return equationToSayString(
+        runesToMachineWord(ge.playedTiles, alphabet).map((ml, i) =>
+          ml === 0 ? main[i] : ml,
+        ),
+        alphabet,
+      );
+    }
+    let blankAwareWord = "";
+    for (let i = 0; i < ge.playedTiles.length; i++) {
+      const tile = ge.playedTiles[i];
+      blankAwareWord += tile >= "a" && tile <= "z" ? tile : mainWord[i];
+    }
+    return wordToSayString(blankAwareWord, blindfoldUseNPA);
+  }
+
   function sayGameEvent(ge: GameEvent) {
     const type = ge.type;
     let nickname = "opponent.";
@@ -152,28 +179,21 @@ export function handleBlindfoldKeydown(
     if (evtNickname === username) {
       nickname = "you.";
     }
-    const playedTiles = ge.playedTiles;
-    const mainWord = ge.wordsFormed[0];
-    let blankAwareWord = "";
-    for (let i = 0; i < playedTiles.length; i++) {
-      const tile = playedTiles[i];
-      if (tile >= "a" && tile <= "z") {
-        blankAwareWord += tile;
-      } else {
-        blankAwareWord += mainWord[i];
-      }
-    }
     if (type === GameEvent_Type.TILE_PLACEMENT_MOVE) {
       say(
         nickname + " " + wordToSayString(ge.position, blindfoldUseNPA),
-        wordToSayString(blankAwareWord, blindfoldUseNPA) +
-          " " +
-          ge.score.toString(),
+        playedWordToSay(ge) + " " + ge.score.toString(),
       );
     } else if (type === GameEvent_Type.PHONY_TILES_RETURNED) {
       say(nickname + " lost challenge", "");
     } else if (type === GameEvent_Type.EXCHANGE) {
-      say(nickname + " exchanged " + ge.exchanged, "");
+      const exchanged = isOMGNums(alphabet)
+        ? equationToSayString(
+            rackToMachineWord(ge.exchanged, alphabet),
+            alphabet,
+          )
+        : ge.exchanged;
+      say(nickname + " exchanged " + exchanged, "");
     } else if (type === GameEvent_Type.PASS) {
       say(nickname + " passed", "");
     } else if (type === GameEvent_Type.CHALLENGE) {
@@ -246,10 +266,15 @@ export function handleBlindfoldKeydown(
       say(timesay, "");
     } else if (blindfoldCommand.toUpperCase() === "R") {
       say(
-        wordToSayString(
-          machineWordToRunes(currentRack, alphabet),
-          blindfoldUseNPA,
-        ),
+        isOMGNums(alphabet)
+          ? equationToSayString(
+              currentRack.filter((ml) => ml !== EmptyRackSpaceMachineLetter),
+              alphabet,
+            )
+          : wordToSayString(
+              machineWordToRunes(currentRack, alphabet),
+              blindfoldUseNPA,
+            ),
         "",
       );
     } else if (blindfoldCommand.toUpperCase() === "B") {
@@ -261,7 +286,10 @@ export function handleBlindfoldKeydown(
       let tilesRemaining = "";
       let blankString = " ";
       for (const [key, value] of Object.entries(bag)) {
-        const letter = machineLetterToRune(parseInt(key, 10), alphabet) + ". ";
+        const ml = parseInt(key, 10);
+        const letter = isOMGNums(alphabet)
+          ? equationToSayString([ml], alphabet)
+          : machineLetterToRune(ml, alphabet) + ". ";
         const numValue = value as number;
         if (numValue > 0) {
           numTilesRemaining += numValue;
@@ -274,7 +302,9 @@ export function handleBlindfoldKeydown(
       }
       say(
         `${numTilesRemaining} tiles unseen, ` +
-          wordToSayString(tilesRemaining, blindfoldUseNPA) +
+          (isOMGNums(alphabet)
+            ? tilesRemaining
+            : wordToSayString(tilesRemaining, blindfoldUseNPA)) +
           blankString,
         "",
       );
