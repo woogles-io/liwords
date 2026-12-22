@@ -64,3 +64,24 @@ func TestSuperVariantsTakeTheLexiconsSuperSet(t *testing.T) {
 	is.True(ValidateLetterDistribution("CSW24", "catalan_super") != nil)
 	is.True(ValidateLetterDistribution("DISC2", "english_super") != nil)
 }
+
+func TestOMGNumsTakesItsOwnLexiconBoardAndTiles(t *testing.T) {
+	is := is.New(t)
+	ctx := context.Background()
+
+	req := newGameRequest("OMGNums")
+	req.Rules.VariantName = "omgnums"
+	is.NoErr(ValidateGameRequest(ctx, req))
+	is.Equal(req.Rules.BoardLayoutName, "OMGNums")
+	is.Equal(req.Rules.LetterDistributionName, "omgnums")
+
+	req = newGameRequest("CSW24")
+	req.Rules.VariantName = "omgnums"
+	is.True(ValidateGameRequest(ctx, req) != nil)
+
+	is.True(ValidateGameRequest(ctx, newGameRequest("OMGNums")) != nil)
+
+	req = newGameRequest("CSW24")
+	req.Rules.BoardLayoutName = "OMGNums"
+	is.True(ValidateGameRequest(ctx, req) != nil)
+}

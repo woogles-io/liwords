@@ -187,7 +187,7 @@ func (g *Game) RackSizes() [2]int32 {
 		return sizes
 	}
 	for p := range sizes {
-		if mls, err := tilemapping.ToMachineLetters(g.history.LastKnownRacks[p], g.Alphabet()); err == nil {
+		if mls, err := tilemapping.ToRackLetters(g.history.LastKnownRacks[p], g.Alphabet()); err == nil {
 			sizes[p] = int32(len(mls))
 		}
 	}

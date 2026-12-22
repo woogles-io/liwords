@@ -82,7 +82,11 @@ func clientTiles(cge *ipc.ClientGameplayEvent, alph *tilemapping.TileMapping) (t
 	if len(cge.MachineLetters) > 0 {
 		return append(tilemapping.MachineWord(nil), tilemapping.FromByteArr(cge.MachineLetters)...), nil
 	}
-	tiles, err := tilemapping.ToMachineWord(cge.Tiles, alph)
+	parse := tilemapping.ToMachineLetters
+	if cge.Type == ipc.ClientGameplayEvent_EXCHANGE {
+		parse = tilemapping.ToRackLetters
+	}
+	tiles, err := parse(cge.Tiles, alph)
 	if err != nil {
 		return nil, fmt.Errorf("xwordbridge: parsing tiles %q: %w", cge.Tiles, err)
 	}

@@ -57,7 +57,7 @@ func (s *State) setRackFromCounts(p int, counts [AlphabetSize]uint8) {
 		}
 	}
 	s.rackLens[p] = uint8(n)
-	for i := n; i < RackTileLimit; i++ {
+	for i := n; i < MaxRackTiles; i++ {
 		s.racks[p][i] = 0
 	}
 }
@@ -122,9 +122,9 @@ func (s *State) AddToRack(p int, tiles []tilemapping.MachineLetter) error {
 	if p < 0 || p >= MaxPlayers {
 		return fmt.Errorf("xwordgame: player index %d out of range", p)
 	}
-	if total := int(s.rackLens[p]) + len(tiles); total > RackTileLimit {
+	if total := int(s.rackLens[p]) + len(tiles); total > s.RackSize() {
 		return fmt.Errorf("xwordgame: adding %d tiles to player %d's rack of %d exceeds the limit of %d",
-			len(tiles), p, s.rackLens[p], RackTileLimit)
+			len(tiles), p, s.rackLens[p], s.RackSize())
 	}
 	counts := s.rackCounts(p)
 	for _, ml := range tiles {
@@ -144,11 +144,11 @@ func (s *State) DrawToFull(rng Rand, p int) (int, error) {
 	if p < 0 || p >= MaxPlayers {
 		return 0, fmt.Errorf("xwordgame: player index %d out of range", p)
 	}
-	need := RackTileLimit - int(s.rackLens[p])
+	need := s.RackSize() - int(s.rackLens[p])
 	if need <= 0 {
 		return 0, nil
 	}
-	var buf [RackTileLimit]tilemapping.MachineLetter
+	var buf [MaxRackTiles]tilemapping.MachineLetter
 	drawn, n := s.DrawAtMost(rng, need, buf[:0])
 	if n == 0 {
 		return 0, nil
@@ -171,8 +171,8 @@ func (s *State) AssignRack(p int, tiles []tilemapping.MachineLetter) error {
 	if p < 0 || p >= MaxPlayers {
 		return fmt.Errorf("xwordgame: player index %d out of range", p)
 	}
-	if len(tiles) > RackTileLimit {
-		return fmt.Errorf("xwordgame: rack of %d tiles exceeds the limit of %d", len(tiles), RackTileLimit)
+	if len(tiles) > s.RackSize() {
+		return fmt.Errorf("xwordgame: rack of %d tiles exceeds the limit of %d", len(tiles), s.RackSize())
 	}
 	// The bag is a fixed array, so snapshotting it to roll back on failure costs
 	// one copy and makes this all-or-nothing.
@@ -236,7 +236,8 @@ func (s *State) ValidateTileConservation(ld *tilemapping.LetterDistribution) err
 		if int(ml) >= AlphabetSize {
 			return fmt.Errorf("xwordgame: board square %d holds out-of-range tile %d", i, ml)
 		}
-		got[ml]++
+		// And a choice tile is the tile it was played from.
+		got[ld.TileMapping().RackLetter(ml)]++
 	}
 
 	want := ld.Distribution()
@@ -266,6 +267,29 @@ func (s *State) ApplyOutBonus(ld *tilemapping.LetterDistribution, out int) (int3
 	s.Scores[out] += pts
 	s.endGame()
 	return pts, nil
+}
+
+// goOut ends the game for a player who has played their last tile: ApplyOutBonus,
+// or if the rules transfer the opponent's rack instead of doubling it
+// (Rules.TransferEndRack), its value once to the player going out and once off
+// the opponent. The spread is the same either way. It records in res what it did.
+func (s *State) goOut(r *Rules, out int, res *ApplyResult) error {
+	if r.TransferEndRack {
+		pts := s.RackScoreFor(r.LetterDistribution, 1-out)
+		s.Scores[out] += pts
+		s.Scores[1-out] -= pts
+		s.endGame()
+		res.EndRackBonus, res.EndRackTransferred = pts, true
+	} else {
+		bonus, err := s.ApplyOutBonus(r.LetterDistribution, out)
+		if err != nil {
+			return err
+		}
+		res.EndRackBonus = bonus
+	}
+	res.GameOver = true
+	res.EndRackBonusPlayer = int8(out)
+	return nil
 }
 
 // ApplyScorelessPenalties ends a game stalled on consecutive scoreless turns:

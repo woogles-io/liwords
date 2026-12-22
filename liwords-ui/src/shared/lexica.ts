@@ -18,6 +18,7 @@ const ratingPools: Array<[string, string]> = [
   ["OSPS", "OSPS"],
   ["FILE", "FILE"],
   ["SLV", "SLV"],
+  ["OMGNums", "OMGNums"],
 ];
 
 // lexiconRatingPool is the rating pool a lexicon's games are rated in. A
@@ -59,6 +60,10 @@ type Lexicon = {
   longDescription?: string;
   flagCode?: string;
 };
+
+// What an OMGNums game names as its lexicon. It has no word list: its plays are
+// equations.
+export const OMGNUMS_LEXICON = "OMGNums";
 
 export const AllLexica: { [code: string]: Lexicon } = {
   NWL23: {
@@ -148,5 +153,10 @@ export const AllLexica: { [code: string]: Lexicon } = {
     longDescription:
       "Inštitut za slovenski jezik Frana Ramovša, ZRC SAZU (fran.si)",
     flagCode: "si",
+  },
+  [OMGNUMS_LEXICON]: {
+    code: OMGNUMS_LEXICON,
+    shortDescription: "Equations",
+    matchName: "OMGNums",
   },
 };

@@ -12,6 +12,8 @@ import (
 	"github.com/domino14/macondo/board"
 	"github.com/domino14/macondo/game"
 	"github.com/lithammer/shortuuid/v4"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -194,6 +196,19 @@ func ValidateGameRequest(ctx context.Context, req *pb.GameRequest) error {
 	ld, err := LetterDistributionForLexicon(req.Lexicon)
 	if err != nil {
 		return err
+	}
+	// OMGNums has equations in place of words, and its own board and tiles.
+	isOMGNums := req.Rules.VariantName == string(xwordgame.VarOMGNums)
+	if isOMGNums != (req.Lexicon == omgnums.LexiconName) {
+		return errors.New("that lexicon is not supported for this variant")
+	}
+	if isOMGNums {
+		req.Rules.BoardLayoutName = xwordgame.OMGNumsLayout
+		req.Rules.LetterDistributionName = ld
+		return nil
+	}
+	if req.Rules.BoardLayoutName == xwordgame.OMGNumsLayout {
+		return errors.New("that board is not supported for this variant")
 	}
 	// Modify the game request if the variant calls for it. A super variant
 	// plays its lexicon's 200-tile set on the 21x21 board; the sets that

@@ -14,6 +14,7 @@ import {
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { SoughtGame } from "../store/reducers/lobby_reducer";
 import { encodeToSocketFmt } from "../utils/protobuf";
+import { OMGNUMS_LEXICON } from "../shared/lexica";
 import { BotTypesEnumProperties } from "./bots";
 
 export const defaultLetterDistribution = (lexicon: string): string => {
@@ -32,6 +33,8 @@ export const defaultLetterDistribution = (lexicon: string): string => {
     return "spanish";
   } else if (lowercasedLexicon.startsWith("slv")) {
     return "slovene";
+  } else if (lexicon === OMGNUMS_LEXICON) {
+    return "omgnums";
   } else {
     return "english";
   }
@@ -44,7 +47,8 @@ export const sendSeek = (
   const sr = create(SeekRequestSchema);
   const gr = create(GameRequestSchema);
   const rules = create(GameRulesSchema);
-  rules.boardLayoutName = "CrosswordGame";
+  rules.boardLayoutName =
+    game.variant === "omgnums" ? "OMGNums" : "CrosswordGame";
   rules.variantName = game.variant;
   rules.letterDistributionName = defaultLetterDistribution(game.lexicon);
 

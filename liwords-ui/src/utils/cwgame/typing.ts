@@ -1,5 +1,28 @@
-import { Alphabet } from "../../constants/alphabets";
+import { Alphabet, isOMGNums } from "../../constants/alphabets";
 import { Blank } from "./common";
+
+// OMGNums' operators by the keys that type them.
+const equationKeys: { [key: string]: string } = {
+  "+": "+",
+  "-": "−",
+  "−": "−",
+  "*": "×",
+  x: "×",
+  X: "×",
+  "×": "×",
+  "/": "÷",
+  "÷": "÷",
+  "=": "=",
+};
+
+// The tile a key names in an OMGNums game: a digit or an operator, or "[",
+// after which two digits name a tile of 10 to 20. Null for any other key.
+export const equationKey = (key: string): string | null => {
+  if (/^[0-9[]$/.test(key)) return key;
+  return Object.prototype.hasOwnProperty.call(equationKeys, key)
+    ? equationKeys[key]
+    : null;
+};
 
 // Whether a character typed is one of the alphabet's tiles, in either case:
 // in a Norwegian game "å" and "Å" are, in an English game neither is. The
@@ -7,6 +30,7 @@ import { Blank } from "./common";
 // name ("Dead", "Enter") or digit.
 export const isTileKey = (key: string, alphabet: Alphabet) => {
   if (!key || key === Blank) return false;
+  if (isOMGNums(alphabet)) return equationKey(key) !== null;
   const upper = key.toUpperCase();
   return alphabet.letterMap[upper] !== undefined && upper !== Blank;
 };

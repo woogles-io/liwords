@@ -31,6 +31,7 @@ const Board3DModal = React.lazy(() => import("./board3d/Board3DModal"));
 import { convertGameStateTo3DData } from "./board3d/convert";
 import { Board3DData } from "./board3d/types";
 import { WordCheck } from "./word_check";
+import { isOMGNums } from "../constants/alphabets";
 import { openAnalysisBoard } from "../analysis_board/analysis_board";
 
 const downloadGameImg = (downloadFilename: string) => {
@@ -372,6 +373,9 @@ const GameControls = React.memo((props: Props) => {
       setCurrentPopUp(currentPopUp);
     }
   }, [currentPopUp, actualCurrentPopUp]);
+
+  // In OMGNums the digits are tiles, and so no shortcuts (board_panel.tsx).
+  const digitShortcuts = !isOMGNums(gameContext.alphabet);
 
   // VOID games have no Challenge; their players get Check in its place while
   // the game is in play (word_check.tsx).
@@ -727,7 +731,7 @@ const GameControls = React.memo((props: Props) => {
                 }
               >
                 Pass
-                <span className="key-command">2</span>
+                {digitShortcuts && <span className="key-command">2</span>}
               </Button>
             </Popconfirm>
           )}
@@ -750,7 +754,7 @@ const GameControls = React.memo((props: Props) => {
                 disabled={!props.challengeAllowed}
               >
                 Challenge
-                <span className="key-command">3</span>
+                {digitShortcuts && <span className="key-command">3</span>}
               </Button>
             ) : (
               <Popconfirm
@@ -781,7 +785,7 @@ const GameControls = React.memo((props: Props) => {
                   hidden={props.challengeRule === ChallengeRule.VOID}
                 >
                   Challenge
-                  <span className="key-command">3</span>
+                  {digitShortcuts && <span className="key-command">3</span>}
                 </Button>
               </Popconfirm>
             ))}
@@ -790,7 +794,7 @@ const GameControls = React.memo((props: Props) => {
             disabled={!(props.myTurn && props.exchangeAllowed)}
           >
             Exchange
-            <span className="key-command">4</span>
+            {digitShortcuts && <span className="key-command">4</span>}
           </Button>
         </div>
         {(() => {

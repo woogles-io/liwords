@@ -168,3 +168,62 @@ it("sends Void for a bot that only plays Void", async () => {
   expect(sent!.challengeRule).toBe(ChallengeRule.VOID);
   expect(() => sendSeek(sent!, () => {})).not.toThrow();
 });
+
+// Picks an option of a select by its label, as a click does.
+const pick = async (label: string, option: string) => {
+  const select = screen.getByLabelText(label);
+  fireEvent.mouseDown(select);
+  const found = await waitFor(() => {
+    const el = Array.from(
+      document.querySelectorAll(
+        ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option",
+      ),
+    ).find((o) => o.textContent?.trim() === option);
+    expect(el).toBeDefined();
+    return el!;
+  });
+  await act(async () => {
+    fireEvent.click(found);
+  });
+};
+
+it("plays OMGNums against HastyBot, and goes back to the bot picked", async () => {
+  let sent: SoughtGame | undefined;
+  formProps = {
+    id: "bot-seek",
+    loggedIn: true,
+    onFormSubmit: (g) => {
+      sent = g;
+    },
+    showFriendInput: false,
+    vsBot: true,
+  };
+  localStorage.setItem(
+    "lastBotForm",
+    JSON.stringify({ lexicon: "NWL23", botType: BotTypesEnum.EXPERT }),
+  );
+  renderStore();
+  openForm();
+  const submit = async () => {
+    sent = undefined;
+    await act(async () => {
+      fireEvent.submit(document.getElementById("bot-seek")!);
+    });
+    await waitFor(() => expect(sent).toBeDefined());
+    return sent!;
+  };
+
+  await pick("Game type", "OMGNums");
+  expect(await submit()).toMatchObject({
+    variant: "omgnums",
+    lexicon: "OMGNums",
+    botType: BotTypesEnum.MASTER,
+  });
+
+  await pick("Game type", "Classic");
+  expect(await submit()).toMatchObject({
+    variant: "classic",
+    lexicon: "NWL23",
+    botType: BotTypesEnum.EXPERT,
+  });
+});

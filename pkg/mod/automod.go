@@ -20,6 +20,8 @@ import (
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/user"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 )
@@ -343,6 +345,18 @@ func isPhonyEvent(event *pb.GameEvent,
 		return false, nil
 	}
 	phony := false
+	if history.Variant == string(xwordgame.VarOMGNums) {
+		lex, err := omgnums.Load(cfg)
+		if err != nil {
+			return false, err
+		}
+		for _, line := range event.WordsFormed {
+			if !lex.Valid(line) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
 	gd, err := kwg.GetKWG(cfg, history.Lexicon)
 	if err != nil {
 		return phony, err

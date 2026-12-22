@@ -6,7 +6,8 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 )
 
-// BingoBonus is awarded for using every tile on a full rack.
+// BingoBonus is awarded for using every tile on a full rack, unless
+// Rules.BingoBonus says otherwise.
 const BingoBonus = 50
 
 // ScoreMove returns the score of a tile placement.
@@ -27,6 +28,11 @@ const BingoBonus = 50
 // The play is scored against the board as it stands BEFORE the tiles are
 // placed; do not call this after PlaceMoveTiles.
 func (s *State) ScoreMove(layout *BoardLayout, ld *tilemapping.LetterDistribution, m *Move) (int, error) {
+	return s.scoreMove(layout, ld, BingoBonus, m)
+}
+
+// scoreMove is ScoreMove with the bonus for playing a full rack.
+func (s *State) scoreMove(layout *BoardLayout, ld *tilemapping.LetterDistribution, bingoBonus int, m *Move) (int, error) {
 	if m.Type != MoveTypePlay {
 		return 0, fmt.Errorf("xwordgame: expected a tile placement, got %s", m.Type)
 	}
@@ -71,8 +77,8 @@ func (s *State) ScoreMove(layout *BoardLayout, ld *tilemapping.LetterDistributio
 	}
 
 	score := mainScore*mainWordMultiplier + crossScores
-	if tilesPlayed == RackTileLimit {
-		score += BingoBonus
+	if tilesPlayed == s.RackSize() {
+		score += bingoBonus
 	}
 	return score, nil
 }

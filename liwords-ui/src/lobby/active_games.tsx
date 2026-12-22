@@ -283,8 +283,8 @@ export const ActiveGames = (props: Props) => {
   // For WATCH mode, group by variant
   const groupedGames = groupGamesByVariant(formattedGames);
 
-  // Define variant order: classic, wordsmog, classic_super
-  const variantOrder = ["classic", "wordsmog", "classic_super"];
+  // Define variant order: classic, wordsmog, classic_super, omgnums
+  const variantOrder = ["classic", "wordsmog", "classic_super", "omgnums"];
   const sortedVariants = Object.keys(groupedGames).sort((a, b) => {
     const indexA = variantOrder.indexOf(a);
     const indexB = variantOrder.indexOf(b);

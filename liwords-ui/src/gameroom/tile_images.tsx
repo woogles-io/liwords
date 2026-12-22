@@ -5,7 +5,12 @@ import { useParams } from "react-router";
 import BoardSpace from "./board_space";
 import Tile from "./tile";
 import { BonusType } from "../constants/board_layout";
-import { alphabetFromName, scoreFor } from "../constants/alphabets";
+import {
+  alphabetFromName,
+  blankLetters,
+  isOMGNums,
+  scoreFor,
+} from "../constants/alphabets";
 
 const TileImagesSingle = React.memo((props: { letterDistribution: string }) => {
   // Note: We use Chrome on Mac. Other browsers and other OSes have similar
@@ -25,6 +30,7 @@ const TileImagesSingle = React.memo((props: { letterDistribution: string }) => {
   //       http://liwords.localhost/tile_images/catalan
   //       http://liwords.localhost/tile_images/catalan_super
   //       http://liwords.localhost/tile_images/spanish
+  //       http://liwords.localhost/tile_images/omgnums
   //    3.1. In Inspect Elements, find the relevant node (marked in the source),
   //         right-click it, and choose "Capture node screenshot".
   //         Be sure that no selection is highlighted when capturing the screenshot.
@@ -53,10 +59,14 @@ const TileImagesSingle = React.memo((props: { letterDistribution: string }) => {
   const alphabet = alphabetFromName(props.letterDistribution);
   const shownLetters = [
     ...Array.from(alphabet.letters, (_, x) => x).slice(1),
-    ...Array.from(alphabet.letters, (_, x) => x | 0x80).slice(1),
+    ...blankLetters(alphabet).map((x) => x | 0x80),
     0,
   ];
 
+  // OMGNums' center triples its tile; the other boards' doubles the word.
+  const startingBonus = isOMGNums(alphabet)
+    ? BonusType.TripleLetter
+    : BonusType.DoubleWord;
   const bonusTypes = [
     BonusType.DoubleWord,
     BonusType.TripleWord,
@@ -150,7 +160,11 @@ const TileImagesSingle = React.memo((props: { letterDistribution: string }) => {
   for (const [letterDistributionName, boardConfig] of [
     [
       groupName,
-      groupName.endsWith("_super") ? "superBoardConfig" : "standardBoardConfig",
+      isOMGNums(alphabet)
+        ? "omgnumsBoardConfig"
+        : groupName.endsWith("_super")
+          ? "superBoardConfig"
+          : "standardBoardConfig",
     ],
     ...(groupName === "english"
       ? [[`${groupName}_super`, "superBoardConfig"]]
@@ -251,7 +265,7 @@ const TileImagesSingle = React.memo((props: { letterDistribution: string }) => {
                 <BoardSpace
                   bonusType={
                     bonusType === BonusType.StartingSquare
-                      ? BonusType.DoubleWord
+                      ? startingBonus
                       : bonusType
                   }
                   key={bonusType}

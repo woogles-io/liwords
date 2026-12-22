@@ -16,6 +16,7 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -78,6 +79,9 @@ func tilesByLabel(word string, tm *tilemapping.TileMapping) (tilemapping.Machine
 	return mw, len(mw) > 0
 }
 
+// operatorsTyped reads OMGNums' operators as a keyboard types them.
+var operatorsTyped = strings.NewReplacer("-", "−", "*", "×", "x", "×", "/", "÷")
+
 // checkWord returns whether word is valid in g: in its lexicon, as its
 // variant reads words, the check a VOID play goes through. The word is read
 // into tiles by their labels (tilesByLabel: "[CH]" or "[ch]" is the CH tile,
@@ -90,6 +94,9 @@ func checkWord(g *entity.Game, word string) (string, bool, error) {
 		return word, false, apiserver.InvalidArg("this game's words can't be checked")
 	}
 	alph := ref.Rules.LetterDistribution.TileMapping()
+	if ref.Rules.Variant == xwordgame.VarOMGNums {
+		word = operatorsTyped.Replace(word)
+	}
 	mw, ok := tilesByLabel(word, alph)
 	if !ok || len(mw) > ref.State.Dim() {
 		return word, false, apiserver.InvalidArg("not a word in this game's letters")

@@ -11,6 +11,7 @@ import {
 
 import { Board } from "./board";
 import { Alphabet, scoreFor } from "../../constants/alphabets";
+import { tileRules } from "../../constants/game_rules";
 
 export type simpletile = {
   fresh: boolean;
@@ -357,8 +358,9 @@ export const calculateTemporaryScore = (
   let crossScores = 0;
   let bingoBonus = 0;
   let wordMultiplier = 1;
-  if (currentlyPlacedTiles.size === 7) {
-    bingoBonus = 50;
+  const rules = tileRules(alphabet);
+  if (currentlyPlacedTiles.size === rules.rackSize) {
+    bingoBonus = rules.bingoBonus;
   }
 
   wordTiles.forEach((st) => {

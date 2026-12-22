@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/domino14/macondo/game"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -71,6 +72,8 @@ func VariantFromGameReq(gamereq *pb.GameRequest) (TimeControl, game.Variant, err
 		variant = game.VarWordSmog
 	case string(game.VarClassicSuper):
 		variant = game.VarClassicSuper
+	case string(xwordgame.VarOMGNums):
+		variant = game.Variant(xwordgame.VarOMGNums)
 	default:
 		return "", "", errors.New("unsupported game type")
 	}

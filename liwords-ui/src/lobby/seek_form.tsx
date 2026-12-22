@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Form,
   Radio,
@@ -32,8 +38,9 @@ import {
 } from "../store/store";
 import { VariantIcon } from "../shared/variant_icons";
 import { excludedLexica, LexiconFormItem } from "../shared/lexicon_display";
-import { AllLexica } from "../shared/lexica";
-import { BotTypesEnum, BotTypesEnumProperties } from "./bots";
+import { AllLexica, OMGNUMS_LEXICON } from "../shared/lexica";
+import { lexiconForVariant } from "./variant_utils";
+import { BotTypesEnum, BotTypesEnumProperties, botPlaysVariant } from "./bots";
 import {
   GameMode,
   GameRequest,
@@ -50,6 +57,8 @@ import { getIntegrations } from "../gen/api/proto/user_service/user_service-Inte
 import { useLocalStorageBool } from "../utils/use_local_storage";
 import { getSubscriptionCriteria } from "../gen/api/proto/user_service/user_service-AuthorizationService_connectquery";
 import { hasPermission, Perm } from "../mod/perms";
+
+const OMGNumsLexica = [OMGNUMS_LEXICON];
 
 const initTimeFormatter = (val?: number) => {
   return val != null ? initTimeDiscreteScale[val].label : null;
@@ -435,7 +444,40 @@ export const SeekForm = (props: Props) => {
   // Always show toggle, auto-expand if customized
   const [showAdvanced, setShowAdvanced] = useState(hasCustomizedSettings);
 
+  const [form] = Form.useForm();
+  // The lexicon to go back to from OMGNums, which has its own.
+  const wordLexicon = useRef(
+    lexiconForVariant("classic", initialValues.lexicon, defaultValues.lexicon),
+  );
+
+  // The bot to go back to from a variant it doesn't play.
+  const chosenBot = useRef(initialValues.botType as BotTypesEnum);
+
   const onFormChange = (val: Store, allvals: Store) => {
+    if (props.vsBot) {
+      if (val.botType !== undefined) {
+        chosenBot.current = val.botType;
+      }
+      const botType = botPlaysVariant(chosenBot.current, allvals.variant)
+        ? chosenBot.current
+        : BotTypesEnum.MASTER;
+      if (botType !== allvals.botType) {
+        form.setFieldsValue({ botType });
+        allvals.botType = botType;
+      }
+    }
+    const lexicon = lexiconForVariant(
+      allvals.variant,
+      allvals.lexicon,
+      wordLexicon.current,
+    );
+    if (lexicon !== allvals.lexicon) {
+      form.setFieldsValue({ lexicon });
+      allvals.lexicon = lexicon;
+    }
+    if (allvals.variant !== "omgnums") {
+      wordLexicon.current = lexicon;
+    }
     let shouldHideChallengeRule = false;
     if (props.vsBot) {
       const voidonly =
@@ -624,6 +666,7 @@ export const SeekForm = (props: Props) => {
 
   return (
     <Form
+      form={form}
       id={props.id}
       onValuesChange={onFormChange}
       initialValues={initialValues}
@@ -638,6 +681,7 @@ export const SeekForm = (props: Props) => {
       {props.vsBot && (
         <BotSelector
           lexicon={selections?.lexicon || ""}
+          variant={selections?.variant || ""}
           subscriptionCriteria={subscriptionCriteria}
           specialAccessPlayer={hasPermission(
             loginState.permissions,
@@ -684,7 +728,10 @@ export const SeekForm = (props: Props) => {
       <h4 className="form-section-header">GAME INFO</h4>
 
       <LexiconFormItem
-        disabled={disableLexiconControls}
+        disabled={disableLexiconControls || selections?.variant === "omgnums"}
+        additionalLexica={
+          selections?.variant === "omgnums" ? OMGNumsLexica : undefined
+        }
         excludedLexica={excludedLexica(enableAllLexicons, enableCSW24X)}
         onDropdownVisibleChange={handleDropdownVisibleChange}
       />
@@ -700,6 +747,9 @@ export const SeekForm = (props: Props) => {
             </Select.Option>
             <Select.Option value="classic_super">
               <VariantIcon vcode="classic_super" withName />
+            </Select.Option>
+            <Select.Option value="omgnums">
+              <VariantIcon vcode="omgnums" withName />
             </Select.Option>
           </Select>
         </Form.Item>
@@ -717,6 +767,12 @@ export const SeekForm = (props: Props) => {
               <Select.Option value="classic_super">
                 <VariantIcon vcode="classic_super" withName />
               </Select.Option>
+              {/* it needs its own lexicon */}
+              {!disableLexiconControls && (
+                <Select.Option value="omgnums">
+                  <VariantIcon vcode="omgnums" withName />
+                </Select.Option>
+              )}
             </Select>
           </Form.Item>
         </div>

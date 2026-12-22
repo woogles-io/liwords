@@ -6,6 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { singularCount } from "../utils/plural";
 import { Card, Dropdown, Tooltip } from "antd";
 import {
   GameEvent,
@@ -38,7 +39,8 @@ import { TurnCommentPreview } from "./TurnCommentPreview";
 import {
   Alphabet,
   machineWordToRunes,
-  runesToMachineWord,
+  isOMGNums,
+  rackToMachineWord,
 } from "../constants/alphabets";
 import { calculateHistoricalTimeBanks } from "../utils/time_bank_calculator";
 import variables from "../base.module.scss";
@@ -112,7 +114,7 @@ type MoveEntityObj = {
 
 function sortStringRack(rack: string, alphabet: Alphabet): string {
   // convert to ML for sorting
-  const ml = runesToMachineWord(rack, alphabet);
+  const ml = rackToMachineWord(rack, alphabet);
   const sorted = sortTiles(ml, alphabet);
   return machineWordToRunes(sorted, alphabet, false, true);
 }
@@ -125,12 +127,14 @@ const displaySummary = (evt: GameEvent, board: Board, alphabet: Alphabet) => {
       // evt.exchanged gets modified by the backend to either be a string
       // with the exchanged letters, or the number of exchanged tiles
       // (for the purposes of maintaining secrecy if you're currently in a game)
-      // We must deal with these two cases. Note that this assumes that
-      // tiles cannot be numbers. This is OK for now. We will have to redo
-      // this behavior anyway once we move to OMGWordsEvents.
+      // We must deal with these two cases. Where tiles are numbers, a count
+      // says that it is one. We will have to redo this behavior anyway once
+      // we move to OMGWordsEvents.
       let exchStr = "";
       if (evt.exchanged === "") {
-        exchStr = `${evt.numTilesFromRack}`;
+        exchStr = isOMGNums(alphabet)
+          ? ` ${singularCount(evt.numTilesFromRack, "tile", "tiles")}`
+          : `${evt.numTilesFromRack}`;
       } else {
         exchStr = sortStringRack(evt.exchanged, alphabet);
       }

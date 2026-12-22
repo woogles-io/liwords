@@ -15,7 +15,12 @@ import (
 // blanks: C(n, k-r) ways for the rest. Summing over how the blanks are spread,
 // with C(blanks, j) ways to pick the j blanks used in all.
 func Combinations(word tilemapping.MachineWord, dist *tilemapping.LetterDistribution) uint64 {
-	return combinations(word, dist.Distribution())
+	// A letter only seen on the board is drawn as the tile it's played from.
+	tiles := make(tilemapping.MachineWord, len(word))
+	for i, ml := range word {
+		tiles[i] = dist.TileMapping().RackLetter(ml.Unblank())
+	}
+	return combinations(tiles, dist.Distribution())
 }
 
 // combinations is Combinations for a bag of counts[ml] tiles of each letter,

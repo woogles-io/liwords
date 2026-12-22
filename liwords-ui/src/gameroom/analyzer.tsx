@@ -469,6 +469,9 @@ export const AnalyzerContextProvider = (
   }, [examinableGameContext.gameID]);
 
   const parsedEgc = React.useMemo(() => {
+    if (variant === "omgnums") {
+      return null; // the analyzer doesn't know it
+    }
     try {
       return parseExaminableGameContext(
         examinableGameContext,
@@ -750,6 +753,23 @@ const CHAT_ABOVE_ANALYSIS: Giver = {
 };
 
 export const Analyzer = React.memo((props: AnalyzerProps) => {
+  const { variant } = useContext(AnalyzerContext);
+  if (variant !== "omgnums") {
+    return <WordAnalyzer {...props} />;
+  }
+  const note = "OMGNums games can't be analyzed here yet.";
+  return props.includeCard ? (
+    <Card title="Analyzer" className="analyzer-card" tabIndex={-1}>
+      {note}
+    </Card>
+  ) : (
+    <div className="analyzer-container" style={props.style}>
+      {note}
+    </div>
+  );
+});
+
+const WordAnalyzer = React.memo((props: AnalyzerProps) => {
   const {
     autoMode,
     setAutoMode,

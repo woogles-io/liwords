@@ -19,10 +19,12 @@ import { Modal } from "../utils/focus_modal";
 import {
   Alphabet,
   getMachineLetterForKey,
+  isOMGNums,
   machineWordToRunes,
   scoreFor,
 } from "../constants/alphabets";
 import { MachineWord } from "../utils/cwgame/common";
+import { equationKey } from "../utils/cwgame/typing";
 
 // Render an exchange widget.
 
@@ -198,7 +200,8 @@ export const ExchangeTiles = React.memo((props: Props) => {
       const key = e.key;
 
       // Toggle all. To keep selected tiles, toggle just before exchanging.
-      if (key === "-") {
+      // In OMGNums, "-" is a tile.
+      if (key === "-" && !isOMGNums(props.alphabet)) {
         if (props.rack.length > 0) {
           noteTops();
           setExchangedRackIndices((prev) => {
@@ -214,7 +217,10 @@ export const ExchangeTiles = React.memo((props: Props) => {
         return;
       }
 
-      const ml = getMachineLetterForKey(key, props.alphabet);
+      const ml = getMachineLetterForKey(
+        (isOMGNums(props.alphabet) && equationKey(key)) || key,
+        props.alphabet,
+      );
 
       noteTops();
       setExchangedRackIndices((prev) => {

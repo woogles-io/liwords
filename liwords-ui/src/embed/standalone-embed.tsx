@@ -3,10 +3,7 @@ import { DndProvider } from "react-dnd";
 import { TouchBackend } from "react-dnd-touch-backend";
 import { StaticPlayerCards } from "../puzzles/static_player_cards";
 import { Alphabet, alphabetFromName } from "../constants/alphabets";
-import {
-  CrosswordGameGridLayout,
-  SuperCrosswordGameGridLayout,
-} from "../constants/board_layout";
+import { gridLayoutFromName } from "../constants/board_layout";
 import { Board as BoardClass } from "../utils/cwgame/board";
 import { MachineLetter } from "../utils/cwgame/common";
 import {
@@ -186,10 +183,7 @@ export const StandaloneEmbed: React.FC<StandaloneEmbedProps> = ({
     [gameDocument.letterDistribution],
   );
 
-  const boardLayout =
-    gameDocument.boardLayout === "SuperCrosswordGame"
-      ? SuperCrosswordGameGridLayout
-      : CrosswordGameGridLayout;
+  const boardLayout = gridLayoutFromName(gameDocument.boardLayout);
   const gridSize = gameDocument.boardLayout === "SuperCrosswordGame" ? 21 : 15;
   void gridSize;
 

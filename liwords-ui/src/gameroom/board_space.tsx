@@ -31,7 +31,14 @@ export function getBonusProperties(bt: BonusType): BonusProperties {
   return { bonusText: "", bonusClass: "" };
 }
 
+// OMGNums names its squares for equations and pieces. "Equation" doesn't fit
+// one.
+const equationBonusText = (bonusText: string) =>
+  bonusText.replace("word", "eqn").replace("letter", "piece");
+
 type Props = {
+  // whether the board is for equations (OMGNums)
+  equations?: boolean;
   bonusType: BonusType;
   handleTileDrop: (
     rackIndex: number | undefined,
@@ -54,7 +61,11 @@ const BoardSpace = React.memo((props: Props) => {
   if (props.startingSquare) {
     startingSquare = <StarOutlined className="center-square" />;
   } else if (bonusText !== "") {
-    bonusLabel = <p className="bonus-label">{bonusText}</p>;
+    bonusLabel = (
+      <p className="bonus-label">
+        {props.equations ? equationBonusText(bonusText) : bonusText}
+      </p>
+    );
   }
   if (props.arrow) {
     if (props.arrowHoriz) {

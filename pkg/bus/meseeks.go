@@ -18,6 +18,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/integrations"
 	"github.com/woogles-io/liwords/pkg/mod"
 	"github.com/woogles-io/liwords/pkg/user"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 
@@ -412,6 +413,21 @@ func validateCommonWordLexicon(lexicon string, botType macondopb.BotRequest_BotC
 	return nil
 }
 
+// validateBotVariant checks that the bot plays the variant: only HastyBot
+// plays WordSmog and OMGNums.
+func validateBotVariant(variant string, botType macondopb.BotRequest_BotCode) error {
+	if botType == macondopb.BotRequest_HASTY_BOT {
+		return nil
+	}
+	switch variant {
+	case string(game.VarWordSmog):
+		return errors.New("only HastyBot can play WordSmog at this time")
+	case string(xwordgame.VarOMGNums):
+		return errors.New("only HastyBot can play OMGNums at this time")
+	}
+	return nil
+}
+
 func (b *Bus) newBotGame(ctx context.Context, req *pb.SeekRequest, botUserID string) error {
 	// NewBotGame creates and starts a new game against a bot!
 	var err error
@@ -421,9 +437,9 @@ func (b *Bus) newBotGame(ctx context.Context, req *pb.SeekRequest, botUserID str
 		return errors.New("game request or rules were nil")
 	}
 
-	if req.GameRequest.Rules.VariantName == string(game.VarWordSmog) &&
-		req.GameRequest.BotType != macondopb.BotRequest_HASTY_BOT {
-		return errors.New("only HastyBot can play WordSmog at this time")
+	err = validateBotVariant(req.GameRequest.Rules.VariantName, req.GameRequest.BotType)
+	if err != nil {
+		return err
 	}
 
 	if botUserID == "" {

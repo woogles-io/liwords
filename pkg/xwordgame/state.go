@@ -49,9 +49,13 @@ const (
 	// reserves the maximum so that decoding never allocates for the board,
 	// regardless of the variant.
 	BoardCells = MaxBoardDim * MaxBoardDim
-	// RackTileLimit is the number of tiles a full rack holds. This is 7 for
-	// every variant we support, including the 21x21 super board.
+	// RackTileLimit is the number of tiles a full rack holds: 7 for every
+	// variant, the 21x21 super board included, but OMGNums. Rules.RackSize
+	// and State.RackSize have a game's own.
 	RackTileLimit = 7
+	// MaxRackTiles is the most tiles any variant's rack holds (OMGNums'), and
+	// the capacity reserved for one.
+	MaxRackTiles = 8
 	// MaxPlayers is the number of players in a game.
 	MaxPlayers = 2
 	// AlphabetSize bounds the distinct tile values in any distribution we
@@ -109,7 +113,10 @@ type State struct {
 	dim   uint8
 	board [BoardCells]tilemapping.MachineLetter
 
-	racks    [MaxPlayers][RackTileLimit]tilemapping.MachineLetter
+	// rackSize is how many tiles a full rack holds. Like dim, it is a rule the
+	// position keeps because its own bounds depend on it.
+	rackSize uint8
+	racks    [MaxPlayers][MaxRackTiles]tilemapping.MachineLetter
 	rackLens [MaxPlayers]uint8
 
 	// bag holds the undrawn tiles as a multiset: bag[ml] is how many of that
@@ -161,13 +168,31 @@ type State struct {
 	LastWordsFormed []tilemapping.MachineWord
 }
 
-// NewState returns an empty State for a board of the given dimension.
+// NewState returns an empty State for a board of the given dimension, with
+// racks of RackTileLimit tiles. NewStateFor makes one for a game's rules.
 func NewState(dim int) (*State, error) {
 	if dim < 1 || dim > MaxBoardDim {
 		return nil, fmt.Errorf("xwordgame: board dimension %d out of range [1, %d]", dim, MaxBoardDim)
 	}
-	return &State{dim: uint8(dim)}, nil
+	return &State{dim: uint8(dim), rackSize: RackTileLimit}, nil
 }
+
+// NewStateFor returns an empty State for a game played under r: its board's
+// dimension and its rack size.
+func NewStateFor(r *Rules) (*State, error) {
+	if err := r.validate(); err != nil {
+		return nil, err
+	}
+	s, err := NewState(r.Layout.Dim())
+	if err != nil {
+		return nil, err
+	}
+	s.rackSize = uint8(r.rackSize())
+	return s, nil
+}
+
+// RackSize returns how many tiles a full rack holds.
+func (s *State) RackSize() int { return int(s.rackSize) }
 
 // Dim returns the board's side length.
 func (s *State) Dim() int { return int(s.dim) }
@@ -204,8 +229,8 @@ func (s *State) SetRack(p int, tiles []tilemapping.MachineLetter) error {
 	if p < 0 || p >= MaxPlayers {
 		return fmt.Errorf("xwordgame: player index %d out of range", p)
 	}
-	if len(tiles) > RackTileLimit {
-		return fmt.Errorf("xwordgame: rack of %d tiles exceeds limit of %d", len(tiles), RackTileLimit)
+	if len(tiles) > s.RackSize() {
+		return fmt.Errorf("xwordgame: rack of %d tiles exceeds limit of %d", len(tiles), s.RackSize())
 	}
 	var counts [AlphabetSize]uint8
 	for _, ml := range tiles {
@@ -219,11 +244,11 @@ func (s *State) SetRack(p int, tiles []tilemapping.MachineLetter) error {
 	return nil
 }
 
-// Reset clears the State for reuse, keeping the board dimension and any
+// Reset clears the State for reuse, keeping the board dimension, rack size and any
 // allocated capacity.
 func (s *State) Reset() {
 	clear(s.board[:])
-	s.racks = [MaxPlayers][RackTileLimit]tilemapping.MachineLetter{}
+	s.racks = [MaxPlayers][MaxRackTiles]tilemapping.MachineLetter{}
 	s.rackLens = [MaxPlayers]uint8{}
 	s.bag = [AlphabetSize]uint8{}
 	s.Scores = [MaxPlayers]int32{}
@@ -254,6 +279,9 @@ func (s *State) Validate() error {
 	if s.dim < 1 || s.dim > MaxBoardDim {
 		return fmt.Errorf("xwordgame: invalid board dimension %d", s.dim)
 	}
+	if s.rackSize < 1 || s.rackSize > MaxRackTiles {
+		return fmt.Errorf("xwordgame: invalid rack size %d", s.rackSize)
+	}
 	if s.OnTurn >= MaxPlayers {
 		return fmt.Errorf("xwordgame: invalid on-turn player %d", s.OnTurn)
 	}
@@ -261,7 +289,7 @@ func (s *State) Validate() error {
 		return fmt.Errorf("xwordgame: invalid play state %d", s.PlayState)
 	}
 	for p := range s.rackLens {
-		if s.rackLens[p] > RackTileLimit {
+		if s.rackLens[p] > s.rackSize {
 			return fmt.Errorf("xwordgame: player %d rack length %d exceeds limit", p, s.rackLens[p])
 		}
 		for _, ml := range s.Rack(p) {

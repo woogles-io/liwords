@@ -354,7 +354,9 @@ func Rows(g Game, dist *tilemapping.LetterDistribution, lex Lexicon) ([2]PlayerG
 		case macondopb.GameEvent_EXCHANGE:
 			pg.Exchanges++
 			t.Tiles = e.Exchanged
-			t.NTiles = uint8(max(len(tileString(e.Exchanged, tm)), int(e.NumTilesFromRack)))
+			// Rack letters: there "?5" is a blank and a 5. Nil if unreadable.
+			exchanged, _ := tilemapping.ToRackLetters(e.Exchanged, tm)
+			t.NTiles = uint8(max(len(exchanged), int(e.NumTilesFromRack)))
 		case macondopb.GameEvent_PASS:
 			pg.Passes++
 		case macondopb.GameEvent_END_RACK_PTS:

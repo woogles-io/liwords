@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 
 import Tile from "./tile";
 import {
-  BlankMachineLetter,
   EmptyBoardSpaceMachineLetter,
   EphemeralTile,
   MachineLetter,
@@ -10,7 +9,12 @@ import {
   PlayerOfTiles,
 } from "../utils/cwgame/common";
 import { PlacementArrow } from "../utils/cwgame/tile_placement";
-import { Alphabet, machineWordToRunes, scoreFor } from "../constants/alphabets";
+import {
+  Alphabet,
+  isUndecided,
+  machineWordToRunes,
+  scoreFor,
+} from "../constants/alphabets";
 import { BonusType } from "../constants/board_layout";
 import { getBonusProperties } from "./board_space";
 
@@ -277,7 +281,8 @@ const Tiles = React.memo((props: Props) => {
                 }
               }}
               onClick={() => {
-                // This seems to be used only for undesignated blank.
+                // This seems to be used only for an undesignated blank, or a
+                // choice tile.
                 // Definition handler will take over for other letters.
                 props.onClick(tentativeTile.letter);
               }}
@@ -294,7 +299,7 @@ const Tiles = React.memo((props: Props) => {
               grabbable={true}
               handleTileDrop={props.handleTileDrop}
               alphabet={props.alphabet}
-              {...(tentativeTile.letter !== BlankMachineLetter &&
+              {...(!isUndecided(tentativeTile.letter, props.alphabet) &&
                 definitionHandlers)}
             />,
           );

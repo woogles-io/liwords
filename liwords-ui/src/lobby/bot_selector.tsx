@@ -1,5 +1,5 @@
 import { ConfigProvider, Form, Select } from "antd";
-import { BotTypesEnum, BotTypesEnumProperties } from "./bots";
+import { BotTypesEnum, BotTypesEnumProperties, botPlaysVariant } from "./bots";
 import React, { useEffect, useState } from "react";
 import ExternalLink from "../assets/external-link.svg?react";
 import { Link } from "react-router";
@@ -20,6 +20,7 @@ const botTypes = [
 
 interface BotSelectorProps {
   lexicon: string;
+  variant: string;
   specialAccessPlayer: boolean; // specialAccessPlayer has rights to paid bots.
   subscriptionCriteria?: GetSubscriptionCriteriaResponse;
   botType: BotTypesEnum;
@@ -82,6 +83,7 @@ const BotImage = (props: BotImageProps) => {
 
 const BotSelector: React.FC<BotSelectorProps> = ({
   lexicon,
+  variant,
   subscriptionCriteria,
   botType,
   hasPatreonIntegration,
@@ -111,7 +113,8 @@ const BotSelector: React.FC<BotSelectorProps> = ({
     setSelectedOption(value);
   };
 
-  const options = botTypes.map((k) => {
+  const playing = botTypes.filter((k) => botPlaysVariant(k, variant));
+  const options = playing.map((k) => {
     const bestbot = k === BotTypesEnum.GRANDMASTER;
     let displayPtCallout =
       bestbot && (!entitledToBestBot || !tierName || !hasPatreonIntegration);
@@ -138,7 +141,9 @@ const BotSelector: React.FC<BotSelectorProps> = ({
                     {BotTypesEnumProperties[k].userVisible}
                   </div>
                   <div className="bot-selector-short-desc">
-                    {BotTypesEnumProperties[k].shortDescription}
+                    {/* its average is for word games */}
+                    {variant !== "omgnums" &&
+                      BotTypesEnumProperties[k].shortDescription}
                   </div>
                 </div>
                 <div className="bot-selector-long-desc">

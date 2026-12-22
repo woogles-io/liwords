@@ -6,10 +6,23 @@ import {
   keepBlankLabels,
   plainRackTile,
 } from "../utils/cwgame/common";
+import { Alphabet, asShownOnRack } from "../constants/alphabets";
 import { PlayerInfo } from "../gen/api/proto/ipc/omgwords_pb";
 import { Client } from "@connectrpc/connect";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 import { flashError } from "../utils/hooks/connect";
+
+// The tiles placed, each as the rack shows it when it comes back.
+export const placedAsRackTiles = (
+  placedTiles: Set<EphemeralTile>,
+  alphabet: Alphabet,
+): Set<EphemeralTile> =>
+  new Set(
+    Array.from(placedTiles, (t) => ({
+      ...t,
+      letter: asShownOnRack(t.letter, alphabet),
+    })),
+  );
 
 // The rack as Recall leaves it. With nothing on the board, the rack in its
 // own order, its blanks showing no letter: a reset. With tiles on the board,

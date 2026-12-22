@@ -15,7 +15,17 @@ import (
 )
 
 func rackConverter(rack string, index int, letterdist *tilemapping.LetterDistribution) []byte {
-	mls, err := tilemapping.ToMachineLetters(rack, letterdist.TileMapping())
+	mls, err := tilemapping.ToRackLetters(rack, letterdist.TileMapping())
+	if err != nil {
+		panic(err)
+	}
+	return tilemapping.MachineWord(mls).ToByteArr()
+}
+
+// playConverter is rackConverter for tiles on the board, where a "?" before a
+// letter without a lowercase makes it a designated blank ("?5").
+func playConverter(tiles string, letterdist *tilemapping.LetterDistribution) []byte {
+	mls, err := tilemapping.ToMachineLetters(tiles, letterdist.TileMapping())
 	if err != nil {
 		panic(err)
 	}
@@ -31,7 +41,7 @@ func MacondoEvtToOMGEvt(evt *macondo.GameEvent, index int, letterdist *tilemappi
 		Column:        evt.Column,
 		Direction:     ipc.GameEvent_Direction(evt.Direction),
 		Position:      evt.Position,
-		PlayedTiles:   rackConverter(evt.PlayedTiles, 0, letterdist),
+		PlayedTiles:   playConverter(evt.PlayedTiles, letterdist),
 		Exchanged:     rackConverter(evt.Exchanged, 0, letterdist),
 		Score:         evt.Score,
 		Bonus:         evt.Bonus,
@@ -39,7 +49,7 @@ func MacondoEvtToOMGEvt(evt *macondo.GameEvent, index int, letterdist *tilemappi
 		LostScore:     evt.LostScore,
 		IsBingo:       evt.IsBingo,
 		WordsFormed: lo.Map(evt.WordsFormed, func(rack string, index int) []byte {
-			return rackConverter(rack, index, letterdist)
+			return playConverter(rack, letterdist)
 		}),
 		WordsFormedFriendly: evt.WordsFormed,
 		MillisRemaining:     evt.MillisRemaining,
