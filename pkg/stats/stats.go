@@ -632,8 +632,8 @@ func addNoBingos(info *IncrementInfo) error {
 }
 
 // addRatings counts rated games. The rating after each game used to be
-// written to the liststats table; games.quickdata keeps it (OriginalRatings,
-// NewRatings).
+// written to the liststats table; the rating history in ClickHouse keeps it
+// (the rating outbox's rows).
 func addRatings(info *IncrementInfo) error {
 	info.StatItem.Total++
 	return nil

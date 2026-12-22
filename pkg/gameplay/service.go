@@ -61,7 +61,7 @@ func (gs *GameService) GetMetadata(ctx context.Context, req *connect.Request[pb.
 	return connect.NewResponse(gir), nil
 }
 
-// GetRematchStreak gets quickdata for the given rematch streak.
+// GetRematchStreak gets the games of the given rematch streak.
 func (gs *GameService) GetRematchStreak(ctx context.Context, req *connect.Request[pb.RematchStreakRequest],
 ) (*connect.Response[pb.StreakInfoResponse], error) {
 	resp, err := gs.gameStore.GetRematchStreak(ctx, req.Msg.OriginalRequestId)
@@ -73,7 +73,7 @@ func (gs *GameService) GetRematchStreak(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(resp), nil
 }
 
-//	GetRecentGames gets quickdata for the numGames most recent games of the player
+//	GetRecentGames gets the numGames most recent games of the player
 //
 // offset by offset.
 func (gs *GameService) GetRecentGames(ctx context.Context, req *connect.Request[pb.RecentGamesRequest],
