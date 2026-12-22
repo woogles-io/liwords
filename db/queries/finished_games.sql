@@ -84,15 +84,3 @@ SELECT id, uuid FROM games
  ORDER BY id
  LIMIT @max_games;
 
--- name: RatingsForBackfill :many
--- The ratings the given games were rated with, as quickdata keeps them, and
--- their players: the rating history's first rating system (v1), loaded once
--- (cmd/backfill-stats). Quickdata's players are in the history's order,
--- which games.player0_id isn't always in old games.
-SELECT g.uuid, g.game_request, g.timers, g.updated_at, g.quickdata,
-       u0.id AS player0_id, u1.id AS player1_id
-  FROM games g
-  LEFT JOIN users u0 ON u0.uuid = g.quickdata->'pi'->0->>'user_id'
-  LEFT JOIN users u1 ON u1.uuid = g.quickdata->'pi'->1->>'user_id'
- WHERE g.uuid = ANY(@uuids::text[])
-   AND g.quickdata IS NOT NULL; -- no quickdata: no ratings kept

@@ -160,9 +160,12 @@ func (ms *ModService) channelContext(ctx context.Context, channel string) *pb.Ch
 		c.GameCreatedAt = g.CreatedAt.Time.UnixMilli()
 		c.GameUpdatedAt = g.UpdatedAt.Time.UnixMilli()
 		var names []string
-		for _, pi := range g.Quickdata.PlayerInfo {
-			c.Parties = append(c.Parties, &pb.ChatSenderCount{UserId: pi.UserId, Username: pi.Nickname})
-			names = append(names, pi.Nickname)
+		for _, pi := range [][2]string{{g.Player0Uuid, g.Player0Username}, {g.Player1Uuid, g.Player1Username}} {
+			if pi[0] == "" {
+				continue
+			}
+			c.Parties = append(c.Parties, &pb.ChatSenderCount{UserId: pi[0], Username: pi[1]})
+			names = append(names, pi[1])
 		}
 		c.Label = strings.Join(names, " vs ")
 		if strings.HasPrefix(channel, "chat.gametv.") {
@@ -674,11 +677,8 @@ func (ms *ModService) userGameIDs(ctx context.Context, u *entity.User, page int)
 			return nil, false, err
 		}
 		for _, g := range active {
-			for _, pi := range g.Quickdata.PlayerInfo {
-				if pi.UserId == u.UUID {
-					ids = append(ids, g.Uuid.String)
-					break
-				}
+			if g.Player0Uuid == u.UUID || g.Player1Uuid == u.UUID {
+				ids = append(ids, g.Uuid.String)
 			}
 		}
 		corres, err := ms.queries.ListActiveCorrespondenceGamesForUser(ctx, u.UUID)

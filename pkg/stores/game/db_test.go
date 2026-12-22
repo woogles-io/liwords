@@ -177,6 +177,7 @@ func createGame(ustore pkguser.Store, gstore *DBStore, p0, p1 string, initTime i
 			{Nickname: u2.Username, Rating: "1500?"},
 		},
 	}
+	entGame.StartRatings = [2]string{"1500?", "1500?"} // as game creation sets them
 	entGame.ResetTimersAndStart()
 
 	err = gstore.Create(context.Background(), entGame)
@@ -299,18 +300,22 @@ func TestListActive(t *testing.T) {
 	games, err := gstore.ListActive(context.Background(), "", true)
 	is.NoErr(err)
 	is.Equal(len(games.GameInfo), 3)
-	is.Equal(games.GameInfo[0].Players, []*pb.PlayerInfo{
-		{Rating: "1600?", Nickname: "mina"},
-		{Rating: "500?", Nickname: "cesar"},
-	})
-	is.Equal(games.GameInfo[1].Players, []*pb.PlayerInfo{
-		{Rating: "1500?", Nickname: "cesar"},
-		{Rating: "1500?", Nickname: "jesse"},
-	})
-	is.Equal(games.GameInfo[2].Players, []*pb.PlayerInfo{
-		{Rating: "1500?", Nickname: "jesse"},
-		{Rating: "1500?", Nickname: "mina"},
-	})
+	// Players as they are now (users), in the order they move, with the
+	// ratings the games were made with (their ongoing rows).
+	uuid := func(name string) string {
+		u, err := ustore.Get(context.Background(), name)
+		is.NoErr(err)
+		return u.UUID
+	}
+	players := func(p0, r0, p1, r1 string) []*pb.PlayerInfo {
+		return []*pb.PlayerInfo{
+			{UserId: uuid(p0), Nickname: p0, Rating: r0, First: true},
+			{UserId: uuid(p1), Nickname: p1, Rating: r1},
+		}
+	}
+	is.Equal(games.GameInfo[0].Players, players("mina", "1600?", "cesar", "500?"))
+	is.Equal(games.GameInfo[1].Players, players("cesar", "1500?", "jesse", "1500?"))
+	is.Equal(games.GameInfo[2].Players, players("jesse", "1500?", "mina", "1500?"))
 
 	is.Equal(games.GameInfo[1].GameRequest.InitialTimeSeconds, int32(120))
 	is.Equal(games.GameInfo[1].GameRequest.ChallengeRule, macondopb.ChallengeRule_FIVE_POINT)

@@ -422,8 +422,10 @@ func redoCancelledGamePairings(ctx context.Context, tstore tournament.Tournament
 	round := g.TournamentData.Round
 	gidx := g.TournamentData.GameIndex
 
-	// this should match entity.User.TournamentID()
-	userID := g.Quickdata.PlayerInfo[0].UserId + ":" + g.Quickdata.PlayerInfo[0].Nickname
+	// This should match entity.User.TournamentID(): the history's players
+	// are as they are now (a live game's is built from its rows).
+	first := g.History().Players[0]
+	userID := first.UserId + ":" + first.Nickname
 
 	return tournament.ClearReadyStates(ctx, tstore, t, div, userID, round, gidx)
 
