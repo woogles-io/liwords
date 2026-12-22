@@ -20,6 +20,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/mod"
 	"github.com/woogles-io/liwords/pkg/omgwords/stores"
 	"github.com/woogles-io/liwords/pkg/user"
+	"google.golang.org/protobuf/proto"
 )
 
 // renderSlot lets one image render at a time. An animated GIF takes about a
@@ -175,6 +176,7 @@ func (ms *MementoService) loadAndRender(ctx context.Context, name string) ([]byt
 	if hist.PlayState != macondopb.PlayState_GAME_OVER && !wf.HasNextEventNum {
 		return nil, fmt.Errorf("game is not over")
 	}
+	hist = imageHistory(hist)
 
 	if wf.HasNextEventNum && (wf.NextEventNum <= 0 || wf.NextEventNum > len(hist.Events)+1) {
 		return nil, fmt.Errorf("game only has %d events", len(hist.Events))
@@ -187,6 +189,26 @@ func (ms *MementoService) loadAndRender(ctx context.Context, name string) ([]byt
 	defer release()
 
 	return RenderImage(ctx, hist, wf)
+}
+
+// imageHistory is the history an image is drawn from: a live game's
+// without its racks, as anyone can load an image, and nothing about a live
+// game's racks is public. A finished game's is drawn as it is.
+func imageHistory(hist *macondopb.GameHistory) *macondopb.GameHistory {
+	if hist.PlayState == macondopb.PlayState_GAME_OVER {
+		return hist
+	}
+	h := proto.Clone(hist).(*macondopb.GameHistory)
+	for _, e := range h.Events {
+		e.Rack = ""
+		if e.Type == macondopb.GameEvent_EXCHANGE {
+			e.Exchanged = ""
+		}
+	}
+	for i := range h.LastKnownRacks {
+		h.LastKnownRacks[i] = ""
+	}
+	return h
 }
 
 // acquireRenderSlot waits up to wait for the render slot. It gives up early if

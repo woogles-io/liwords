@@ -94,6 +94,9 @@ export type GameState = {
   timePlayer2?: number;
   // Initial time bank for correspondence games (in milliseconds)
   initialTimeBankMs?: number;
+  // For a spectator who may not see the racks: how many tiles each player
+  // holds, in the players' order (GameHistoryRefresher.hiddenRackSizes).
+  hiddenRackSizes?: Array<number>;
 };
 
 const makePool = (alphabet: Alphabet): TileDistribution => {
@@ -217,6 +220,8 @@ const newGameStateFromGameplayEvent = (
     onClockTick: state.onClockTick,
     onClockTimeout: state.onClockTimeout,
     gameDocument: state.gameDocument,
+    // Until the history sent after the move says how many tiles each now holds.
+    hiddenRackSizes: state.hiddenRackSizes,
     // Potential changes:
     board,
     pool,
@@ -736,6 +741,9 @@ export const GameReducer = (state: GameState, action: Action): GameState => {
 
       // Increment the refresher count
       newState.refresherCount = (state.refresherCount || 0) + 1;
+
+      newState.hiddenRackSizes =
+        ghr.hiddenRackSizes.length === 2 ? [...ghr.hiddenRackSizes] : undefined;
 
       // Store raw timer values from GameHistoryRefresher
       newState.timePlayer1 = ghr.timePlayer1;

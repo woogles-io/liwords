@@ -304,7 +304,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 			entity.SendEvent(ctx, eventChan, playerRefresher)
 
 			censoredRefresher := proto.Clone(refresher).(*pb.GameHistoryRefresher)
-			entity.CensorHistoryRacks(censoredRefresher)
+			entity.CensorHistoryRacks(censoredRefresher, g.RackSizes())
 			tvRefresher := entity.WrapEvent(censoredRefresher, pb.MessageType_GAME_HISTORY_REFRESHER)
 			tvRefresher.AddAudience(entity.AudGameTV, evt.GameId)
 			entity.SendEvent(ctx, eventChan, tvRefresher)

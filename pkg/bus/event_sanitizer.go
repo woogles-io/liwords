@@ -62,14 +62,12 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 			}
 
 			if shouldCensor {
-				for _, evt := range cloned.History.Events {
-					evt.Rack = ""
-					if evt.Type == macondopb.GameEvent_EXCHANGE {
-						evt.Exchanged = ""
-					}
+				// No racks, but how many tiles each player holds.
+				var sizes [2]int32
+				if game != nil {
+					sizes = game.RackSizes()
 				}
-				cloned.History.LastKnownRacks[0] = ""
-				cloned.History.LastKnownRacks[1] = ""
+				entity.CensorHistoryRacks(cloned, sizes)
 			}
 
 			return entity.WrapEvent(cloned, pb.MessageType_GAME_HISTORY_REFRESHER), nil

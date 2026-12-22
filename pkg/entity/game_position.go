@@ -172,3 +172,24 @@ func (g *Game) AddFinalScoresToHistory() {
 		g.history.Winner = -1
 	}
 }
+
+// RackSizes is how many tiles each player holds: from the position, or for a
+// game without one, from the history's last known racks.
+func (g *Game) RackSizes() [2]int32 {
+	var sizes [2]int32
+	if g.Referee != nil && g.Referee.State != nil {
+		for p := range sizes {
+			sizes[p] = int32(len(g.Referee.State.Rack(p)))
+		}
+		return sizes
+	}
+	if g.history == nil || len(g.history.LastKnownRacks) < len(sizes) {
+		return sizes
+	}
+	for p := range sizes {
+		if mls, err := tilemapping.ToMachineLetters(g.history.LastKnownRacks[p], g.Alphabet()); err == nil {
+			sizes[p] = int32(len(mls))
+		}
+	}
+	return sizes
+}

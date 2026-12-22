@@ -59,6 +59,7 @@ import { encodeToSocketFmt } from "../utils/protobuf";
 import { isSpanish, sharedEnableAutoShuffle } from "../store/constants";
 import { BlankSelector } from "./blank_selector";
 import { GameMetaMessage } from "./game_meta_message";
+import { HiddenRack } from "./hidden_rack";
 import {
   ChallengeRule,
   GameEvent,
@@ -1512,6 +1513,7 @@ export const BoardPanel = React.memo((props: Props) => {
     examinableGameContext.playState !== PlayState.WAITING_FOR_FINAL_PASS &&
     !props.boardEditingMode;
   let gameMetaMessage;
+  let hiddenRackSize: number | undefined;
   if (examinableGameEndMessage) {
     gameMetaMessage = examinableGameEndMessage;
   } else if (correspondenceSpectator && whatIfRackEditing) {
@@ -1519,6 +1521,9 @@ export const BoardPanel = React.memo((props: Props) => {
     // for the hidden one
   } else if (correspondenceSpectator) {
     gameMetaMessage = "Tiles are hidden for correspondence game spectators";
+    // the tiles shown face down, as many as the rack holds
+    hiddenRackSize =
+      examinableGameContext.hiddenRackSizes?.[examinableGameContext.onturn];
   } else if (anonymousTourneyViewer) {
     gameMetaMessage = "Log in or register to see player tiles";
   } else if (stillWaitingForGameToStart) {
@@ -1689,7 +1694,10 @@ export const BoardPanel = React.memo((props: Props) => {
       />
 
       {gameMetaMessage && !props.puzzleMode ? (
-        <GameMetaMessage message={gameMetaMessage} />
+        <>
+          {hiddenRackSize ? <HiddenRack count={hiddenRackSize} /> : null}
+          <GameMetaMessage message={gameMetaMessage} />
+        </>
       ) : (
         <Affix offsetTop={126} className="rack-affix">
           <div className="rack-container">
