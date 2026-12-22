@@ -28,8 +28,8 @@ func crosstableGame(row models.GetDivisionCrosstableGamesRow) *pb.CrosstableGame
 		PlayerOnTurn:  -1,
 	}
 	if g.GameEndReason == ipc.GameEndReason_NONE {
-		// A game is live with its ongoing row; a moment's race with its end
-		// can leave it without one, showing the final scores.
+		// Every live game has its ongoing row (a game's end deletes it in the
+		// same transaction). One without would show 0-0 and no tiles.
 		if row.LiveScore0.Valid {
 			g.Player0Score, g.Player1Score = row.LiveScore0.Int32, row.LiveScore1.Int32
 			tiles := int32(row.TilesUnplayed.Int16)
