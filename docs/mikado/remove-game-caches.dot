@@ -101,16 +101,17 @@ digraph RedoGameModel {
     OTelObservability [label = "Re-enable the OTel meter provider\n(otel.go — disabled for a heap leak.\nNeeds delta temporality + deny-by-default\nviews + OTLP. Traces are unaffected.)";];
 
     // ── The referee: phase 3b, stop writing the history bytea ────────────
-    // What still reads games.history, checked against the code 2026-12-21:
-    // the guard on a live load (#2484 serves the turn rows only if they equal
-    // it), GetHistory for a live game, the correspondence and league lists'
-    // scores and tiles (ScoresOffBytea), archival's check, puzzle generation,
-    // and a league penalty's re-export of a game whose turn rows are gone.
+    // What still reads games.history, checked against the code 2026-12-21,
+    // once the four readers below are in: the guard on a load from turn rows
+    // (live, or finished and not archived; served only if they equal it) and
+    // its fallback, and for old games, which keep their bytea, puzzles and a
+    // re-export when S3 fails and the stats backfill. Nothing that a new game
+    // without a bytea would need.
     StopWritingHistoryBytea [label = "Phase 3b: stop writing games.history\nfor new games";];
-    LiveGetHistoryFromTurns [label = "GetHistory reads a live game's history\nfrom its turn rows, not the bytea\n(the event API, the gameplay service, memento)";];
-    PuzzlesOffBytea [label = "Puzzle generation reads finished games\nfrom S3, not the bytea (common.GetGameInfo)";];
-    PenaltyReexportFromS3 [label = "A league penalty's re-export of a game\nwhose turn rows are gone reads S3,\nnot the bytea (finishedgames.GamesForStats)";];
-    ArchiveWithoutBytea [label = "Archive from turn rows alone\n(verifyHistory compares with the bytea, and\ngames short of turn rows fall back to it;\nretire the bytea-to-S3 and audit queries)";];
+    LiveGetHistoryFromTurns [label = "GetHistory reads a game's history from its\nturn rows (via Get), not the bytea\n(the event API, the gameplay service, memento)\n- in review";];
+    PuzzlesOffBytea [label = "Puzzles read their games from S3,\nnot the bytea - in review";];
+    PenaltyReexportFromS3 [label = "A league penalty's re-export of a game\nwith neither turn rows nor a bytea\nreads S3 - in review";];
+    ArchiveWithoutBytea [label = "Archive from turn rows alone: a finished\ngame loads from its rows until archived;\nnames and racks from the games row;\nArchiveBytea retired - in review";];
 
     // ── Zero-downtime and more than one API server (zdt_plan.md) ──────────
     TwoServerStaging [label = "Two API servers on staging\n(bots + a tournament round while\ndeploying; kill a server mid-game)";];

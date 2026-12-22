@@ -209,12 +209,14 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("%w: %s", ErrAnnotatedGame, id)
 	}
 
-	// Load history: S3 for a finished game, turn rows for a live one
-	// (livehistory.go), the bytea when neither can be had.
+	// Load history: S3 for an archived game, turn rows for a live one or a
+	// finished one not archived yet (livehistory.go), the bytea when neither
+	// can be had.
 	var hist *macondopb.GameHistory
 	loadSource := "bytea"
 	s3Key := g.HistoryS3Key.String
-	if s3Key != "" && s3Key != "0" && g.HistoryS3Key.Valid && s.historyFetcher != nil {
+	archived := s3Key != "" && s3Key != "0" && g.HistoryS3Key.Valid
+	if archived && s.historyFetcher != nil {
 		hist, err = s.historyFetcher.Fetch(ctx, s3Key)
 		if err != nil {
 			log.Warn().Err(err).Str("gid", id).Str("s3key", s3Key).
@@ -226,8 +228,12 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		}
 	}
 	live := entGame.GameEndReason == pb.GameEndReason_NONE
-	if hist == nil && live {
-		built, berr := liveHistoryFromRows(row, entGame)
+	// From its rows: a live game, a finished one not archived yet, and one
+	// with no rows at all (it ended before anyone moved) once it has no bytea
+	// to load either. An archived game's rows are gone, so if S3 failed it
+	// falls back to the bytea.
+	if hist == nil && (live || len(row.TurnEvents) > 0 || (!archived && len(g.History) == 0)) {
+		built, berr := historyFromRows(row, entGame)
 		if berr != nil {
 			liveHistoryFellBack(ctx, id, berr)
 		} else {
@@ -275,7 +281,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return s.buildPosition(ctx, g, row.TurnEvents, entGame)
 	}
 	err = setHistory()
-	if err == nil && loadSource == "turns" {
+	if err == nil && loadSource == "turns" && live {
 		err = setLivePlayState(hist, entGame.Referee)
 		if err != nil {
 			liveHistoryFellBack(ctx, id, err)
@@ -1025,15 +1031,6 @@ func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key str
 	})
 }
 
-// SetHistoryS3Key sets history_s3_key on the games row without touching
-// game_turns. Used by the bytea backfill path where there are no turn rows.
-func (s *DBStore) SetHistoryS3Key(ctx context.Context, gameUUID string, s3Key string) error {
-	return s.queries.SetGameHistoryS3Key(ctx, models.SetGameHistoryS3KeyParams{
-		Uuid:         common.ToPGTypeText(gameUUID),
-		HistoryS3Key: common.ToPGTypeText(s3Key),
-	})
-}
-
 func (s *DBStore) Exists(ctx context.Context, id string) (bool, error) {
 	exists, err := s.queries.GameExists(ctx, common.ToPGTypeText(id))
 	if err != nil {
@@ -1437,41 +1434,14 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 		return nil, err
 	}
 
-	// Finished games → S3; bytea is the transition fallback.
-	// Not yet -- see the note in Get(). The race is fixed; the evidence that a
-	// reconstruction matches what is being served is what is still being
-	// gathered, by -shadow-turns-load.
-	//
-	// if pb.GameEndReason(row.GameEndReason.Int32) == pb.GameEndReason_NONE {
-	// 	// Active game: reconstruct from game_turns.
-	// 	if len(row.LastKnownRacks) == 2 && (row.LastKnownRacks[0] != "" || row.LastKnownRacks[1] != "") {
-	// 		turns, terr := s.queries.GetGameTurns(ctx, id)
-	// 		if terr == nil && len(turns) > 0 {
-	// 			g := models.Game{
-	// 				GameEndReason:  row.GameEndReason,
-	// 				LastKnownRacks: row.LastKnownRacks,
-	// 				Quickdata:      row.Quickdata,
-	// 				GameRequest:    row.GameRequest,
-	// 				Uuid:           row.Uuid,
-	// 			}
-	// 			hist, err = s.buildHistoryFromTurns(ctx, g, turns)
-	// 			if err == nil {
-	// 				loadSource = "turns"
-	// 				log.Debug().Str("gid", id).Int("turns", len(turns)).Msg("get-history-from-turns")
-	// 			} else {
-	// 				log.Warn().Err(err).Str("gid", id).Msg("get-history-turns-failed, falling back to bytea")
-	// 				hist = nil
-	// 				err = nil
-	// 			}
-	// 		}
-	// 	}
-	// } else { ... }
-
+	// An archived game's from S3: one fetch, no position. Any other's as Get
+	// builds it -- a live game, or a finished one not archived yet, from its
+	// rows -- and the bytea only for what Get can't load (annotated games).
 	loadSource := "bytea"
 	var hist *macondopb.GameHistory
 
 	s3Key := row.HistoryS3Key.String
-	if s3Key != "" && row.HistoryS3Key.Valid && s.historyFetcher != nil {
+	if s3Key != "" && s3Key != "0" && row.HistoryS3Key.Valid && s.historyFetcher != nil {
 		hist, err = s.historyFetcher.Fetch(ctx, s3Key)
 		if err == nil {
 			loadSource = "s3"
@@ -1483,6 +1453,15 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 		}
 	}
 
+	if hist == nil {
+		g, gerr := s.Get(ctx, id)
+		switch {
+		case gerr == nil:
+			hist, loadSource = g.History(), "game"
+		case !errors.Is(gerr, ErrAnnotatedGame):
+			log.Warn().Err(gerr).Str("gid", id).Msg("get-history-load-failed, falling back to bytea")
+		}
+	}
 	if hist == nil {
 		hist = &macondopb.GameHistory{}
 		if err = proto.Unmarshal(row.History, hist); err != nil {

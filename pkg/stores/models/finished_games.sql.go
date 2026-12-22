@@ -228,8 +228,9 @@ type GamesForStatsRow struct {
 
 // What the finished-games job needs of the given games: whether they're
 // archived, and what their stats are computed from -- their turn rows, kept
-// until the job is done with them, and the history bytea only for a game
-// that has none (one requeued after they were deleted).
+// until the job is done with them; for a game that has none (one requeued
+// after they were deleted), the history bytea, or its S3 copy when it has no
+// bytea (Job.archived).
 // game_players keeps each player's official score, which a league penalty
 // changes.
 func (q *Queries) GamesForStats(ctx context.Context, uuids []string) ([]GamesForStatsRow, error) {

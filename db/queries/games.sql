@@ -48,8 +48,9 @@ SELECT
         g.quickdata->'pi'->0->>'rating', '')::text AS player0_start_rating,
     COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END,
         g.quickdata->'pi'->1->>'rating', '')::text AS player1_start_rating,
-    -- The players, for a live game's history, which is built from its turn
-    -- rows (livehistory.go): names as they are now, as in every game list.
+    -- The players, for the history of a game loaded from its turn rows (live,
+    -- or finished and not archived yet; livehistory.go): names as they are
+    -- now, as in every game list.
     u0.username AS player0_username, u0.uuid AS player0_uuid,
     u1.username AS player1_username, u1.uuid AS player1_uuid,
     pr0.first_name AS player0_first_name, pr0.last_name AS player0_last_name,
