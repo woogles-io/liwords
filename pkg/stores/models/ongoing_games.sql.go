@@ -97,7 +97,7 @@ func (q *Queries) DeleteOngoingGame(ctx context.Context, gameUuid string) error 
 }
 
 const getOngoingGame = `-- name: GetOngoingGame :one
-SELECT game_uuid, play_state, on_turn, lexicon, letter_distribution, board_layout, variant, challenge_rule, player0_id, player1_id, timers, meta_events, ready_flag, started, game_mode, game_type, tournament_id, league_id, season_id, league_division_id, created_at, updated_at, score0, score1, tiles_played0, tiles_played1, tiles_unplayed FROM ongoing_games WHERE game_uuid = $1
+SELECT game_uuid, play_state, on_turn, lexicon, letter_distribution, board_layout, variant, challenge_rule, player0_id, player1_id, timers, meta_events, ready_flag, started, game_mode, game_type, tournament_id, league_id, season_id, league_division_id, created_at, updated_at, score0, score1, tiles_played0, tiles_played1, tiles_unplayed, player0_rating, player0_provisional, player1_rating, player1_provisional FROM ongoing_games WHERE game_uuid = $1
 `
 
 func (q *Queries) GetOngoingGame(ctx context.Context, gameUuid string) (OngoingGame, error) {
@@ -131,22 +131,39 @@ func (q *Queries) GetOngoingGame(ctx context.Context, gameUuid string) (OngoingG
 		&i.TilesPlayed0,
 		&i.TilesPlayed1,
 		&i.TilesUnplayed,
+		&i.Player0Rating,
+		&i.Player0Provisional,
+		&i.Player1Rating,
+		&i.Player1Provisional,
 	)
 	return i, err
 }
 
 const listActiveCorrespondenceGames = `-- name: ListActiveCorrespondenceGames :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 LEFT JOIN leagues l ON l.uuid = g.league_id
 WHERE o.game_mode = 1 -- Only CORRESPONDENCE games
 ORDER BY g.id
 `
 
 type ListActiveCorrespondenceGamesRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -171,7 +188,14 @@ func (q *Queries) ListActiveCorrespondenceGames(ctx context.Context) ([]ListActi
 	for rows.Next() {
 		var i ListActiveCorrespondenceGamesRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -196,11 +220,17 @@ func (q *Queries) ListActiveCorrespondenceGames(ctx context.Context) ([]ListActi
 }
 
 const listActiveCorrespondenceGamesForUser = `-- name: ListActiveCorrespondenceGamesForUser :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 LEFT JOIN leagues l ON l.uuid = g.league_id
 WHERE o.game_mode = 1 -- Only CORRESPONDENCE games
     AND (
@@ -211,7 +241,14 @@ ORDER BY g.id
 `
 
 type ListActiveCorrespondenceGamesForUserRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -238,7 +275,14 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 	for rows.Next() {
 		var i ListActiveCorrespondenceGamesForUserRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -264,10 +308,16 @@ func (q *Queries) ListActiveCorrespondenceGamesForUser(ctx context.Context, user
 }
 
 const listActiveCorrespondenceGamesForUserAndLeague = `-- name: ListActiveCorrespondenceGamesForUserAndLeague :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 WHERE o.league_id = $1::uuid
     AND o.game_mode = 1 -- Only CORRESPONDENCE games
     AND (
@@ -283,7 +333,14 @@ type ListActiveCorrespondenceGamesForUserAndLeagueParams struct {
 }
 
 type ListActiveCorrespondenceGamesForUserAndLeagueRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -308,7 +365,14 @@ func (q *Queries) ListActiveCorrespondenceGamesForUserAndLeague(ctx context.Cont
 	for rows.Next() {
 		var i ListActiveCorrespondenceGamesForUserAndLeagueRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -370,15 +434,28 @@ func (q *Queries) ListActiveCorrespondenceGamesWithBotOnTurn(ctx context.Context
 
 const listActiveGames = `-- name: ListActiveGames :many
 
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 WHERE o.game_mode != 1 -- Exclude CORRESPONDENCE games
 ORDER BY g.id
 `
 
 type ListActiveGamesRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -408,7 +485,14 @@ func (q *Queries) ListActiveGames(ctx context.Context) ([]ListActiveGamesRow, er
 	for rows.Next() {
 		var i ListActiveGamesRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -429,9 +513,12 @@ func (q *Queries) ListActiveGames(ctx context.Context) ([]ListActiveGamesRow, er
 }
 
 const listActiveRealTimeGamesForAdjudication = `-- name: ListActiveRealTimeGamesForAdjudication :many
-SELECT g.uuid, g.started, g.player_on_turn, g.timers, g.game_request, g.type, g.created_at, g.quickdata, g.tournament_id
+SELECT g.uuid, g.started, g.player_on_turn, g.timers, g.game_request, g.type, g.created_at, g.tournament_id,
+    u0.uuid AS player0_uuid, u1.uuid AS player1_uuid
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 WHERE o.game_mode != 1 -- Exclude CORRESPONDENCE games
 ORDER BY g.id
 `
@@ -444,8 +531,9 @@ type ListActiveRealTimeGamesForAdjudicationRow struct {
 	GameRequest  entity.GameRequest
 	Type         pgtype.Int4
 	CreatedAt    pgtype.Timestamptz
-	Quickdata    entity.Quickdata
 	TournamentID pgtype.Text
+	Player0Uuid  string
+	Player1Uuid  string
 }
 
 func (q *Queries) ListActiveRealTimeGamesForAdjudication(ctx context.Context) ([]ListActiveRealTimeGamesForAdjudicationRow, error) {
@@ -465,8 +553,9 @@ func (q *Queries) ListActiveRealTimeGamesForAdjudication(ctx context.Context) ([
 			&i.GameRequest,
 			&i.Type,
 			&i.CreatedAt,
-			&i.Quickdata,
 			&i.TournamentID,
+			&i.Player0Uuid,
+			&i.Player1Uuid,
 		); err != nil {
 			return nil, err
 		}
@@ -513,16 +602,29 @@ func (q *Queries) ListActiveRealtimeGamesWithBotOnTurn(ctx context.Context) ([]p
 }
 
 const listActiveTournamentGames = `-- name: ListActiveTournamentGames :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 WHERE o.tournament_id = $1::text
     AND o.game_mode != 1 -- Exclude CORRESPONDENCE games
 ORDER BY g.id
 `
 
 type ListActiveTournamentGamesRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -543,7 +645,14 @@ func (q *Queries) ListActiveTournamentGames(ctx context.Context, tournamentID st
 	for rows.Next() {
 		var i ListActiveTournamentGamesRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -564,10 +673,16 @@ func (q *Queries) ListActiveTournamentGames(ctx context.Context, tournamentID st
 }
 
 const listCorrespondenceTimeoutCandidates = `-- name: ListCorrespondenceTimeoutCandidates :many
-SELECT g.quickdata, g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
+    COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
+    u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
+    COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
+    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
+JOIN users u0 ON u0.id = o.player0_id
+JOIN users u1 ON u1.id = o.player1_id
 LEFT JOIN leagues l ON l.uuid = g.league_id
 WHERE o.game_mode = 1 -- Only CORRESPONDENCE games
     AND o.started
@@ -584,7 +699,14 @@ ORDER BY g.id
 `
 
 type ListCorrespondenceTimeoutCandidatesRow struct {
-	Quickdata        entity.Quickdata
+	Player0Uuid      string
+	Player0Username  string
+	Player0Bot       bool
+	Player0Rating    string
+	Player1Uuid      string
+	Player1Username  string
+	Player1Bot       bool
+	Player1Rating    string
 	Uuid             pgtype.Text
 	Started          pgtype.Bool
 	TournamentData   entity.TournamentData
@@ -624,7 +746,14 @@ func (q *Queries) ListCorrespondenceTimeoutCandidates(ctx context.Context, nowMs
 	for rows.Next() {
 		var i ListCorrespondenceTimeoutCandidatesRow
 		if err := rows.Scan(
-			&i.Quickdata,
+			&i.Player0Uuid,
+			&i.Player0Username,
+			&i.Player0Bot,
+			&i.Player0Rating,
+			&i.Player1Uuid,
+			&i.Player1Username,
+			&i.Player1Bot,
+			&i.Player1Rating,
 			&i.Uuid,
 			&i.Started,
 			&i.TournamentData,
@@ -773,6 +902,7 @@ INSERT INTO ongoing_games (
     game_mode, game_type, tournament_id,
     league_id, season_id, league_division_id,
     score0, score1, tiles_played0, tiles_played1, tiles_unplayed,
+    player0_rating, player0_provisional, player1_rating, player1_provisional,
     created_at, updated_at
 ) VALUES (
     $1, $2, $3,
@@ -788,6 +918,7 @@ INSERT INTO ongoing_games (
     $14, $15, $16,
     $17, $18, $19,
     $20, $21, $22, $23, $24,
+    $25, $26, $27, $28,
     now(), now()
 )
 ON CONFLICT (game_uuid) DO UPDATE SET
@@ -798,6 +929,14 @@ ON CONFLICT (game_uuid) DO UPDATE SET
     tiles_played0 = EXCLUDED.tiles_played0,
     tiles_played1 = EXCLUDED.tiles_played1,
     tiles_unplayed = EXCLUDED.tiles_unplayed,
+    -- The ratings are the game's from when it was made: kept, but filled in
+    -- for a row made before they were.
+    player0_provisional = CASE WHEN ongoing_games.player0_rating IS NULL
+        THEN EXCLUDED.player0_provisional ELSE ongoing_games.player0_provisional END,
+    player0_rating = COALESCE(ongoing_games.player0_rating, EXCLUDED.player0_rating),
+    player1_provisional = CASE WHEN ongoing_games.player1_rating IS NULL
+        THEN EXCLUDED.player1_provisional ELSE ongoing_games.player1_provisional END,
+    player1_rating = COALESCE(ongoing_games.player1_rating, EXCLUDED.player1_rating),
     on_turn = EXCLUDED.on_turn,
     timers = EXCLUDED.timers,
     meta_events = EXCLUDED.meta_events,
@@ -844,6 +983,10 @@ type UpsertOngoingGameParams struct {
 	TilesPlayed0       int16
 	TilesPlayed1       int16
 	TilesUnplayed      int16
+	Player0Rating      pgtype.Int2
+	Player0Provisional pgtype.Bool
+	Player1Rating      pgtype.Int2
+	Player1Provisional pgtype.Bool
 }
 
 // The single write path for a live game's row.
@@ -893,6 +1036,10 @@ func (q *Queries) UpsertOngoingGame(ctx context.Context, arg UpsertOngoingGamePa
 		arg.TilesPlayed0,
 		arg.TilesPlayed1,
 		arg.TilesUnplayed,
+		arg.Player0Rating,
+		arg.Player0Provisional,
+		arg.Player1Rating,
+		arg.Player1Provisional,
 	)
 	return err
 }

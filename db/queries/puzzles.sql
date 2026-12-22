@@ -18,7 +18,7 @@ WHERE puzzles.id IS NULL
     )
     -- 0: none, 5: aborted, 7: canceled
     AND game_end_reason not in (0, 5, 7)
-    AND NOT (quickdata @> '{"pi": [{"is_bot": true}]}'::jsonb)
+    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (games.player0_id, games.player1_id) AND u.internal_bot)
     AND type = 0
 
     ORDER BY games.id DESC

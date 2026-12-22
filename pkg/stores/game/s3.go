@@ -153,9 +153,8 @@ func (h *HistoryArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game)
 }
 
 // assembleHistory builds a GameHistory proto from the stored turn rows plus
-// metadata from the entity.Game. It does not read g.History() except for two
-// transitional fields (RealName and LastKnownRacks) that have no other source
-// in the current schema; those reads are removed in Phase 4.
+// metadata from the entity.Game: its request, and from its history as loaded
+// its players, last known racks and final scores.
 func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb.GameHistory, error) {
 	events := make([]*macondopb.GameEvent, len(turns))
 	for i, t := range turns {
@@ -167,32 +166,24 @@ func assembleHistory(g *entity.Game, turns []models.GetGameTurnsRow) (*macondopb
 		events[i] = evt
 	}
 
-	// Transitional: RealName and LastKnownRacks come from the bytea history
-	// because they have no dedicated columns/quickdata fields yet.
+	// The players, last known racks and final scores are the game's as it
+	// was loaded.
 	storedHistory := g.History()
-	players := make([]*macondopb.PlayerInfo, len(g.Quickdata.PlayerInfo))
-	for i, pi := range g.Quickdata.PlayerInfo {
-		var realName string
-		if storedHistory != nil && i < len(storedHistory.Players) {
-			realName = storedHistory.Players[i].RealName
-		}
-		players[i] = &macondopb.PlayerInfo{
-			Nickname: pi.Nickname,
-			UserId:   pi.UserId,
-			RealName: realName,
-		}
+	if storedHistory == nil {
+		return nil, fmt.Errorf("no history")
 	}
-	var lastKnownRacks []string
-	if storedHistory != nil {
-		lastKnownRacks = storedHistory.LastKnownRacks
+	players := make([]*macondopb.PlayerInfo, len(storedHistory.Players))
+	for i, p := range storedHistory.Players {
+		players[i] = &macondopb.PlayerInfo{Nickname: p.Nickname, UserId: p.UserId, RealName: p.RealName}
 	}
+	lastKnownRacks := storedHistory.LastKnownRacks
 
 	h := historyHeader(g, players)
 	h.Uid = g.GameID()
 	h.Events = events
 	h.LastKnownRacks = lastKnownRacks
 	h.PlayState = macondopb.PlayState_GAME_OVER
-	h.FinalScores = g.Quickdata.FinalScores
+	h.FinalScores = storedHistory.FinalScores
 	h.Winner = int32(g.WinnerIdx)
 	return h, nil
 }

@@ -467,7 +467,7 @@ DO UPDATE SET
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games
@@ -478,7 +478,7 @@ ORDER BY created_at;
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games g

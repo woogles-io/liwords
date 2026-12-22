@@ -210,9 +210,10 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			LIMIT $2 OFFSET $3
 		)
 		SELECT rm.game_uuid, rm.creator_uuid, u.username,
-			rm.private_broadcast, g.quickdata, g.game_request, rm.created_at
+			rm.private_broadcast, gd.document->'players', g.game_request, rm.created_at
 		FROM recent_meta rm
 		JOIN games g ON g.uuid = rm.game_uuid
+		JOIN game_documents gd ON gd.game_id = rm.game_uuid
 		JOIN users u ON u.uuid = rm.creator_uuid
 		ORDER BY rm.created_at DESC
 		`
@@ -233,9 +234,10 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			LIMIT $3 OFFSET $4
 		)
 		SELECT rm.game_uuid, rm.creator_uuid, 'dummyusername',
-			rm.private_broadcast, g.quickdata, g.game_request, rm.created_at
+			rm.private_broadcast, gd.document->'players', g.game_request, rm.created_at
 		FROM recent_meta rm
 		JOIN games g ON g.uuid = rm.game_uuid
+		JOIN game_documents gd ON gd.game_id = rm.game_uuid
 		ORDER BY rm.created_at DESC
 		`
 		if rows, err = s.dbPool.Query(ctx, query, editorID, !unfinished, limit, offset); err != nil {
@@ -255,15 +257,16 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 		var creatorUUID string
 		var creatorUsername string
 		var private bool
-		var quickdata *entity.Quickdata
+		var docPlayers []documentPlayer
 		var gameRequest entity.GameRequest
 		var created time.Time
 
-		if err := rows.Scan(&uuid, &creatorUUID, &creatorUsername, &private, &quickdata, &gameRequest, &created); err != nil {
+		if err := rows.Scan(&uuid, &creatorUUID, &creatorUsername, &private, &docPlayers, &gameRequest, &created); err != nil {
 			return nil, err
 		}
-		if quickdata == nil {
-			continue // although this shouldn't happen
+		players := make([]*ipc.PlayerInfo, len(docPlayers))
+		for i, p := range docPlayers {
+			players[i] = &ipc.PlayerInfo{UserId: p.UserID, Nickname: p.Nickname, FullName: p.RealName}
 		}
 
 		// Get lexicon from game request
@@ -278,7 +281,7 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			CreatorUsername: creatorUsername,
 			Private:         private,
 			Finished:        !unfinished,
-			Players:         quickdata.PlayerInfo,
+			Players:         players,
 			Lexicon:         lexicon,
 			Variant:         annotatedGameVariant(gameRequest.GameRequest),
 			Created:         created,
@@ -303,4 +306,12 @@ func (s *DBStore) RemoveGameFromAllCollections(ctx context.Context, gameID strin
 
 func (s *DBStore) GetGameOwner(ctx context.Context, gameUUID string) (models.GetGameOwnerRow, error) {
 	return s.queries.GetGameOwner(ctx, gameUUID)
+}
+
+// documentPlayer is a player as an annotated game's document (protojson)
+// keeps it: the names its listings show.
+type documentPlayer struct {
+	Nickname string `json:"nickname"`
+	RealName string `json:"realName"`
+	UserID   string `json:"userId"`
 }

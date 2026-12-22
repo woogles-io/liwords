@@ -10,7 +10,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/woogles-io/liwords/pkg/entity"
 )
 
 const addComment = `-- name: AddComment :one
@@ -66,10 +65,15 @@ func (q *Queries) DeleteCommentNoAuthorSpecified(ctx context.Context, id uuid.UU
 
 const getCommentsForAllGames = `-- name: GetCommentsForAllGames :many
 SELECT game_comments.id, games.uuid as game_uuid, users.uuid as user_uuid,
-    users.username, event_number, edited_at, comment, quickdata
+    users.username, event_number, edited_at, comment,
+    -- The players' names, from the game's document (real names where it has
+    -- them): comments are on annotated games.
+    COALESCE(NULLIF(gd.document->'players'->0->>'realName', ''), gd.document->'players'->0->>'nickname', '')::text AS player0_name,
+    COALESCE(NULLIF(gd.document->'players'->1->>'realName', ''), gd.document->'players'->1->>'nickname', '')::text AS player1_name
 FROM game_comments
 JOIN games on game_comments.game_id = games.id
 JOIN users on game_comments.author_id = users.id
+LEFT JOIN game_documents gd ON gd.game_id = games.uuid
 ORDER BY game_comments.created_at DESC
 LIMIT $1 OFFSET $2
 `
@@ -87,7 +91,8 @@ type GetCommentsForAllGamesRow struct {
 	EventNumber int32
 	EditedAt    pgtype.Timestamptz
 	Comment     string
-	Quickdata   entity.Quickdata
+	Player0Name string
+	Player1Name string
 }
 
 func (q *Queries) GetCommentsForAllGames(ctx context.Context, arg GetCommentsForAllGamesParams) ([]GetCommentsForAllGamesRow, error) {
@@ -107,7 +112,8 @@ func (q *Queries) GetCommentsForAllGames(ctx context.Context, arg GetCommentsFor
 			&i.EventNumber,
 			&i.EditedAt,
 			&i.Comment,
-			&i.Quickdata,
+			&i.Player0Name,
+			&i.Player1Name,
 		); err != nil {
 			return nil, err
 		}
@@ -121,10 +127,15 @@ func (q *Queries) GetCommentsForAllGames(ctx context.Context, arg GetCommentsFor
 
 const getCommentsForCollectionGames = `-- name: GetCommentsForCollectionGames :many
 SELECT game_comments.id, games.uuid as game_uuid, users.uuid as user_uuid,
-    users.username, event_number, edited_at, comment, quickdata
+    users.username, event_number, edited_at, comment,
+    -- The players' names, from the game's document (real names where it has
+    -- them): comments are on annotated games.
+    COALESCE(NULLIF(gd.document->'players'->0->>'realName', ''), gd.document->'players'->0->>'nickname', '')::text AS player0_name,
+    COALESCE(NULLIF(gd.document->'players'->1->>'realName', ''), gd.document->'players'->1->>'nickname', '')::text AS player1_name
 FROM game_comments
 JOIN games on game_comments.game_id = games.id
 JOIN users on game_comments.author_id = users.id
+LEFT JOIN game_documents gd ON gd.game_id = games.uuid
 JOIN collection_games cg on games.uuid = cg.game_id
 JOIN collections c on cg.collection_id = c.id
 WHERE c.uuid = $1
@@ -146,7 +157,8 @@ type GetCommentsForCollectionGamesRow struct {
 	EventNumber int32
 	EditedAt    pgtype.Timestamptz
 	Comment     string
-	Quickdata   entity.Quickdata
+	Player0Name string
+	Player1Name string
 }
 
 func (q *Queries) GetCommentsForCollectionGames(ctx context.Context, arg GetCommentsForCollectionGamesParams) ([]GetCommentsForCollectionGamesRow, error) {
@@ -166,7 +178,8 @@ func (q *Queries) GetCommentsForCollectionGames(ctx context.Context, arg GetComm
 			&i.EventNumber,
 			&i.EditedAt,
 			&i.Comment,
-			&i.Quickdata,
+			&i.Player0Name,
+			&i.Player1Name,
 		); err != nil {
 			return nil, err
 		}

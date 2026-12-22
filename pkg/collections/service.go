@@ -3,7 +3,6 @@ package collections
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -19,7 +18,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/collections_service"
 	commentspb "github.com/woogles-io/liwords/rpc/api/proto/comments_service"
-	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 type CollectionsService struct {
@@ -590,11 +588,8 @@ func (cs *CollectionsService) GetCommentsForCollectionGames(ctx context.Context,
 
 	return lo.Map(comments, func(c models.GetCommentsForCollectionGamesRow, idx int) *commentspb.GameComment {
 		gameMeta := map[string]string{}
-		if c.Quickdata.PlayerInfo != nil {
-			playerNames := lo.Map(c.Quickdata.PlayerInfo, func(p *ipc.PlayerInfo, idx int) string {
-				return p.FullName
-			})
-			gameMeta["players"] = strings.Join(playerNames, " vs ")
+		if c.Player0Name != "" || c.Player1Name != "" {
+			gameMeta["players"] = c.Player0Name + " vs " + c.Player1Name
 		}
 		return &commentspb.GameComment{
 			CommentId:   c.ID.String(),

@@ -595,7 +595,7 @@ func TestRatingsWaitForClickHouse(t *testing.T) {
 type panicQueries struct{ Queries }
 
 func (e *env) backfill() *Backfill {
-	return &Backfill{Q: e.q, CH: e.ch, WGL: cfg.WGLConfig(), Stats: true, RatingsV1: true,
+	return &Backfill{Q: e.q, CH: e.ch, WGL: cfg.WGLConfig(), Stats: true,
 		Batch: 2, Workers: 2, Every: 1}
 }
 
@@ -604,8 +604,8 @@ func (e *env) gameID(t *testing.T, uuid string) int32 {
 }
 
 // The backfill writes every older rated game's stats from its history
-// bytea, and the v1 ratings quickdata kept for those rated before the
-// switch, in batches finishing out of order; running again changes nothing.
+// bytea, in batches finishing out of order; running again changes nothing.
+// It writes no ratings.
 func TestBackfill(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
@@ -641,39 +641,19 @@ func TestBackfill(t *testing.T) {
 	is.Equal(p.Skipped["no-players"], 1)
 	is.Equal(p.Games, 8) // b1-b5, v2, v2time and noquick; not the casual one
 	is.Equal(p.Skipped["casual"], 1)
-	is.Equal(p.Skipped["ratings:unrated"], 2) // the casual game, and noplayers's quickdata keeps none
-	is.Equal(p.Skipped["ratings:v2"], 2)      // v2, and v2time: rated when it ended
-	is.Equal(p.Ratings, 10)                   // two per game rated before the switch
+	is.Equal(p.Ratings, 0)
 	for i := 1; i < len(reports); i++ {
 		is.True(reports[i].Through > reports[i-1].Through) // in order
 	}
 	is.Equal(e.chCount(t, `SELECT count() FROM player_games FINAL`), uint64(16))
 
-	// Ratings as quickdata kept them, by its players: b2's games row has them
-	// the other way round.
-	var r []struct {
-		UserID uint32    `ch:"user_id"`
-		Before float32   `ch:"rating_before"`
-		After  float32   `ch:"rating_after"`
-		Key    string    `ch:"rating_key"`
-		RD     *float32  `ch:"rd_after"`
-		TS     time.Time `ch:"ts"`
-	}
-	is.NoErr(e.ch.Select(e.ctx, &r, `SELECT user_id, rating_before, rating_after, rating_key, rd_after, ts
-		FROM rating_history FINAL WHERE game_uuid = 'b2' AND system_version = 1 ORDER BY rating_before`))
-	is.Equal(len(r), 2)
-	is.Equal(r[0].UserID, uint32(e.ids["alice-uuid"]))
-	is.Equal([2]float32{r[0].Before, r[0].After}, [2]float32{1500.5, 1510.5})
-	is.Equal(r[0].Key, "CSW19.classic.regular")
-	is.True(r[0].RD == nil)
-	is.True(r[0].TS.Equal(before)) // when it ended, not its last move
 	rows := e.playerGames(t, "b2")
 	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"]))
 
 	_, err = e.backfill().Run(e.ctx, 0, last, nil)
 	is.NoErr(err)
 	is.Equal(e.chCount(t, `SELECT count() FROM player_games FINAL`), uint64(16))
-	is.Equal(e.chCount(t, `SELECT count() FROM rating_history FINAL`), uint64(10))
+	is.Equal(e.chCount(t, `SELECT count() FROM rating_history FINAL`), uint64(0))
 }
 
 // A run resumes after an id; a sample takes one game in Every; a dry run

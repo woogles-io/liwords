@@ -1032,7 +1032,7 @@ const getLeagueGames = `-- name: GetLeagueGames :many
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games
@@ -1055,7 +1055,6 @@ type GetLeagueGamesRow struct {
 	LoserIdx         pgtype.Int4
 	History          []byte
 	Stats            entity.Stats
-	Quickdata        entity.Quickdata
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -1093,7 +1092,6 @@ func (q *Queries) GetLeagueGames(ctx context.Context, leagueDivisionID pgtype.UU
 			&i.LoserIdx,
 			&i.History,
 			&i.Stats,
-			&i.Quickdata,
 			&i.TournamentData,
 			&i.TournamentID,
 			&i.ReadyFlag,
@@ -1119,7 +1117,7 @@ const getLeagueGamesByStatus = `-- name: GetLeagueGamesByStatus :many
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
+    winner_idx, loser_idx, history, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games g
@@ -1149,7 +1147,6 @@ type GetLeagueGamesByStatusRow struct {
 	LoserIdx         pgtype.Int4
 	History          []byte
 	Stats            entity.Stats
-	Quickdata        entity.Quickdata
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -1186,7 +1183,6 @@ func (q *Queries) GetLeagueGamesByStatus(ctx context.Context, arg GetLeagueGames
 			&i.LoserIdx,
 			&i.History,
 			&i.Stats,
-			&i.Quickdata,
 			&i.TournamentData,
 			&i.TournamentID,
 			&i.ReadyFlag,

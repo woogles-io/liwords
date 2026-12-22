@@ -174,6 +174,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		Stats:          &g.Stats,
 		MetaEvents:     &g.MetaEvents,
 		Quickdata:      &g.Quickdata,
+		StartRatings:   [2]string{row.Player0StartRating, row.Player1StartRating},
 		CreatedAt:      g.CreatedAt.Time,
 		Type:           pb.GameType(g.Type.Int32),
 		DBID:           uint(g.ID),
@@ -311,8 +312,6 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		return nil, err
 	}
 
-	mdata := g.Quickdata
-
 	gamereq := &g.GameRequest
 
 	timefmt := safeTimeControlFromGameReq(gamereq, id)
@@ -339,9 +338,9 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 	}
 
 	info := &pb.GameInfoResponse{
-		Players:             mdata.PlayerInfo,
+		Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 		GameEndReason:       gameEndReason,
-		Scores:              mdata.FinalScores,
+		Scores:              finalScores(g.Player0Score, g.Player1Score),
 		Winner:              winner,
 		TimeControlName:     string(timefmt),
 		CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -474,7 +473,6 @@ func recentGameInfos(games []models.GetRecentGamesByUserIdRow) *pb.GameInfoRespo
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -502,9 +500,9 @@ func recentGameInfos(games []models.GetRecentGamesByUserIdRow) *pb.GameInfoRespo
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -628,7 +626,6 @@ func (s *DBStore) GetRecentTourneyGames(ctx context.Context, tourneyID string, n
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentTourneyGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -656,9 +653,9 @@ func (s *DBStore) GetRecentTourneyGames(ctx context.Context, tourneyID string, n
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -706,7 +703,6 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentCorrespondenceGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -747,9 +743,9 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -1145,14 +1141,13 @@ func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (
 			return nil, err
 		}
 		for _, g := range games {
-			mdata := g.Quickdata
 			trdata := g.TournamentData
 
 			// Get the GameRequest from the entity
 			gamereq := &g.GameRequest
 
 			info := &pb.GameInfoResponse{
-				Players:             mdata.PlayerInfo,
+				Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 				GameId:              g.Uuid.String,
 				GameRequest:         gamereq.GameRequest,
 				Type:                pb.GameType_NATIVE, // Default type for active games
@@ -1169,14 +1164,13 @@ func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (
 			return nil, err
 		}
 		for _, g := range games {
-			mdata := g.Quickdata
 			trdata := g.TournamentData
 
 			// Get the GameRequest from the entity
 			gamereq := &g.GameRequest
 
 			info := &pb.GameInfoResponse{
-				Players:             mdata.PlayerInfo,
+				Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 				GameId:              g.Uuid.String,
 				GameRequest:         gamereq.GameRequest,
 				Type:                pb.GameType_NATIVE, // Default type for active games
@@ -1202,14 +1196,13 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 	}
 
 	for _, g := range games {
-		mdata := g.Quickdata
 		trdata := g.TournamentData
 
 		// Get the GameRequest from the entity
 		gamereq := &g.GameRequest
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:              g.Uuid.String,
 			GameRequest:         gamereq.GameRequest,
 			Type:                pb.GameType_NATIVE,
@@ -1248,14 +1241,13 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 	}
 
 	for _, g := range games {
-		mdata := g.Quickdata
 		trdata := g.TournamentData
 
 		// Get the GameRequest from the entity
 		gamereq := &g.GameRequest
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:              g.Uuid.String,
 			GameRequest:         gamereq.GameRequest,
 			Type:                pb.GameType_NATIVE,
@@ -1308,7 +1300,7 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 
 	for _, g := range games {
 		info := &pb.GameInfoResponse{
-			Players:     g.Quickdata.PlayerInfo,
+			Players:     listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:      g.Uuid.String,
 			GameRequest: g.GameRequest.GameRequest,
 			Type:        pb.GameType_NATIVE,
@@ -1569,8 +1561,8 @@ func (s *DBStore) InsertGamePlayers(ctx context.Context, g *entity.Game) error {
 
 	// Extract original request ID for rematch tracking
 	var originalRequestID pgtype.Text
-	if g.Quickdata != nil && g.Quickdata.OriginalRequestId != "" {
-		originalRequestID = pgtype.Text{String: g.Quickdata.OriginalRequestId, Valid: true}
+	if g.GameReq != nil && g.GameReq.GameRequest != nil && g.GameReq.OriginalRequestId != "" {
+		originalRequestID = pgtype.Text{String: g.GameReq.OriginalRequestId, Valid: true}
 	}
 
 	// Get scores directly from the game object
@@ -1619,4 +1611,28 @@ func (s *DBStore) InsertGamePlayers(ctx context.Context, g *entity.Game) error {
 		UpdatedAt:         pgtype.Timestamptz{Time: g.LastUpdatedAt, Valid: true},
 		GameMode:          gameMode,
 	})
+}
+
+// listedPlayers is a listed game's two players, in the history's order (the
+// first to move first), as they are now: names from users, not the game's
+// snapshot. rating is the rating the game shows, for a live one; a finished
+// game shows none.
+func listedPlayers(uuid0, name0 string, bot0 bool, rating0 string,
+	uuid1, name1 string, bot1 bool, rating1 string) []*pb.PlayerInfo {
+	// Always two: callers read Players[0] and [1], even for a game with no
+	// players recorded anywhere.
+	return []*pb.PlayerInfo{
+		{UserId: uuid0, Nickname: name0, IsBot: bot0, Rating: rating0, First: true},
+		{UserId: uuid1, Nickname: name1, IsBot: bot1, Rating: rating1},
+	}
+}
+
+// finalScores is a finished game's scores, as game_players keeps them (the
+// official ones: a league penalty changes them), or none for a game without
+// game_players rows (cancelled, or annotated). An aborted game has them.
+func finalScores(score0, score1 pgtype.Int4) []int32 {
+	if !score0.Valid || !score1.Valid {
+		return nil
+	}
+	return []int32{score0.Int32, score1.Int32}
 }
