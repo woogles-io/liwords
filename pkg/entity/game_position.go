@@ -173,18 +173,23 @@ func (g *Game) AddFinalScoresToHistory() {
 	}
 }
 
-// BagEmpty is whether the game's bag is empty, as its position says. A game
-// without a position says it isn't.
-func (g *Game) BagEmpty() bool {
-	return g.Referee != nil && g.Referee.State != nil && g.Referee.State.TilesRemaining() == 0
-}
-
-// RacksSecret is whether a live game's racks are kept from its spectators:
-// a correspondence or league game's, while its bag has tiles. A second
-// account watching would otherwise show a player the opponent's rack. Once
-// the bag is empty nothing is secret -- each player can tell the other's
-// rack from the board, their own rack and the distribution -- so spectators
-// see the racks, as in any other game.
-func (g *Game) RacksSecret() bool {
-	return (g.IsCorrespondence() || g.LeagueID != nil) && !g.BagEmpty()
+// RackSizes is how many tiles each player holds: from the position, or for a
+// game without one, from the history's last known racks.
+func (g *Game) RackSizes() [2]int32 {
+	var sizes [2]int32
+	if g.Referee != nil && g.Referee.State != nil {
+		for p := range sizes {
+			sizes[p] = int32(len(g.Referee.State.Rack(p)))
+		}
+		return sizes
+	}
+	if g.history == nil || len(g.history.LastKnownRacks) < len(sizes) {
+		return sizes
+	}
+	for p := range sizes {
+		if mls, err := tilemapping.ToMachineLetters(g.history.LastKnownRacks[p], g.Alphabet()); err == nil {
+			sizes[p] = int32(len(mls))
+		}
+	}
+	return sizes
 }

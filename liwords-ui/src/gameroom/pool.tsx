@@ -70,6 +70,9 @@ function getPoolCount(
 type Props = {
   omitCard?: boolean;
   tilesHidden?: boolean;
+  // With tiles hidden, how many tiles both racks hold together, when the
+  // server says (GameHistoryRefresher.hiddenRackSizes).
+  hiddenRackTotal?: number;
   pool: poolType;
   poolFormat: PoolFormatType;
   setPoolFormat: (format: PoolFormatType) => void;
@@ -186,9 +189,13 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
     // receives blanked racks -- the pool is every unseen tile, both players'
     // racks plus the bag, so it can't be split into "in bag": subtracting one
     // 7-tile rack is meaningless when the viewer holds no rack of their own.
-    // Report the unseen total, which matches the tiles listed below. A player
+    // Report the unseen total, which matches the tiles listed below -- or,
+    // when the server says how many tiles the racks hold, the bag. A player
     // always has their own rack, so this branch never applies to them.
-    title = `${singularCount(unseen, "tile", "tiles")} unseen`;
+    title =
+      props.hiddenRackTotal === undefined
+        ? `${singularCount(unseen, "tile", "tiles")} unseen`
+        : `${singularCount(Math.max(unseen - props.hiddenRackTotal, 0), "tile", "tiles")} in bag`;
   } else if (inbag === 0) {
     title = `Opponent has ${singularCount(unseen, "tile", "tiles")}`;
   } else {

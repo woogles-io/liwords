@@ -321,3 +321,43 @@ it("tests deduplication of event", () => {
   expect(newState.pool[20]).toBe(5); // T
   expect(newState.onturn).toBe(1);
 });
+
+// A spectator of a game whose racks are hidden is told how many tiles each
+// player holds; the count stays through a move until the next history says
+// otherwise, and a history without counts clears it.
+it("keeps a hidden game's rack counts", () => {
+  const state = startingGameState(StandardEnglishAlphabet, [], "");
+  const hidden = historyRefresher();
+  hidden.history!.lastKnownRacks = ["", ""];
+  hidden.hiddenRackSizes = [7, 6];
+  const s1 = GameReducer(state, {
+    actionType: ActionType.RefreshHistory,
+    payload: hidden,
+  });
+  expect(s1.hiddenRackSizes).toStrictEqual([7, 6]);
+  expect(s1.players[0].currentRack).toStrictEqual([]);
+
+  const s2 = GameReducer(s1, {
+    actionType: ActionType.AddGameEvent,
+    payload: create(ServerGameplayEventSchema, {
+      event: create(GameEventSchema, {
+        type: GameEvent_Type.TILE_PLACEMENT_MOVE,
+        playerIndex: 0,
+        cumulative: 26,
+        row: 7,
+        column: 3,
+        position: "8D",
+        playedTiles: "DEPICT",
+        score: 26,
+      }),
+      gameId: "game42",
+    }),
+  });
+  expect(s2.hiddenRackSizes).toStrictEqual([7, 6]);
+
+  const s3 = GameReducer(s2, {
+    actionType: ActionType.RefreshHistory,
+    payload: historyRefresher(),
+  });
+  expect(s3.hiddenRackSizes).toBeUndefined();
+});

@@ -41,9 +41,8 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 		}
 		myPlayerIndex := playerIndexFromUserID(userID, subevt.History.Players)
 		if myPlayerIndex == -1 {
-			// User not found in game — spectator or auth issue. Censor racks
-			// for correspondence and league games while their bag has tiles
-			// (RacksSecret), and for private-analysis tournaments.
+			// User not found in game — spectator or auth issue.
+			// Censor racks for league games and private-analysis tournaments.
 			game, err := gs.Get(context.Background(), subevt.History.Uid)
 			shouldCensor := false
 			if err != nil {
@@ -51,7 +50,7 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 				shouldCensor = true
 			} else if game != nil {
 				if game.IsCorrespondence() || game.LeagueID != nil {
-					shouldCensor = game.RacksSecret()
+					shouldCensor = true
 				} else if game.TournamentData != nil && game.TournamentData.Id != "" && ts != nil {
 					private, err := ts.PrivateAnalysis(context.Background(), game.TournamentData.Id)
 					if err != nil {
@@ -63,14 +62,12 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt 
 			}
 
 			if shouldCensor {
-				for _, evt := range cloned.History.Events {
-					evt.Rack = ""
-					if evt.Type == macondopb.GameEvent_EXCHANGE {
-						evt.Exchanged = ""
-					}
+				// No racks, but how many tiles each player holds.
+				var sizes [2]int32
+				if game != nil {
+					sizes = game.RackSizes()
 				}
-				cloned.History.LastKnownRacks[0] = ""
-				cloned.History.LastKnownRacks[1] = ""
+				entity.CensorHistoryRacks(cloned, sizes)
 			}
 
 			return entity.WrapEvent(cloned, pb.MessageType_GAME_HISTORY_REFRESHER), nil

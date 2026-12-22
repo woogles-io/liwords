@@ -188,6 +188,10 @@ message GameHistoryRefresher {
   int32 time_bank_player2 = 7;
   // Initial time bank for correspondence games, in minutes (similar to max_overtime_minutes)
   int32 initial_time_bank_minutes = 8;
+  // When the racks are hidden from this viewer (a spectator of a
+  // correspondence, league or private-analysis game), how many tiles each
+  // player holds, in the history's player order. Empty otherwise.
+  repeated int32 hidden_rack_sizes = 9;
 }
 
 // A GameDocumentEvent should eventually replace the GameHistoryRefresher. For

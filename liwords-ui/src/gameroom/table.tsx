@@ -1579,6 +1579,10 @@ export const Table = React.memo((props: Props) => {
             pool={examinableGameContext?.pool}
             currentRack={sortedRack}
             tilesHidden={!us && !gameDone && sortedRack.length === 0}
+            hiddenRackTotal={examinableGameContext?.hiddenRackSizes?.reduce(
+              (a, b) => a + b,
+              0,
+            )}
             poolFormat={poolFormat}
             setPoolFormat={setPoolFormat}
             alphabet={alphabet}

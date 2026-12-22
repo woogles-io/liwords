@@ -19,37 +19,34 @@ type oneGame struct {
 
 func (s oneGame) Get(context.Context, string) (*entity.Game, error) { return s.g, nil }
 
-// A spectator of a correspondence game sees no racks while its bag has
-// tiles, and both once it is empty: each player can then tell the other's
-// rack anyway. A player always sees only their own. A real-time game shows
-// its spectators the racks throughout.
-func TestSpectatorRacksOnceTheBagIsEmpty(t *testing.T) {
+// A spectator joining a correspondence game gets its history without racks,
+// but with how many tiles each player holds; a player gets their own rack
+// and no counts. A real-time game's spectators get the racks.
+func TestSpectatorJoinGetsRackCounts(t *testing.T) {
 	is := is.New(t)
 	ctx, _, st, users := readyTestSetup(t)
 
-	racks := func(g *entity.Game, viewer string) []string {
+	sanitized := func(g *entity.Game, viewer string) *pb.GameHistoryRefresher {
 		out, err := sanitize(st.UserStore, oneGame{g: g}, nil,
 			entity.WrapEvent(g.HistoryRefresherEvent(), pb.MessageType_GAME_HISTORY_REFRESHER), viewer)
 		is.NoErr(err)
-		return out.Event.(*pb.GameHistoryRefresher).History.LastKnownRacks
+		return out.Event.(*pb.GameHistoryRefresher)
 	}
-	full := func(r []string) bool { return len(r) == 2 && r[0] != "" && r[1] != "" }
 
 	corres := readyTestGame(t, ctx, st, users, pb.GameMode_CORRESPONDENCE)
-	is.True(!corres.BagEmpty())
-	is.True(corres.RacksSecret())
-	is.Equal(racks(corres, "spectator"), []string{"", ""})
-	mine := racks(corres, users[0].UUID)
-	is.True(mine[0] != "" && mine[1] == "")
+	spec := sanitized(corres, "spectator")
+	is.Equal(spec.History.LastKnownRacks, []string{"", ""})
+	is.Equal(spec.HiddenRackSizes, []int32{7, 7})
+	mine := sanitized(corres, users[0].UUID)
+	is.True(mine.History.LastKnownRacks[0] != "" && mine.History.LastKnownRacks[1] == "")
+	is.Equal(len(mine.HiddenRackSizes), 0)
 
-	is.NoErr(corres.Referee.State.SetBagCounts(nil)) // the bag empties
-	is.True(corres.BagEmpty())
-	is.True(!corres.RacksSecret())
-	is.True(full(racks(corres, "spectator")))
-	mine = racks(corres, users[0].UUID)
-	is.True(mine[0] != "" && mine[1] == "") // a player still gets only their own
+	// Fewer tiles on a rack: the count says so.
+	is.NoErr(corres.Referee.State.SetRack(1, corres.Referee.State.Rack(1)[:4]))
+	is.Equal(sanitized(corres, "spectator").HiddenRackSizes, []int32{7, 4})
 
 	realtime := readyTestGame(t, ctx, st, users, pb.GameMode_REAL_TIME)
-	is.True(!realtime.RacksSecret())
-	is.True(full(racks(realtime, "spectator")))
+	spec = sanitized(realtime, "spectator")
+	is.True(spec.History.LastKnownRacks[0] != "" && spec.History.LastKnownRacks[1] != "")
+	is.Equal(len(spec.HiddenRackSizes), 0)
 }
