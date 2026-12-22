@@ -218,13 +218,21 @@ func (j *Job) export(ctx context.Context, games []*game, counts map[string]int) 
 		if !j.exportReady() {
 			continue // its tables are being made; the next run exports
 		}
-		archived, err := j.archived(ctx, g.row)
-		if err != nil {
-			j.fail(ctx, g, "fetch", err)
-			counts["fetchFailed"]++
-			continue
+		p, t, why, err := j.stats.Rows(g.row)
+		if err == nil && why == "no-history" {
+			// Neither turn rows nor a bytea: its S3 copy, read only for a
+			// game that would have stats (not one skipped as casual or
+			// aborted).
+			archived, ferr := j.archived(ctx, g.row)
+			if ferr != nil {
+				j.fail(ctx, g, "fetch", ferr)
+				counts["fetchFailed"]++
+				continue
+			}
+			if archived != nil {
+				p, t, why, err = j.stats.RowsFrom(g.row, archived)
+			}
 		}
-		p, t, why, err := j.stats.RowsFrom(g.row, archived)
 		if err != nil {
 			j.fail(ctx, g, "stats", err)
 			counts["statsFailed"]++
