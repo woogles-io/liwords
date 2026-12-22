@@ -638,7 +638,7 @@ WHERE g.league_division_id = $1
 -- Every game of a division that is in progress or finished (not aborted or
 -- canceled), for the cross-table. Finished games take their scores from
 -- game_players; games in progress take theirs, and the tiles left, from their
--- ongoing row, or their turn rows if it doesn't have them yet.
+-- ongoing row.
 SELECT
     g.uuid AS game_uuid,
     u0.uuid AS player0_uuid,
@@ -648,9 +648,7 @@ SELECT
     g.player_on_turn,
     COALESCE(gp0.score, 0)::INT AS player0_score,
     COALESCE(gp1.score, 0)::INT AS player1_score,
-    o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed,
-    (CASE WHEN g.game_end_reason = 0 AND o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
-    COALESCE(o.letter_distribution, '')::text AS letter_distribution
+    o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed
 FROM games g
 LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
 INNER JOIN users u0 ON g.player0_id = u0.id
@@ -742,11 +740,8 @@ SELECT
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
     g.player_on_turn,
-    -- The running scores and tiles, from the ongoing row; the turn rows only
-    -- for a game whose row doesn't have them yet.
+    -- The running scores and tiles, from the ongoing row.
     o.score0, o.score1, o.tiles_played0, o.tiles_played1, o.tiles_unplayed,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
-    o.letter_distribution,
     g.timers,
     g.game_request
 FROM ongoing_games o

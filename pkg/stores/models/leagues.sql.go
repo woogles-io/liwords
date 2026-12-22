@@ -473,9 +473,7 @@ SELECT
     g.player_on_turn,
     COALESCE(gp0.score, 0)::INT AS player0_score,
     COALESCE(gp1.score, 0)::INT AS player1_score,
-    o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed,
-    (CASE WHEN g.game_end_reason = 0 AND o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
-    COALESCE(o.letter_distribution, '')::text AS letter_distribution
+    o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed
 FROM games g
 LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
 INNER JOIN users u0 ON g.player0_id = u0.id
@@ -487,26 +485,24 @@ WHERE g.league_division_id = $1::uuid
 `
 
 type GetDivisionCrosstableGamesRow struct {
-	GameUuid           pgtype.Text
-	Player0Uuid        string
-	Player1Uuid        string
-	GameEndReason      pgtype.Int4
-	WinnerIdx          pgtype.Int4
-	PlayerOnTurn       pgtype.Int4
-	Player0Score       int32
-	Player1Score       int32
-	LiveScore0         pgtype.Int4
-	LiveScore1         pgtype.Int4
-	TilesUnplayed      pgtype.Int2
-	TurnEvents         [][]byte
-	LetterDistribution string
+	GameUuid      pgtype.Text
+	Player0Uuid   string
+	Player1Uuid   string
+	GameEndReason pgtype.Int4
+	WinnerIdx     pgtype.Int4
+	PlayerOnTurn  pgtype.Int4
+	Player0Score  int32
+	Player1Score  int32
+	LiveScore0    pgtype.Int4
+	LiveScore1    pgtype.Int4
+	TilesUnplayed pgtype.Int2
 }
 
 // Exclude CANCELLED
 // Every game of a division that is in progress or finished (not aborted or
 // canceled), for the cross-table. Finished games take their scores from
 // game_players; games in progress take theirs, and the tiles left, from their
-// ongoing row, or their turn rows if it doesn't have them yet.
+// ongoing row.
 func (q *Queries) GetDivisionCrosstableGames(ctx context.Context, divisionID uuid.UUID) ([]GetDivisionCrosstableGamesRow, error) {
 	rows, err := q.db.Query(ctx, getDivisionCrosstableGames, divisionID)
 	if err != nil {
@@ -528,8 +524,6 @@ func (q *Queries) GetDivisionCrosstableGames(ctx context.Context, divisionID uui
 			&i.LiveScore0,
 			&i.LiveScore1,
 			&i.TilesUnplayed,
-			&i.TurnEvents,
-			&i.LetterDistribution,
 		); err != nil {
 			return nil, err
 		}
@@ -1660,11 +1654,8 @@ SELECT
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
     g.player_on_turn,
-    -- The running scores and tiles, from the ongoing row; the turn rows only
-    -- for a game whose row doesn't have them yet.
+    -- The running scores and tiles, from the ongoing row.
     o.score0, o.score1, o.tiles_played0, o.tiles_played1, o.tiles_unplayed,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
-    o.letter_distribution,
     g.timers,
     g.game_request
 FROM ongoing_games o
@@ -1684,25 +1675,23 @@ type GetPlayerSeasonInProgressGamesParams struct {
 }
 
 type GetPlayerSeasonInProgressGamesRow struct {
-	GameUuid           pgtype.Text
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	Player0ID          pgtype.Int4
-	Player1ID          pgtype.Int4
-	Player0Uuid        string
-	Player0Username    string
-	Player1Uuid        string
-	Player1Username    string
-	PlayerOnTurn       pgtype.Int4
-	Score0             pgtype.Int4
-	Score1             pgtype.Int4
-	TilesPlayed0       pgtype.Int2
-	TilesPlayed1       pgtype.Int2
-	TilesUnplayed      pgtype.Int2
-	TurnEvents         [][]byte
-	LetterDistribution string
-	Timers             entity.Timers
-	GameRequest        entity.GameRequest
+	GameUuid        pgtype.Text
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	Player0ID       pgtype.Int4
+	Player1ID       pgtype.Int4
+	Player0Uuid     string
+	Player0Username string
+	Player1Uuid     string
+	Player1Username string
+	PlayerOnTurn    pgtype.Int4
+	Score0          int32
+	Score1          int32
+	TilesPlayed0    int16
+	TilesPlayed1    int16
+	TilesUnplayed   int16
+	Timers          entity.Timers
+	GameRequest     entity.GameRequest
 }
 
 // Get in-progress games for a specific player in a season
@@ -1731,8 +1720,6 @@ func (q *Queries) GetPlayerSeasonInProgressGames(ctx context.Context, arg GetPla
 			&i.TilesPlayed0,
 			&i.TilesPlayed1,
 			&i.TilesUnplayed,
-			&i.TurnEvents,
-			&i.LetterDistribution,
 			&i.Timers,
 			&i.GameRequest,
 		); err != nil {

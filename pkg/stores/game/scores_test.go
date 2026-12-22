@@ -3,45 +3,10 @@ package game
 import (
 	"testing"
 
-	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/woogles-io/liwords/pkg/stores/user"
 )
-
-// Without the ongoing row's progress, a listing reads the turn rows: each
-// player's score is their last event's cumulative, and rows may be binary or,
-// for old ones, protojson.
-func TestProgressFromTurnsScores(t *testing.T) {
-	is := is.New(t)
-	bin := func(e *macondopb.GameEvent) []byte {
-		b, err := proto.Marshal(e)
-		is.NoErr(err)
-		return b
-	}
-	js := func(e *macondopb.GameEvent) []byte {
-		b, err := protojson.Marshal(e)
-		is.NoErr(err)
-		return b
-	}
-	rows := [][]byte{
-		js(&macondopb.GameEvent{PlayerIndex: 0, Cumulative: 30}),
-		bin(&macondopb.GameEvent{PlayerIndex: 1, Cumulative: 24}),
-		bin(&macondopb.GameEvent{PlayerIndex: 0, Cumulative: 71}),
-	}
-	scores := func(rows [][]byte) [2]int32 {
-		p, err := ProgressFromTurns(rows, nil)
-		is.NoErr(err)
-		return p.Scores
-	}
-	is.Equal(scores(rows), [2]int32{71, 24})
-	is.Equal(scores(rows[:1]), [2]int32{30, 0}) // player 1 hasn't moved
-	is.Equal(scores(nil), [2]int32{0, 0})
-	_, err := ProgressFromTurns([][]byte{rows[0], []byte("not an event")}, nil)
-	is.True(err != nil)
-}
 
 type progressRow struct {
 	s0, s1     *int32
@@ -59,9 +24,7 @@ func readProgress(t *testing.T, gstore *DBStore, id string) progressRow {
 }
 
 // A save writes the game's progress to its ongoing row, and the
-// correspondence list reads it there: with the history bytea unreadable, with
-// the row's progress cleared (the turn rows instead), and after the fill
-// gives it back.
+// correspondence list reads it there, with the history bytea unreadable.
 func TestOngoingProgress(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
@@ -104,24 +67,14 @@ func TestOngoingProgress(t *testing.T) {
 	is.Equal(scores[mover], want)
 	is.Equal(scores[1-mover], int32(0))
 
-	// A row without progress (before its first save since the columns): the
-	// list reads the turn rows instead, and gets the same.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE ongoing_games SET score0 = NULL, score1 = NULL, tiles_played0 = NULL,
-		tiles_played1 = NULL, tiles_unplayed = NULL WHERE game_uuid = $1`, id)
-	is.NoErr(err)
-	is.Equal(listed(), scores)
+	// The columns are NOT NULL: nothing can leave a live game without its
+	// progress.
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE ongoing_games SET score0 = NULL WHERE game_uuid = $1`, id)
+	is.True(err != nil)
 
-	// The fill gives the row back exactly what the save wrote.
-	rep, err := FillOngoingProgress(ctx, gstore.queries, gstore.cfg.WGLConfig(), 10)
-	is.NoErr(err)
-	is.Equal(rep.Filled, 1)
-	is.Equal(readProgress(t, gstore, id), r)
-	// And leaves a row with progress alone, even one it would compute
-	// differently.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE ongoing_games SET score0 = 999 WHERE game_uuid = $1`, id)
-	is.NoErr(err)
-	rep, err = FillOngoingProgress(ctx, gstore.queries, gstore.cfg.WGLConfig(), 10)
-	is.NoErr(err)
-	is.Equal(rep.Read, 0)
-	is.Equal(*readProgress(t, gstore, id).s0, int32(999))
+	// And a save that has no position to take it from refuses, rather than
+	// writing a row without it.
+	g.Referee = nil
+	_, err = ongoingParams(g)
+	is.True(err != nil)
 }

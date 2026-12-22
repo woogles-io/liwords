@@ -186,15 +186,13 @@ WHERE o.game_mode = 1 -- Only CORRESPONDENCE games
 ORDER BY g.id;
 
 -- name: ListActiveCorrespondenceGamesForUser :many
--- Scores come from the ongoing row; its turn rows only for a game whose row
--- doesn't have them yet.
+-- Scores come from the ongoing row, which every save writes.
 SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -214,8 +212,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
     g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
-    o.score0, o.score1,
-    (CASE WHEN o.score0 IS NULL THEN (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx) FROM game_turns t WHERE t.game_uuid = g.uuid) END)::bytea[] AS turn_events
+    o.score0, o.score1
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 JOIN users u0 ON u0.id = o.player0_id
@@ -331,21 +328,3 @@ JOIN users u0 ON u0.id = o.player0_id
 JOIN users u1 ON u1.id = o.player1_id
 WHERE o.game_mode != 1 -- Exclude CORRESPONDENCE games
   AND o.started;
-
--- name: ListOngoingWithoutProgress :many
--- Live games whose ongoing row has no progress yet, with their turn rows, for
--- cmd/fill-ongoing-progress.
-SELECT o.game_uuid, o.letter_distribution,
-    (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
-       FROM game_turns t WHERE t.game_uuid = o.game_uuid)::bytea[] AS turn_events
-FROM ongoing_games o
-WHERE o.score0 IS NULL AND o.game_uuid > @after::text
-ORDER BY o.game_uuid
-LIMIT @max_games;
-
--- name: SetOngoingProgress :execrows
--- Only a row still without progress: a save since the turn rows were read
--- wrote its own, which is newer.
-UPDATE ongoing_games SET score0 = @score0, score1 = @score1, tiles_played0 = @tiles_played0,
-    tiles_played1 = @tiles_played1, tiles_unplayed = @tiles_unplayed
-WHERE game_uuid = @game_uuid AND score0 IS NULL;

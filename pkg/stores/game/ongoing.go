@@ -128,19 +128,12 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		divisionID = pgtype.UUID{Bytes: *g.LeagueDivisionID, Valid: true}
 	}
 
-	// The game's progress, for the listings. A game always has a position
-	// here (Get and creation build one); without it the columns stay NULL
-	// and the listings read the turn rows.
-	var score0, score1 pgtype.Int4
-	var played0, played1, unplayed pgtype.Int2
-	if g.Referee != nil && g.Referee.Rules != nil && g.Referee.Rules.LetterDistribution != nil && g.History() != nil {
-		pr := ProgressFromEvents(g.History().Events, g.Referee.Rules.LetterDistribution)
-		score0 = pgtype.Int4{Int32: pr.Scores[0], Valid: true}
-		score1 = pgtype.Int4{Int32: pr.Scores[1], Valid: true}
-		played0 = pgtype.Int2{Int16: int16(pr.TilesPlayed[0]), Valid: true}
-		played1 = pgtype.Int2{Int16: int16(pr.TilesPlayed[1]), Valid: true}
-		unplayed = pgtype.Int2{Int16: int16(pr.TilesUnplayed), Valid: true}
+	// The game's progress, for the listings. A live game always has a
+	// position here: Get and creation build one, or fail.
+	if g.Referee == nil || g.Referee.Rules == nil || g.Referee.Rules.LetterDistribution == nil || hist == nil {
+		return p, fmt.Errorf("game: %s has no position to take its progress from", g.GameID())
 	}
+	pr := ProgressFromEvents(hist.Events, g.Referee.Rules.LetterDistribution)
 
 	return models.UpsertOngoingGameParams{
 		GameUuid: g.GameID(),
@@ -166,11 +159,11 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		// that SetReady owns it. The upsert never rewrites it.
 		Started: g.Started,
 
-		Score0:        score0,
-		Score1:        score1,
-		TilesPlayed0:  played0,
-		TilesPlayed1:  played1,
-		TilesUnplayed: unplayed,
+		Score0:        pr.Scores[0],
+		Score1:        pr.Scores[1],
+		TilesPlayed0:  int16(pr.TilesPlayed[0]),
+		TilesPlayed1:  int16(pr.TilesPlayed[1]),
+		TilesUnplayed: int16(pr.TilesUnplayed),
 
 		Player0Rating:      startRating(g.StartRatings[0]),
 		Player0Provisional: provisional(g.StartRatings[0]),
