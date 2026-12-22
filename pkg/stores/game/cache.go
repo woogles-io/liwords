@@ -119,7 +119,7 @@ func NewCache(backing backingStore) *Cache {
 		//  when a new game is created/ended.
 		// Problem: this won't work for distributed nodes. Once we
 		// add multiple nodes we should probably have a Redis cache for a
-		// few things (especially game quickdata).
+		// few things.
 		activeGamesTTL: time.Second * 5,
 	}
 	return c

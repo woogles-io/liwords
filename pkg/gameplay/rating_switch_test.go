@@ -34,7 +34,6 @@ func TestPausedRatingsSkipRating(t *testing.T) {
 	ended, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
 	is.NoErr(err)
 	is.Equal(ended.GameEndReason, pb.GameEndReason_RESIGNED)
-	is.Equal(len(ended.Quickdata.NewRatings), 0)
 
 	u, err = gs.stores.UserStore.GetByUUID(ctx, jesse)
 	is.NoErr(err)
@@ -51,7 +50,8 @@ func TestPausedRatingsSkipRating(t *testing.T) {
 }
 
 // A rated game's rating changes go to the ratings outbox with the ratings,
-// for the rating history: one row per player, as quickdata records them.
+// for the rating history: one row per player, the new rating the one their
+// profile now keeps.
 func TestRatedGameEndFillsTheRatingOutbox(t *testing.T) {
 	is := is.New(t)
 	gs := setupNewGame(func(gr *pb.GameRequest) { gr.RatingMode = pb.RatingMode_RATED })
@@ -69,7 +69,6 @@ func TestRatedGameEndFillsTheRatingOutbox(t *testing.T) {
 	after := time.Now()
 	ended, err := gs.stores.GameStore.Get(ctx, gs.g.GameID())
 	is.NoErr(err)
-	is.Equal(len(ended.Quickdata.NewRatings), 2)
 
 	rows, err := gs.stores.DBPool.Query(ctx, `SELECT u.uuid, o.system_version, o.rating_key, o.lexicon,
 		o.rating_before, o.rating_after, o.ended_at FROM rating_outbox o JOIN users u ON u.id = o.user_id
@@ -90,8 +89,10 @@ func TestRatedGameEndFillsTheRatingOutbox(t *testing.T) {
 		got[uuid] = [2]float64{b, a}
 	}
 	is.Equal(len(got), 2)
-	for i, p := range ended.History().Players {
-		is.Equal(got[p.UserId], [2]float64{ended.Quickdata.OriginalRatings[i], ended.Quickdata.NewRatings[i]})
+	for _, p := range ended.History().Players {
+		u, err := gs.stores.UserStore.GetByUUID(ctx, p.UserId)
+		is.NoErr(err)
+		is.Equal(got[p.UserId][1], u.Profile.Ratings.Data[key].Rating)
 	}
 	is.True(got[jesse][1] < got[jesse][0]) // the one who resigned lost points
 

@@ -222,7 +222,6 @@ func createAnnotatedGameDoc(
 		return nil, err
 	}
 
-	qd := &entity.Quickdata{PlayerInfo: playersInfo}
 	g.CreatedAt = timestamppb.Now()
 
 	// Create a legacy game request. Sadly, we need this for now in order to
@@ -246,7 +245,7 @@ func createAnnotatedGameDoc(
 		OriginalRequestId:  "dummy",
 	}
 
-	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g.Uid, true, qd, greq); err != nil {
+	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g.Uid, true, greq); err != nil {
 		return nil, err
 	}
 	if err = gameStore.SetDocument(ctx, g); err != nil {
@@ -409,17 +408,7 @@ func (gs *OMGWordsService) PatchGameDocument(ctx context.Context, req *connect.R
 		return nil, err
 	}
 
-	err = gs.metadataStore.UpdateAnnotatedGameQuickdata(
-		ctx, gid, &entity.Quickdata{
-			PlayerInfo: lo.Map(req.Msg.Document.Players,
-				func(p *ipc.GameDocument_MinimalPlayerInfo, idx int) *ipc.PlayerInfo {
-					return &ipc.PlayerInfo{
-						UserId:   p.UserId,
-						Nickname: p.Nickname,
-						FullName: p.RealName,
-					}
-				}),
-		})
+	err = gs.metadataStore.TouchAnnotatedGame(ctx, gid)
 	if err != nil {
 		return nil, err
 	}

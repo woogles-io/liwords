@@ -112,9 +112,8 @@ func (f *FakeNower) Sleep(t int64) {
 	f.fakeMeow += t
 }
 
-// Quickdata represents data that we might need quick access to, for the purposes
-// of aggregating large numbers of games rapidly. This should get saved in
-// its own blob in the store, as opposed to being buried within a game history.
+// Quickdata is games.quickdata's JSON, which is no longer read or written:
+// it stays only as the column's type until the column is dropped.
 type Quickdata struct {
 	OriginalRequestId string           `json:"o"`
 	FinalScores       []int32          `json:"s"`
@@ -291,7 +290,6 @@ type Game struct {
 	ChangeHook chan<- *EventWrapper
 	nower      Nower
 
-	Quickdata *Quickdata
 	// StartRatings are the players' ratings as the game shows them, from
 	// when it was made (ongoing_games keeps them while it is live).
 	StartRatings   [2]string
@@ -395,9 +393,8 @@ func NewGame(hist *macondopb.GameHistory, ref *Referee, req *pb.GameRequest) *Ga
 			MaxOvertime:      mom,
 			IncrementSeconds: inc,
 		},
-		GameReq:   &GameRequest{req},
-		nower:     &GameTimer{},
-		Quickdata: &Quickdata{},
+		GameReq: &GameRequest{req},
+		nower:   &GameTimer{},
 	}
 }
 

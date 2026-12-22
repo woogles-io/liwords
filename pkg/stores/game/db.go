@@ -173,7 +173,6 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		PlayerDBIDs:    [2]uint{uint(g.Player0ID.Int32), uint(g.Player1ID.Int32)},
 		Stats:          &g.Stats,
 		MetaEvents:     &g.MetaEvents,
-		Quickdata:      &g.Quickdata,
 		StartRatings:   [2]string{row.Player0StartRating, row.Player1StartRating},
 		CreatedAt:      g.CreatedAt.Time,
 		Type:           pb.GameType(g.Type.Int32),
@@ -794,7 +793,6 @@ func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
 		LoserIdx:         r.LoserIdx,
 		History:          r.History,
 		Stats:            r.Stats,
-		Quickdata:        r.Quickdata,
 		TournamentData:   r.TournamentData,
 		TournamentID:     r.TournamentID,
 		ReadyFlag:        r.ReadyFlag,
@@ -852,7 +850,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
 		History:          hist,
 		Stats:            safeDerefStats(g.Stats),
-		Quickdata:        safeDerefQuickdata(g.Quickdata),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
 		Uuid:             common.ToPGTypeText(g.GameID()),
@@ -1080,7 +1077,6 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
 		History:          hist,
 		Stats:            safeDerefStats(g.Stats),
-		Quickdata:        safeDerefQuickdata(g.Quickdata),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
 		ReadyFlag:        pgtype.Int8{Int64: 0, Valid: true}, // Default to 0
@@ -1120,7 +1116,6 @@ func (s *DBStore) CreateRaw(ctx context.Context, g *entity.Game, gt pb.GameType)
 	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
 		Uuid:          common.ToPGTypeText(g.Uid()),
 		History:       hist,
-		Quickdata:     safeDerefQuickdata(g.Quickdata),
 		Timers:        g.Timers,
 		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
@@ -1499,13 +1494,6 @@ func safeDerefStats(stats *entity.Stats) entity.Stats {
 		return *stats
 	}
 	return entity.Stats{} // Return zero value if nil
-}
-
-func safeDerefQuickdata(quickdata *entity.Quickdata) entity.Quickdata {
-	if quickdata != nil {
-		return *quickdata
-	}
-	return entity.Quickdata{} // Return zero value if nil
 }
 
 func safeDerefTournamentData(tournamentData *entity.TournamentData) entity.TournamentData {

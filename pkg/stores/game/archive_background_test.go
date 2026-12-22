@@ -73,9 +73,6 @@ func TestArchiveInBackgroundReturnsAtOnceAndWaitWaits(t *testing.T) {
 		Lexicon: "NWL20",
 		Rules:   &pb.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english"},
 	})
-	g.Quickdata = &entity.Quickdata{PlayerInfo: []*pb.PlayerInfo{
-		{Nickname: "one", UserId: "u1"}, {Nickname: "two", UserId: "u2"},
-	}}
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
 	g.CreatedAt = time.Date(2026, 10, 30, 0, 0, 0, 0, time.UTC)
 	g.History().Uid = "bgArchive1"

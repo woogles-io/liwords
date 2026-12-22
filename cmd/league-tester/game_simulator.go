@@ -182,10 +182,6 @@ func simulateSingleGame(ctx context.Context, allStores *stores.Stores, gameUUID 
 		entGame.AddFinalScoresToHistory()
 	}
 
-	// Copy final scores to Quickdata (like performEndgameDuties does)
-	// This is required for the UI to display scores correctly
-	entGame.Quickdata.FinalScores = entGame.History().FinalScores
-
 	// Save the game to the database
 	err = allStores.GameStore.Set(ctx, entGame)
 	if err != nil {

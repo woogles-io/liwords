@@ -243,8 +243,6 @@ func newBotvBotPuzzleGame(mcg *macondogame.Game, lexicon, letterdistribution str
 	g.Started = true
 	uuid := shortuuid.New()
 	g.GameEndReason = ipc.GameEndReason_STANDARD
-	g.Quickdata.FinalScores = []int32{int32(mcg.PointsFor(0)), int32(mcg.PointsFor(1))}
-	g.Quickdata.PlayerInfo = []*ipc.PlayerInfo{&common.DefaultPlayerOneInfo, &common.DefaultPlayerTwoInfo}
 	// add a fake uuid for each user
 	g.History().Players[0].UserId = common.DefaultPlayerOneInfo.UserId
 	g.History().Players[1].UserId = common.DefaultPlayerTwoInfo.UserId

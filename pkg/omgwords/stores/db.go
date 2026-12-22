@@ -56,7 +56,7 @@ func (s *DBStore) Disconnect() {
 }
 
 func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, gameUUID string,
-	private bool, quickdata *entity.Quickdata, req *ipc.GameRequest) error {
+	private bool, req *ipc.GameRequest) error {
 	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
@@ -79,14 +79,13 @@ func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, g
 	}
 	// Also insert it into the old games table. We will need to migrate this.
 	_, err = tx.Exec(ctx, `
-	INSERT INTO games (created_at, updated_at, uuid, type, quickdata, game_request)
-	VALUES (NOW(), NOW(), $1, $2, $3, $4)
-	`, gameUUID, ipc.GameType_ANNOTATED, quickdata, jsonReq)
+	INSERT INTO games (created_at, updated_at, uuid, type, game_request)
+	VALUES (NOW(), NOW(), $1, $2, $3)
+	`, gameUUID, ipc.GameType_ANNOTATED, jsonReq)
 	if err != nil {
 		return err
 	}
-	// All other fields are blank. We will update the quickdata field with
-	// necessary metadata
+	// All other fields are blank: the players are in the game's document.
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -94,10 +93,12 @@ func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, g
 	return nil
 }
 
-func (s *DBStore) UpdateAnnotatedGameQuickdata(ctx context.Context, uuid string, quickdata *entity.Quickdata) error {
+// TouchAnnotatedGame marks an annotated game as just changed (its games row's
+// updated_at), as the editor's latest-game lookup orders by it.
+func (s *DBStore) TouchAnnotatedGame(ctx context.Context, uuid string) error {
 	_, err := s.dbPool.Exec(ctx, `
-		UPDATE games SET quickdata = $1, updated_at = NOW()
-		WHERE uuid = $2`, quickdata, uuid)
+		UPDATE games SET updated_at = NOW()
+		WHERE uuid = $1`, uuid)
 	if err != nil {
 		return err
 	}
@@ -127,8 +128,6 @@ func (s *DBStore) DeleteAnnotatedGame(ctx context.Context, uuid string) error {
 	if err != nil {
 		return err
 	}
-	// All other fields are blank. We will update the quickdata field with
-	// necessary metadata
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
