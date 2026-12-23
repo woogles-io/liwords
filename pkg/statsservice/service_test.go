@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -492,6 +493,7 @@ func TestSearchWord(t *testing.T) {
 	e.play("HastyBot", "w0", now.AddDate(0, 0, -1), 4, "MUZJIKS", 120, nil)
 	e.play("carol", "hook", now.AddDate(0, 0, -1), 5, "AT", 20, func(t *gamestats.Turn) { t.WordsFormed = []string{"AT", "MUZJIKS"} })
 	e.play("bob", "es", now.AddDate(0, 0, -1), 1, "[CH]I[RR]O", 20, nil)
+	e.play("bob", "ca", now.AddDate(0, 0, -1), 1, "NUL·LA", 20, nil)
 	// The same play written twice, not merged yet.
 	e.play("bob", "w0", now.AddDate(0, 0, -1), 3, "MUZJIKS", 100, nil)
 
@@ -529,6 +531,7 @@ func TestSearchWord(t *testing.T) {
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "MUZJIKS", Username: "carol"})), 1) // as a hook
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "MUZJIKS", Lexicon: "NWL23"})), 0)
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "chirro"})), 1)
+	is.Equal(len(one(&pb.SearchWordRequest{Word: "nul·la"})), 1)
 
 	for _, bad := range []*pb.SearchWordRequest{{Word: "A"}, {Word: "A%B"}, {Word: "CAT", Cursor: "x"}} {
 		_, err := e.s.SearchWord(e.ctx, connect.NewRequest(bad))
@@ -589,4 +592,15 @@ func TestUnavailableWithoutClickHouse(t *testing.T) {
 	e.s.ch = nil
 	_, err := e.s.GetPlayerSummary(e.anon, connect.NewRequest(&pb.PlayerSummaryRequest{Username: "alice"}))
 	is.Equal(code(err), connect.CodeUnavailable)
+}
+
+func TestCheckPool(t *testing.T) {
+	is := is.New(t)
+	for _, ok := range []string{"", "CSW19.classic.regular", "NWL18.classic_super.ultrablitz", "OMGNums.omgnums.corres"} {
+		is.NoErr(checkPool(ok))
+	}
+	for _, bad := range []string{"CSW19", "CSW19.classic", "CSW19.classic.regular.x", "x' OR 1=1 -- ", "CSW19.classic.regular\n",
+		strings.Repeat("A", 21) + ".classic.regular"} {
+		is.Equal(code(checkPool(bad)), connect.CodeInvalidArgument)
+	}
 }

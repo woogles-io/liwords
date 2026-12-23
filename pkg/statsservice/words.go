@@ -62,11 +62,9 @@ func decodeCursor(s string) (month time.Time, before *playCursor, err error) {
 	return month, c.Before, err
 }
 
-// The tiles of more than one letter, which words have in [brackets].
-var (
-	spanishTiles = strings.NewReplacer("CH", "[CH]", "LL", "[LL]", "RR", "[RR]")
-	catalanTiles = strings.NewReplacer("L·L", "[L·L]", "NY", "[NY]", "QU", "[QU]")
-)
+// Spanish words are stored with their two-letter tiles in [brackets], as the
+// letter distribution has them. Catalan's (L·L, NY, QU) have no brackets.
+var spanishTiles = strings.NewReplacer("CH", "[CH]", "LL", "[LL]", "RR", "[RR]")
 
 // spellings are the ways a typed word may be stored.
 func spellings(typed string) ([]string, error) {
@@ -84,10 +82,8 @@ func spellings(typed string) ([]string, error) {
 	if strings.Contains(word, "[") {
 		return out, nil
 	}
-	for _, tiles := range []*strings.Replacer{spanishTiles, catalanTiles} {
-		if w := tiles.Replace(word); w != word {
-			out = append(out, w)
-		}
+	if w := spanishTiles.Replace(word); w != word {
+		out = append(out, w)
 	}
 	return out, nil
 }

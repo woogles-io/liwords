@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"time"
 
 	"connectrpc.com/connect"
@@ -244,8 +245,13 @@ func (s *Service) botIDs(ctx context.Context) ([]uint32, error) {
 	return ids, nil
 }
 
+// A pool is a lexicon, variant and time control, like CSW19.classic.regular.
+var poolShape = regexp.MustCompile(`^[A-Za-z0-9_]{1,20}\.[a-z_]{1,20}\.[a-z_]{1,20}$`)
+
+// checkPool turns away what can't be a pool, before it costs a query and a
+// place in the cache. No pool is fine; callers that need one check for it.
 func checkPool(pool string) error {
-	if len(pool) > 60 {
+	if pool != "" && !poolShape.MatchString(pool) {
 		return apiserver.InvalidArg("no such pool")
 	}
 	return nil
