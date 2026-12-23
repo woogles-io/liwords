@@ -378,3 +378,14 @@
     }
   }
 }
+
+.rating-change {
+  // Under the player cards.
+  order: 4;
+  margin: 12px 0;
+  text-align: center;
+  color: m($gray-extreme);
+  p {
+    margin: 0 0 6px;
+  }
+}

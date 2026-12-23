@@ -14,9 +14,8 @@ import { moderateUser } from "../mod/moderate";
 import { DisplayFlag } from "../shared/display_flag";
 import { useLoginStateStoreContext } from "../store/store";
 import "./profile.scss";
+import "./stats/stats.scss";
 import { BioCard } from "./bio";
-import { lexiconCodeToProfileRatingName } from "../shared/lexica";
-import { VariantIcon } from "../shared/variant_icons";
 import moment from "moment";
 import { GameCard } from "./gameCard";
 import { GamesHistoryCard } from "./games_history";
@@ -39,176 +38,13 @@ import { getGamesAnalysisStatus } from "../gen/api/proto/analysis_service/analys
 import { Badge } from "./badge";
 import { DisplayUserOrganizations } from "./organizations";
 import { useBriefProfile } from "../utils/brief_profiles";
+import { Window } from "../gen/api/proto/stats_service/stats_service_pb";
+import { AggregateStatsCard } from "./stats/aggregate_stats";
+import { GameRatings } from "./stats/game_ratings";
+import { HeadToHeadCard } from "./stats/head_to_head";
+import { PoolName } from "./stats/pool_name";
+import { type ProfileRatings, usePlayerSummary } from "./stats/queries";
 const { screenSizeTablet } = variables;
-
-type Rating = {
-  r: number;
-  rd: number;
-  v: number;
-  ts: number;
-};
-
-type ProfileRatings = { [variant: string]: Rating };
-
-type StatItem = {
-  n?: string; // name
-  t: number; // total
-  a?: Array<number>; // averages
-};
-
-type Stats = {
-  i1: string; // us
-  i2: string; // opp
-  d1: { [key: string]: StatItem }; // us
-  d2: { [key: string]: StatItem }; // opp
-  n: Array<StatItem>; // notable
-};
-
-type ProfileStats = {
-  [variant: string]: Stats;
-};
-
-type VariantCardProps = {
-  variant: string;
-  ratings: Rating | null;
-  stats: Stats;
-};
-
-const VariantCard = React.memo((props: VariantCardProps) => {
-  const { ratings, stats, variant } = props;
-  const gamesPlayed = stats.d1.Games.t;
-  const rating = ratings?.r.toFixed(0);
-  const highGame = stats.d1["High Game"].t;
-  const averageGame = (stats.d1["Score"].t / gamesPlayed).toFixed(0);
-  const averageTurn = (stats.d1["Score"].t / stats.d1["Turns"].t).toFixed(0);
-  const bestPlay = stats.d1["High Turn"].t.toFixed(0);
-  const bingos = stats.d1["Bingos"].t.toFixed(0);
-  const lastPlayed =
-    ratings?.ts && moment(new Date(ratings?.ts * 1000)).format("MMM DD, YYYY");
-  return (
-    <Card className="variant-stats" title={variantToName(variant)}>
-      {rating && <h3 className="rating">{rating}</h3>}
-      {rating && <p className="rating-date">on {lastPlayed}</p>}
-      {gamesPlayed && (
-        <h4 className="stat-item">
-          {gamesPlayed}
-          <span className="label">games played</span>
-        </h4>
-      )}
-      {averageGame && (
-        <h4 className="stat-item">
-          {averageGame}
-          <span className="label">average game</span>
-        </h4>
-      )}
-      {averageTurn && (
-        <h4 className="stat-item">
-          {averageTurn}
-          <span className="label">average play</span>
-        </h4>
-      )}
-      {highGame && (
-        <h4 className="stat-item">
-          {highGame}
-          <span className="label">high game</span>
-        </h4>
-      )}
-      {bestPlay && (
-        <h4 className="stat-item">
-          {bestPlay}
-          <span className="label">best play</span>
-        </h4>
-      )}
-      {bingos && (
-        <h4 className="stat-item">
-          {bingos}
-          <span className="label">bingos</span>
-        </h4>
-      )}
-    </Card>
-  );
-});
-
-type AggregateStatsProps = {
-  stats: ProfileStats | null;
-};
-
-const AggregateStatsCard = React.memo((props: AggregateStatsProps) => {
-  const mergeStats = (statsMaps: { [key: string]: StatItem }[]) => {
-    const ret: { [key: string]: StatItem } = {};
-    statsMaps.forEach((s) => {
-      for (const k in s) {
-        if (ret[k]) {
-          ret[k] = { t: s[k].t + ret[k].t };
-        } else {
-          ret[k] = { t: s[k].t };
-        }
-      }
-    });
-    return ret;
-  };
-  const { stats } = props;
-  if (!stats) {
-    return null;
-  }
-  const player = Object.values(stats).map((a) => a.d1);
-  const totals = mergeStats(player);
-  const gamesPlayed = totals["Games"]?.t || 0;
-  const points = totals["Score"]?.t || 0;
-  const wins = totals["Wins"]?.t || 0;
-  const bingos = totals["Bingos"]?.t || 0;
-  const challenges = totals["Challenges Won"]?.t || 0;
-  const phonies =
-    totals["Challenged Phonies"]?.t + totals["Unchallenged Phonies"]?.t;
-  return (
-    <div className="aggregate-stats">
-      <div className="aggregate-item games">
-        <h4>{gamesPlayed}</h4>
-        <p>games played</p>
-      </div>
-      <div className="aggregate-item win">
-        <h4>{wins}</h4>
-        <p>games won</p>
-      </div>
-      <div className="aggregate-item score">
-        <h4>{points}</h4>
-        <p>points scored</p>
-      </div>
-      <div className="aggregate-item bingos">
-        <h4>{bingos}</h4>
-        <p>bingos played</p>
-      </div>
-      <div className="aggregate-item phonies">
-        <h4>{phonies}</h4>
-        <p>phonies played</p>
-      </div>
-      <div className="aggregate-item challenges">
-        <h4>{challenges}</h4>
-        <p>challenges won</p>
-      </div>
-    </div>
-  );
-});
-
-const variantToName = (variant: string) => {
-  const arr = variant.split(".");
-  let lex = arr[0];
-  lex = lexiconCodeToProfileRatingName(lex);
-
-  const timectrl = {
-    ultrablitz: "Ultra-Blitz!",
-    blitz: "Blitz",
-    rapid: "Rapid",
-    regular: "Regular",
-    corres: arr[1] === "puzzle" ? "Puzzle" : "Correspondence",
-  }[arr[2] as "ultrablitz" | "blitz" | "rapid" | "regular" | "corres"]; // cmon typescript
-
-  return (
-    <>
-      <VariantIcon vcode={arr[1]} /> {`${lex} (${timectrl})`}
-    </>
-  );
-};
 
 export const PlayerProfile = React.memo(() => {
   const gamesPageSize = 24;
@@ -223,7 +59,8 @@ export const PlayerProfile = React.memo(() => {
   const location = useLocation();
   // Show username's profile
   const [ratings, setRatings] = useState<ProfileRatings | null>(null);
-  const [stats, setStats] = useState<ProfileStats | null>(null);
+  const [statsWindow, setStatsWindow] = useState(Window.LAST_100);
+  const summary = usePlayerSummary(username, statsWindow);
   const [userID, setUserID] = useState("");
   // The URL's spelling of the name may differ in case from the account's
   // ("hastybot" for HastyBot); show the account's.
@@ -288,7 +125,6 @@ export const PlayerProfile = React.memo(() => {
         setUserFetched(true);
         setMissingBirthdate(!resp.birthDate);
         setRatings(JSON.parse(resp.ratingsJson).Data);
-        setStats(JSON.parse(resp.statsJson).Data);
         setUserID(resp.userId);
         setCountryCode(resp.countryCode);
         setFullName(resp.fullName);
@@ -551,27 +387,6 @@ export const PlayerProfile = React.memo(() => {
   };
   const avatarEditable = avatarsEditable && viewer === username;
 
-  const variantCards = useMemo(() => {
-    const data = [];
-    for (const variant in stats) {
-      if (stats.hasOwnProperty(variant)) {
-        data.push({
-          variant: variant,
-          ratings: ratings ? ratings[variant] : null,
-          stats: stats[variant],
-        });
-      }
-    }
-    const ret = data
-      .sort((a, b) => {
-        return (b.stats?.d1["Games"]?.t || 0) - (a.stats?.d1["Games"]?.t || 0);
-      })
-      .map((d) => {
-        return <VariantCard key={d.variant} {...d} />;
-      });
-    return ret;
-  }, [ratings, stats]);
-
   const puzzleCards = useMemo(() => {
     const data = [];
     for (const variant in ratings) {
@@ -593,7 +408,7 @@ export const PlayerProfile = React.memo(() => {
       return (
         <Card
           className="puzzle-stats"
-          title={variantToName(v.variant)}
+          title={<PoolName pool={v.variant} />}
           key={v.variant}
         >
           {rating && <h3 className="rating">{rating}</h3>}
@@ -714,26 +529,29 @@ export const PlayerProfile = React.memo(() => {
                 </div>
               )}
             </div>
-            <AggregateStatsCard stats={stats} />
+            <AggregateStatsCard pools={summary.data?.pools} />
           </header>
-          {variantCards?.length > 0 && (
+          {username && (
             <>
-              <h2>Game Ratings</h2>
-              <Carousel
-                arrows
-                className="variant-items"
-                slidesToScroll={eltsPerRow}
-                slidesToShow={eltsPerRow}
-                swipeToSlide
-                swipe
-                infinite={false}
-              >
-                {variantCards}
-                {emptyCards(
-                  variantCards.length,
-                  (n) => n % (n <= eltsPerRow ? eltsPerRow : n) !== 0,
-                )}
-              </Carousel>
+              <GameRatings
+                key={username}
+                username={username}
+                pools={summary.data?.pools}
+                failed={summary.isError}
+                loading={summary.isFetching}
+                ratings={ratings}
+                statsWindow={statsWindow}
+                onWindowChange={setStatsWindow}
+                loggedIn={loginState.loggedIn}
+                eltsPerRow={eltsPerRow}
+              />
+              {loginState.loggedIn && (
+                <HeadToHeadCard
+                  key={`h2h-${username}`}
+                  viewer={loginState.username}
+                  username={shownUsername ?? username}
+                />
+              )}
             </>
           )}
           {!!puzzleCards?.length && (

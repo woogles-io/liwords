@@ -2,8 +2,9 @@
 
 Status: plan (2026-11-24), updated 2026-12-19. Done: step 0 (#2380, #2381:
 `liststats` is gone), the ClickHouse box (`docs/clickhouse_runbook.md`),
-step 1 (schema and client, #2467, live 2026-12-19). In review: step 2
-(`pkg/gamestats`, #2482) and step 3 (the exports and the ratings outbox).
+step 1 (schema and client, #2467, live 2026-12-19), step 2
+(`pkg/gamestats`, #2482), step 3 (the exports and the ratings outbox, #2483),
+step 5 (`StatsService`) and the profile page of step 6.
 Tracks issue #2172 and the stats
 nodes of `docs/mikado/remove-game-caches.dot` (`StatsAudit`,
 `ClickHouseServer`, `StatsWriterToClickhouse`, `StatsBackfill`,
@@ -596,46 +597,51 @@ shows the rating its players saw.
 
 ### Getting rows out: a typed `StatsService`
 
-Replace the `stats_json` string with typed protos on a new connect service:
+Built in `pkg/statsservice` (`api/proto/stats_service/stats_service.proto`).
+Rated games only.
 
-| RPC | Returns |
-|---|---|
-| `GetPlayerSummary(user, filter)` | the numbers of the stats catalog above, for the filter |
-| `GetPlayerHighlights(user, filter)` | the single-game entries, each with its game: biggest comeback, blown leads, high and low game, high turn, best non-bingo play, rarest bingo per length, best win |
-| `GetPlayerSeries(user, filter, bucket = week\|month)` | the same numbers per bucket, for "am I improving" charts |
-| `GetHeadToHead(a, b, filter, last_n)` | record, spread, average scores, the list of games |
-| `GetOpponents(user, filter, min_games)` | record against each opponent, for nemesis and favorite opponent |
-| `GetRatingHistory(user, rating_key, range, system_version?, overlay?)` | points for the graph (default: newest live system), the overlay system's points if asked, `live_from` markers, peak |
-| `GetTournamentStats(tournament_id, division?)` | per player: average score, against, spread, bingos, high game, high play; per division and overall: high game, high play, most bingos, biggest win |
+| RPC | Returns | Login |
+|---|---|---|
+| `GetPlayerSummary` | each rating's numbers, for the profile's cards | all time only |
+| `GetPlayerStats` | one rating's stats: top games and plays, highlights, results, scoring, bingos, challenges, time | all time only |
+| `GetRatingHistory` | the points of each rating system's line, the newest first, with its peak and when it went live | no |
+| `GetPlayerTrends` | a rating's numbers by month | yes |
+| `GetHeadToHead` | the record between two players, by rating, and the latest games | yes |
+| `GetOpponents` | the most played opponents, and the best and worst records | yes |
+| `GetGameRatingChange` | what a finished game did to its players' ratings | yes |
+| `SearchWord` | plays of a word, by one player or anyone, newest first | yes |
+| `GetLeaderboard` | the top ratings, high games or high plays | no |
 
-**Shared `filter`:**
+**Decisions (2026-12-22):**
 
-- period: last 30 days, 3 months or 12 months, or a date range;
-- or last N games: 50, 100 or 500;
-- rating key or lexicon, time control;
-- rated only;
-- opponents: everyone or humans only.
+- "Last 100" is per rating (`CSW24.classic.rapid`), and is the default. All
+  time needs a login.
+- A moderator's stats reset is honored by leaving out the games before it.
+  Suspended players aren't found, and aren't on leaderboards.
+- `SearchWord` goes back a month at a time and stops when the page is full or
+  about 1.5 s have passed; the cursor it returns continues from there. There
+  are no totals: one query over all time takes too long for common words.
+- High-score boards leave out games whose opponent scored under
+  `min_opponent_score`, by default 200, adjustable without a deploy:
+
+  ```sql
+  INSERT INTO config_settings (key, value) VALUES ('config:stats-min-opponent-score', '250')
+  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+  ```
+
+- Players with too many games (the bots) get no play-by-play stats for all
+  time, only for the last 100.
 
 **Guarding the database:**
 
-- The API connects as a read-only ClickHouse user with `max_execution_time`
-  (2 s) and `max_memory_usage` (1 GB) limits.
-- Responses for a finished tournament never change, so they can be cached
-  without expiry.
+- The API's ClickHouse user is limited to 2 s and 800 MB per query.
+- Each API server runs at most 3 stats queries at once; a request that waits
+  over 3 s for its turn is refused.
+- All-time answers are cached for 10 minutes, leaderboards for an hour.
+- Rate limits are in `pkg/ratelimit/rules.go`: one bucket for stats, and a
+  smaller one for `SearchWord`.
 
-**Profile defaults (decided 2026-11-24):**
-
-- "last 100 rated games, all variants", with the dropdowns above;
-- **which games count:** rated games that aren't triple-challenge, as today.
-  Casual and triple-challenge games appear in no stat; the profile shows only
-  how many there are (e.g. "plus 312 casual games");
-- opponents default to everyone, with a "humans only" toggle;
-- a month-over-month chart (average score, win %, rating);
-- on someone else's profile, when logged in: "your record against them, last
-  50 games".
-
-The current lifetime cards can stay as an "All time" choice in the period
-dropdown. Build the new UI in Mantine (`docs/mantine_migration_plan.md`).
+`GetTournamentStats` is still to come.
 
 ### Tournaments, leagues, broadcasts: combine the data, not the mechanisms
 
@@ -722,7 +728,9 @@ Each step is one PR unless noted, and each can ship on its own.
    4. Once background merges finish (`system.merges` is empty), resize back
       to t4g.medium.
 5. **`StatsService`** RPCs, with tests against a ClickHouse container in CI.
-6. **New profile stats UI.** It may take two PRs.
+   Done, with step 6's profile page.
+6. **New profile stats UI**, and the rating change on finished games: done.
+   A `/stats` page for the leaderboards and the word search comes next.
 7. **Tournament stats** endpoint and page. The league admin recalculation moves
    to ClickHouse in the same PR.
 8. **Stop the old writes:**

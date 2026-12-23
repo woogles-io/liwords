@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,6 +25,9 @@ const (
 	// or "paused" (games end without changing ratings). Missing means "1".
 	// See docs/ratings_plan.md.
 	RatingSystemKey = "config:rating-system"
+	// StatsMinOpponentScoreKey is the default of GetLeaderboard's
+	// min_opponent_score (pkg/statsservice). Missing means 200.
+	StatsMinOpponentScoreKey = "config:stats-min-opponent-score"
 )
 
 // DBStore keeps the site settings in Postgres.
@@ -161,4 +165,19 @@ func (s *DBStore) SetAnnouncement(ctx context.Context, linkSearchString string, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// StatsMinOpponentScore is the lowest losing score a game on the high score
+// boards may have; def if it was never set or isn't a number.
+func (s *DBStore) StatsMinOpponentScore(ctx context.Context, def int) (int, error) {
+	v, ok, err := s.get(ctx, StatsMinOpponentScoreKey)
+	if err != nil || !ok {
+		return def, err
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		log.Err(err).Str("value", v).Msg("bad-stats-min-opponent-score")
+		return def, nil
+	}
+	return n, nil
 }
