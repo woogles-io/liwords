@@ -1,0 +1,196 @@
+@use "../../base.scss" as *;
+
+.profile {
+  .game-ratings-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 9px;
+    margin-bottom: 18px;
+    h2 {
+      margin-bottom: 0;
+    }
+  }
+  .variant-stats .pool-details-toggle {
+    // base.scss gives buttons side margins.
+    margin: 12px 0 0;
+  }
+  // Mantine's own is the color of the card in dark mode.
+  .mantine-Switch-input:not(:checked) + .mantine-Switch-track {
+    background-color: m($gray-subtle);
+  }
+  .stats-note {
+    margin: 9px;
+    color: m($gray-medium);
+  }
+  .pool-detail,
+  .head-to-head,
+  .word-search {
+    margin: 0 9px 24px;
+  }
+  .pool-detail {
+    padding: 24px;
+    border-radius: 8px;
+    background: m($card-background);
+    h3 {
+      margin: 0 0 12px;
+    }
+    details {
+      margin-top: 18px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: m($primary-dark);
+    }
+  }
+  .pool-detail-head,
+  .rating-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 9px;
+    margin: 12px 0;
+  }
+  .rating-tooltip {
+    padding: 6px 12px;
+    border: 1px solid m($gray-subtle);
+    border-radius: 4px;
+    background: m($card-background);
+    color: m($gray-extreme);
+    font-size: 14px;
+  }
+  .rating-legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    .key {
+      width: 18px;
+      height: 2px;
+      background: m($primary-dark);
+      &.early {
+        margin-left: 12px;
+        background: repeating-linear-gradient(
+          90deg,
+          m($primary-dark) 0 4px,
+          transparent 4px 7px
+        );
+        opacity: 0.5;
+      }
+      &.old {
+        margin-left: 12px;
+        background: m($gray-medium);
+        opacity: 0.55;
+      }
+    }
+  }
+  .stat-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 24px 36px;
+    margin-top: 12px;
+  }
+  .stat-group-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .stat-group {
+    h4 {
+      margin: 0 0 6px;
+      font-size: 14px;
+      font-weight: 700;
+      color: m($primary-dark);
+    }
+    dl,
+    ol,
+    ul,
+    p {
+      margin: 0;
+    }
+    ul {
+      padding: 0;
+      list-style: none;
+    }
+    ol {
+      padding-left: 1.5em;
+    }
+    dl > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 3px 0;
+      border-bottom: 1px solid m($off-background);
+    }
+    dd {
+      margin: 0;
+      font-weight: 700;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+    &.stacked {
+      dl > div {
+        display: block;
+      }
+      dd {
+        font-weight: 400;
+        text-align: left;
+      }
+    }
+    .when {
+      font-weight: 400;
+      font-size: 12px;
+      color: m($gray-medium);
+    }
+    .h2h-record {
+      font-size: 24px;
+      font-weight: 700;
+      span {
+        font-size: 14px;
+        font-weight: 400;
+      }
+    }
+    .result {
+      display: inline-block;
+      min-width: 3em;
+      text-transform: capitalize;
+    }
+  }
+  .stat-table-scroll {
+    max-height: 420px;
+    margin-top: 12px;
+    overflow: auto;
+  }
+  .stat-table {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+    th,
+    td {
+      padding: 3px 9px;
+      text-align: right;
+      &:first-child {
+        text-align: left;
+      }
+    }
+  }
+  .word-search ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    line-height: 22px;
+    .when {
+      font-size: 12px;
+      color: m($gray-medium);
+    }
+  }
+  .head-to-head form,
+  .word-search form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-top: 18px;
+  }
+}

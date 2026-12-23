@@ -30,6 +30,7 @@ import {
 } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
 import { PlayerCards } from "./player_cards";
+import { RatingChange } from "./rating_change";
 import Pool from "./pool";
 import { encodeToSocketFmt } from "../utils/protobuf";
 import "./scss/gameroom.scss";
@@ -1566,6 +1567,12 @@ export const Table = React.memo((props: Props) => {
             currentUserId={userID}
             canAddTime={canAddTime}
           />
+          {loggedIn &&
+            (gameDone || gameInfo.gameEndReason !== GameEndReason.NONE) &&
+            gameInfo.type === GameType.NATIVE &&
+            gameInfo.gameRequest?.ratingMode === RatingMode.RATED && (
+              <RatingChange key={gameID} gameID={gameID ?? ""} />
+            )}
           <GameInfo
             meta={gameInfo}
             tournamentName={tournamentContext.metadata?.name}

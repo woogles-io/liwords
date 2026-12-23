@@ -1,0 +1,375 @@
+syntax = "proto3";
+package stats_service;
+
+import "google/protobuf/timestamp.proto";
+
+// Stats of finished rated games, from the stats database
+// (docs/stats_redesign_plan.md). Casual and triple-challenge games are in
+// none of them, and a game appears about a minute after it ends.
+//
+// A "pool" is a rating key: lexicon family, variant and time control, e.g.
+// "CSW19.classic.rapid". Games are linked by game_id.
+
+enum Window {
+  LAST_100 = 0; // the last 100 games in each pool
+  ALL_TIME = 1; // needs a login
+  LAST_500 = 2; // the last 500 games in each pool
+}
+
+// A game, from one player's side.
+message GameRef {
+  string game_id = 1;
+  int32 score = 2;
+  int32 opponent_score = 3;
+  Player opponent = 4;
+  google.protobuf.Timestamp ended_at = 5;
+  string pool = 6;
+  string lexicon = 7;
+  string result = 8; // win, loss or draw: the official one
+}
+
+// A play. Its word has [brackets] around tiles of more than one letter.
+message PlayRef {
+  string game_id = 1;
+  string word = 2;
+  int32 score = 3;
+  google.protobuf.Timestamp ended_at = 4; // the game's
+  int32 turn_number = 5;                  // to open the game at, from 1
+}
+
+message Player {
+  string user_id = 1;
+  string username = 2;
+  bool is_bot = 3;
+}
+
+message Record {
+  int32 games = 1;
+  int32 wins = 2;
+  int32 losses = 3;
+  int32 draws = 4;
+}
+
+message PlayerSummaryRequest {
+  string username = 1;
+  Window window = 2;
+}
+
+message PoolSummary {
+  string pool = 1;
+  Record record = 2;
+  double average_score = 3;
+  double average_opponent_score = 4;
+  double average_turn = 5; // points per turn
+  double bingos_per_game = 6;
+  int32 bingos = 7;
+  int32 points = 8;
+  int32 high_game = 9;
+  int32 high_turn = 10;
+  int32 phonies_played = 11;
+  int32 challenges_won = 12;
+  google.protobuf.Timestamp last_played = 13;
+}
+
+// A summary of every pool the player has played, most games first.
+message PlayerSummaryResponse {
+  repeated PoolSummary pools = 1;
+}
+
+message PlayerStatsRequest {
+  string username = 1;
+  string pool = 2;
+  Window window = 3;
+  bool humans_only = 4; // leave out games against bots
+}
+
+message PlayerStatsResponse {
+  PoolSummary summary = 1;
+
+  // Results.
+  Record going_first = 2;
+  Record going_second = 3;
+  Record against_humans = 4;
+  Record against_bots = 5;
+  Record close_games = 6; // decided by 10 points or less
+  int32 longest_win_streak = 7;
+  int32 current_win_streak = 8;
+  // Games started within 15 minutes of the last one's end.
+  Record after_win = 9;
+  Record after_loss = 10;
+  int32 losses_on_time = 11;
+  int32 resignations = 12;
+
+  // Leads: wins after trailing by 100 or more, and losses after leading by
+  // 100 or more.
+  int32 comebacks = 13;
+  int32 blown_leads = 14;
+  GameRef biggest_comeback = 15; // unset if there is none
+  int32 biggest_comeback_deficit = 16;
+
+  repeated GameRef top_games = 17; // the five highest scores
+
+  // Phonies and challenges.
+  int32 phonies_challenged_off = 18;
+  int32 challenges_made = 19;
+
+  // Tiles and endgame.
+  double tiles_per_game = 20;
+  double blanks_per_game = 21;
+  int32 exchanges = 22;
+  int32 passes = 23;
+  int32 went_out = 24;
+
+  // Time. Unset for correspondence.
+  TimeStats time = 25;
+
+  // Stats of single plays. Unset for a bot's all-time stats, or if they took
+  // too long.
+  PlayStats plays = 26;
+
+  // The highest-rated human beaten, by the rating they had then. Only for the last
+  // 100 games; unset if there is none.
+  GameRef best_win = 27;
+  double best_win_opponent_rating = 28;
+
+  // Records of one game. Unset if there is none.
+  GameRef biggest_win = 29; // by spread, of games played to the end
+  GameRef most_bingos = 30;
+  int32 most_bingos_count = 31;
+}
+
+message TimeStats {
+  double seconds_per_turn = 1;
+  int32 time_trouble = 2; // games ended with under 30 seconds left
+  int32 overtime = 3;     // games that went into overtime
+}
+
+message BingoCount {
+  string word = 1;
+  int32 count = 2;
+}
+
+message PlayStats {
+  double average_play = 1; // points, of valid plays
+  int32 plays = 2;
+  double average_bingo = 3;
+  double bingo_points_share = 4; // 0 to 1, of all points from plays
+  int32 bingos_of_7 = 5;
+  int32 bingos_of_8 = 6;
+  int32 bingos_of_9_plus = 7;
+  int32 distinct_words = 8;     // valid words formed
+  double average_opening = 9;   // points, of the game's first play
+  double opening_bingo_rate = 10; // 0 to 1
+  double fast_play_share = 11;  // 0 to 1, of plays made in under 5 seconds
+  repeated PlayRef top_plays = 12;
+  PlayRef best_non_bingo = 13;
+  PlayRef rarest_7 = 14; // by the ways to draw its tiles from a full bag
+  PlayRef rarest_8 = 15;
+  repeated BingoCount favorite_bingos = 16;
+  // The most valid bingos on consecutive turns of one game, and the first of
+  // them. Unset under two.
+  repeated string bingo_streak = 17;
+  PlayRef bingo_streak_start = 18;
+  // The latest valid bingos of nine letters or more, newest first.
+  repeated PlayRef latest_long_bingos = 19;
+}
+
+message PlayerTrendsRequest {
+  string username = 1;
+  string pool = 2;
+}
+
+message TrendPoint {
+  string month = 1; // YYYY-MM
+  Record record = 2;
+  double average_score = 3;
+  double average_opponent_score = 4;
+  double bingos_per_game = 5;
+}
+
+message PlayerTrendsResponse {
+  repeated TrendPoint points = 1;
+}
+
+message RatingHistoryRequest {
+  string username = 1;
+  string pool = 2;
+}
+
+message RatingPoint {
+  string date = 1; // YYYY-MM-DD, UTC
+  float rating = 2; // after the day's last game
+  // The rating wasn't established yet, so it doesn't count toward the peak.
+  // Never set for version 1, which has no record of it.
+  bool provisional = 3;
+}
+
+message RatingLine {
+  int32 system_version = 1;
+  google.protobuf.Timestamp live_from = 2;
+  repeated RatingPoint points = 3;
+  // The highest rating reached, once established. Zero if unknown: version 1
+  // has no record of when a rating was established.
+  float peak = 4;
+  string peak_date = 5;
+}
+
+// One line per rating system, newest first: the first is the one to show, and
+// the rest are what players saw before it.
+message RatingHistoryResponse {
+  repeated RatingLine lines = 1;
+}
+
+// Needs a login.
+message HeadToHeadRequest {
+  string username = 1;
+  string opponent_username = 2;
+}
+
+message PoolRecord {
+  string pool = 1;
+  Record record = 2;
+}
+
+message HeadToHeadResponse {
+  Player player = 1;
+  Player opponent = 2;
+  Record record = 3;
+  double average_score = 4;
+  double average_opponent_score = 5;
+  repeated PoolRecord pools = 6;
+  repeated GameRef recent_games = 7; // the last ten, newest first
+}
+
+// Needs a login.
+message OpponentsRequest {
+  string username = 1;
+  string pool = 2; // empty for every pool
+}
+
+message OpponentRecord {
+  Player opponent = 1;
+  Record record = 2;
+}
+
+// Human opponents. Favorites and nemeses are the best and worst records over
+// at least ten games.
+message OpponentsResponse {
+  repeated OpponentRecord most_played = 1;
+  repeated OpponentRecord favorites = 2;
+  repeated OpponentRecord nemeses = 3;
+}
+
+// Needs a login.
+message GameRatingChangeRequest { string game_id = 1; }
+
+message RatingChange {
+  Player player = 1;
+  double before = 2;
+  double after = 3;
+  bool fixed = 4; // a bot whose rating never changes; before == after
+}
+
+// Under the rating system that was live when the game ended. Empty for a game
+// that wasn't rated, or whose ratings aren't recorded.
+message GameRatingChangeResponse {
+  repeated RatingChange changes = 1; // in the game's player order
+}
+
+// Finds the plays of a word, newest first. Needs a login.
+//
+// Without a username it looks at the main word of humans' plays; with one,
+// at every word that player's plays formed.
+message SearchWordRequest {
+  string word = 1;
+  string username = 2;
+  string lexicon = 3; // e.g. CSW24; empty for any
+  bool include_bots = 4;
+  int32 page_size = 5; // up to 50, the default
+  string cursor = 6;   // next_cursor of the last page
+}
+
+message WordPlay {
+  PlayRef play = 1;
+  Player player = 2;
+  string lexicon = 3;
+  bool phony = 4;
+}
+
+message SearchWordResponse {
+  repeated WordPlay plays = 1;
+  // Empty once every game has been searched. A page can be short, or empty,
+  // and still have one: a search stops after a second or two, and the cursor
+  // carries on from there.
+  string next_cursor = 2;
+  // Every game that ended since this has been searched.
+  google.protobuf.Timestamp searched_back_to = 3;
+}
+
+enum LeaderboardKind {
+  RATING = 0;    // needs a pool; established players with 20 games in 90 days
+  HIGH_GAME = 1; // one entry a player
+  HIGH_PLAY = 2; // one entry a player
+}
+
+enum LeaderboardPeriod {
+  EVER = 0;
+  THIS_YEAR = 1;
+  THIS_MONTH = 2;
+}
+
+message LeaderboardRequest {
+  LeaderboardKind kind = 1;
+  // Optional for high games and plays, which are of classic games if empty.
+  string pool = 2;
+  LeaderboardPeriod period = 3; // not for ratings
+  bool include_bot_games = 4;   // games against bots; not for ratings
+  // Leave out games whose loser scored less than this, which are mostly
+  // staged. Rounded down to a multiple of 50. The site's setting if unset.
+  optional int32 min_opponent_score = 5;
+}
+
+message LeaderboardEntry {
+  Player player = 1;
+  int32 value = 2; // the rating or the score
+  GameRef game = 3; // unset for ratings
+  string word = 4;  // of a high play
+  int32 games = 5;  // in the last 90 days, for ratings
+}
+
+message LeaderboardResponse {
+  repeated LeaderboardEntry entries = 1;
+  int32 min_opponent_score = 2; // the one used
+  google.protobuf.Timestamp updated_at = 3;
+}
+
+service StatsService {
+  rpc GetPlayerSummary(PlayerSummaryRequest) returns (PlayerSummaryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetPlayerStats(PlayerStatsRequest) returns (PlayerStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetPlayerTrends(PlayerTrendsRequest) returns (PlayerTrendsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetRatingHistory(RatingHistoryRequest) returns (RatingHistoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetHeadToHead(HeadToHeadRequest) returns (HeadToHeadResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetOpponents(OpponentsRequest) returns (OpponentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetGameRatingChange(GameRatingChangeRequest)
+      returns (GameRatingChangeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc SearchWord(SearchWordRequest) returns (SearchWordResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetLeaderboard(LeaderboardRequest) returns (LeaderboardResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}

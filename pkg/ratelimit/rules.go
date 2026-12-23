@@ -51,6 +51,21 @@ var (
 		IPCeiling: Limit{Rate: 30, Per: time.Minute, Burst: 20},
 		User:      Limit{Rate: 20, Per: time.Minute, Burst: 20},
 	}
+	// Stats, from ClickHouse, which is a small server. A profile asks for one
+	// summary, and a few more when a card is opened.
+	statsBucket = bucket{
+		Name:      "stats",
+		Anon:      Limit{Rate: 10, Per: time.Minute, Burst: 10},
+		IPCeiling: Limit{Rate: 60, Per: time.Minute, Burst: 40},
+		User:      Limit{Rate: 30, Per: time.Minute, Burst: 20},
+	}
+	// Word searches, which can read for over a second each. They need a login.
+	wordSearchBucket = bucket{
+		Name:      "word-search",
+		Anon:      Limit{Rate: 2, Per: time.Minute, Burst: 2},
+		IPCeiling: Limit{Rate: 10, Per: time.Minute, Burst: 10},
+		User:      Limit{Rate: 6, Per: time.Minute, Burst: 5},
+	}
 	// Endpoints that send an email. The ceiling leaves room for a class
 	// signing up together.
 	emailBucket = bucket{
@@ -90,6 +105,15 @@ var procedureBuckets = map[string][]bucket{
 	"/word_service.WordService/DefineWords":                      {heavyBucket},
 	"/crosstables_service.CrossTablesService/GetAnnotatedGame":   {crossTablesBucket},
 	"/crosstables_service.CrossTablesService/ListAnnotatedGames": {crossTablesBucket},
+	"/stats_service.StatsService/GetPlayerSummary":               {statsBucket},
+	"/stats_service.StatsService/GetPlayerStats":                 {statsBucket},
+	"/stats_service.StatsService/GetPlayerTrends":                {statsBucket},
+	"/stats_service.StatsService/GetRatingHistory":               {statsBucket},
+	"/stats_service.StatsService/GetHeadToHead":                  {statsBucket},
+	"/stats_service.StatsService/GetOpponents":                   {statsBucket},
+	"/stats_service.StatsService/GetGameRatingChange":            {statsBucket},
+	"/stats_service.StatsService/GetLeaderboard":                 {statsBucket},
+	"/stats_service.StatsService/SearchWord":                     {wordSearchBucket},
 	"/tournament_service.TournamentService/GetTournament":        {heavyBucket},
 	"/tournament_service.TournamentService/RecentGames":          {heavyBucket},
 	"/league_service.LeagueService/GetDivisionStandings":         {heavyBucket},

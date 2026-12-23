@@ -188,63 +188,48 @@
     }
   }
 
-  .ant-carousel {
-    margin-bottom: 24px;
-    .slick-slide {
-      padding: 0 12px 0 6px;
-    }
-
-    .slick-dots-bottom {
-      bottom: -18px;
-    }
-    .slick-dots {
-      align-items: center;
-    }
-    // antd sizes a dot's li to its 3px bar and clips to it; these dots are
-    // round and up to 10px, so the li has to hold them. Its animated bar
-    // (li::after) would paint over the active dot, so it goes. A dot smaller
-    // than its li is centered in it, so all the dots share one middle.
-    .slick-dots li {
-      height: 10px;
-      width: 12px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      &::after {
-        display: none;
+  .card-row {
+    display: block;
+    position: relative;
+    margin: 0 0 24px;
+    .card-row-list {
+      --cards: 2;
+      display: grid;
+      grid-auto-flow: column;
+      // The next card peeks in, to show there is more.
+      grid-auto-columns: calc((100% - 24px) / var(--cards) - 12px);
+      gap: 12px;
+      padding: 6px;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scroll-snap-type: x proximity;
+      scroll-padding: 6px;
+      scrollbar-width: none;
+      @media (min-width: $screen-tablet-min) {
+        --cards: 4;
       }
-      button {
-        width: 8px;
-        height: 8px;
-        border-radius: 100%;
-        opacity: 1;
-        background: m($primary-middle);
+      > * {
+        scroll-snap-align: start;
+        margin: 0;
+        width: auto;
+        min-width: 0;
       }
     }
-    .slick-dots li.slick-active {
-      width: 14px;
-      button {
-        width: 10px;
-        height: 10px;
-        border-radius: 100%;
-        background: m($primary-dark);
+    .card-row-arrow {
+      display: none;
+      position: absolute;
+      top: 50%;
+      margin: 0;
+      transform: translateY(-50%);
+      &.left {
+        left: -6px;
       }
-    }
-    .puzzle-items {
-      .slick-dots li button {
-        background: m($secondary-medium);
+      &.right {
+        right: -6px;
       }
-      .slick-dots li.slick-active button {
-        background: m($secondary-dark);
-      }
-    }
-
-    .game-items {
-      .slick-dots li button {
-        background: m($gray-medium);
-      }
-      .slick-dots li.slick-active button {
-        background: m($gray-extreme);
+      // By touch, swiping does it.
+      @media (hover: hover) {
+        display: inline-flex;
       }
     }
   }

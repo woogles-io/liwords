@@ -76,6 +76,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/ratelimit"
 	"github.com/woogles-io/liwords/pkg/registration"
 	"github.com/woogles-io/liwords/pkg/sessions"
+	"github.com/woogles-io/liwords/pkg/statsservice"
 	"github.com/woogles-io/liwords/pkg/stores"
 	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/tournament"
@@ -97,6 +98,7 @@ import (
 	"github.com/woogles-io/liwords/rpc/api/proto/pair_service/pair_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/push_service/push_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/puzzle_service/puzzle_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/stats_service/stats_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/tournament_service/tournament_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/user_service/user_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/word_service/word_serviceconnect"
@@ -403,6 +405,7 @@ func main() {
 	} else {
 		log.Warn().Msg("ANALYSIS_UPLOAD_BUCKET not set: analysis results can be neither stored nor served")
 	}
+	statsService := statsservice.New(stores.UserStore, stores.Queries, stores.ClickHouseReader, stores.ConfigStore)
 	analysisAdminService := analysis.NewAnalysisAdminService(stores.UserStore, stores.Queries)
 	router.Handle("/ping", http.HandlerFunc(pingEndpoint))
 
@@ -530,6 +533,9 @@ func main() {
 	)
 	connectapi.Handle(
 		analysis_serviceconnect.NewAnalysisServiceHandler(analysisService, options),
+	)
+	connectapi.Handle(
+		stats_serviceconnect.NewStatsServiceHandler(statsService, options),
 	)
 	connectapi.Handle(
 		analysis_serviceconnect.NewAnalysisAdminServiceHandler(analysisAdminService, options),

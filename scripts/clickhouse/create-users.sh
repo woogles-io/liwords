@@ -52,7 +52,9 @@ ssh -o LogLevel=ERROR "$HOST" "sudo tee /etc/clickhouse-server/users.d/woogles.x
         <liwords_reader>
             <readonly>1</readonly>
             <max_execution_time>2</max_execution_time>
-            <max_memory_usage>800000000</max_memory_usage>
+            <max_memory_usage>300000000</max_memory_usage>
+            <!-- All of the reader's queries together, to leave room for the writer's. -->
+            <max_memory_usage_for_user>1000000000</max_memory_usage_for_user>
             <max_result_rows>100000</max_result_rows>
         </liwords_reader>
     </profiles>

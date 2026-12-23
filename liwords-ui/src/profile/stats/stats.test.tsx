@@ -1,0 +1,207 @@
+import { create } from "@bufbuild/protobuf";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type ConnectRouter,
+} from "@connectrpc/connect";
+import { TransportProvider } from "@connectrpc/connect-query";
+import { MantineProvider } from "@mantine/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import {
+  RatingLineSchema,
+  RecordSchema,
+  StatsService,
+} from "../../gen/api/proto/stats_service/stats_service_pb";
+import { RatingChange } from "../../gameroom/rating_change";
+import { recordText, scoreText, signed, winPercent } from "./format";
+import { HeadToHeadCard } from "./head_to_head";
+import { mergeLines } from "./rating_chart";
+import { WordSearchCard } from "./word_search";
+
+const show = (ui: React.ReactNode, routes: (r: ConnectRouter) => void) =>
+  render(
+    <MantineProvider>
+      <TransportProvider transport={createRouterTransport(routes)}>
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>{ui}</MemoryRouter>
+        </QueryClientProvider>
+      </TransportProvider>
+    </MantineProvider>,
+  );
+
+describe("stats text", () => {
+  it("counts a draw as half a win", () => {
+    const r = create(RecordSchema, { games: 4, wins: 2, losses: 1, draws: 1 });
+    expect(winPercent(r)).toBe("63%");
+    expect(recordText(r)).toBe("2–1–1");
+    expect(winPercent(create(RecordSchema, {}))).toBe("–");
+  });
+
+  it("signs spreads, but not zero", () => {
+    expect(signed(12.4)).toBe("+12");
+    expect(signed(-12.4)).toBe("-12");
+    expect(signed(-0.3)).toBe("0");
+  });
+
+  it("keeps negative scores readable", () => {
+    expect(scoreText({ score: 400, opponentScore: 350 })).toBe("400–350");
+    expect(scoreText({ score: -10, opponentScore: -15 })).toBe("-10 – -15");
+  });
+});
+
+describe("mergeLines", () => {
+  it("puts both systems' days in one list, in order", () => {
+    const now = create(RatingLineSchema, {
+      points: [
+        { date: "2026-12-01", rating: 1500.4 },
+        { date: "2026-12-03", rating: 1510 },
+      ],
+    });
+    const old = create(RatingLineSchema, {
+      points: [
+        { date: "2026-11-01", rating: 1700 },
+        { date: "2026-12-01", rating: 1710 },
+      ],
+    });
+    expect(mergeLines(now, old)).toEqual([
+      { at: Date.UTC(2026, 10, 1), old: 1700 },
+      { at: Date.UTC(2026, 11, 1), old: 1710, current: 1500 },
+      { at: Date.UTC(2026, 11, 3), current: 1510 },
+    ]);
+  });
+});
+
+describe("mergeLines before a rating is established", () => {
+  it("has a line of its own, which meets the established one", () => {
+    const line = create(RatingLineSchema, {
+      points: [
+        { date: "2026-12-01", rating: 2100, provisional: true },
+        { date: "2026-12-02", rating: 1900 },
+        { date: "2026-12-03", rating: 1910 },
+      ],
+    });
+    expect(mergeLines(line)).toEqual([
+      { at: Date.UTC(2026, 11, 1), early: 2100 },
+      { at: Date.UTC(2026, 11, 2), early: 1900, current: 1900 },
+      { at: Date.UTC(2026, 11, 3), current: 1910 },
+    ]);
+  });
+});
+
+describe("RatingChange", () => {
+  it("asks only when clicked, and shows a bot's rating as fixed", async () => {
+    const getGameRatingChange = vi.fn(() => ({
+      changes: [
+        { player: { userId: "a", username: "ann" }, before: 1900, after: 2000 },
+        {
+          player: { userId: "b", username: "SomeBot" },
+          before: 2050,
+          after: 2050,
+          fixed: true,
+        },
+      ],
+    }));
+    const { container } = show(<RatingChange gameID="g1" />, (r) =>
+      r.service(StatsService, { getGameRatingChange }),
+    );
+    expect(getGameRatingChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Show rating change"));
+    await screen.findByText("2000");
+    expect(container.textContent).toContain("ann 1900 → 2000 (+100)");
+    expect(container.textContent).toContain("SomeBot 2050 (fixed rating)");
+  });
+
+  it("shows a refusal once, without retrying", async () => {
+    const getGameRatingChange = vi.fn(() => {
+      throw new ConnectError("slow down", Code.ResourceExhausted);
+    });
+    show(<RatingChange gameID="g1" />, (r) =>
+      r.service(StatsService, { getGameRatingChange }),
+    );
+    fireEvent.click(screen.getByText("Show rating change"));
+    await screen.findByText("slow down");
+    expect(getGameRatingChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("HeadToHeadCard", () => {
+  const getHeadToHead = vi.fn(
+    (req: { username: string; opponentUsername: string }) => ({
+      player: { username: req.username },
+      opponent: { username: req.opponentUsername },
+      record: { games: 3, wins: 2, losses: 1 },
+    }),
+  );
+  const routes = (r: ConnectRouter) =>
+    r.service(StatsService, { getHeadToHead });
+
+  it("shows the viewer's record on someone else's profile", async () => {
+    show(<HeadToHeadCard viewer="ann" username="Bob" />, routes);
+    await screen.findByText("ann vs. Bob");
+    expect(screen.getByText("You vs. Bob")).toBeTruthy();
+  });
+
+  it("asks nothing on one's own profile until a name is typed", async () => {
+    getHeadToHead.mockClear();
+    show(<HeadToHeadCard viewer="ann" username="Ann" />, routes);
+    expect(getHeadToHead).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Opponent's username"), {
+      target: { value: " cat " },
+    });
+    fireEvent.click(screen.getByText("Look up"));
+    await screen.findByText("Ann vs. cat");
+  });
+});
+
+describe("word search", () => {
+  it("lists the plays, a page at a time", async () => {
+    const asked: string[] = [];
+    show(<WordSearchCard viewer="cesar" username="cesar" />, ({ service }) => {
+      service(StatsService, {
+        searchWord: (req) => {
+          asked.push(`${req.word} ${req.username} ${req.cursor}`);
+          return req.cursor
+            ? {
+                plays: [
+                  {
+                    play: { gameId: "old", word: "[QU]AY", score: 30 },
+                    lexicon: "CSW19",
+                    phony: true,
+                  },
+                ],
+              }
+            : {
+                plays: [
+                  {
+                    play: {
+                      gameId: "new",
+                      word: "GRIVATION",
+                      score: 76,
+                      turnNumber: 17,
+                    },
+                    lexicon: "CSW24",
+                  },
+                ],
+                nextCursor: "more",
+              };
+        },
+      });
+    });
+    fireEvent.change(screen.getByLabelText("Word"), {
+      target: { value: " grivation " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const link = await screen.findByRole("link", { name: "GRIVATION 76" });
+    expect(link.getAttribute("href")).toBe("/game/new?turn=17");
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    await screen.findByRole("link", { name: "[QU]AY 30" });
+    expect(screen.getByText(/also made GRIVATION, phony/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(asked).toEqual(["GRIVATION cesar ", "GRIVATION cesar more"]);
+  });
+});
