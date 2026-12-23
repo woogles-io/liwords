@@ -219,3 +219,74 @@ func TestOMGNumsReturnedTilesReplay(t *testing.T) {
 	}
 	checkReplay(t, g)
 }
+
+func passTimes(t *testing.T, g *entity.Game, n int) {
+	t.Helper()
+	for range n {
+		if err := Play(g, xwordgame.NewPassMove(), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func wantPlayState(t *testing.T, g *entity.Game, want xwordgame.PlayState) {
+	t.Helper()
+	if got := g.Referee.State.PlayState; got != want {
+		t.Fatalf("after %d events the game is %s, want %s", len(g.History().Events), got, want)
+	}
+}
+
+// Six scoreless turns end the game only once a play is on the board.
+func TestOMGNumsScorelessTurnsBeforeOpening(t *testing.T) {
+	g := newOMGNumsGame(t, macondopb.ChallengeRule_VOID)
+	// Past the point where the counter, a byte, wraps.
+	passTimes(t, g, 264)
+	wantPlayState(t, g, xwordgame.Playing)
+	if got := g.Referee.State.Scores; got != [2]int32{} {
+		t.Errorf("scores before the opening %v", got)
+	}
+	checkReplay(t, g)
+
+	if err := SetRacks(g, "1+2=3456", "1234+=×−"); err != nil {
+		t.Fatal(err)
+	}
+	if err := PlayWord(g, "8E", "1+2=3"); err != nil {
+		t.Fatal(err)
+	}
+	// The turns before the opening play don't count.
+	passTimes(t, g, 5)
+	wantPlayState(t, g, xwordgame.Playing)
+	passTimes(t, g, 1)
+	wantPlayState(t, g, xwordgame.GameOver)
+	checkReplay(t, g)
+}
+
+// An opening play challenged off leaves the game unopened.
+func TestOMGNumsOpeningChallengedOff(t *testing.T) {
+	g := newOMGNumsGame(t, macondopb.ChallengeRule_DOUBLE)
+	passTimes(t, g, 5)
+	if err := SetRacks(g, "1234+=×−", "1234+==×"); err != nil {
+		t.Fatal(err)
+	}
+	if err := PlayWord(g, "8E", "1+2=4"); err != nil {
+		t.Fatal(err)
+	}
+	ref, hist := g.Referee, g.History()
+	play := hist.Events[len(hist.Events)-1]
+	prev, err := PositionBeforeLastPlay(hist, ref.Rules, ref.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ref.State.Clone()
+	out, err := s.AdjudicateChallenge(xwordgame.ChallengeParams{Rules: ref.Rules, Prev: prev})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.PhonyReturned || out.GameOver || s.ScorelessTurns != 6 {
+		t.Fatalf("returned %v, over %v, %d scoreless turns", out.PhonyReturned, out.GameOver, s.ScorelessTurns)
+	}
+	Commit(g, s, ChallengeEvents(ref.State, s, play, out, ref.Rules.LetterDistribution.TileMapping(), 0))
+	passTimes(t, g, 3)
+	wantPlayState(t, g, xwordgame.Playing)
+	checkReplay(t, g)
+}

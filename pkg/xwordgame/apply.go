@@ -27,7 +27,8 @@ import (
 )
 
 // MaxScorelessTurns is the number of consecutive scoreless turns that ends a
-// game. Six is standard across every variant we support.
+// game. Six is standard across every variant we support, though in OMGNums they
+// count only once a play is on the board; see endIfScorelessStalemate.
 const MaxScorelessTurns = 6
 
 // Refusals of a player's move are shown to the player as they are, so they
@@ -411,7 +412,7 @@ func (s *State) ApplyExchange(r *Rules, rng Rand, m *Move) (*ApplyResult, error)
 
 	s.ScorelessTurns++
 	s.PlayerTurns[p]++
-	if !s.endIfScorelessStalemate(r.LetterDistribution, res) {
+	if !s.endIfScorelessStalemate(r, res) {
 		s.OnTurn = otherPlayer(s.OnTurn)
 	}
 	s.TurnNum++
@@ -454,7 +455,7 @@ func (s *State) ApplyPass(r *Rules) (*ApplyResult, error) {
 
 	s.ScorelessTurns++
 	s.PlayerTurns[s.OnTurn]++
-	if !s.endIfScorelessStalemate(r.LetterDistribution, res) {
+	if !s.endIfScorelessStalemate(r, res) {
 		s.OnTurn = otherPlayer(s.OnTurn)
 	}
 	s.TurnNum++
@@ -468,11 +469,19 @@ func (s *State) ApplyPass(r *Rules) (*ApplyResult, error) {
 // The comparison is exact rather than >=, matching macondo. Every path that
 // touches the counter moves it by one, so it cannot step over the limit; an
 // inexact comparison would only paper over a bug elsewhere.
-func (s *State) endIfScorelessStalemate(ld *tilemapping.LetterDistribution, res *ApplyResult) bool {
+//
+// An OMGNums game doesn't end this way until a play is on the board (one
+// challenged off isn't), however many turns go by, as in macondo. The counter
+// passes the limit then, and may even wrap, but it only matters once a play
+// has put it back to zero.
+func (s *State) endIfScorelessStalemate(r *Rules, res *ApplyResult) bool {
 	if s.ScorelessTurns != MaxScorelessTurns {
 		return false
 	}
-	penalties := s.ApplyScorelessPenalties(ld)
+	if r.Variant == VarOMGNums && s.IsBoardEmpty() {
+		return false
+	}
+	penalties := s.ApplyScorelessPenalties(r.LetterDistribution)
 	res.GameOver = true
 	res.ScorelessPenalties = &penalties
 	return true
