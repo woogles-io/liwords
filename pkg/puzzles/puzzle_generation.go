@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 
 	macondogame "github.com/domino14/macondo/game"
 	macondopuzzles "github.com/domino14/macondo/puzzles"
+	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/woogles-io/liwords/pkg/common"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/gamestats"
 	puzzlesstore "github.com/woogles-io/liwords/pkg/stores/puzzles"
 
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -119,48 +122,104 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 		return false, err
 	}
 
+	lex := gamestats.LoadLexicon(cfg.WGLConfig(), req.Lexicon, "classic")
+	if lex == nil {
+		return false, fmt.Errorf("no word list for %s", req.Lexicon)
+	}
+
 	for startTime.After(minimumStartTime) {
 		createdBeginning := startTime.Add(-time.Hour * 24 * time.Duration(req.DaysPerChunk))
 		createdEnd := startTime
 		log.Info().Time("start", createdBeginning).Time("end", createdEnd).Msg("searching...")
-		gameIDs, err := ps.GetPotentialPuzzleGames(
-			ctx, createdBeginning, createdEnd, int(req.GameConsiderationLimit),
-			req.Lexicon, req.AvoidBotGames)
-
-		if err != nil {
-			return false, err
-		}
-
-		log.Info().Int("ct", len(gameIDs)).Msg("potential-games")
-
-		for _, gid := range gameIDs {
-			uuid := gid.String
-
-			entGame, err := gs.Get(ctx, uuid)
-			if err != nil {
-				return false, err
-			}
-			mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
-			if err != nil {
-				return false, err
-			}
-			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
-			if err != nil {
-				return false, err
-			}
-			numProcessedGames += 1
-			if numProcessedGames%1000 == 0 {
-				log.Info().Msgf("processed %d games...", numProcessedGames)
-			}
-			gs.Unload(ctx, uuid)
-			if fulfilled {
-				return true, nil
-			}
+		fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, req, createdBeginning, createdEnd, lex,
+			func(entGame *entity.Game) (bool, error) {
+				mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
+				if err != nil {
+					return false, err
+				}
+				_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
+				if err != nil {
+					return false, err
+				}
+				numProcessedGames += 1
+				if numProcessedGames%1000 == 0 {
+					log.Info().Msgf("processed %d games...", numProcessedGames)
+				}
+				return fulfilled, nil
+			})
+		if err != nil || fulfilled {
+			return fulfilled, err
 		}
 		startTime = createdBeginning
 	}
 	return false, errors.New("ran out of games")
 
+}
+
+// maxPuzzleGamePage bounds how many games one query looks for. A variable for
+// tests.
+var maxPuzzleGamePage = 1000
+
+// eachCleanGame calls use with the finished games created between from and to
+// that can have puzzles made from them, newest first, until it returns true
+// (and so does eachCleanGame) or fails. Only games with no phonies are used,
+// and only those count toward req.GameConsiderationLimit.
+func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
+	req *pb.PuzzleGenerationJobRequest, from, to time.Time, lex gamestats.Lexicon,
+	use func(*entity.Game) (bool, error)) (bool, error) {
+	clean, phony := 0, 0
+	defer func() { log.Info().Int("ct", clean).Int("withPhonies", phony).Msg("potential-games") }()
+
+	limit := int(req.GameConsiderationLimit)
+	beforeID := int32(math.MaxInt32)
+	for clean < limit {
+		page := min(limit, maxPuzzleGamePage)
+		games, err := ps.GetPotentialPuzzleGames(ctx, from, to, beforeID, page, req.Lexicon, req.AvoidBotGames)
+		if err != nil {
+			return false, err
+		}
+		for _, pg := range games {
+			if clean == limit {
+				break
+			}
+			beforeID = pg.ID
+			uuid := pg.Uuid.String
+			g, err := gs.Get(ctx, uuid)
+			if err != nil {
+				return false, err
+			}
+			ok, err := noPhonies(g, wgl, lex)
+			if err != nil {
+				return false, err
+			}
+			done := false
+			if ok {
+				clean++
+				if done, err = use(g); err != nil {
+					return false, err
+				}
+			} else {
+				phony++
+			}
+			gs.Unload(ctx, uuid)
+			if done {
+				return true, nil
+			}
+		}
+		if len(games) < page {
+			break // no more
+		}
+	}
+	return false, nil
+}
+
+// noPhonies says whether every play of a game was valid, challenged or not.
+func noPhonies(g *entity.Game, wgl *wglconfig.Config, lex gamestats.Lexicon) (bool, error) {
+	rows, _, err := gamestats.OfGame(g, wgl, lex)
+	if err != nil {
+		return false, fmt.Errorf("game %s: %w", g.GameID(), err)
+	}
+	return rows[0].PhoniesPlayed == 0 && rows[1].PhoniesPlayed == 0, nil
 }
 
 func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest,
@@ -187,35 +246,36 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	// where CreateRaw stored it, and uncomment it here, in
 	// CreatePuzzlesFromGame and in the game store.
 	return false, errors.New("bot-vs-bot puzzle generation is off")
-// 	} else {
-// 		// HastyBot against itself, played by the engine (a second one,
-// 		// the runner's own, started once for all the games).
-// 		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
-// 		defer r.Close()
-// 		gamesCreated := 0
-// 		for i := 0; i < int(req.GameConsiderationLimit); i++ {
-// 			err := r.CompVsCompStatic(true)
-// 			if err != nil {
-// 				return false, err
-// 			}
-// 			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
-// 			// equity loss total limit is some big number for this, don't worry about it.
-// 			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
-// 			if err != nil {
-// 				return false, err
-// 			}
-// 			if gameCreated {
-// 				gamesCreated++
-// 			}
-// 			if fulfilled {
-// 				return true, nil
-// 			}
-// 			if gamesCreated >= int(req.GameCreationLimit) {
-// 				return false, nil
-// 			}
-// 		}
-// 	}
-// 	return false, nil
+	//	} else {
+	//		// HastyBot against itself, played by the engine (a second one,
+	//		// the runner's own, started once for all the games).
+	//		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
+	//		defer r.Close()
+	//		gamesCreated := 0
+	//		for i := 0; i < int(req.GameConsiderationLimit); i++ {
+	//			err := r.CompVsCompStatic(true)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
+	//			// equity loss total limit is some big number for this, don't worry about it.
+	//			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			if gameCreated {
+	//				gamesCreated++
+	//			}
+	//			if fulfilled {
+	//				return true, nil
+	//			}
+	//			if gamesCreated >= int(req.GameCreationLimit) {
+	//				return false, nil
+	//			}
+	//		}
+	//	}
+	//
+	// return false, nil
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,

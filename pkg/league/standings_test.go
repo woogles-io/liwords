@@ -16,21 +16,19 @@ import (
 
 // mockLeagueStore implements league.Store for testing
 type mockLeagueStore struct {
-	divisions      map[uuid.UUID]models.LeagueDivision
-	standings      map[uuid.UUID][]models.GetStandingsRow
-	gameResults    map[uuid.UUID][]models.GetDivisionGameResultsRow
-	registrations  map[uuid.UUID][]models.GetDivisionRegistrationsRow
-	gamesWithStats map[uuid.UUID][]models.GetDivisionGamesWithStatsRow
-	refreshedMI    []uuid.UUID
+	divisions     map[uuid.UUID]models.LeagueDivision
+	standings     map[uuid.UUID][]models.GetStandingsRow
+	gameResults   map[uuid.UUID][]models.GetDivisionGameResultsRow
+	registrations map[uuid.UUID][]models.GetDivisionRegistrationsRow
+	refreshedMI   []uuid.UUID
 }
 
 func newMockLeagueStore() *mockLeagueStore {
 	return &mockLeagueStore{
-		divisions:      make(map[uuid.UUID]models.LeagueDivision),
-		standings:      make(map[uuid.UUID][]models.GetStandingsRow),
-		gameResults:    make(map[uuid.UUID][]models.GetDivisionGameResultsRow),
-		registrations:  make(map[uuid.UUID][]models.GetDivisionRegistrationsRow),
-		gamesWithStats: make(map[uuid.UUID][]models.GetDivisionGamesWithStatsRow),
+		divisions:     make(map[uuid.UUID]models.LeagueDivision),
+		standings:     make(map[uuid.UUID][]models.GetStandingsRow),
+		gameResults:   make(map[uuid.UUID][]models.GetDivisionGameResultsRow),
+		registrations: make(map[uuid.UUID][]models.GetDivisionRegistrationsRow),
 	}
 }
 
@@ -50,10 +48,6 @@ func (m *mockLeagueStore) GetDivisionRegistrations(ctx context.Context, division
 
 func (m *mockLeagueStore) GetDivisionGameResults(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGameResultsRow, error) {
 	return m.gameResults[divisionID], nil
-}
-
-func (m *mockLeagueStore) GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error) {
-	return m.gamesWithStats[divisionID], nil
 }
 
 func (m *mockLeagueStore) GetSeasonOpponentMistakeIndex(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonOpponentMistakeIndexRow, error) {
@@ -87,6 +81,17 @@ func (m *mockLeagueStore) UpsertStanding(ctx context.Context, arg models.UpsertS
 			divStandings[i].Spread = arg.Spread
 			divStandings[i].GamesPlayed = arg.GamesPlayed
 			divStandings[i].Result = arg.Result
+			divStandings[i].TotalScore = arg.TotalScore
+			divStandings[i].TotalOpponentScore = arg.TotalOpponentScore
+			divStandings[i].TotalBingos = arg.TotalBingos
+			divStandings[i].TotalOpponentBingos = arg.TotalOpponentBingos
+			divStandings[i].TotalTurns = arg.TotalTurns
+			divStandings[i].HighTurn = arg.HighTurn
+			divStandings[i].HighGame = arg.HighGame
+			divStandings[i].Timeouts = arg.Timeouts
+			divStandings[i].BlanksPlayed = arg.BlanksPlayed
+			divStandings[i].TotalTilesPlayed = arg.TotalTilesPlayed
+			divStandings[i].TotalOpponentTilesPlayed = arg.TotalOpponentTilesPlayed
 			// Like the real query, an existing row keeps its MI columns.
 			found = true
 			break
@@ -95,16 +100,27 @@ func (m *mockLeagueStore) UpsertStanding(ctx context.Context, arg models.UpsertS
 	if !found {
 		// Add new
 		divStandings = append(divStandings, models.GetStandingsRow{
-			DivisionID:        arg.DivisionID,
-			UserID:            arg.UserID,
-			Wins:              arg.Wins,
-			Losses:            arg.Losses,
-			Draws:             arg.Draws,
-			Spread:            arg.Spread,
-			GamesPlayed:       arg.GamesPlayed,
-			Result:            arg.Result,
-			TotalMistakeIndex: arg.TotalMistakeIndex,
-			GamesAnalyzed:     arg.GamesAnalyzed,
+			DivisionID:               arg.DivisionID,
+			UserID:                   arg.UserID,
+			Wins:                     arg.Wins,
+			Losses:                   arg.Losses,
+			Draws:                    arg.Draws,
+			Spread:                   arg.Spread,
+			GamesPlayed:              arg.GamesPlayed,
+			Result:                   arg.Result,
+			TotalMistakeIndex:        arg.TotalMistakeIndex,
+			GamesAnalyzed:            arg.GamesAnalyzed,
+			TotalScore:               arg.TotalScore,
+			TotalOpponentScore:       arg.TotalOpponentScore,
+			TotalBingos:              arg.TotalBingos,
+			TotalOpponentBingos:      arg.TotalOpponentBingos,
+			TotalTurns:               arg.TotalTurns,
+			HighTurn:                 arg.HighTurn,
+			HighGame:                 arg.HighGame,
+			Timeouts:                 arg.Timeouts,
+			BlanksPlayed:             arg.BlanksPlayed,
+			TotalTilesPlayed:         arg.TotalTilesPlayed,
+			TotalOpponentTilesPlayed: arg.TotalOpponentTilesPlayed,
 		})
 	}
 	m.standings[arg.DivisionID] = divStandings

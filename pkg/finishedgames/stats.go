@@ -3,7 +3,6 @@ package finishedgames
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -204,11 +203,7 @@ func endedAt(g models.GamesForStatsRow) time.Time {
 }
 
 func (s *Stats) distribution(req *pb.GameRequest) *tilemapping.LetterDistribution {
-	name := "english"
-	if req.Rules != nil && req.Rules.LetterDistributionName != "" {
-		name = strings.ToLower(req.Rules.LetterDistributionName)
-	}
-	ld, err := tilemapping.GetDistribution(s.wgl, name)
+	ld, err := gamestats.Distribution(s.wgl, req)
 	if err != nil {
 		return nil // gamestats.Rows refuses it, and the game is logged
 	}

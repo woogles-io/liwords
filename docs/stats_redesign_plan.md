@@ -734,16 +734,21 @@ Each step is one PR unless noted, and each can ship on its own.
    Done, with step 6's profile page.
 6. **New profile stats UI**, and the rating change on finished games: done.
    A `/stats` page for the leaderboards and the word search comes next.
-7. **Tournament stats** endpoint and page. The league admin recalculation moves
-   to ClickHouse in the same PR.
-8. **Stop the old writes:**
-   - stop writing `games.stats` and `profiles.stats`;
-   - delete `pkg/stats`, `ComputeGameStats` and `UpdateStats`;
-   - remove `stats` from `GetGameWithTurns`;
-   - retire `GetStats` and the `stats_json` field.
+7. **Tournament stats** endpoint and page.
+8. **Stop the old writes:** done.
+   - `games.stats` and `profiles.stats` are neither written nor read.
+     `pkg/stats`, `GetStats` and `stats_json` are gone.
+   - League standings are still counted as each game ends, from the game in
+     memory (`gamestats.OfGame`), with no ClickHouse query.
+   - Canceling a player's results changes only scores, so the standings keep
+     their bingos, tiles and high turns, and it needs no stats either.
+   - The admin recalculation makes one small ClickHouse query a division, and
+     computes any game ClickHouse doesn't have (`finishedgames.Lookup`).
+   - Puzzle generation finds games without phonies with `gamestats`.
 
    This also closes the stats half of #2074.
-9. **Drop the `games.stats` column**, with the other slimming drops (mikado
+9. **Drop the `games.stats` and `profiles.stats` columns**, once a release
+   with step 8 is live everywhere, with the other slimming drops (mikado
    step 5). The space comes back at the dump/restore onto RDS.
 
 The analysis mistake index joins in step 3 or later, as a second export source

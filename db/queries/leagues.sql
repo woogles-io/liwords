@@ -467,7 +467,7 @@ DO UPDATE SET
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, stats,
+    winner_idx, loser_idx,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games
@@ -478,7 +478,7 @@ ORDER BY created_at;
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, stats,
+    winner_idx, loser_idx,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games g
@@ -605,27 +605,6 @@ SELECT
     gp0.won as player0_won,
     gp1.won as player1_won,
     gp0.game_end_reason
-FROM games g
-INNER JOIN game_players gp0 ON g.uuid = gp0.game_uuid AND gp0.player_index = 0
-INNER JOIN game_players gp1 ON g.uuid = gp1.game_uuid AND gp1.player_index = 1
-WHERE g.league_division_id = $1
-  AND gp0.game_end_reason != 0  -- Only finished games
-  AND gp0.game_end_reason != 5  -- Exclude ABORTED
-  AND gp0.game_end_reason != 7; -- Exclude CANCELLED
-
--- name: GetDivisionGamesWithStats :many
--- Get all finished games for a division including the stats JSON blob
--- Used for recalculating extended standings stats from historical games
-SELECT
-    g.uuid,
-    g.player0_id,
-    g.player1_id,
-    gp0.score as player0_score,
-    gp1.score as player1_score,
-    gp0.won as player0_won,
-    gp1.won as player1_won,
-    gp0.game_end_reason,
-    g.stats
 FROM games g
 INNER JOIN game_players gp0 ON g.uuid = gp0.game_uuid AND gp0.player_index = 0
 INNER JOIN game_players gp1 ON g.uuid = gp1.game_uuid AND gp1.player_index = 1

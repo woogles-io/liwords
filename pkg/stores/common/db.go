@@ -49,11 +49,6 @@ func InitializeUserRating(ctx context.Context, tx pgx.Tx, userId int64) error {
 	return err
 }
 
-func InitializeUserStats(ctx context.Context, tx pgx.Tx, userId int64) error {
-	_, err := tx.Exec(ctx, `UPDATE profiles SET stats = jsonb_set(stats, '{Data}', jsonb '{}') WHERE user_id = $1 AND NULLIF(stats->'Data', 'null') IS NULL`, userId)
-	return err
-}
-
 func GetUserRating(ctx context.Context, tx pgx.Tx, userId int64, ratingKey entity.VariantKey) (*entity.SingleRating, error) {
 	err := InitializeUserRating(ctx, tx, userId)
 	if err != nil {
@@ -80,32 +75,6 @@ func GetUserRating(ctx context.Context, tx pgx.Tx, userId int64, ratingKey entit
 	return playerRating, nil
 }
 
-func GetUserStats(ctx context.Context, tx pgx.Tx, userId int64, ratingKey entity.VariantKey) (*entity.Stats, error) {
-	err := InitializeUserStats(ctx, tx, userId)
-	if err != nil {
-		return nil, err
-	}
-
-	var stats *entity.Stats
-	err = tx.QueryRow(ctx, "SELECT stats->'Data'->$1 FROM profiles WHERE user_id = $2", ratingKey, userId).Scan(&stats)
-	if err == pgx.ErrNoRows {
-		return nil, fmt.Errorf("stats not found for user_id: %d", userId)
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	if stats == nil {
-		stats = &entity.Stats{}
-		err = UpdateUserStats(ctx, tx, userId, ratingKey, stats)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return stats, nil
-}
-
 func UpdateUserRating(ctx context.Context, tx pgx.Tx, userId int64, ratingKey entity.VariantKey, newRating *entity.SingleRating) error {
 	err := InitializeUserRating(ctx, tx, userId)
 	if err != nil {
@@ -113,19 +82,6 @@ func UpdateUserRating(ctx context.Context, tx pgx.Tx, userId int64, ratingKey en
 	}
 
 	_, err = tx.Exec(ctx, "UPDATE profiles SET ratings = jsonb_set(ratings, array['Data', $1], $2) WHERE user_id = $3", ratingKey, newRating, userId)
-	if err != nil {
-		return err
-	}
-	return nil
-}
-
-func UpdateUserStats(ctx context.Context, tx pgx.Tx, userId int64, ratingKey entity.VariantKey, newStats *entity.Stats) error {
-	err := InitializeUserStats(ctx, tx, userId)
-	if err != nil {
-		return err
-	}
-
-	_, err = tx.Exec(ctx, "UPDATE profiles SET stats = jsonb_set(stats, array['Data', $1], $2) WHERE user_id = $3", ratingKey, newStats, userId)
 	if err != nil {
 		return err
 	}

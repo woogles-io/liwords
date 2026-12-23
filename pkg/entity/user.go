@@ -85,10 +85,7 @@ type Profile struct {
 	Title       string
 	About       string
 	Ratings     Ratings
-	// The profile's stats aren't here: they can run to tens of KB of JSON,
-	// which most users of a profile never read. See the user store's
-	// GetProfileStats and GetProfileVariantStats.
-	AvatarUrl string
+	AvatarUrl   string
 }
 
 // RealName returns a user's real name, or an empty string if anonymous.

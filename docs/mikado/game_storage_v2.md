@@ -224,7 +224,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 13. **ClearLargeFields + ReplaceQuickData** → replace `quickdata` reads with JOINs to `game_players` + `users`. Drop: `games.history`, `games.stats`, `games.quickdata`.
     - `games.quickdata`: done. Reads stopped in #2496, writes in #2499, dropped in #2502 (migration 202612240001).
     - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Writes stopped in #2503; bot-vs-bot puzzle generation (`CreateRaw`, the only games stored as the bytea alone) is commented out until it archives its games to S3. Turn rows are written in binary only from #2503 (`game_turns.event` nullable; drop it once no row has only it). Then DROP, after a full check that every DB key has its S3 object. Each step deploys alone: migrations run while the previous servers still serve.
-    - `games.stats` (and `profiles.stats`): after the stats API.
+    - `games.stats` (and `profiles.stats`): unused since the stats API; drop them.
 
 ### Phase 6: Deprecate GameDocument + retire cwgame
 14. **MoveGameHistoryProto** → `api/proto/ipc/game_history.proto`, regenerate Go+TS. Macondo still in `go.mod`; existing imports unchanged.

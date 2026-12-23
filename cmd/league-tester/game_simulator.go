@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/rs/zerolog/log"
 
+	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/league"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/models"
@@ -198,7 +199,11 @@ func simulateSingleGame(ctx context.Context, allStores *stores.Stores, gameUUID 
 	// Manually update league standings
 	// This is what normally happens in performEndgameDuties
 	if allStores.LeagueStore != nil {
-		err = league.UpdateGameStandingsWithGame(ctx, allStores.LeagueStore, entGame)
+		cfg := &config.Config{}
+		if err := cfg.Load(nil); err != nil {
+			return err
+		}
+		err = league.UpdateGameStandingsWithGame(ctx, allStores.LeagueStore, cfg.WGLConfig(), entGame)
 		if err != nil {
 			return fmt.Errorf("failed to update standings: %w", err)
 		}

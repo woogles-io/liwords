@@ -633,72 +633,6 @@ func (q *Queries) GetDivisionGameResults(ctx context.Context, leagueDivisionID p
 	return items, nil
 }
 
-const getDivisionGamesWithStats = `-- name: GetDivisionGamesWithStats :many
-
-SELECT
-    g.uuid,
-    g.player0_id,
-    g.player1_id,
-    gp0.score as player0_score,
-    gp1.score as player1_score,
-    gp0.won as player0_won,
-    gp1.won as player1_won,
-    gp0.game_end_reason,
-    g.stats
-FROM games g
-INNER JOIN game_players gp0 ON g.uuid = gp0.game_uuid AND gp0.player_index = 0
-INNER JOIN game_players gp1 ON g.uuid = gp1.game_uuid AND gp1.player_index = 1
-WHERE g.league_division_id = $1
-  AND gp0.game_end_reason != 0  -- Only finished games
-  AND gp0.game_end_reason != 5  -- Exclude ABORTED
-  AND gp0.game_end_reason != 7
-`
-
-type GetDivisionGamesWithStatsRow struct {
-	Uuid          pgtype.Text
-	Player0ID     pgtype.Int4
-	Player1ID     pgtype.Int4
-	Player0Score  int32
-	Player1Score  int32
-	Player0Won    pgtype.Bool
-	Player1Won    pgtype.Bool
-	GameEndReason int16
-	Stats         entity.Stats
-}
-
-// Exclude CANCELLED
-// Get all finished games for a division including the stats JSON blob
-// Used for recalculating extended standings stats from historical games
-func (q *Queries) GetDivisionGamesWithStats(ctx context.Context, leagueDivisionID pgtype.UUID) ([]GetDivisionGamesWithStatsRow, error) {
-	rows, err := q.db.Query(ctx, getDivisionGamesWithStats, leagueDivisionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetDivisionGamesWithStatsRow
-	for rows.Next() {
-		var i GetDivisionGamesWithStatsRow
-		if err := rows.Scan(
-			&i.Uuid,
-			&i.Player0ID,
-			&i.Player1ID,
-			&i.Player0Score,
-			&i.Player1Score,
-			&i.Player0Won,
-			&i.Player1Won,
-			&i.GameEndReason,
-			&i.Stats,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getDivisionRegistrations = `-- name: GetDivisionRegistrations :many
 SELECT lr.id, lr.user_id, lr.season_id, lr.division_id, lr.registration_date, lr.firsts_count, lr.status, lr.placement_status, lr.previous_division_rank, lr.seasons_away, lr.created_at, lr.updated_at, u.uuid as user_uuid, u.username FROM league_registrations lr
 JOIN users u ON lr.user_id = u.id
@@ -1032,7 +966,7 @@ const getLeagueGames = `-- name: GetLeagueGames :many
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, stats,
+    winner_idx, loser_idx,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games
@@ -1053,7 +987,6 @@ type GetLeagueGamesRow struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -1089,7 +1022,6 @@ func (q *Queries) GetLeagueGames(ctx context.Context, leagueDivisionID pgtype.UU
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
-			&i.Stats,
 			&i.TournamentData,
 			&i.TournamentID,
 			&i.ReadyFlag,
@@ -1115,7 +1047,7 @@ const getLeagueGamesByStatus = `-- name: GetLeagueGamesByStatus :many
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, stats,
+    winner_idx, loser_idx,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id
 FROM games g
@@ -1143,7 +1075,6 @@ type GetLeagueGamesByStatusRow struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -1178,7 +1109,6 @@ func (q *Queries) GetLeagueGamesByStatus(ctx context.Context, arg GetLeagueGames
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
-			&i.Stats,
 			&i.TournamentData,
 			&i.TournamentID,
 			&i.ReadyFlag,

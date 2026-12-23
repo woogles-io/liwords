@@ -20,6 +20,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/finishedgames"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/league"
@@ -64,6 +65,16 @@ func NewLeagueService(store league.Store, userStore user.Store, cfg *config.Conf
 		stores:      allStores,
 		gameCreator: gameCreator,
 	}
+}
+
+// gameStats looks up finished games' stats: in the stats database, or for
+// games not in it, from their turns or S3 copies.
+func (ls *LeagueService) gameStats() GameStatsSource {
+	var histories finishedgames.HistoryFetcher
+	if ls.stores.GameHistoryArchiver != nil {
+		histories = ls.stores.GameHistoryArchiver
+	}
+	return finishedgames.NewLookup(ls.queries, ls.stores.ClickHouseReader, histories, ls.cfg.WGLConfig())
 }
 
 // BootstrapSeason creates the first season for a league with explicit dates and status.
@@ -329,8 +340,7 @@ func (ls *LeagueService) UpdateSeasonPromotionFormula(
 }
 
 // RecalculateSeasonExtendedStats recalculates extended stats (avg scores, bingos, etc.)
-// for all divisions in a season by re-processing all finished games.
-// This is useful for migrating existing seasons created before the extended stats feature.
+// for all divisions in a season from all finished games, to repair them.
 func (ls *LeagueService) RecalculateSeasonExtendedStats(
 	ctx context.Context,
 	req *connect.Request[pb.SeasonRequest],
@@ -361,7 +371,7 @@ func (ls *LeagueService) RecalculateSeasonExtendedStats(
 
 	// Perform the recalculation
 	standingsManager := NewStandingsManager(ls.store)
-	if err := standingsManager.RecalculateSeasonExtendedStats(ctx, seasonID); err != nil {
+	if err := standingsManager.RecalculateSeasonExtendedStats(ctx, seasonID, ls.gameStats()); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate extended stats: %w", err))
 	}
 
@@ -2597,18 +2607,14 @@ func (ls *LeagueService) CancelPlayerResults(
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to penalize player games: %w", err))
 	}
 
-	// Step 3: Recalculate basic standings from updated game_players data
+	// Step 3: Recalculate standings from updated game_players data. The stats
+	// from the games' moves stay as they are.
 	standingsMgr := NewStandingsManager(ls.stores.LeagueStore)
 	if err := standingsMgr.RecalculateAndSaveStandings(ctx, seasonID); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate standings: %w", err))
 	}
 
-	// Step 4: Restore extended stats from game stats blobs (RecalculateAndSaveStandings zeros them out)
-	if err := standingsMgr.RecalculateSeasonExtendedStats(ctx, seasonID); err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate extended stats: %w", err))
-	}
-
-	// Step 5: Rebuild mistake index from the stored analysis results, so the
+	// Step 4: Rebuild mistake index from the stored analysis results, so the
 	// cancelled games' analyses stop counting.
 	if err := standingsMgr.RecalculateSeasonMistakeIndex(ctx, seasonID); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate mistake index: %w", err))

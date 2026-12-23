@@ -87,26 +87,6 @@ func (ps *ProfileService) GetRatings(ctx context.Context, r *connect.Request[pb.
 	}), nil
 }
 
-func (ps *ProfileService) GetStats(ctx context.Context, r *connect.Request[pb.StatsRequest],
-) (*connect.Response[pb.StatsResponse], error) {
-	user, err := ps.userStore.Get(ctx, r.Msg.Username)
-	if err != nil {
-		return nil, apiserver.InvalidArg(err.Error())
-	}
-	stats, err := ps.userStore.GetProfileStats(ctx, user.UUID)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-
-	b, err := json.Marshal(stats)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	return connect.NewResponse(&pb.StatsResponse{
-		Json: string(b),
-	}), nil
-}
-
 func (ps *ProfileService) GetProfile(ctx context.Context, r *connect.Request[pb.ProfileRequest],
 ) (*connect.Response[pb.ProfileResponse], error) {
 	sess, err := apiserver.GetSession(ctx)
@@ -161,15 +141,6 @@ func (ps *ProfileService) GetProfile(ctx context.Context, r *connect.Request[pb.
 		return nil, apiserver.InternalErr(err)
 	}
 
-	stats, err := ps.userStore.GetProfileStats(ctx, user.UUID)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	statjson, err := json.Marshal(stats)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-
 	subjectIsAdult := entity.IsAdult(user.Profile.BirthDate, time.Now())
 	concealIf := func(b bool, s string) string {
 		if b {
@@ -194,7 +165,6 @@ func (ps *ProfileService) GetProfile(ctx context.Context, r *connect.Request[pb.
 		Title:           user.Profile.Title,
 		About:           childProof(user.Profile.About),
 		RatingsJson:     string(ratjson),
-		StatsJson:       string(statjson),
 		UserId:          user.UUID,
 		AvatarUrl:       childProof(user.AvatarUrl()),
 		AvatarsEditable: ps.avatarService != nil,

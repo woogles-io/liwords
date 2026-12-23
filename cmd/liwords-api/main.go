@@ -267,7 +267,7 @@ func main() {
 	gameplay.SetRatingSystemSettings(stores.ConfigStore)
 
 	// Wire up the league standings updater to avoid circular dependencies
-	stores.SetLeagueStandingsUpdater(league.NewStandingsUpdaterImpl(stores.LeagueStore))
+	stores.SetLeagueStandingsUpdater(league.NewStandingsUpdaterImpl(stores.LeagueStore, cfg.WGLConfig()))
 
 	// The stats database, if configured. The site doesn't wait for it.
 	if cfg.ClickHouseAddr != "" {

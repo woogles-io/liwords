@@ -16,13 +16,13 @@ const createGame = `-- name: CreateGame :exec
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
+    meta_events, tournament_id, tournament_data, game_request, player_on_turn,
     league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    $13, $14, $15, $16, $17, $18,
-    $19, $20, $21, $22
+    $13, $14, $15, $16, $17,
+    $18, $19, $20, $21
 )
 `
 
@@ -40,7 +40,6 @@ type CreateGameParams struct {
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
 	MetaEvents       entity.MetaEventData
-	Stats            entity.Stats
 	TournamentID     pgtype.Text
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
@@ -66,7 +65,6 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 		arg.WinnerIdx,
 		arg.LoserIdx,
 		arg.MetaEvents,
-		arg.Stats,
 		arg.TournamentID,
 		arg.TournamentData,
 		arg.GameRequest,
@@ -107,7 +105,7 @@ const getGame = `-- name: GetGame :one
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, stats,
+    winner_idx, loser_idx,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id,
     history_s3_key, last_known_racks
@@ -128,7 +126,6 @@ type GetGameRow struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -159,7 +156,6 @@ func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (GetGameRow, er
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
-		&i.Stats,
 		&i.TournamentData,
 		&i.TournamentID,
 		&i.ReadyFlag,
@@ -327,7 +323,7 @@ const getGameWithTurns = `-- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
     g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
-    g.winner_idx, g.loser_idx, g.stats,
+    g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
     g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
@@ -379,7 +375,6 @@ type GetGameWithTurnsRow struct {
 	GameEndReason      pgtype.Int4
 	WinnerIdx          pgtype.Int4
 	LoserIdx           pgtype.Int4
-	Stats              entity.Stats
 	TournamentData     entity.TournamentData
 	TournamentID       pgtype.Text
 	ReadyFlag          pgtype.Int8
@@ -446,7 +441,6 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
-		&i.Stats,
 		&i.TournamentData,
 		&i.TournamentID,
 		&i.ReadyFlag,
@@ -1492,9 +1486,8 @@ UPDATE games SET
     -- stale bytea, unread, until the column is dropped.
     -- meta_events is not written: a live game's are in its ongoing_games row,
     -- and nothing reads them after the game ends (see GetGameWithTurns).
-    stats = $9,
-    tournament_data = $10,
-    tournament_id = $11,
+    tournament_data = $9,
+    tournament_id = $10,
     -- ready_flag is deliberately absent. It is owned by SetReady, which ORs one
     -- bit per player into it inside a single statement, and this UPDATE is
     -- built from the in-memory game -- which has no ready_flag field, so it had
@@ -1506,13 +1499,13 @@ UPDATE games SET
     -- The rule this is an instance of: a column the database accumulates -- an
     -- OR, an increment, a counter -- must never appear in a whole-row UPDATE
     -- built from in-memory state. One owner or the other, never both.
-    game_request = $12,
-    player_on_turn = $13,
-    league_id = $14,
-    season_id = $15,
-    league_division_id = $16,
-    last_known_racks = $17
-WHERE uuid = $18
+    game_request = $11,
+    player_on_turn = $12,
+    league_id = $13,
+    season_id = $14,
+    league_division_id = $15,
+    last_known_racks = $16
+WHERE uuid = $17
 `
 
 type UpdateGameParams struct {
@@ -1524,7 +1517,6 @@ type UpdateGameParams struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	GameRequest      entity.GameRequest
@@ -1546,7 +1538,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,
-		arg.Stats,
 		arg.TournamentData,
 		arg.TournamentID,
 		arg.GameRequest,

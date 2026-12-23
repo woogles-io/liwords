@@ -39,37 +39,6 @@ func (q *Queries) ResetProfileRatings(ctx context.Context, arg ResetProfileRatin
 	return err
 }
 
-const resetProfileStats = `-- name: ResetProfileStats :exec
-UPDATE profiles SET stats = $1, updated_at = NOW()
- WHERE user_id = (SELECT id FROM users WHERE uuid = $2)
-`
-
-type ResetProfileStatsParams struct {
-	Stats entity.ProfileStats
-	Uuid  string
-}
-
-func (q *Queries) ResetProfileStats(ctx context.Context, arg ResetProfileStatsParams) error {
-	_, err := q.db.Exec(ctx, resetProfileStats, arg.Stats, arg.Uuid)
-	return err
-}
-
-const resetProfileStatsAndRatings = `-- name: ResetProfileStatsAndRatings :exec
-UPDATE profiles SET stats = $1, ratings = $2, updated_at = NOW()
- WHERE user_id = (SELECT id FROM users WHERE uuid = $3)
-`
-
-type ResetProfileStatsAndRatingsParams struct {
-	Stats   entity.ProfileStats
-	Ratings entity.Ratings
-	Uuid    string
-}
-
-func (q *Queries) ResetProfileStatsAndRatings(ctx context.Context, arg ResetProfileStatsAndRatingsParams) error {
-	_, err := q.db.Exec(ctx, resetProfileStatsAndRatings, arg.Stats, arg.Ratings, arg.Uuid)
-	return err
-}
-
 const setProfileAvatarUrl = `-- name: SetProfileAvatarUrl :exec
 UPDATE profiles SET avatar_url = $1, updated_at = NOW()
  WHERE user_id = (SELECT id FROM users WHERE uuid = $2)

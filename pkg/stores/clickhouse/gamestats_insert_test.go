@@ -33,7 +33,7 @@ func TestGameStatsRowsFitTheTables(t *testing.T) {
 	is.NoErr(err)
 
 	cfg := config.DefaultConfig()
-	h, err := gcgio.ParseGCG(cfg.MacondoConfig(), "../../stats/testdata/josh_nationals_round_18.gcg")
+	h, err := gcgio.ParseGCG(cfg.MacondoConfig(), "../../gamestats/testdata/josh_nationals_round_18.gcg")
 	is.NoErr(err)
 	ld, err := tilemapping.GetDistribution(cfg.WGLConfig(), "english")
 	is.NoErr(err)

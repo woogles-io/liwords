@@ -33,7 +33,7 @@ var ModActionDispatching = map[ms.ModActionType]func(context.Context, user.Store
 	*/
 	ms.ModActionType_RESET_RATINGS:           resetRatings,
 	ms.ModActionType_RESET_STATS:             resetStats,
-	ms.ModActionType_RESET_STATS_AND_RATINGS: resetStatsAndRatings,
+	ms.ModActionType_RESET_STATS_AND_RATINGS: resetRatings,
 	ms.ModActionType_REMOVE_CHAT:             removeChat,
 	ms.ModActionType_DELETE_ACCOUNT:          deleteAccount,
 	ms.ModActionType_REMOVE_FIRST_NAME:       removeFirstName,
@@ -325,16 +325,10 @@ func resetRatings(ctx context.Context, us user.Store, cs user.ChatStore, action 
 	return us.ResetRatings(ctx, action.UserId)
 }
 
+// resetStats changes nothing: the action's own record is the reset. The stats
+// service leaves out the user's games from before it (GetStatsResetTime).
 func resetStats(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
-	return us.ResetStats(ctx, action.UserId)
-}
-
-func resetStatsAndRatings(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
-	err := us.ResetStats(ctx, action.UserId)
-	if err != nil {
-		return nil
-	}
-	return us.ResetRatings(ctx, action.UserId)
+	return nil
 }
 
 func removeChat(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {

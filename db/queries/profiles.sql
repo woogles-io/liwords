@@ -9,16 +9,8 @@ UPDATE profiles
        about = @about, updated_at = NOW()
  WHERE user_id = (SELECT id FROM users WHERE uuid = @uuid);
 
--- name: ResetProfileStats :exec
-UPDATE profiles SET stats = @stats, updated_at = NOW()
- WHERE user_id = (SELECT id FROM users WHERE uuid = @uuid);
-
 -- name: ResetProfileRatings :exec
 UPDATE profiles SET ratings = @ratings, updated_at = NOW()
- WHERE user_id = (SELECT id FROM users WHERE uuid = @uuid);
-
--- name: ResetProfileStatsAndRatings :exec
-UPDATE profiles SET stats = @stats, ratings = @ratings, updated_at = NOW()
  WHERE user_id = (SELECT id FROM users WHERE uuid = @uuid);
 
 -- name: ResetProfilePersonalInfo :exec
