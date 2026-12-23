@@ -634,7 +634,8 @@ Rated games only.
 
 **Guarding the database:**
 
-- The API's ClickHouse user is limited to 2 s and 800 MB per query.
+- The API's ClickHouse user is limited to 2 s and 300 MB per query, and 1 GB
+  for all its queries at once.
 - Each API server runs at most 3 stats queries at once; a request that waits
   over 3 s for its turn is refused.
 - All-time answers are cached for 10 minutes, leaderboards for an hour.

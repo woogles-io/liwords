@@ -55,7 +55,7 @@ passwords.
 | User | Can | Settings |
 |---|---|---|
 | `liwords_writer` | SELECT, INSERT, CREATE TABLE, ALTER, DROP TABLE, TRUNCATE, OPTIMIZE on `woogles.*` | async inserts, waiting for each to be written; 1.5 GB per query |
-| `liwords_reader` | SELECT on `woogles.*` | read-only; 2 s and 800 MB per query; at most 100k rows |
+| `liwords_reader` | SELECT on `woogles.*` | read-only; 2 s and 300 MB per query; 1 GB for all its queries at once; at most 100k rows |
 
 Both are accepted from 10.0.0.0/16 and the tunnel.
 
