@@ -8,12 +8,17 @@ name: Migration order
 # push to master checks all open PRs again. A PR that was fine when it was
 # pushed turns red as soon as another migration lands ahead of it.
 #
-# This uses pull_request_target so fork PRs get a token that can write
-# statuses. That token can write to the repo, so the job never runs PR code:
-# it checks out master and only reads the PR's commits with git.
+# The status is the signal, and the job stays green when it posts one: a job
+# that failed when the PR was pushed would stay red (or green) after a push to
+# master changed the answer. A fork PR's token can't write statuses, so for a
+# fork PR the job's own result is the signal instead.
+#
+# This uses pull_request, not pull_request_target, which GitHub blocks on
+# public repositories by default. It still checks out master, so the check
+# script is master's copy; the PR's commits are only read with git.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
     branches: [master]
   push:
@@ -43,6 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -n "$PR_NUMBER" ]; then
@@ -67,6 +73,15 @@ jobs:
             fi
             echo "$out"
             echo "::endgroup::"
+
+            # A fork PR's token is read-only: fail the job instead.
+            if [ -n "$PR_NUMBER" ] && [ "$FROM_FORK" = true ]; then
+              if [ "$state" = failure ]; then
+                echo "::error::$desc"
+                exit 1
+              fi
+              continue
+            fi
             gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$sha" \
               -f state="$state" -f context=migration-order \
               -f description="$desc" -f target_url="$RUN_URL"
