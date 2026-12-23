@@ -132,7 +132,7 @@ Goal: Redo game model
  │              ├─ ReplaceQuickData ✅ ← MigrateToMany2ManyTable ✅  (stop reading #2496, stop writing #2499, DROP #2502)
  │              ├─ StopReadingBytea ✅  (#2502)
  │              │    └─ StopWritingBytea ✅  (#2503; bot-vs-bot puzzle games off)
- │              │         └─ DropHistoryColumn ✅  (#2505, after a full S3 key-vs-object check)
+ │              │         └─ DropHistoryColumn ✅  (#2508, after a full S3 key-vs-object check)
  │              ├─ S3ArchiveOnGameEnd ✅
  │              │    ├─ AssembleHistoryFromTurns ✅
  │              │    ├─ S3UploadPath ✅
@@ -223,8 +223,8 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 12. Drop `cfg.ShadowTurns` and `cfg.DualWriteTurns` config flags (both are permanent-on).
 13. **ClearLargeFields + ReplaceQuickData** → replace `quickdata` reads with JOINs to `game_players` + `users`. Drop: `games.history`, `games.stats`, `games.quickdata`.
     - `games.quickdata`: done. Reads stopped in #2496, writes in #2499, dropped in #2502 (migration 202612240001).
-    - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Writes stopped in #2503; bot-vs-bot puzzle generation (`CreateRaw`, the only games stored as the bytea alone) is commented out until it archives its games to S3. Turn rows are written in binary only from #2503 (`game_turns.event` nullable; drop it once no row has only it). Dropped in #2505 (migration 202612240003), after a full check that every DB key has its S3 object. Each step deployed alone: migrations run while the previous servers still serve.
-    - `game_turns.event` (the protojson copy): not written since #2503; the last rows with only it were given their binary copy on 2026-12-23, and readers stopped reading it in #2505. Drop it with the next batch of dropped columns.
+    - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Writes stopped in #2503; bot-vs-bot puzzle generation (`CreateRaw`, the only games stored as the bytea alone) is commented out until it archives its games to S3. Turn rows are written in binary only from #2503 (`game_turns.event` nullable; drop it once no row has only it). Dropped in #2508 (migration 202612240003), after a full check that every DB key has its S3 object. Each step deployed alone: migrations run while the previous servers still serve.
+    - `game_turns.event` (the protojson copy): not written since #2503; the last rows with only it were given their binary copy on 2026-12-23, and readers stopped reading it in #2508. Drop it with the next batch of dropped columns.
     - `games.stats` (and `profiles.stats`): after the stats API.
 
 ### Phase 6: Deprecate GameDocument + retire cwgame
