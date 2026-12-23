@@ -520,6 +520,11 @@ func TestSearchWord(t *testing.T) {
 		is.NoErr(err)
 		return r.Msg.Plays
 	}
+	// One player's plays are searched all at once.
+	all, err := e.s.SearchWord(e.ctx, connect.NewRequest(&pb.SearchWordRequest{Word: "MUZJIKS", Username: "bob"}))
+	is.NoErr(err)
+	is.Equal(len(all.Msg.Plays), 7)
+	is.Equal(all.Msg.NextCursor, "")
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "MUZJIKS", IncludeBots: true})), 8)
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "MUZJIKS", Username: "carol"})), 1) // as a hook
 	is.Equal(len(one(&pb.SearchWordRequest{Word: "MUZJIKS", Lexicon: "NWL23"})), 0)
@@ -529,7 +534,7 @@ func TestSearchWord(t *testing.T) {
 		_, err := e.s.SearchWord(e.ctx, connect.NewRequest(bad))
 		is.Equal(code(err), connect.CodeInvalidArgument)
 	}
-	_, err := e.s.SearchWord(e.anon, connect.NewRequest(&pb.SearchWordRequest{Word: "CAT"}))
+	_, err = e.s.SearchWord(e.anon, connect.NewRequest(&pb.SearchWordRequest{Word: "CAT"}))
 	is.Equal(code(err), connect.CodeUnauthenticated)
 }
 

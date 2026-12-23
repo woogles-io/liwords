@@ -27,7 +27,7 @@ import { RatingChart } from "./rating_chart";
 export const gamePath = (id: string, turn?: number) =>
   `/game/${encodeURIComponent(id)}${turn ? `?turn=${turn}` : ""}`;
 
-const day = (at: GameRef["endedAt"]) =>
+export const day = (at: GameRef["endedAt"]) =>
   at ? moment(timestampDate(at)).format("MMM D, YYYY") : "";
 
 type Row = [label: string, value: React.ReactNode];

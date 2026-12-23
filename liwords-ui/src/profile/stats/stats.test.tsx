@@ -21,6 +21,7 @@ import { RatingChange } from "../../gameroom/rating_change";
 import { recordText, scoreText, signed, winPercent } from "./format";
 import { HeadToHeadCard } from "./head_to_head";
 import { mergeLines } from "./rating_chart";
+import { WordSearchCard } from "./word_search";
 
 const show = (ui: React.ReactNode, routes: (r: ConnectRouter) => void) =>
   render(
@@ -154,5 +155,53 @@ describe("HeadToHeadCard", () => {
     });
     fireEvent.click(screen.getByText("Look up"));
     await screen.findByText("Ann vs. cat");
+  });
+});
+
+describe("word search", () => {
+  it("lists the plays, a page at a time", async () => {
+    const asked: string[] = [];
+    show(<WordSearchCard viewer="cesar" username="cesar" />, ({ service }) => {
+      service(StatsService, {
+        searchWord: (req) => {
+          asked.push(`${req.word} ${req.username} ${req.cursor}`);
+          return req.cursor
+            ? {
+                plays: [
+                  {
+                    play: { gameId: "old", word: "[QU]AY", score: 30 },
+                    lexicon: "CSW19",
+                    phony: true,
+                  },
+                ],
+              }
+            : {
+                plays: [
+                  {
+                    play: {
+                      gameId: "new",
+                      word: "GRIVATION",
+                      score: 76,
+                      turnNumber: 17,
+                    },
+                    lexicon: "CSW24",
+                  },
+                ],
+                nextCursor: "more",
+              };
+        },
+      });
+    });
+    fireEvent.change(screen.getByLabelText("Word"), {
+      target: { value: " grivation " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const link = await screen.findByRole("link", { name: "GRIVATION 76" });
+    expect(link.getAttribute("href")).toBe("/game/new?turn=17");
+    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    await screen.findByRole("link", { name: "[QU]AY 30" });
+    expect(screen.getByText(/also made GRIVATION, phony/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(asked).toEqual(["GRIVATION cesar ", "GRIVATION cesar more"]);
   });
 });

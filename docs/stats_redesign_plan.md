@@ -621,6 +621,8 @@ Rated games only.
 - `SearchWord` goes back a month at a time and stops when the page is full or
   about 1.5 s have passed; the cursor it returns continues from there. There
   are no totals: one query over all time takes too long for common words.
+  With a player it searches all their games at once; the profile has a box for
+  that.
 - High-score boards leave out games whose opponent scored under
   `min_opponent_score`, by default 200, adjustable without a deploy:
 

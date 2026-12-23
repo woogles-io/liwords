@@ -25,7 +25,8 @@
     color: m($gray-medium);
   }
   .pool-detail,
-  .head-to-head {
+  .head-to-head,
+  .word-search {
     margin: 0 9px 24px;
   }
   .pool-detail {
@@ -175,7 +176,18 @@
       }
     }
   }
-  .head-to-head form {
+  .word-search ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    line-height: 22px;
+    .when {
+      font-size: 12px;
+      color: m($gray-medium);
+    }
+  }
+  .head-to-head form,
+  .word-search form {
     display: flex;
     flex-wrap: wrap;
     gap: 9px;

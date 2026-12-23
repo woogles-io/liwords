@@ -43,6 +43,7 @@ import { Window } from "../gen/api/proto/stats_service/stats_service_pb";
 import { AggregateStatsCard } from "./stats/aggregate_stats";
 import { GameRatings } from "./stats/game_ratings";
 import { HeadToHeadCard } from "./stats/head_to_head";
+import { WordSearchCard } from "./stats/word_search";
 import { PoolName } from "./stats/pool_name";
 import { type ProfileRatings, usePlayerSummary } from "./stats/queries";
 const { screenSizeTablet } = variables;
@@ -537,11 +538,18 @@ export const PlayerProfile = React.memo(() => {
                 loggedIn={loginState.loggedIn}
               />
               {loginState.loggedIn && (
-                <HeadToHeadCard
-                  key={`h2h-${username}`}
-                  viewer={loginState.username}
-                  username={shownUsername ?? username}
-                />
+                <>
+                  <HeadToHeadCard
+                    key={`h2h-${username}`}
+                    viewer={loginState.username}
+                    username={shownUsername ?? username}
+                  />
+                  <WordSearchCard
+                    key={`words-${username}`}
+                    viewer={loginState.username}
+                    username={shownUsername ?? username}
+                  />
+                </>
               )}
             </>
           )}

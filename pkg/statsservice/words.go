@@ -24,6 +24,8 @@ const (
 	searchBudget = 1500 * time.Millisecond
 	// maxSearchMonths is the most months one query looks at.
 	maxSearchMonths = 6
+	// allMonths is more months than there are.
+	allMonths = 1200
 )
 
 // Games before this month aren't on the site.
@@ -105,7 +107,7 @@ type wordRow struct {
 // by player, so everyone's plays of a word are all over it: a common word
 // fills a page from its newest month, and a rare one can skip most blocks
 // (the bloom filter on word). It never counts all the plays, which would mean
-// reading every month.
+// reading every month. One player's plays it searches all at once.
 func (s *Service) SearchWord(ctx context.Context, r *connect.Request[pb.SearchWordRequest],
 ) (*connect.Response[pb.SearchWordResponse], error) {
 	if err := s.login(ctx); err != nil {
@@ -128,12 +130,16 @@ func (s *Service) SearchWord(ctx context.Context, r *connect.Request[pb.SearchWo
 		}
 	}
 
-	where := `kind = 'play'`
+	where, months := `kind = 'play'`, 1
 	var args []any
 	if r.Msg.Username != "" {
 		p, err := s.subject(ctx, r.Msg.Username)
 		if err != nil {
 			return nil, err
+		}
+		if !p.user.IsBot {
+			// The table is by player: all of one's plays are quick to read.
+			months = allMonths
 		}
 		where += ` AND user_id = ? AND ended_at > ? AND hasAny(words_formed, ?)`
 		args = append(args, p.id, p.since, clickhouse.ArraySet(anys(words)))
@@ -165,7 +171,6 @@ func (s *Service) SearchWord(ctx context.Context, r *connect.Request[pb.SearchWo
 	resp := &pb.SearchWordResponse{}
 	var found []wordRow
 	deadline := time.Now().Add(searchBudget)
-	months := 1
 	for !month.Before(firstMonth) {
 		first := month.AddDate(0, 1-months, 0)
 		if first.Before(firstMonth) {
