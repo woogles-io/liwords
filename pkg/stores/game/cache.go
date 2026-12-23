@@ -70,6 +70,7 @@ type backingStore interface {
 	InsertGamePlayers(ctx context.Context, g *entity.Game) error
 	SetTimerModuleCreator(creator TimerModuleCreator)
 	SetHistoryFetcher(f HistoryFetcher)
+	SetHistoryByteaSetting(src HistoryByteaSetting)
 	// StageTurns queues a move's events to be written by the next Set, in the
 	// same transaction as the games row. The move path must use this rather
 	// than AppendTurns; see DBStore.Set.
@@ -323,6 +324,11 @@ func (c *Cache) SetTimerModuleCreator(creator TimerModuleCreator) {
 // SetHistoryFetcher wires the S3 history reader into the backing DB store.
 func (c *Cache) SetHistoryFetcher(f HistoryFetcher) {
 	c.backing.SetHistoryFetcher(f)
+}
+
+// SetHistoryByteaSetting wires config:history-bytea into the backing store.
+func (c *Cache) SetHistoryByteaSetting(src HistoryByteaSetting) {
+	c.backing.SetHistoryByteaSetting(src)
 }
 
 func (c *Cache) StageTurns(g *entity.Game, startIdx int, events []*macondopb.GameEvent) error {

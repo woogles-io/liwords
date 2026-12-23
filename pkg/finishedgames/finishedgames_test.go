@@ -735,3 +735,33 @@ func TestReexportFromS3(t *testing.T) {
 	is.Equal(rows[1].Result, "win")
 	is.Equal(e.queued(t, "s3only"), 0)
 }
+
+// The backfill computes a game with neither turn rows nor a history bytea
+// (saved with config:history-bytea off) from its S3 copy, given one to read;
+// without, it has no history to compute from.
+func TestBackfillFromS3(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	before := V2LiveFrom.Add(-time.Hour)
+	h := e.insert(t, testGame{id: "nobytea", reason: pb.GameEndReason_STANDARD, winner: 1, swapped: true,
+		noTurns: true, archived: true, unqueued: true, ended: before})
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'nobytea'`)
+	is.NoErr(err)
+	last := e.gameID(t, "nobytea")
+
+	p, err := e.backfill().Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Skipped["no-history"], 1)
+	is.Equal(len(e.playerGames(t, "nobytea")), 0)
+
+	b := e.backfill()
+	a := &fetchingArchiver{hist: h}
+	b.Histories = a
+	p, err = b.Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Games, 1)
+	is.Equal(len(a.fetched), 1)
+	rows := e.playerGames(t, "nobytea")
+	is.Equal(len(rows), 2)
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"])) // matched by UUID, though the games row has them swapped
+}

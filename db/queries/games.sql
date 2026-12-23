@@ -472,20 +472,6 @@ WHERE g.uuid IN (SELECT DISTINCT game_uuid FROM game_turns)
 ORDER BY g.uuid
 LIMIT @max_games;
 
--- name: ListByteaBackfillBatch :many
--- Finished games needing direct bytea→S3 archival (no game_turns assembly).
--- Includes ABORTED (5) for audit; excludes CANCELLED (7) which the maintenance
--- task deletes after 2 days. Keyset-paginated by uuid via
--- idx_games_history_s3_key_pending.
-SELECT uuid, history, created_at FROM games
-WHERE history_s3_key IS NULL
-  AND game_end_reason NOT IN (0, 7)
-  AND history IS NOT NULL
-  AND created_at IS NOT NULL
-  AND uuid > @after_uuid
-ORDER BY uuid
-LIMIT @lim;
-
 -- name: GetGameDBIDFromUUID :one
 SELECT id FROM games WHERE uuid = @uuid;
 

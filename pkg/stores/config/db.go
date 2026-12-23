@@ -24,6 +24,9 @@ const (
 	// or "paused" (games end without changing ratings). Missing means "1".
 	// See docs/ratings_plan.md.
 	RatingSystemKey = "config:rating-system"
+	// HistoryByteaKey is whether saves write games.history: "off" stops it
+	// (pkg/stores/game/history_bytea.go).
+	HistoryByteaKey = "config:history-bytea"
 )
 
 // DBStore keeps the site settings in Postgres.
@@ -78,6 +81,12 @@ func (s *DBStore) RatingSystemSetting(ctx context.Context) (string, error) {
 		return "1", err
 	}
 	return v, nil
+}
+
+// HistoryByteaSetting is config:history-bytea; "" if it was never set.
+func (s *DBStore) HistoryByteaSetting(ctx context.Context) (string, error) {
+	v, _, err := s.get(ctx, HistoryByteaKey)
+	return v, err
 }
 
 func (s *DBStore) SetRatingSystemSetting(ctx context.Context, value string) error {

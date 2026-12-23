@@ -300,9 +300,18 @@ func (j *Job) fail(ctx context.Context, g *game, step string, err error) {
 // archived is the S3 history of a game with neither turn rows nor a history
 // bytea to compute its stats from, or nil for any other game.
 func (j *Job) archived(ctx context.Context, r models.GamesForStatsRow) (*macondopb.GameHistory, error) {
-	key := r.HistoryS3Key.String
-	if len(r.TurnEvents) > 0 || len(r.History) > 0 || !r.HistoryS3Key.Valid || key == "" || key == "0" || j.histories == nil {
+	if j.histories == nil {
 		return nil, nil
 	}
-	return j.histories.Fetch(ctx, key)
+	return fetchArchived(ctx, j.histories, r)
+}
+
+// fetchArchived is r's S3 copy when it has neither turn rows nor a bytea,
+// else nil.
+func fetchArchived(ctx context.Context, f HistoryFetcher, r models.GamesForStatsRow) (*macondopb.GameHistory, error) {
+	key := r.HistoryS3Key.String
+	if len(r.TurnEvents) > 0 || len(r.History) > 0 || !r.HistoryS3Key.Valid || key == "" || key == "0" {
+		return nil, nil
+	}
+	return f.Fetch(ctx, key)
 }

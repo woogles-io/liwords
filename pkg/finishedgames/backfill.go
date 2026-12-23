@@ -40,6 +40,10 @@ type Backfill struct {
 
 	Stats  bool // player_games and turns
 	DryRun bool // compute everything, write nothing
+	// Histories reads a game's S3 copy when it has neither turn rows nor a
+	// history bytea (one saved with config:history-bytea off). Nil: such a
+	// game has no stats to write.
+	Histories HistoryFetcher
 
 	Batch   int   // games per batch
 	Workers int   // batches at once
@@ -184,6 +188,13 @@ func (b *Backfill) runBatch(ctx context.Context, stats *Stats, bt batch) (batchR
 		var turns []gamestats.Turn
 		for _, r := range rows {
 			p, t, why, err := stats.Rows(r)
+			if err == nil && why == "no-history" && b.Histories != nil {
+				if archived, ferr := fetchArchived(ctx, b.Histories, r); ferr != nil {
+					err = ferr
+				} else if archived != nil {
+					p, t, why, err = stats.RowsFrom(r, archived)
+				}
+			}
 			if err != nil {
 				// One bad game mustn't stop a run over millions: it is logged,
 				// to be fixed and backfilled again on its own.

@@ -68,6 +68,9 @@ type DBStore struct {
 	// Set via SetHistoryFetcher after construction (needs the S3 client from main).
 	// Nil when running without S3 (tests, local dev without a bucket).
 	historyFetcher HistoryFetcher
+
+	// historyBytea is whether saves write games.history (history_bytea.go).
+	historyBytea historyByteaCache
 }
 
 // ErrAnnotatedGame is returned by Get for annotated games, which are stored as
@@ -230,7 +233,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	// From its rows: a live game, a finished one not archived yet, and one
 	// with no rows at all (it ended before anyone moved) once it has no bytea
 	// to load either. An archived game's rows are gone, so if S3 failed it
-	// falls back to the bytea.
+	// falls back to the bytea, an old game's.
 	if hist == nil && (live || len(row.TurnEvents) > 0 || (!archived && len(g.History) == 0)) {
 		built, berr := historyFromRows(row, entGame)
 		if berr != nil {
@@ -248,6 +251,11 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		defer unmarshalSpan.End()
 		hist = &macondopb.GameHistory{}
 		loadSource = "bytea"
+		if len(g.History) == 0 {
+			// Written without one (config:history-bytea off): nothing to fall
+			// back to.
+			return fmt.Errorf("game %s: no history to load (no usable turn rows, archive or bytea)", id)
+		}
 		return proto.Unmarshal(g.History, hist)
 	}
 	if hist == nil {
@@ -288,10 +296,10 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	} else if err != nil && loadSource == "turns" {
 		liveHistoryFellBack(ctx, id, err)
 	}
-	// A live game whose history from its rows won't do, or doesn't agree with
-	// the bytea, loads as it did before, from the bytea, while that is still
-	// written.
-	if loadSource == "turns" && (err != nil || !checkLiveHistory(ctx, id, hist, g.History)) {
+	// A game whose history from its rows won't do, or doesn't agree with its
+	// bytea, loads from the bytea -- when it has one: a game saved with
+	// config:history-bytea off has none, and its rows are all there is.
+	if loadSource == "turns" && len(g.History) > 0 && (err != nil || !checkLiveHistory(ctx, id, hist, g.History)) {
 		if err = fromBytea(); err == nil {
 			entGame.Referee = nil
 			err = setHistory()
@@ -815,6 +823,9 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 	if err != nil {
 		return err
 	}
+	if !s.writeHistoryBytea(ctx) {
+		hist = nil // config:history-bytea is off (history_bytea.go)
+	}
 
 	var tourneyID pgtype.Text
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
@@ -1042,6 +1053,9 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 	hist, err := proto.Marshal(g.History())
 	if err != nil {
 		return err
+	}
+	if !s.writeHistoryBytea(ctx) {
+		hist = nil // config:history-bytea is off (history_bytea.go)
 	}
 
 	var tourneyID pgtype.Text

@@ -45,22 +45,35 @@ func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
 
 // gameHistory is the history of a puzzle's game: from S3 when it is archived
 // there, else from games.history.
-func (s *DBStore) gameHistory(ctx context.Context, tx pgx.Tx, gameID int) (*macondopb.GameHistory, error) {
-	var key pgtype.Text
-	var bytea []byte
-	err := tx.QueryRow(ctx, `SELECT history_s3_key, history FROM games WHERE id = $1`, gameID).Scan(&key, &bytea)
+// gameSource is where a puzzle's game's history is: its S3 key, and its
+// bytea for when S3 fails. Read in the transaction; the history is fetched
+// after it (gameHistory), so no connection is held during an S3 download.
+type gameSource struct {
+	gameID int
+	key    pgtype.Text
+	bytea  []byte
+}
+
+func readGameSource(ctx context.Context, tx pgx.Tx, gameID int) (gameSource, error) {
+	src := gameSource{gameID: gameID}
+	err := tx.QueryRow(ctx, `SELECT history_s3_key, history FROM games WHERE id = $1`, gameID).Scan(&src.key, &src.bytea)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, fmt.Errorf("no rows for games table: %d", gameID)
+		return src, fmt.Errorf("no rows for games table: %d", gameID)
 	}
-	if err != nil {
-		return nil, err
-	}
+	return src, err
+}
+
+func (s *DBStore) gameHistory(ctx context.Context, src gameSource) (*macondopb.GameHistory, error) {
+	key, bytea, gameID := src.key, src.bytea, src.gameID
 	if key.Valid && key.String != "" && key.String != "0" && s.histories != nil {
 		hist, err := s.histories.Fetch(ctx, key.String)
 		if err == nil {
 			return hist, nil
 		}
 		log.Warn().Err(err).Int("gameID", gameID).Str("s3key", key.String).Msg("puzzle-history-s3-failed, falling back to bytea")
+	}
+	if len(bytea) == 0 {
+		return nil, fmt.Errorf("game %d: no history (S3 unavailable, no bytea)", gameID)
 	}
 	hist := &macondopb.GameHistory{}
 	if err := proto.Unmarshal(bytea, hist); err != nil {
@@ -413,13 +426,9 @@ func (s *DBStore) GetPuzzle(ctx context.Context, userUUID string, puzzleUUID str
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
 	}
 
-	hist, err := s.gameHistory(ctx, tx, gameId)
+	src, err := readGameSource(ctx, tx, gameId)
 	if err != nil {
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
-	}
-
-	if len(hist.Players) < 2 {
-		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, fmt.Errorf("history has less than two players for puzzle %s", puzzleUUID)
 	}
 
 	// Create the puzzle attempt if it does not exist
@@ -444,6 +453,14 @@ func (s *DBStore) GetPuzzle(ctx context.Context, userUUID string, puzzleUUID str
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
+	}
+
+	hist, err := s.gameHistory(ctx, src)
+	if err != nil {
+		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
+	}
+	if len(hist.Players) < 2 {
+		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, fmt.Errorf("history has less than two players for puzzle %s", puzzleUUID)
 	}
 
 	puzzleEvent := hist.Events[turnNumber]
