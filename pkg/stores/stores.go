@@ -96,7 +96,6 @@ func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg
 		return nil, err
 	}
 	stores.ConfigStore = config.NewDBStore(dbPool)
-	stores.GameStore.SetHistoryByteaSetting(stores.ConfigStore)
 
 	stores.NotorietyStore, err = mod.NewDBStore(dbPool)
 	if err != nil {

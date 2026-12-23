@@ -138,7 +138,7 @@ const getGame = `-- name: GetGame :one
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats,
+    winner_idx, loser_idx, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id,
     history_s3_key, last_known_racks
@@ -159,7 +159,6 @@ type GetGameRow struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	History          []byte
 	Stats            entity.Stats
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
@@ -191,7 +190,6 @@ func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (GetGameRow, er
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
-		&i.History,
 		&i.Stats,
 		&i.TournamentData,
 		&i.TournamentID,
@@ -360,7 +358,7 @@ const getGameWithTurns = `-- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
     g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
-    g.winner_idx, g.loser_idx, g.history, g.stats,
+    g.winner_idx, g.loser_idx, g.stats,
     g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
     g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
@@ -412,7 +410,6 @@ type GetGameWithTurnsRow struct {
 	GameEndReason      pgtype.Int4
 	WinnerIdx          pgtype.Int4
 	LoserIdx           pgtype.Int4
-	History            []byte
 	Stats              entity.Stats
 	TournamentData     entity.TournamentData
 	TournamentID       pgtype.Text
@@ -480,7 +477,6 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
-		&i.History,
 		&i.Stats,
 		&i.TournamentData,
 		&i.TournamentID,
@@ -513,14 +509,13 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 }
 
 const getHistory = `-- name: GetHistory :one
-SELECT history, history_s3_key, game_end_reason, last_known_racks,
+SELECT history_s3_key, game_end_reason, last_known_racks,
        game_request, uuid
 FROM games
 WHERE uuid = $1
 `
 
 type GetHistoryRow struct {
-	History        []byte
 	HistoryS3Key   pgtype.Text
 	GameEndReason  pgtype.Int4
 	LastKnownRacks []string
@@ -532,7 +527,6 @@ func (q *Queries) GetHistory(ctx context.Context, uuid pgtype.Text) (GetHistoryR
 	row := q.db.QueryRow(ctx, getHistory, uuid)
 	var i GetHistoryRow
 	err := row.Scan(
-		&i.History,
 		&i.HistoryS3Key,
 		&i.GameEndReason,
 		&i.LastKnownRacks,

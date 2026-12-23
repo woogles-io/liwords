@@ -267,7 +267,6 @@ type Game struct {
 	LoserIdx         pgtype.Int4
 	History          []byte
 	Stats            entity.Stats
-	Quickdata        entity.Quickdata
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8

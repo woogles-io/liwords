@@ -43,12 +43,11 @@ func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
 	s.histories = f
 }
 
-// gameHistory is the history of a puzzle's game: from S3 when it is archived
-// there, else from games.history.
-// gameSource is where a puzzle's game's history is: its S3 key, and its
-// bytea for when S3 fails. The history is fetched before GetPuzzle's
-// transaction, so no connection is held during an S3 download, and a failed
-// fetch records no attempt.
+// gameSource is where a puzzle's game's history is: its S3 key, or, for a
+// game with none, its bytea -- only a game made for puzzles (CreateRaw), which
+// isn't archived. The history is fetched before GetPuzzle's transaction, so
+// no connection is held during an S3 download, and a failed fetch records no
+// attempt.
 type gameSource struct {
 	gameID int
 	key    pgtype.Text
@@ -58,28 +57,35 @@ type gameSource struct {
 // readGameSource is a puzzle's game's source; found is false for no such
 // puzzle.
 func (s *DBStore) readGameSource(ctx context.Context, puzzleUUID string) (src gameSource, found bool, err error) {
-	err = s.dbPool.QueryRow(ctx, `SELECT g.id, g.history_s3_key, g.history FROM puzzles p
-		JOIN games g ON g.id = p.game_id WHERE p.uuid = $1`, puzzleUUID).Scan(&src.gameID, &src.key, &src.bytea)
+	err = s.dbPool.QueryRow(ctx, `SELECT g.id, g.history_s3_key,
+		CASE WHEN g.history_s3_key IS NULL OR g.history_s3_key IN ('', '0') THEN g.history END
+		FROM puzzles p JOIN games g ON g.id = p.game_id WHERE p.uuid = $1`, puzzleUUID).
+		Scan(&src.gameID, &src.key, &src.bytea)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return src, false, nil
 	}
 	return src, err == nil, err
 }
 
+// gameHistory is the history of a puzzle's game: from S3 when it is archived
+// there, else (a game made for puzzles) from its bytea.
 func (s *DBStore) gameHistory(ctx context.Context, src gameSource) (*macondopb.GameHistory, error) {
-	key, bytea, gameID := src.key, src.bytea, src.gameID
-	if key.Valid && key.String != "" && key.String != "0" && s.histories != nil {
-		hist, err := s.histories.Fetch(ctx, key.String)
-		if err == nil {
-			return hist, nil
+	key, gameID := src.key.String, src.gameID
+	if src.key.Valid && key != "" && key != "0" {
+		if s.histories == nil {
+			return nil, fmt.Errorf("game %d is archived, and there is no S3 to read it from", gameID)
 		}
-		log.Warn().Err(err).Int("gameID", gameID).Str("s3key", key.String).Msg("puzzle-history-s3-failed, falling back to bytea")
+		hist, err := s.histories.Fetch(ctx, key)
+		if err != nil {
+			return nil, fmt.Errorf("game %d: reading its archive %s: %w", gameID, key, err)
+		}
+		return hist, nil
 	}
-	if len(bytea) == 0 {
-		return nil, fmt.Errorf("game %d: no history (S3 unavailable, no bytea)", gameID)
+	if len(src.bytea) == 0 {
+		return nil, fmt.Errorf("game %d: not archived, and no history", gameID)
 	}
 	hist := &macondopb.GameHistory{}
-	if err := proto.Unmarshal(bytea, hist); err != nil {
+	if err := proto.Unmarshal(src.bytea, hist); err != nil {
 		return nil, err
 	}
 	return hist, nil

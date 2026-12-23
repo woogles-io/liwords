@@ -44,11 +44,10 @@ func TestRecentGamesNameTheirEvent(t *testing.T) {
 		{"gopen", "", nil},
 	} {
 		exec(`INSERT INTO games (uuid, player0_id, player1_id, tournament_id,
-			league_id, game_end_reason, created_at, updated_at, quickdata,
+			league_id, game_end_reason, created_at, updated_at,
 			game_request)
 			VALUES ($1, $2, $3, NULLIF($4, ''), $5, 2, now(),
 			now() - make_interval(hours => $6),
-			'{"pi":[{"nickname":"cesar"},{"nickname":"mina"}]}',
 			'{"rules": {"boardLayoutName": "CrosswordGame",
 			  "letterDistributionName": "english"}, "initialTimeSeconds": 60}')`,
 			g.id, cesar.ID, mina.ID, g.tournament, g.league, i)

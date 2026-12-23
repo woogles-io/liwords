@@ -189,9 +189,7 @@ SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s
        u1.id AS player1_id, u1.uuid AS player1_uuid, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
        gp0.score AS player0_official_score, gp1.score AS player1_official_score,
        (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
-          FROM game_turns t WHERE t.game_uuid = g.uuid)::bytea[] AS turn_events,
-       (CASE WHEN NOT EXISTS (SELECT 1 FROM game_turns t WHERE t.game_uuid = g.uuid)
-            THEN g.history END)::bytea AS history
+          FROM game_turns t WHERE t.game_uuid = g.uuid)::bytea[] AS turn_events
   FROM games g
   JOIN users u0 ON u0.id = g.player0_id
   JOIN users u1 ON u1.id = g.player1_id
@@ -223,14 +221,13 @@ type GamesForStatsRow struct {
 	Player0OfficialScore pgtype.Int4
 	Player1OfficialScore pgtype.Int4
 	TurnEvents           [][]byte
-	History              []byte
 }
 
 // What the finished-games job needs of the given games: whether they're
 // archived, and what their stats are computed from -- their turn rows, kept
-// until the job is done with them; for a game that has none (one requeued
-// after they were deleted), the history bytea, or its S3 copy when it has no
-// bytea (Job.archived).
+// until the job is done with them; for an archived game with none (one
+// requeued after they were deleted, or backfilled), its S3 copy
+// (Job.archived).
 // game_players keeps each player's official score, which a league penalty
 // changes.
 func (q *Queries) GamesForStats(ctx context.Context, uuids []string) ([]GamesForStatsRow, error) {
@@ -265,7 +262,6 @@ func (q *Queries) GamesForStats(ctx context.Context, uuids []string) ([]GamesFor
 			&i.Player0OfficialScore,
 			&i.Player1OfficialScore,
 			&i.TurnEvents,
-			&i.History,
 		); err != nil {
 			return nil, err
 		}

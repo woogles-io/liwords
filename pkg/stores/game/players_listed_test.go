@@ -10,21 +10,12 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// noQuickdata clears every game's quickdata, as it will be once it isn't
-// written: nothing that lists or shows a game may need it.
-func noQuickdata(t *testing.T, gstore *DBStore) {
-	t.Helper()
-	if _, err := gstore.dbPool.Exec(testCtx(), `UPDATE games SET quickdata = NULL`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// The listings and a game's metadata read nothing of quickdata: a live game
+// The listings and a game's metadata: a live game
 // shows its players as they are now with the ratings it was made with, a
 // finished one its players in the order they moved -- even where its games
 // row has them the other way round, as in some old games -- with the scores
 // game_players keeps and no rating.
-func TestListingsWithoutQuickdata(t *testing.T) {
+func TestPlayersListed(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
@@ -37,7 +28,6 @@ func TestListingsWithoutQuickdata(t *testing.T) {
 
 	g := createGame(ustore, gstore, "cesar", "jesse", 600, is) // made with ratings 1500?
 	id := g.GameID()
-	noQuickdata(t, gstore)
 
 	want := []*pb.PlayerInfo{
 		{UserId: cesar.UUID, Nickname: "cesar", Rating: "1500?", First: true},
@@ -72,8 +62,8 @@ func TestListingsWithoutQuickdata(t *testing.T) {
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE game_players SET score = 7 WHERE game_uuid = $1 AND player_index = 1`, id)
 	is.NoErr(err)
 	// The games row with its players the other way round.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET player0_id = player1_id, player1_id = player0_id,
-		quickdata = NULL WHERE uuid = $1`, id)
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET player0_id = player1_id, player1_id = player0_id
+		WHERE uuid = $1`, id)
 	is.NoErr(err)
 
 	finished := []*pb.PlayerInfo{

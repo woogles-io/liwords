@@ -81,10 +81,10 @@ func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHis
 	key := g.HistoryS3Key.String
 	unarchived := !g.HistoryS3Key.Valid || key == "" || key == "0"
 	switch {
-	// With turn rows; or with none, no bytea and no archive yet: a game that
-	// ended before anyone moved, saved with config:history-bytea off (a game
-	// with moves keeps its turn rows until it is archived).
-	case len(g.TurnEvents) > 0 || (len(g.History) == 0 && archived == nil && unarchived):
+	// With turn rows; or with none and not archived: a game that ended
+	// before anyone moved (a game with moves keeps its turn rows until it is
+	// archived).
+	case len(g.TurnEvents) > 0 || (archived == nil && unarchived):
 		events, err := xwordbridge.DecodeTurns(g.TurnEvents)
 		if err != nil {
 			return gamestats.Game{}, "bad-turns"
@@ -97,15 +97,8 @@ func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHis
 			FinalScores: finalScores(events),
 		}
 		players = [2]gamestats.Player{p0, p1}
-	case len(g.History) > 0 || archived != nil:
-		if archived != nil && len(g.History) == 0 {
-			h = proto.Clone(archived).(*macondopb.GameHistory)
-		} else {
-			h = &macondopb.GameHistory{}
-			if err := proto.Unmarshal(g.History, h); err != nil {
-				return gamestats.Game{}, "bad-history"
-			}
-		}
+	case archived != nil:
+		h = proto.Clone(archived).(*macondopb.GameHistory)
 		if len(h.Players) != 2 {
 			return gamestats.Game{}, "bad-history"
 		}

@@ -40,9 +40,9 @@ type Backfill struct {
 
 	Stats  bool // player_games and turns
 	DryRun bool // compute everything, write nothing
-	// Histories reads a game's S3 copy when it has neither turn rows nor a
-	// history bytea (one saved with config:history-bytea off). Nil: such a
-	// game has no stats to write.
+	// Histories reads an archived game's S3 copy: a game's turn rows are
+	// deleted once it is archived. Nil: archived games have no stats to
+	// write.
 	Histories HistoryFetcher
 
 	Batch   int   // games per batch

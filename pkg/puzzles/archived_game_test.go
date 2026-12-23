@@ -31,8 +31,9 @@ func (f *fetcher) Fetch(_ context.Context, key string) (*pb.GameHistory, error) 
 	return proto.Clone(f.hist).(*pb.GameHistory), nil
 }
 
-// A puzzle's game is read from S3 when it is archived there, and needs no
-// history bytea; the bytea is read only when S3 fails or has no copy.
+// A puzzle's game is read from S3 when it is archived there, never from the
+// history bytea: with S3 failing, the puzzle fails, and no attempt is
+// recorded (which would hide it from the user).
 func TestPuzzleFromArchivedGame(t *testing.T) {
 	is := is.New(t)
 	dbc, _, _ := RecreateDB()
@@ -56,21 +57,30 @@ func TestPuzzleFromArchivedGame(t *testing.T) {
 	_, err = pool.Exec(ctx, `UPDATE games SET history_s3_key = $2 WHERE id = $1`, gameID, f.key)
 	is.NoErr(err)
 
-	// S3 failing: the bytea.
-	f.err = errors.New("s3 is down")
-	got, _, _, _, _, _, _, _, err := GetPuzzle(ctx, ps, PuzzlerUUID, puzzleUUID)
+	attempts := func() (n int) {
+		is.NoErr(pool.QueryRow(ctx, `SELECT count(*) FROM puzzle_attempts a JOIN puzzles p ON p.id = a.puzzle_id
+			WHERE p.uuid = $1`, puzzleUUID).Scan(&n))
+		return n
+	}
+	_, err = pool.Exec(ctx, `DELETE FROM puzzle_attempts`)
 	is.NoErr(err)
-	is.True(proto.Equal(got, want))
+
+	// S3 failing: an error, though it has a bytea, and no attempt.
+	f.err = errors.New("s3 is down")
+	_, _, _, _, _, _, _, _, err = GetPuzzle(ctx, ps, PuzzlerUUID, puzzleUUID)
+	is.True(err != nil)
 	is.Equal(f.asks, 1)
+	is.Equal(attempts(), 0)
 
 	// From S3, with no bytea at all.
 	f.err = nil
 	_, err = pool.Exec(ctx, `UPDATE games SET history = NULL WHERE id = $1`, gameID)
 	is.NoErr(err)
-	got, _, _, _, _, _, _, _, err = GetPuzzle(ctx, ps, PuzzlerUUID, puzzleUUID)
+	got, _, _, _, _, _, _, _, err := GetPuzzle(ctx, ps, PuzzlerUUID, puzzleUUID)
 	is.NoErr(err)
 	is.True(proto.Equal(got, want))
 	is.Equal(f.asks, 2)
+	is.Equal(attempts(), 1)
 
 	// The answer needs no history.
 	ans, _, _, _, req, _, err := ps.GetAnswer(ctx, puzzleUUID)

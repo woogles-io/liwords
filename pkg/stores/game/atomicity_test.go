@@ -106,19 +106,22 @@ func TestSetRollsBackGameWhenTurnsFail(t *testing.T) {
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := context.Background()
 
+	entGame := playOneMove(t, gstore, atomGID, "8E", "AGUE")
+	scoreBefore := entGame.PointsFor(0)
+
 	// Occupy turn_idx 0 so the staged insert collides with it.
 	is.NoErr(gstore.queries.AppendGameTurn(ctx, models.AppendGameTurnParams{
 		GameUuid: atomGID, TurnIdx: 0, Event: []byte(`{"type":"PASS"}`),
 	}))
 
-	entGame := playOneMove(t, gstore, atomGID, "8E", "AGUE")
-	scoreBefore := entGame.PointsFor(0)
-
 	err := gstore.Set(ctx, entGame)
 	is.True(err != nil)
 	is.Equal(countTurns(t, gstore, atomGID), 1) // only the row we planted
 
-	// The games row still holds the position from before the move.
+	// The games row still holds the position from before the move (the
+	// planted row taken away: a game loads its moves from its turn rows).
+	_, err = gstore.dbPool.Exec(ctx, `DELETE FROM game_turns WHERE game_uuid = $1`, atomGID)
+	is.NoErr(err)
 	reloaded, err := gstore.Get(ctx, atomGID)
 	is.NoErr(err)
 	is.Equal(len(reloaded.History().Events), 0)

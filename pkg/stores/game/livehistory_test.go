@@ -1,16 +1,11 @@
 package game
 
 import (
-	"bytes"
-	"context"
-	"strings"
 	"testing"
 	"time"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores/user"
@@ -28,15 +23,6 @@ func newLiveGame(t *testing.T, gstore *DBStore, ustore pkguser.Store) string {
 	is.NoErr(xwordbridge.SetRacks(g, "AEEGOUU", "AEIJVVW"))
 	is.NoErr(gstore.Set(testCtx(), g))
 	return g.GameID()
-}
-
-// counts runs load and returns how the live-history check counted it:
-// matched, mismatched, failed.
-func counts(load func()) [3]int64 {
-	m0, mm0, f0 := LiveHistoryShadowCounts()
-	load()
-	m, mm, f := LiveHistoryShadowCounts()
-	return [3]int64{m - m0, mm - mm0, f - f0}
 }
 
 // A live game loads with the history built from its rows, before and after a
@@ -58,7 +44,7 @@ func TestLiveGameLoadsFromItsRows(t *testing.T) {
 		g, err = gstore.Get(ctx, liveGID)
 		is.NoErr(err)
 	}
-	is.Equal(counts(load), [3]int64{1, 0, 0})
+	load()
 	is.Equal(g.History().Players[0].UserId, cesar.UUID)
 	is.Equal(g.History().PlayState, macondopb.PlayState_PLAYING)
 
@@ -66,8 +52,7 @@ func TestLiveGameLoadsFromItsRows(t *testing.T) {
 	is.NoErr(gstore.Set(ctx, g))
 
 	// A renamed user and their real names show as they are now; a child's
-	// real name never does. The bytea still has the names the game was made
-	// with, and the check leaves names out.
+	// real name never does.
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE users SET username = 'cesar_now' WHERE uuid = $1`, cesar.UUID)
 	is.NoErr(err)
 	for _, p := range []struct{ uuid, first, last, born string }{
@@ -78,7 +63,7 @@ func TestLiveGameLoadsFromItsRows(t *testing.T) {
 			WHERE user_id = (SELECT id FROM users WHERE uuid = $1)`, p.uuid, p.first, p.last, p.born)
 		is.NoErr(err)
 	}
-	is.Equal(counts(load), [3]int64{1, 0, 0})
+	load()
 	h := g.History()
 	is.Equal(len(h.Events), 1)
 	is.Equal(h.Players[0].Nickname, "cesar_now")
@@ -87,75 +72,50 @@ func TestLiveGameLoadsFromItsRows(t *testing.T) {
 	is.Equal(g.NickOnTurn(), "jesse")
 }
 
-// While the bytea is written, a live game whose rows don't make the same
-// history loads from the bytea: rows gone missing, players the other way
-// round, rows that can't make a history at all.
-func TestLiveGameFallsBackToTheBytea(t *testing.T) {
+// A game not archived is built from its rows alone: a game that ended before
+// anyone moved from its games row; one whose rows can't make a history fails
+// to load, and an archived one whose S3 copy can't be read too. Nothing falls
+// back to the history bytea.
+func TestHistoryHasNoFallback(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := testCtx()
-	cesar, err := ustore.Get(ctx, "cesar")
-	is.NoErr(err)
 
-	playedGame := func() string {
-		id := newLiveGame(t, gstore, ustore)
-		g, err := gstore.Get(ctx, id)
-		is.NoErr(err)
-		playWord(t, gstore, g, "8E", "AGUE")
-		is.NoErr(gstore.Set(ctx, g))
-		return id
-	}
-	var g *entity.Game
-	loader := func(id string) func() {
-		return func() {
-			g, err = gstore.Get(ctx, id)
-			is.NoErr(err)
-		}
-	}
-
-	// Its turn rows gone: from its rows it would be a board with no moves.
-	id := playedGame()
-	_, err = gstore.dbPool.Exec(ctx, `DELETE FROM game_turns WHERE game_uuid = $1`, id)
+	// Ended before anyone moved: from its games row, though it has a bytea.
+	id := newLiveGame(t, gstore, ustore)
+	g, err := gstore.Get(ctx, id)
 	is.NoErr(err)
-	is.Equal(counts(loader(id)), [3]int64{0, 1, 0})
-	is.Equal(len(g.History().Events), 1)
-	is.True(g.Referee != nil) // the position, from the bytea's history
-
-	// Its players the other way round in the games row.
-	id = playedGame()
-	_, err = gstore.dbPool.Exec(ctx,
-		`UPDATE games SET player0_id = player1_id, player1_id = player0_id WHERE uuid = $1`, id)
+	resign(t, gstore, g, 0)
+	g, err = gstore.Get(ctx, id)
 	is.NoErr(err)
-	is.Equal(counts(loader(id)), [3]int64{0, 1, 0})
-	is.Equal(g.History().Players[0].UserId, cesar.UUID)
+	is.Equal(g.History().PlayState, macondopb.PlayState_GAME_OVER)
+	is.Equal(len(g.History().Events), 0)
+	is.Equal(g.History().Winner, int32(1))
 
 	// No last known racks: no history can be built from its rows.
-	id = playedGame()
+	id = newLiveGame(t, gstore, ustore)
+	g, err = gstore.Get(ctx, id)
+	is.NoErr(err)
+	playWord(t, gstore, g, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, g))
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET last_known_racks = NULL WHERE uuid = $1`, id)
 	is.NoErr(err)
-	is.Equal(counts(loader(id)), [3]int64{0, 0, 1})
-	is.Equal(len(g.History().Events), 1)
-}
+	_, err = gstore.Get(ctx, id)
+	is.True(err != nil)
+	_, err = gstore.GetHistory(ctx, id) // an error, not an empty history
+	is.True(err != nil)
 
-// A load whose context carries no logger (a background job) still logs a
-// mismatch, through the global logger.
-func TestShadowLogsWithoutAContextLogger(t *testing.T) {
-	is := is.New(t)
-	var buf bytes.Buffer
-	saved := log.Logger
-	log.Logger = zerolog.New(&buf)
-	defer func() { log.Logger = saved }()
-
-	liveHistoryLogger(context.Background()).Warn().Msg("live-history-mismatch")
-	is.True(strings.Contains(buf.String(), "live-history-mismatch"))
-
-	// A context's own logger is used when there is one.
-	var own bytes.Buffer
-	ctx := zerolog.New(&own).WithContext(context.Background())
-	liveHistoryLogger(ctx).Warn().Msg("live-history-mismatch")
-	is.True(strings.Contains(own.String(), "live-history-mismatch"))
+	// Archived, its S3 copy missing.
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history_s3_key = 'no/such/key', game_end_reason = 1
+		WHERE uuid = $1`, id)
+	is.NoErr(err)
+	gstore.SetHistoryFetcher(NewHistoryArchiver("games-bucket", fakeS3(t), gstore))
+	_, err = gstore.Get(ctx, id)
+	is.True(err != nil)
+	_, err = gstore.GetHistory(ctx, id)
+	is.True(err != nil)
 }
 
 // Saving a game that just ended queues it for the finished-games job, in the
