@@ -234,6 +234,26 @@ func TestSuspendedPlayersAreHidden(t *testing.T) {
 	is.Equal(b.Msg.Entries[0].Player.Username, "bob")
 }
 
+func TestBingoStreakEnds(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	ended := now.AddDate(0, 0, -1)
+	g := e.game("alice", "bob", 500, 300, ended, nil)
+	bingo := func(t *gamestats.Turn) { t.IsBingo = true }
+	yes := true
+	e.play("alice", g, ended, 0, "AAAAAAA", 70, bingo)
+	e.play("alice", g, ended, 2, "", 0, func(t *gamestats.Turn) { t.Kind = "exchange" })
+	e.play("alice", g, ended, 4, "BBBBBBB", 70, bingo)
+	e.play("alice", g, ended, 6, "CCCCCCC", 71, bingo)
+	e.play("alice", g, ended, 8, "DDDDDDD", 72, func(t *gamestats.Turn) { t.IsBingo = true; t.Phony = &yes })
+	e.play("alice", g, ended, 10, "EEEEEEE", 73, bingo)
+	resp, err := e.s.GetPlayerStats(e.anon, connect.NewRequest(&pb.PlayerStatsRequest{Username: "alice", Pool: pool}))
+	is.NoErr(err)
+	is.Equal(resp.Msg.Plays.BingoStreak, []string{"BBBBBBB", "CCCCCCC"})
+	is.Equal(resp.Msg.Plays.BingoStreakStart.TurnNumber, int32(5))
+	is.Equal(resp.Msg.Plays.BingoStreakStart.Score, int32(70))
+}
+
 func TestPlayerStats(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
@@ -278,8 +298,13 @@ func TestPlayerStats(t *testing.T) {
 	is.Equal(m.Time.SecondsPerTurn, 10.0)
 	is.Equal(m.BestWin.GameId, g1)
 	is.Equal(m.BestWinOpponentRating, 1812.0)
+	is.Equal(m.BiggestWin.Opponent.Username, "HastyBot")
+	is.Equal(m.MostBingos.Score, int32(500)) // the higher score, of games with as many
+	is.Equal(m.MostBingosCount, int32(2))
 	p := m.Plays
 	is.Equal(p.Plays, int32(4)) // not the phony
+	is.Equal(p.BingoStreak, []string{"RETAINS", "RETAINS", "ZYGOSIS"})
+	is.Equal(p.BingoStreakStart.TurnNumber, int32(1))
 	is.Equal(p.AveragePlay, 75.0)
 	is.Equal(p.BingosOf_7, int32(3))
 	is.Equal(p.DistinctWords, int32(3))

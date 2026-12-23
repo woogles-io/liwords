@@ -130,6 +130,11 @@ message PlayerStatsResponse {
   // 100 games; unset if there is none.
   GameRef best_win = 27;
   double best_win_opponent_rating = 28;
+
+  // Records of one game. Unset if there is none.
+  GameRef biggest_win = 29; // by spread, of games played to the end
+  GameRef most_bingos = 30;
+  int32 most_bingos_count = 31;
 }
 
 message TimeStats {
@@ -160,6 +165,10 @@ message PlayStats {
   PlayRef rarest_7 = 14; // by the ways to draw its tiles from a full bag
   PlayRef rarest_8 = 15;
   repeated BingoCount favorite_bingos = 16;
+  // The most valid bingos on consecutive turns of one game, and the first of
+  // them. Unset under two.
+  repeated string bingo_streak = 17;
+  PlayRef bingo_streak_start = 18;
 }
 
 message PlayerTrendsRequest {

@@ -309,6 +309,21 @@ func (s *Service) highlights(ctx context.Context, w games, resp *pb.PlayerStatsR
 		ORDER BY max_deficit DESC, ended_at LIMIT 1`, args...); err != nil {
 		return err
 	}
+	from, args = w.from("*, " + realScore + " AS real_score")
+	var widest []gameRow
+	if err := s.ch.Select(ctx, &widest, `SELECT `+gameColumns+` FROM `+from+`
+		WHERE real_score AND result = 'win' AND NOT result_adjusted AND end_reason = 'standard' AND score > opp_score
+		ORDER BY score - opp_score DESC, ended_at LIMIT 1`, args...); err != nil {
+		return err
+	}
+	var bingos []struct {
+		gameRow
+		Bingos int64 `ch:"n_bingos"`
+	}
+	if err := s.ch.Select(ctx, &bingos, `SELECT `+gameColumns+`, toInt64(bingos) AS n_bingos FROM `+from+`
+		WHERE real_score AND bingos > 0 ORDER BY bingos DESC, score DESC, ended_at LIMIT 1`, args...); err != nil {
+		return err
+	}
 	var best []struct {
 		gameRow
 		OppRating float32 `ch:"opp_rating"`
@@ -340,6 +355,12 @@ func (s *Service) highlights(ctx context.Context, w games, resp *pb.PlayerStatsR
 	for _, g := range back {
 		ids = append(ids, g.OpponentID)
 	}
+	for _, g := range widest {
+		ids = append(ids, g.OpponentID)
+	}
+	for _, g := range bingos {
+		ids = append(ids, g.OpponentID)
+	}
 	for _, g := range best {
 		ids = append(ids, g.OpponentID)
 	}
@@ -353,6 +374,12 @@ func (s *Service) highlights(ctx context.Context, w games, resp *pb.PlayerStatsR
 	if len(back) > 0 {
 		resp.BiggestComeback = back[0].proto(names)
 		resp.BiggestComebackDeficit = int32(back[0].MaxDeficit)
+	}
+	if len(widest) > 0 {
+		resp.BiggestWin = widest[0].proto(names)
+	}
+	if len(bingos) > 0 {
+		resp.MostBingos, resp.MostBingosCount = bingos[0].proto(names), int32(bingos[0].Bingos)
 	}
 	if len(best) > 0 {
 		resp.BestWin = best[0].proto(names)
@@ -510,6 +537,38 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 	}
 	for _, b := range bingos {
 		out.FavoriteBingos = append(out.FavoriteBingos, &pb.BingoCount{Word: b.Word, Count: int32(b.N)})
+	}
+
+	// A streak is numbered by how many of the game's turns before it weren't
+	// bingos: other plays, phonies, exchanges, passes and lost turns.
+	var runs []struct {
+		GameUUID string    `ch:"game_uuid"`
+		EndedAt  time.Time `ch:"ended_at"`
+		Start    uint16    `ch:"start"`
+		Score    int16     `ch:"start_score"`
+		Words    []string  `ch:"words"`
+	}
+	if err := s.ch.Select(ctx, &runs, `
+		SELECT game_uuid, ended_at, min(turn_idx) AS start, argMin(score, turn_idx) AS start_score,
+		       arrayMap(t -> t.2, arraySort(groupArray((turn_idx, word)))) AS words
+		FROM (
+			SELECT game_uuid, ended_at, turn_idx, word, score, bingo,
+			       sum(NOT bingo) OVER (PARTITION BY ended_at, game_uuid ORDER BY turn_idx) AS streak
+			FROM (
+				SELECT game_uuid, ended_at, turn_idx, word, score,
+				       (kind = 'play' AND is_bingo AND NOT ifNull(phony, false)) AS bingo
+				FROM turns FINAL WHERE user_id = ? AND ended_at > ?
+				  AND kind IN ('play', 'exchange', 'pass', 'challenge_turn_loss')
+				  AND (ended_at, game_uuid) IN `+in+`
+			)
+		) WHERE bingo GROUP BY ended_at, game_uuid, streak HAVING count() > 1
+		ORDER BY count() DESC, ended_at LIMIT 1`, args...); err != nil {
+		return nil, err
+	}
+	if len(runs) > 0 {
+		r := runs[0]
+		out.BingoStreak = r.Words
+		out.BingoStreakStart = playRef(r.Words[0], r.Score, r.GameUUID, r.EndedAt, r.Start)
 	}
 	return out, nil
 }

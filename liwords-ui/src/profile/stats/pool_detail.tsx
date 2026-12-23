@@ -99,14 +99,38 @@ const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
   const highlights: Row[] = [];
   if (stats.bestWin) {
     highlights.push([
-      `Best win (over ${Math.round(stats.bestWinOpponentRating)})`,
+      `Highest-rated win (over ${Math.round(stats.bestWinOpponentRating)})`,
       <GameLink game={stats.bestWin} key="g" />,
+    ]);
+  }
+  if (stats.biggestWin) {
+    highlights.push([
+      `Biggest win (by ${stats.biggestWin.score - stats.biggestWin.opponentScore})`,
+      <GameLink game={stats.biggestWin} key="g" />,
     ]);
   }
   if (stats.biggestComeback) {
     highlights.push([
       `Biggest comeback (down ${stats.biggestComebackDeficit})`,
       <GameLink game={stats.biggestComeback} key="g" />,
+    ]);
+  }
+  if (stats.mostBingos) {
+    highlights.push([
+      `Most bingos in a game (${stats.mostBingosCount})`,
+      <GameLink game={stats.mostBingos} key="g" />,
+    ]);
+  }
+  if (plays?.bingoStreakStart) {
+    const { gameId, turnNumber, endedAt } = plays.bingoStreakStart;
+    highlights.push([
+      `Most bingos in a row (${plays.bingoStreak.length})`,
+      <React.Fragment key="p">
+        <Link to={gamePath(gameId, turnNumber)}>
+          {plays.bingoStreak.join(", ")}
+        </Link>{" "}
+        <span className="when">{day(endedAt)}</span>
+      </React.Fragment>,
     ]);
   }
   if (plays?.bestNonBingo) {
