@@ -77,7 +77,7 @@ func TestLeagueGameEnqueuedForAnalysis(t *testing.T) {
 	gameID := "leaguegame" + uuid.New().String()[:10]
 	_, err = pool.Exec(ctx, `
 		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              history, quickdata, timers, league_id, league_division_id)
+			              history, last_known_racks, timers, league_id, league_division_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		gameID,
 		1, // player0_id (cesar4)
@@ -87,7 +87,7 @@ func TestLeagueGameEnqueuedForAnalysis(t *testing.T) {
 		0,                              // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
 		histBytes,
-		`{}`,
+		[]string{"", ""}, // last_known_racks
 		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`, // minimal timers - no overtime, 1500s each
 		leagueID,
 		divisionID,
@@ -144,7 +144,7 @@ func TestNonLeagueGameNotEnqueued(t *testing.T) {
 	gameID := "regulargame" + uuid.New().String()[:10]
 	_, err = pool.Exec(ctx, `
 		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              history, quickdata, timers)
+			              history, last_known_racks, timers)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		gameID,
 		1, // player0_id
@@ -154,7 +154,7 @@ func TestNonLeagueGameNotEnqueued(t *testing.T) {
 		0, // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
 		histBytes,
-		`{}`,
+		[]string{"", ""}, // last_known_racks
 		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`,
 	)
 	is.NoErr(err)

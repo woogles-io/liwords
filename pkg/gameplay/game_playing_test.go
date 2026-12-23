@@ -299,8 +299,8 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	}
 
 	// The players are the history's, as in any game.
-	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request, history, quickdata)
-	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8, $9, $10)`,
+	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request, history)
+	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8, $9)`,
 		"98uhDKtp", `{
         "lu": 1707439121587,
         "mo": 1,
@@ -323,7 +323,7 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
         "initialTimeSeconds": 3600,
         "maxOvertimeMinutes": 1
     }`,
-		bpb, `{}`)
+		bpb)
 	if err != nil {
 		t.Fatalf("failed to insert game: %v", err)
 	}
@@ -621,10 +621,6 @@ func TestGameEndWithoutQuickdata(t *testing.T) {
 		{UserId: "xjCWug7EZtDxDHX5fRZTLo", Nickname: "cesar4"},
 	})
 	is.Equal(meta.Scores, []int32{34, 93})
-	var qd *string
-	is.NoErr(gs.stores.DBPool.QueryRow(ctx, `SELECT quickdata::text FROM games WHERE uuid = $1`,
-		gs.g.GameID()).Scan(&qd))
-	is.True(qd == nil) // not written
 
 	// Kill the go-routine
 	gs.cancel()

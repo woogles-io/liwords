@@ -117,7 +117,7 @@ Goal: Redo game model
  │                              │    │    │    ├─ ActivateGameTurnsTable ✅
  │                              │    │    │    └─ DualWriteTurns ✅
  │                              │    │    ├─ DualWriteTurns ✅  (dual-write always on)
- │                              │    │    ├─ BuildLiveStateFromTurns ✅  (active→turns, finished→S3, bytea fallback)
+ │                              │    │    ├─ BuildLiveStateFromTurns ✅  (active→turns, finished→S3; no bytea fallback since #2502)
  │                              │    │    └─ S3LoadPath ✅
  │                              ├─ SplitDBWriters ✅  ← SQLCOtherFuncs ✅
  │                              ├─ OTelObservability ✅  (MeterProvider; cache hit/miss; load duration histogram)
@@ -129,7 +129,10 @@ Goal: Redo game model
  │    │    └─ ConsolidateRequestColumns ✅
  │    └─ ClearLargeFields
  │         └─ OnlyUseNewStorage
- │              ├─ ReplaceQuickData ← MigrateToMany2ManyTable ✅
+ │              ├─ ReplaceQuickData ✅ ← MigrateToMany2ManyTable ✅  (stop reading #2496, stop writing #2499, DROP #2502)
+ │              ├─ StopReadingBytea ✅  (#2502)
+ │              │    └─ StopWritingBytea  (next PR; CreateRaw's puzzle games to S3)
+ │              │         └─ DropHistoryColumn  (after a full S3 key-vs-object check)
  │              ├─ S3ArchiveOnGameEnd ✅
  │              │    ├─ AssembleHistoryFromTurns ✅
  │              │    ├─ S3UploadPath ✅
@@ -219,6 +222,9 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 11. Remove `SpawnShadowCompare` and `shadowCompareTurns` (`db.go:271-401`) once turns read path is verified in prod for ≥1 week with zero errors.
 12. Drop `cfg.ShadowTurns` and `cfg.DualWriteTurns` config flags (both are permanent-on).
 13. **ClearLargeFields + ReplaceQuickData** → replace `quickdata` reads with JOINs to `game_players` + `users`. Drop: `games.history`, `games.stats`, `games.quickdata`.
+    - `games.quickdata`: done. Reads stopped in #2496, writes in #2499, dropped in #2502 (migration 202612240001).
+    - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Puzzles still read it for a game with no S3 key, which only `CreateRaw` makes (none in prod). Next: stop writing it, and have `CreateRaw` upload to S3. Then DROP, after a full check that every DB key has its S3 object. Each step deploys alone: migrations run while the previous servers still serve.
+    - `games.stats` (and `profiles.stats`): after the stats API.
 
 ### Phase 6: Deprecate GameDocument + retire cwgame
 14. **MoveGameHistoryProto** → `api/proto/ipc/game_history.proto`, regenerate Go+TS. Macondo still in `go.mod`; existing imports unchanged.

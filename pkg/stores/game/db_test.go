@@ -131,6 +131,7 @@ func addfakeGames(gstore *DBStore) {
 	}
 
 	reqbts := []byte(`{
+	"lexicon": "CSW19",
 	"rules": {
 		"boardLayoutName": "CrosswordGame",
 		"letterDistributionName": "english"
@@ -141,12 +142,11 @@ func addfakeGames(gstore *DBStore) {
 	ctx := context.Background()
 	_, err = gstore.dbPool.Exec(ctx, "INSERT INTO games(created_at, updated_at, uuid, "+
 		"player0_id, player1_id, timers, started, game_end_reason, winner_idx, loser_idx, "+
-		"game_request, history, quickdata) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+		"game_request, history, last_known_racks) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
 		"2020-07-27 04:33:45.938304+00", "2020-07-27 04:33:45.938304+00",
 		"wJxURccCgSAPivUvj4QdYL", 2, 1,
 		`{"lu": 1595824425928, "mo": 0, "tr": [60000, 60000], "ts": 1595824425928}`,
-		true, 0, 0, 0, reqbts, histbts,
-		`{"pi":[{"nickname":"mina","rating":"1600?"},{"nickname":"cesar","rating":"500?"}]}`)
+		true, 0, 0, 0, reqbts, histbts, gh.LastKnownRacks)
 
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
@@ -288,14 +288,11 @@ func TestListActive(t *testing.T) {
 	// The fixture game was inserted directly, so it has no ongoing row yet;
 	// every live game in production has one.
 	giveLiveGamesRows(t, gstore)
-	// Its ratings are only in its quickdata, as for a game made before the
-	// ongoing rows kept them: copied as migration 202612230001 copies them.
-	_, err := gstore.dbPool.Exec(context.Background(), `UPDATE ongoing_games o
-		SET player0_rating = substring(g.quickdata->'pi'->0->>'rating' FROM '^-?[0-9]+')::smallint,
-		    player0_provisional = (g.quickdata->'pi'->0->>'rating') LIKE '%?',
-		    player1_rating = substring(g.quickdata->'pi'->1->>'rating' FROM '^-?[0-9]+')::smallint,
-		    player1_provisional = (g.quickdata->'pi'->1->>'rating') LIKE '%?'
-		FROM games g WHERE g.uuid = o.game_uuid AND o.player0_rating IS NULL`)
+	// Its ratings, as game creation keeps them in its ongoing row.
+	_, err := gstore.dbPool.Exec(context.Background(), `UPDATE ongoing_games
+		SET player0_rating = 1600, player0_provisional = true,
+		    player1_rating = 500, player1_provisional = true
+		WHERE game_uuid = 'wJxURccCgSAPivUvj4QdYL'`)
 	is.NoErr(err)
 
 	games, err := gstore.ListActive(context.Background(), "", true)

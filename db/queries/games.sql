@@ -2,7 +2,7 @@
 SELECT
     id, created_at, updated_at, deleted_at, uuid,
     player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats,
+    winner_idx, loser_idx, stats,
     tournament_data, tournament_id, ready_flag, meta_events, type,
     game_request, player_on_turn, league_id, season_id, league_division_id,
     history_s3_key, last_known_racks
@@ -34,7 +34,7 @@ WHERE uuid = @uuid; -- this is not even a uuid, sigh.
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
     g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
-    g.winner_idx, g.loser_idx, g.history, g.stats,
+    g.winner_idx, g.loser_idx, g.stats,
     g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
     g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
@@ -382,7 +382,7 @@ SELECT uuid FROM games
 ORDER BY created_at ASC;
 
 -- name: GetHistory :one
-SELECT history, history_s3_key, game_end_reason, last_known_racks,
+SELECT history_s3_key, game_end_reason, last_known_racks,
        game_request, uuid
 FROM games
 WHERE uuid = @uuid;
@@ -471,20 +471,6 @@ WHERE g.uuid IN (SELECT DISTINCT game_uuid FROM game_turns)
   AND g.updated_at < @ended_before
 ORDER BY g.uuid
 LIMIT @max_games;
-
--- name: ListByteaBackfillBatch :many
--- Finished games needing direct bytea→S3 archival (no game_turns assembly).
--- Includes ABORTED (5) for audit; excludes CANCELLED (7) which the maintenance
--- task deletes after 2 days. Keyset-paginated by uuid via
--- idx_games_history_s3_key_pending.
-SELECT uuid, history, created_at FROM games
-WHERE history_s3_key IS NULL
-  AND game_end_reason NOT IN (0, 7)
-  AND history IS NOT NULL
-  AND created_at IS NOT NULL
-  AND uuid > @after_uuid
-ORDER BY uuid
-LIMIT @lim;
 
 -- name: GetGameDBIDFromUUID :one
 SELECT id FROM games WHERE uuid = @uuid;

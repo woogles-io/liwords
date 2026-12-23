@@ -30,6 +30,11 @@ import (
 	"syscall"
 	"time"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
+	"github.com/woogles-io/liwords/pkg/utilities"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -98,6 +103,16 @@ func run(mode string, from, to int32, batch, workers int, every int32, dryRun bo
 		}
 	}
 	b.Q, b.CH, b.WGL = models.New(pool), ch, cfg.WGLConfig()
+	// An archived game, whose turn rows are gone, is read from its S3 copy.
+	bucket := os.Getenv("GAMEHISTORY_UPLOAD_BUCKET")
+	if bucket == "" {
+		return fmt.Errorf("GAMEHISTORY_UPLOAD_BUCKET is not set: archived games are read from S3")
+	}
+	awscfg, err := awsconfig.LoadDefaultConfig(ctx)
+	if err != nil {
+		return err
+	}
+	b.Histories = gamestore.NewHistoryArchiver(bucket, s3.NewFromConfig(awscfg, utilities.CustomClientOptions), nil)
 
 	start := time.Now()
 	log.Info().Str("mode", mode).Int32("fromID", from).Int32("toID", to).Int32("every", every).

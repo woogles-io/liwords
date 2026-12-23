@@ -40,9 +40,9 @@ func (s *Stats) Rows(g models.GamesForStatsRow) ([]gamestats.PlayerGame, []games
 	return s.RowsFrom(g, nil)
 }
 
-// RowsFrom is Rows, with archived the game's history from S3 for a game that
-// has neither turn rows nor a history bytea (one requeued after its turn rows
-// were deleted, once the bytea isn't written). nil without one.
+// RowsFrom is Rows, with archived the game's history from S3 for an archived
+// game with no turn rows (one requeued after they were deleted, or
+// backfilled). nil without one.
 func (s *Stats) RowsFrom(g models.GamesForStatsRow, archived *macondopb.GameHistory) ([]gamestats.PlayerGame, []gamestats.Turn, string, error) {
 	in, why := s.gameInput(g, archived)
 	if why != "" {
@@ -78,8 +78,13 @@ func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHis
 	p1 := gamestats.Player{ID: uint32(g.Player1ID), IsBot: g.Player1Bot}
 	var h *macondopb.GameHistory
 	var players [2]gamestats.Player
+	key := g.HistoryS3Key.String
+	unarchived := !g.HistoryS3Key.Valid || key == "" || key == "0"
 	switch {
-	case len(g.TurnEvents) > 0:
+	// With turn rows; or with none and not archived: a game that ended
+	// before anyone moved (a game with moves keeps its turn rows until it is
+	// archived).
+	case len(g.TurnEvents) > 0 || (archived == nil && unarchived):
 		events, err := xwordbridge.DecodeTurns(g.TurnEvents)
 		if err != nil {
 			return gamestats.Game{}, "bad-turns"
@@ -92,15 +97,8 @@ func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHis
 			FinalScores: finalScores(events),
 		}
 		players = [2]gamestats.Player{p0, p1}
-	case len(g.History) > 0 || archived != nil:
-		if archived != nil && len(g.History) == 0 {
-			h = proto.Clone(archived).(*macondopb.GameHistory)
-		} else {
-			h = &macondopb.GameHistory{}
-			if err := proto.Unmarshal(g.History, h); err != nil {
-				return gamestats.Game{}, "bad-history"
-			}
-		}
+	case archived != nil:
+		h = proto.Clone(archived).(*macondopb.GameHistory)
 		if len(h.Players) != 2 {
 			return gamestats.Game{}, "bad-history"
 		}

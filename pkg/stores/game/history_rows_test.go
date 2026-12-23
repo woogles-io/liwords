@@ -72,8 +72,7 @@ func fakeS3(t *testing.T) *s3.Client {
 }
 
 // A finished game not archived yet loads from its rows, as a live one does:
-// over, with its winner and final scores, and checked against the bytea while
-// that is written. GetHistory serves the same.
+// over, with its winner and final scores. GetHistory serves the same.
 func TestFinishedGameLoadsFromItsRows(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
@@ -94,7 +93,7 @@ func TestFinishedGameLoadsFromItsRows(t *testing.T) {
 		g, err = gstore.Get(ctx, id)
 		is.NoErr(err)
 	}
-	is.Equal(counts(load), [3]int64{1, 0, 0}) // from its rows, and the same as the bytea
+	load()
 	h := g.History()
 	is.Equal(h.PlayState, macondopb.PlayState_GAME_OVER)
 	is.Equal(h.Winner, int32(0))
@@ -109,7 +108,7 @@ func TestFinishedGameLoadsFromItsRows(t *testing.T) {
 	// With the bytea unreadable, both still serve the game, from its rows.
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history = '\x0102' WHERE uuid = $1`, id)
 	is.NoErr(err)
-	is.Equal(counts(load), [3]int64{0, 0, 1})
+	load()
 	is.Equal(len(g.History().Events), 1)
 	served, err = gstore.GetHistory(ctx, id)
 	is.NoErr(err)
@@ -151,10 +150,8 @@ func TestArchiveWithoutTheBytea(t *testing.T) {
 	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT history_s3_key FROM games WHERE uuid = $1`, id).Scan(&key))
 	is.True(key != "")
 	var archived *entity.Game
-	is.Equal(counts(func() {
-		archived, err = gstore.Get(ctx, id)
-		is.NoErr(err)
-	}), [3]int64{0, 0, 0}) // from S3: no check
+	archived, err = gstore.Get(ctx, id)
+	is.NoErr(err)
 	h := archived.History()
 	is.Equal(h.Players[0].Nickname, "cesar_now")
 	is.Equal(h.PlayState, macondopb.PlayState_GAME_OVER)

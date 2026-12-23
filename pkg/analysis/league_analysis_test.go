@@ -454,9 +454,9 @@ func insertLeagueGame(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	gameID := "leaguegame" + uuid.New().String()[:10]
 	_, err := pool.Exec(ctx, `
 		INSERT INTO games(uuid, created_at, updated_at, player0_id, player1_id, started,
-		                  game_end_reason, type, game_request, history, quickdata, timers,
+		                  game_end_reason, type, game_request, history, timers,
 		                  league_id, season_id, league_division_id)
-		VALUES ($1, $2, $2, 1, 2, true, $3, 0, '{}', '', '{}', '{}', $4, $5, $6)`,
+		VALUES ($1, $2, $2, 1, 2, true, $3, 0, '{}', '', '{}', $4, $5, $6)`,
 		gameID, playedAt, int(ipc.GameEndReason_STANDARD), leagueID, seasonID, divisionID)
 	is.NoErr(err)
 

@@ -18,10 +18,6 @@ sql:
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
           type: "Stats"
-      - column: "games.quickdata"
-        go_type:
-          import: "github.com/woogles-io/liwords/pkg/entity"
-          type: "Quickdata"
       - column: "games.tournament_data"
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"

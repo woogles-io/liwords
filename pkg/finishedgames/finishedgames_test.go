@@ -65,7 +65,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{pool: pool, q: models.New(pool), ids: map[string]int32{}, ctx: ctx}
-	e.s3 = &fakeArchiver{pool: pool}
+	e.s3 = &fakeArchiver{pool: pool, stored: map[string]*macondopb.GameHistory{}}
 	for _, u := range []string{"alice", "bob"} {
 		if err := us.New(ctx, &entity.User{Username: u, Email: u + "@woogles.io", UUID: u + "-uuid"}); err != nil {
 			t.Fatal(err)
@@ -110,13 +110,24 @@ func clickhouseDB(t *testing.T) *clickhouse.DB {
 	return db
 }
 
-// fakeArchiver stands in for the S3 upload: it records the key, as
-// CommitArchival does, or fails.
+// fakeArchiver stands in for S3: the upload records the key, as
+// CommitArchival does, or fails; Fetch reads what the test archived.
 type fakeArchiver struct {
-	pool  *pgxpool.Pool
-	mu    sync.Mutex
-	calls []string
-	err   error
+	pool   *pgxpool.Pool
+	mu     sync.Mutex
+	calls  []string
+	err    error
+	stored map[string]*macondopb.GameHistory
+}
+
+func (f *fakeArchiver) Fetch(_ context.Context, key string) (*macondopb.GameHistory, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.stored[key]
+	if !ok {
+		return nil, fmt.Errorf("no such key %s", key)
+	}
+	return proto.Clone(h).(*macondopb.GameHistory), nil
 }
 
 func (f *fakeArchiver) ArchiveAndCleanup(ctx context.Context, g *entity.Game) error {
@@ -153,13 +164,11 @@ type testGame struct {
 	winner   int
 	swapped  bool // games.player0_id is the history's second player, as in some old games
 	casual   bool
-	noTurns  bool // only the bytea, as a game whose turn rows are gone
+	noTurns  bool // no turn rows, as a game archived (archived) or with no moves
 	archived bool
 	season   *uuid.UUID
 	ended    time.Time // default 2026-12-19 11:59
-	ratings  bool      // quickdata keeps both players' ratings, as for a rated game
 	unqueued bool      // finished before the outbox: not queued
-	noQuick  bool      // quickdata NULL
 }
 
 func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
@@ -193,24 +202,16 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	if ended.IsZero() {
 		ended = time.Date(2026, 12, 19, 11, 59, 0, 0, time.UTC)
 	}
-	// Quickdata's players are in the history's order, whatever the games
-	// row's.
-	quickdata := `{"pi": [{"user_id": "alice-uuid"}, {"user_id": "bob-uuid"}]}`
-	if g.ratings {
-		quickdata = `{"pi": [{"user_id": "alice-uuid"}, {"user_id": "bob-uuid"}],
-			"OriginalRatings": [1500.5, 1600.25], "NewRatings": [1510.5, 1590.25]}`
-	}
 	// The last move, then the server ending the game two minutes later, as
 	// for a game lost on time: games are dated by the end.
 	lastMove := ended.Add(-2 * time.Minute)
-	var quick *string
-	if !g.noQuick {
-		quick = &quickdata
-	}
 	var key *string
 	if g.archived {
 		k := "archive/" + g.id
 		key = &k
+		e.s3.mu.Lock()
+		e.s3.stored[k] = proto.Clone(h).(*macondopb.GameHistory)
+		e.s3.mu.Unlock()
 	}
 	var season any
 	if g.season != nil {
@@ -218,11 +219,11 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	}
 	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id, timers, started,
 		game_end_reason, winner_idx, loser_idx, type, game_request, history, created_at, updated_at,
-		history_s3_key, season_id, quickdata)
-		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		history_s3_key, season_id)
+		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		g.id, p0, p1, fmt.Sprintf(`{"lu": %d, "ts": %d}`, lastMove.UnixMilli(), ended.Add(-time.Hour).UnixMilli()),
 		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), hist, ended.Add(-time.Hour), ended,
-		key, season, quick)
+		key, season)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,7 +443,7 @@ func TestWithoutClickHouseOrS3(t *testing.T) {
 }
 
 // A league penalty queues the game again; it is exported again with the
-// official result -- from the bytea, its turn rows being gone -- and the
+// official result -- from its S3 copy, its turn rows being gone -- and the
 // board's scores.
 func TestLeaguePenaltyRequeues(t *testing.T) {
 	is := is.New(t)
@@ -453,6 +454,7 @@ func TestLeaguePenaltyRequeues(t *testing.T) {
 	is.NoErr(j.Run(e.ctx))
 	is.Equal(e.playerGames(t, "league")[1].Result, "win")
 	is.Equal(e.queued(t, "league"), 0)
+	e.s3.stored["archive/league"] = h // what the archive uploaded
 
 	// bob, the board's winner, cheated.
 	_, err := e.q.PenalizePlayerSeasonGames(e.ctx, models.PenalizePlayerSeasonGamesParams{
@@ -596,7 +598,7 @@ type panicQueries struct{ Queries }
 
 func (e *env) backfill() *Backfill {
 	return &Backfill{Q: e.q, CH: e.ch, WGL: cfg.WGLConfig(), Stats: true,
-		Batch: 2, Workers: 2, Every: 1}
+		Batch: 2, Workers: 2, Every: 1, Histories: e.s3}
 }
 
 func (e *env) gameID(t *testing.T, uuid string) int32 {
@@ -613,18 +615,18 @@ func TestBackfill(t *testing.T) {
 	ids := []string{"b1", "b2", "b3", "b4", "b5"}
 	for _, id := range ids {
 		e.insert(t, testGame{id: id, reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
-			archived: true, unqueued: true, ratings: true, ended: before, swapped: id == "b2"})
+			archived: true, unqueued: true, ended: before, swapped: id == "b2"})
 	}
 	e.insert(t, testGame{id: "casual", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
 		archived: true, unqueued: true, casual: true, ended: before})
 	e.insert(t, testGame{id: "v2", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
-		archived: true, unqueued: true, ratings: true, ended: V2LiveFrom.Add(time.Hour)})
+		archived: true, unqueued: true, ended: V2LiveFrom.Add(time.Hour)})
 	// Lost on time: its last move before the switch, ended (and rated) after.
 	e.insert(t, testGame{id: "v2time", reason: pb.GameEndReason_TIME, winner: 1, noTurns: true,
-		archived: true, unqueued: true, ratings: true, ended: V2LiveFrom.Add(time.Minute)})
+		archived: true, unqueued: true, ended: V2LiveFrom.Add(time.Minute)})
 	// Rated, with no quickdata: stats, no ratings.
 	e.insert(t, testGame{id: "noquick", reason: pb.GameEndReason_STANDARD, winner: 1, noTurns: true,
-		archived: true, unqueued: true, noQuick: true, ended: before})
+		archived: true, unqueued: true, ended: before})
 	e.insert(t, testGame{id: "aborted", reason: pb.GameEndReason_ABORTED, winner: 0, noTurns: true,
 		archived: true, unqueued: true, ended: before})
 	// A game whose players are gone: counted, not written.
@@ -664,7 +666,7 @@ func TestBackfillResumeSampleAndDryRun(t *testing.T) {
 	before := V2LiveFrom.Add(-time.Hour)
 	for i := range 6 {
 		e.insert(t, testGame{id: fmt.Sprintf("g%d", i), reason: pb.GameEndReason_STANDARD, winner: 1,
-			noTurns: true, archived: true, unqueued: true, ratings: true, ended: before})
+			noTurns: true, archived: true, unqueued: true, ended: before})
 	}
 	first, last := e.gameID(t, "g0"), e.gameID(t, "g5")
 
@@ -721,7 +723,7 @@ func TestReexportFromS3(t *testing.T) {
 
 	// Without S3 to read, it has nothing to export from.
 	requeue()
-	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))
+	is.NoErr(e.job(e.ch, struct{ Archiver }{e.s3}).Run(e.ctx)) // uploads, can't read
 	is.Equal(len(e.playerGames(t, "s3only")), 0)
 
 	requeue()
@@ -734,4 +736,59 @@ func TestReexportFromS3(t *testing.T) {
 	is.True(rows[0].WentFirst)
 	is.Equal(rows[1].Result, "win")
 	is.Equal(e.queued(t, "s3only"), 0)
+}
+
+// The backfill computes a game with neither turn rows nor a history bytea
+// (saved with config:history-bytea off) from its S3 copy, given one to read;
+// without, it has no history to compute from.
+func TestBackfillFromS3(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	before := V2LiveFrom.Add(-time.Hour)
+	h := e.insert(t, testGame{id: "nobytea", reason: pb.GameEndReason_STANDARD, winner: 1, swapped: true,
+		noTurns: true, archived: true, unqueued: true, ended: before})
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'nobytea'`)
+	is.NoErr(err)
+	last := e.gameID(t, "nobytea")
+
+	nos3 := e.backfill()
+	nos3.Histories = nil
+	p, err := nos3.Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Skipped["no-history"], 1)
+	is.Equal(len(e.playerGames(t, "nobytea")), 0)
+
+	b := e.backfill()
+	a := &fetchingArchiver{hist: h}
+	b.Histories = a
+	p, err = b.Run(e.ctx, 0, last, nil)
+	is.NoErr(err)
+	is.Equal(p.Games, 1)
+	is.Equal(len(a.fetched), 1)
+	rows := e.playerGames(t, "nobytea")
+	is.Equal(len(rows), 2)
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"])) // matched by UUID, though the games row has them swapped
+}
+
+// A rated game that ended before anyone moved, saved with
+// config:history-bytea off, has no turn rows, no bytea and, when the job
+// reads it, no archive yet: its stats come from its games row, with no turns.
+func TestZeroMoveGameWithoutBytea(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	e.insert(t, testGame{id: "zeromove", reason: pb.GameEndReason_RESIGNED, winner: 1})
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'zeromove'`)
+	is.NoErr(err)
+	_, err = e.pool.Exec(e.ctx, `DELETE FROM game_turns WHERE game_uuid = 'zeromove'`)
+	is.NoErr(err)
+
+	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))
+	is.Equal(e.s3.calls, []string{"zeromove"})
+	rows := e.playerGames(t, "zeromove")
+	is.Equal(len(rows), 2)
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"]))
+	is.Equal(rows[0].Result, "loss")
+	is.Equal(rows[1].Result, "win")
+	is.Equal(e.chCount(t, `SELECT count() FROM turns FINAL WHERE game_uuid = 'zeromove'`), uint64(0))
+	is.Equal(e.queued(t, "zeromove"), 0)
 }

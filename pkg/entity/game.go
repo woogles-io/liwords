@@ -112,38 +112,6 @@ func (f *FakeNower) Sleep(t int64) {
 	f.fakeMeow += t
 }
 
-// Quickdata is games.quickdata's JSON, which is no longer read or written:
-// it stays only as the column's type until the column is dropped.
-type Quickdata struct {
-	OriginalRequestId string           `json:"o"`
-	FinalScores       []int32          `json:"s"`
-	PlayerInfo        []*pb.PlayerInfo `json:"pi"`
-	OriginalRatings   []float64
-	NewRatings        []float64
-}
-
-func (q *Quickdata) Value() (driver.Value, error) {
-	return json.Marshal(q)
-}
-
-func (q *Quickdata) Scan(value interface{}) error {
-	var b []byte
-	switch v := value.(type) {
-	case nil:
-		// A game whose quickdata isn't written (it is going away).
-		*q = Quickdata{}
-		return nil
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return fmt.Errorf("unexpected type %T for quickdata", value)
-	}
-
-	return json.Unmarshal(b, &q)
-}
-
 // TournamentData holds the tournament data for a game.
 // This is nil if the game is not a tournament game.
 type TournamentData struct {
