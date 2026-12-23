@@ -160,12 +160,20 @@ const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
         ))}
       />
       {plays && (
-        <TopList
-          title="Top plays"
-          items={plays.topPlays.map((p) => (
-            <PlayLink play={p} key={`${p.gameId}-${p.turnNumber}`} />
-          ))}
-        />
+        <div className="stat-group-stack">
+          <TopList
+            title="Top plays"
+            items={plays.topPlays.map((p) => (
+              <PlayLink play={p} key={`${p.gameId}-${p.turnNumber}`} />
+            ))}
+          />
+          <TopList
+            title="Latest bingos of 9 letters or more"
+            items={plays.latestLongBingos.map((p) => (
+              <PlayLink play={p} key={`${p.gameId}-${p.turnNumber}`} />
+            ))}
+          />
+        </div>
       )}
       {highlights.length > 0 && (
         <Group title="Highlights" rows={highlights} stacked />

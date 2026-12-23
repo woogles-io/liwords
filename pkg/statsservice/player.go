@@ -506,8 +506,7 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 		EndedAt  time.Time `ch:"ended_at"`
 		TurnIdx  uint16    `ch:"turn_idx"`
 	}
-	// Two passes, not one per pick: the best five plays need a sort, and the
-	// single ones are aggregates.
+	// The lists need a sort; the single plays are all picked in one pass.
 	if err := s.ch.Select(ctx, &picks, `
 		SELECT 'top' AS what, word, score, game_uuid, ended_at, turn_idx
 		FROM `+from+` ORDER BY score DESC, ended_at LIMIT 5`, args...); err != nil {
@@ -515,6 +514,16 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 	}
 	for _, p := range picks {
 		out.TopPlays = append(out.TopPlays, playRef(p.Word, p.Score, p.GameUUID, p.EndedAt, p.TurnIdx))
+	}
+	picks = nil
+	if err := s.ch.Select(ctx, &picks, `
+		SELECT 'long' AS what, word, score, game_uuid, ended_at, turn_idx
+		FROM `+from+` AND is_bingo AND word_len >= 9
+		ORDER BY ended_at DESC, game_uuid DESC, turn_idx DESC LIMIT 5`, args...); err != nil {
+		return nil, err
+	}
+	for _, p := range picks {
+		out.LatestLongBingos = append(out.LatestLongBingos, playRef(p.Word, p.Score, p.GameUUID, p.EndedAt, p.TurnIdx))
 	}
 	picks = nil
 	if err := s.ch.Select(ctx, &picks, `

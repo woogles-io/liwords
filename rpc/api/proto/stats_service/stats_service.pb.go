@@ -1210,6 +1210,8 @@ type PlayStats struct {
 	// them. Unset under two.
 	BingoStreak      []string `protobuf:"bytes,17,rep,name=bingo_streak,json=bingoStreak,proto3" json:"bingo_streak,omitempty"`
 	BingoStreakStart *PlayRef `protobuf:"bytes,18,opt,name=bingo_streak_start,json=bingoStreakStart,proto3" json:"bingo_streak_start,omitempty"`
+	// The latest valid bingos of nine letters or more, newest first.
+	LatestLongBingos []*PlayRef `protobuf:"bytes,19,rep,name=latest_long_bingos,json=latestLongBingos,proto3" json:"latest_long_bingos,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -1366,6 +1368,13 @@ func (x *PlayStats) GetBingoStreak() []string {
 func (x *PlayStats) GetBingoStreakStart() *PlayRef {
 	if x != nil {
 		return x.BingoStreakStart
+	}
+	return nil
+}
+
+func (x *PlayStats) GetLatestLongBingos() []*PlayRef {
+	if x != nil {
+		return x.LatestLongBingos
 	}
 	return nil
 }
@@ -2841,7 +2850,7 @@ const file_proto_stats_service_stats_service_proto_rawDesc = "" +
 	"\n" +
 	"BingoCount\x12\x12\n" +
 	"\x04word\x18\x01 \x01(\tR\x04word\x12\x14\n" +
-	"\x05count\x18\x02 \x01(\x05R\x05count\"\xac\x06\n" +
+	"\x05count\x18\x02 \x01(\x05R\x05count\"\xf2\x06\n" +
 	"\tPlayStats\x12!\n" +
 	"\faverage_play\x18\x01 \x01(\x01R\vaveragePlay\x12\x14\n" +
 	"\x05plays\x18\x02 \x01(\x05R\x05plays\x12#\n" +
@@ -2861,7 +2870,8 @@ const file_proto_stats_service_stats_service_proto_rawDesc = "" +
 	"\brarest_8\x18\x0f \x01(\v2\x16.stats_service.PlayRefR\ararest8\x12B\n" +
 	"\x0ffavorite_bingos\x18\x10 \x03(\v2\x19.stats_service.BingoCountR\x0efavoriteBingos\x12!\n" +
 	"\fbingo_streak\x18\x11 \x03(\tR\vbingoStreak\x12D\n" +
-	"\x12bingo_streak_start\x18\x12 \x01(\v2\x16.stats_service.PlayRefR\x10bingoStreakStart\"E\n" +
+	"\x12bingo_streak_start\x18\x12 \x01(\v2\x16.stats_service.PlayRefR\x10bingoStreakStart\x12D\n" +
+	"\x12latest_long_bingos\x18\x13 \x03(\v2\x16.stats_service.PlayRefR\x10latestLongBingos\"E\n" +
 	"\x13PlayerTrendsRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x12\n" +
 	"\x04pool\x18\x02 \x01(\tR\x04pool\"\xd4\x01\n" +
@@ -3071,57 +3081,58 @@ var file_proto_stats_service_stats_service_proto_depIdxs = []int32{
 	4,  // 26: stats_service.PlayStats.rarest_8:type_name -> stats_service.PlayRef
 	13, // 27: stats_service.PlayStats.favorite_bingos:type_name -> stats_service.BingoCount
 	4,  // 28: stats_service.PlayStats.bingo_streak_start:type_name -> stats_service.PlayRef
-	6,  // 29: stats_service.TrendPoint.record:type_name -> stats_service.Record
-	16, // 30: stats_service.PlayerTrendsResponse.points:type_name -> stats_service.TrendPoint
-	37, // 31: stats_service.RatingLine.live_from:type_name -> google.protobuf.Timestamp
-	19, // 32: stats_service.RatingLine.points:type_name -> stats_service.RatingPoint
-	20, // 33: stats_service.RatingHistoryResponse.lines:type_name -> stats_service.RatingLine
-	6,  // 34: stats_service.PoolRecord.record:type_name -> stats_service.Record
-	5,  // 35: stats_service.HeadToHeadResponse.player:type_name -> stats_service.Player
-	5,  // 36: stats_service.HeadToHeadResponse.opponent:type_name -> stats_service.Player
-	6,  // 37: stats_service.HeadToHeadResponse.record:type_name -> stats_service.Record
-	23, // 38: stats_service.HeadToHeadResponse.pools:type_name -> stats_service.PoolRecord
-	3,  // 39: stats_service.HeadToHeadResponse.recent_games:type_name -> stats_service.GameRef
-	5,  // 40: stats_service.OpponentRecord.opponent:type_name -> stats_service.Player
-	6,  // 41: stats_service.OpponentRecord.record:type_name -> stats_service.Record
-	26, // 42: stats_service.OpponentsResponse.most_played:type_name -> stats_service.OpponentRecord
-	26, // 43: stats_service.OpponentsResponse.favorites:type_name -> stats_service.OpponentRecord
-	26, // 44: stats_service.OpponentsResponse.nemeses:type_name -> stats_service.OpponentRecord
-	5,  // 45: stats_service.RatingChange.player:type_name -> stats_service.Player
-	29, // 46: stats_service.GameRatingChangeResponse.changes:type_name -> stats_service.RatingChange
-	4,  // 47: stats_service.WordPlay.play:type_name -> stats_service.PlayRef
-	5,  // 48: stats_service.WordPlay.player:type_name -> stats_service.Player
-	32, // 49: stats_service.SearchWordResponse.plays:type_name -> stats_service.WordPlay
-	37, // 50: stats_service.SearchWordResponse.searched_back_to:type_name -> google.protobuf.Timestamp
-	1,  // 51: stats_service.LeaderboardRequest.kind:type_name -> stats_service.LeaderboardKind
-	2,  // 52: stats_service.LeaderboardRequest.period:type_name -> stats_service.LeaderboardPeriod
-	5,  // 53: stats_service.LeaderboardEntry.player:type_name -> stats_service.Player
-	3,  // 54: stats_service.LeaderboardEntry.game:type_name -> stats_service.GameRef
-	35, // 55: stats_service.LeaderboardResponse.entries:type_name -> stats_service.LeaderboardEntry
-	37, // 56: stats_service.LeaderboardResponse.updated_at:type_name -> google.protobuf.Timestamp
-	7,  // 57: stats_service.StatsService.GetPlayerSummary:input_type -> stats_service.PlayerSummaryRequest
-	10, // 58: stats_service.StatsService.GetPlayerStats:input_type -> stats_service.PlayerStatsRequest
-	15, // 59: stats_service.StatsService.GetPlayerTrends:input_type -> stats_service.PlayerTrendsRequest
-	18, // 60: stats_service.StatsService.GetRatingHistory:input_type -> stats_service.RatingHistoryRequest
-	22, // 61: stats_service.StatsService.GetHeadToHead:input_type -> stats_service.HeadToHeadRequest
-	25, // 62: stats_service.StatsService.GetOpponents:input_type -> stats_service.OpponentsRequest
-	28, // 63: stats_service.StatsService.GetGameRatingChange:input_type -> stats_service.GameRatingChangeRequest
-	31, // 64: stats_service.StatsService.SearchWord:input_type -> stats_service.SearchWordRequest
-	34, // 65: stats_service.StatsService.GetLeaderboard:input_type -> stats_service.LeaderboardRequest
-	9,  // 66: stats_service.StatsService.GetPlayerSummary:output_type -> stats_service.PlayerSummaryResponse
-	11, // 67: stats_service.StatsService.GetPlayerStats:output_type -> stats_service.PlayerStatsResponse
-	17, // 68: stats_service.StatsService.GetPlayerTrends:output_type -> stats_service.PlayerTrendsResponse
-	21, // 69: stats_service.StatsService.GetRatingHistory:output_type -> stats_service.RatingHistoryResponse
-	24, // 70: stats_service.StatsService.GetHeadToHead:output_type -> stats_service.HeadToHeadResponse
-	27, // 71: stats_service.StatsService.GetOpponents:output_type -> stats_service.OpponentsResponse
-	30, // 72: stats_service.StatsService.GetGameRatingChange:output_type -> stats_service.GameRatingChangeResponse
-	33, // 73: stats_service.StatsService.SearchWord:output_type -> stats_service.SearchWordResponse
-	36, // 74: stats_service.StatsService.GetLeaderboard:output_type -> stats_service.LeaderboardResponse
-	66, // [66:75] is the sub-list for method output_type
-	57, // [57:66] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	4,  // 29: stats_service.PlayStats.latest_long_bingos:type_name -> stats_service.PlayRef
+	6,  // 30: stats_service.TrendPoint.record:type_name -> stats_service.Record
+	16, // 31: stats_service.PlayerTrendsResponse.points:type_name -> stats_service.TrendPoint
+	37, // 32: stats_service.RatingLine.live_from:type_name -> google.protobuf.Timestamp
+	19, // 33: stats_service.RatingLine.points:type_name -> stats_service.RatingPoint
+	20, // 34: stats_service.RatingHistoryResponse.lines:type_name -> stats_service.RatingLine
+	6,  // 35: stats_service.PoolRecord.record:type_name -> stats_service.Record
+	5,  // 36: stats_service.HeadToHeadResponse.player:type_name -> stats_service.Player
+	5,  // 37: stats_service.HeadToHeadResponse.opponent:type_name -> stats_service.Player
+	6,  // 38: stats_service.HeadToHeadResponse.record:type_name -> stats_service.Record
+	23, // 39: stats_service.HeadToHeadResponse.pools:type_name -> stats_service.PoolRecord
+	3,  // 40: stats_service.HeadToHeadResponse.recent_games:type_name -> stats_service.GameRef
+	5,  // 41: stats_service.OpponentRecord.opponent:type_name -> stats_service.Player
+	6,  // 42: stats_service.OpponentRecord.record:type_name -> stats_service.Record
+	26, // 43: stats_service.OpponentsResponse.most_played:type_name -> stats_service.OpponentRecord
+	26, // 44: stats_service.OpponentsResponse.favorites:type_name -> stats_service.OpponentRecord
+	26, // 45: stats_service.OpponentsResponse.nemeses:type_name -> stats_service.OpponentRecord
+	5,  // 46: stats_service.RatingChange.player:type_name -> stats_service.Player
+	29, // 47: stats_service.GameRatingChangeResponse.changes:type_name -> stats_service.RatingChange
+	4,  // 48: stats_service.WordPlay.play:type_name -> stats_service.PlayRef
+	5,  // 49: stats_service.WordPlay.player:type_name -> stats_service.Player
+	32, // 50: stats_service.SearchWordResponse.plays:type_name -> stats_service.WordPlay
+	37, // 51: stats_service.SearchWordResponse.searched_back_to:type_name -> google.protobuf.Timestamp
+	1,  // 52: stats_service.LeaderboardRequest.kind:type_name -> stats_service.LeaderboardKind
+	2,  // 53: stats_service.LeaderboardRequest.period:type_name -> stats_service.LeaderboardPeriod
+	5,  // 54: stats_service.LeaderboardEntry.player:type_name -> stats_service.Player
+	3,  // 55: stats_service.LeaderboardEntry.game:type_name -> stats_service.GameRef
+	35, // 56: stats_service.LeaderboardResponse.entries:type_name -> stats_service.LeaderboardEntry
+	37, // 57: stats_service.LeaderboardResponse.updated_at:type_name -> google.protobuf.Timestamp
+	7,  // 58: stats_service.StatsService.GetPlayerSummary:input_type -> stats_service.PlayerSummaryRequest
+	10, // 59: stats_service.StatsService.GetPlayerStats:input_type -> stats_service.PlayerStatsRequest
+	15, // 60: stats_service.StatsService.GetPlayerTrends:input_type -> stats_service.PlayerTrendsRequest
+	18, // 61: stats_service.StatsService.GetRatingHistory:input_type -> stats_service.RatingHistoryRequest
+	22, // 62: stats_service.StatsService.GetHeadToHead:input_type -> stats_service.HeadToHeadRequest
+	25, // 63: stats_service.StatsService.GetOpponents:input_type -> stats_service.OpponentsRequest
+	28, // 64: stats_service.StatsService.GetGameRatingChange:input_type -> stats_service.GameRatingChangeRequest
+	31, // 65: stats_service.StatsService.SearchWord:input_type -> stats_service.SearchWordRequest
+	34, // 66: stats_service.StatsService.GetLeaderboard:input_type -> stats_service.LeaderboardRequest
+	9,  // 67: stats_service.StatsService.GetPlayerSummary:output_type -> stats_service.PlayerSummaryResponse
+	11, // 68: stats_service.StatsService.GetPlayerStats:output_type -> stats_service.PlayerStatsResponse
+	17, // 69: stats_service.StatsService.GetPlayerTrends:output_type -> stats_service.PlayerTrendsResponse
+	21, // 70: stats_service.StatsService.GetRatingHistory:output_type -> stats_service.RatingHistoryResponse
+	24, // 71: stats_service.StatsService.GetHeadToHead:output_type -> stats_service.HeadToHeadResponse
+	27, // 72: stats_service.StatsService.GetOpponents:output_type -> stats_service.OpponentsResponse
+	30, // 73: stats_service.StatsService.GetGameRatingChange:output_type -> stats_service.GameRatingChangeResponse
+	33, // 74: stats_service.StatsService.SearchWord:output_type -> stats_service.SearchWordResponse
+	36, // 75: stats_service.StatsService.GetLeaderboard:output_type -> stats_service.LeaderboardResponse
+	67, // [67:76] is the sub-list for method output_type
+	58, // [58:67] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_proto_stats_service_stats_service_proto_init() }

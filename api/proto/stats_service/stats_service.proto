@@ -170,6 +170,8 @@ message PlayStats {
   // them. Unset under two.
   repeated string bingo_streak = 17;
   PlayRef bingo_streak_start = 18;
+  // The latest valid bingos of nine letters or more, newest first.
+  repeated PlayRef latest_long_bingos = 19;
 }
 
 message PlayerTrendsRequest {

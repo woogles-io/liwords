@@ -261,6 +261,30 @@ func TestBingoStreakEnds(t *testing.T) {
 	is.Equal(resp.Msg.Plays.BingoStreakStart.Score, int32(70))
 }
 
+func TestLatestLongBingos(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	old, ended := now.AddDate(0, 0, -2), now.AddDate(0, 0, -1)
+	g0 := e.game("alice", "bob", 500, 300, old, nil)
+	g1 := e.game("alice", "bob", 500, 300, ended, nil)
+	bingo := func(t *gamestats.Turn) { t.IsBingo = true }
+	yes := true
+	e.play("alice", g0, old, 0, "AAAAAAAAA", 90, bingo)
+	e.play("alice", g1, ended, 0, "BBBBBBBB", 80, bingo) // too short
+	e.play("alice", g1, ended, 2, "CCCCCCCCCC", 60, bingo)
+	e.play("alice", g1, ended, 4, "CCCCCCCCCCED", 20, nil) // an extension
+	e.play("alice", g1, ended, 6, "DDDDDDDDD", 70, func(t *gamestats.Turn) { t.IsBingo = true; t.Phony = &yes })
+	e.play("alice", g1, ended, 8, "EEEEEEEEE", 65, bingo)
+	resp, err := e.s.GetPlayerStats(e.anon, connect.NewRequest(&pb.PlayerStatsRequest{Username: "alice", Pool: pool}))
+	is.NoErr(err)
+	var words []string
+	for _, p := range resp.Msg.Plays.LatestLongBingos {
+		words = append(words, p.Word)
+	}
+	is.Equal(words, []string{"EEEEEEEEE", "CCCCCCCCCC", "AAAAAAAAA"})
+	is.Equal(resp.Msg.Plays.LatestLongBingos[1].TurnNumber, int32(3))
+}
+
 func TestPlayerStats(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)

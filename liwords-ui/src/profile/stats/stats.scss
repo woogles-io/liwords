@@ -92,6 +92,11 @@
     gap: 24px 36px;
     margin-top: 12px;
   }
+  .stat-group-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
   .stat-group {
     h4 {
       margin: 0 0 6px;
