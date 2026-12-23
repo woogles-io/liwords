@@ -444,7 +444,6 @@ func (s *DBStore) GetPuzzle(ctx context.Context, userUUID string, puzzleUUID str
 		return nil, "", -1, nil, time.Time{}, time.Time{}, nil, nil, err
 	}
 
-
 	// Create the puzzle attempt if it does not exist
 	// attemptExists will also be true if the user is not logged in
 	if userLoggedIn {
