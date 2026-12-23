@@ -172,6 +172,12 @@ export const RatingChart = React.memo(({ lines }: { lines: RatingLine[] }) => {
           <span className="key old" /> Old system
         </div>
       )}
+      {showSwitch && (
+        <p className="stats-note">
+          Before {moment.utc(switched).format("MMM D, YYYY")}, this is what the
+          rating would have been under the new system.
+        </p>
+      )}
     </div>
   );
 });
