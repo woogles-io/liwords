@@ -1,7 +1,7 @@
 package game
 
-// game_turns rows are written in two encodings for one release, and read in
-// whichever the row has.
+// game_turns rows are written in binary proto only, and read in whichever
+// encoding the row has: older rows have the protojson copy too, or only that.
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
 )
 
-func TestTurnsAreWrittenInBothEncodings(t *testing.T) {
+func TestTurnsAreWrittenInBinary(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
@@ -30,15 +30,12 @@ func TestTurnsAreWrittenInBothEncodings(t *testing.T) {
 	is.NoErr(gstore.Set(ctx, entGame))
 	want := entGame.History().Events[0]
 
-	var js, bin []byte
+	var js *string
+	var bin []byte
 	is.NoErr(gstore.dbPool.QueryRow(ctx,
 		`SELECT event::text, event_bin FROM game_turns WHERE game_uuid = $1 AND turn_idx = 0`,
 		atomGID).Scan(&js, &bin))
-
-	// `event` is what the previous release reads, so it must still be whole.
-	fromJSON := &macondopb.GameEvent{}
-	is.NoErr(protojson.Unmarshal(js, fromJSON))
-	is.True(proto.Equal(fromJSON, want))
+	is.True(js == nil) // no protojson copy
 
 	fromBin := &macondopb.GameEvent{}
 	is.NoErr(proto.Unmarshal(bin, fromBin))
@@ -66,9 +63,9 @@ func TestTurnsWithoutBinaryCopyStillRead(t *testing.T) {
 	}
 	js, err := protojson.Marshal(old)
 	is.NoErr(err)
-	is.NoErr(gstore.queries.AppendGameTurn(ctx, models.AppendGameTurnParams{
-		GameUuid: atomGID, TurnIdx: 0, Event: js,
-	}))
+	_, err = gstore.dbPool.Exec(ctx, `INSERT INTO game_turns (game_uuid, turn_idx, event)
+		VALUES ($1, 0, $2)`, atomGID, js)
+	is.NoErr(err)
 
 	turns, err := gstore.GetTurns(ctx, atomGID)
 	is.NoErr(err)
@@ -91,4 +88,32 @@ func TestTurnsWithoutBinaryCopyStillRead(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(evts), 1)
 	is.True(proto.Equal(evts[0], old))
+}
+
+// Creating and saving a game write no history bytea: its history is its turn
+// rows until it is archived.
+func TestSavesWriteNoHistoryBytea(t *testing.T) {
+	is := is.New(t)
+	ustore, gstore := recreateDB()
+	defer gstore.Disconnect()
+	defer ustore.(*user.DBStore).Disconnect()
+	ctx := context.Background()
+
+	g := createGame(ustore, gstore, "cesar", "jesse", 600, is)
+	id := g.GameID()
+	hasBytea := func() (has bool) {
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT history IS NOT NULL FROM games WHERE uuid = $1`, id).Scan(&has))
+		return has
+	}
+	is.True(!hasBytea())
+	is.NoErr(xwordbridge.SetRacks(g, "AEEGOUU", "AEIJVVW"))
+	is.NoErr(gstore.Set(ctx, g))
+	loaded, err := gstore.Get(ctx, id)
+	is.NoErr(err)
+	playWord(t, gstore, loaded, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, loaded))
+	is.True(!hasBytea())
+	loaded, err = gstore.Get(ctx, id)
+	is.NoErr(err)
+	is.Equal(len(loaded.History().Events), 1)
 }

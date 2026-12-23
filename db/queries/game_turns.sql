@@ -1,6 +1,9 @@
+-- A row is written in binary proto (event_bin) only. Rows written before
+-- 2026-12-23 have the protojson copy (event) too, and some older ones only
+-- that: readers take event_bin when there is one.
 -- name: AppendGameTurn :exec
-INSERT INTO game_turns (game_uuid, turn_idx, event, event_bin)
-VALUES (@game_uuid, @turn_idx, @event, @event_bin);
+INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
+VALUES (@game_uuid, @turn_idx, @event_bin);
 
 -- Append a whole move's events in one statement.
 --
@@ -28,17 +31,10 @@ VALUES (@game_uuid, @turn_idx, @event, @event_bin);
 -- ordinal entirely, which would insert every event at the same index. Check the
 -- generated SQL in pkg/stores/models/game_turns.sql.go after touching this.
 --
--- `event_bins` holds the same events as `events`, binary-encoded, in the same
--- order; each row takes the element at its own ordinal. The two must be the
--- same length. Indexing past the end of an array gives NULL rather than an
--- error, so a short `event_bins` would store rows without their binary copy.
--- (Two-argument unnest would say the same thing more directly, but sqlc can't
--- type it.)
 -- name: AppendGameTurns :exec
-INSERT INTO game_turns (game_uuid, turn_idx, event, event_bin)
-SELECT @game_uuid, (sqlc.arg(start_idx)::int4 + t.ord::int4 - 1), t.evt,
-       (sqlc.arg(event_bins)::bytea[])[t.ord]
-FROM unnest(@events::jsonb[]) WITH ORDINALITY AS t(evt, ord);
+INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
+SELECT @game_uuid, (sqlc.arg(start_idx)::int4 + t.ord::int4 - 1), t.evt
+FROM unnest(@event_bins::bytea[]) WITH ORDINALITY AS t(evt, ord);
 
 -- Readers take the binary copy when the row has one and the protojson text
 -- otherwise; xwordbridge.DecodeTurn tells them apart by their first byte.

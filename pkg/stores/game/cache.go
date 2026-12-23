@@ -52,7 +52,7 @@ type backingStore interface {
 	GetRecentCorrespondenceGames(ctx context.Context, username string, numGames int) (*pb.GameInfoResponses, error)
 	Set(context.Context, *entity.Game) error
 	Create(context.Context, *entity.Game) error
-	CreateRaw(context.Context, *entity.Game, pb.GameType) error
+	// CreateRaw(context.Context, *entity.Game, pb.GameType) error // off with bot-vs-bot puzzles
 	Exists(context.Context, string) (bool, error)
 	ListActive(ctx context.Context, tourneyID string, bust bool) (*pb.GameInfoResponses, error)
 	ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoResponses, error)
@@ -201,10 +201,11 @@ func (c *Cache) Create(ctx context.Context, game *entity.Game) error {
 	return c.setOrCreate(ctx, game, true)
 }
 
-// CreateRaw creates the game in the store only.
-func (c *Cache) CreateRaw(ctx context.Context, game *entity.Game, gt pb.GameType) error {
-	return c.backing.CreateRaw(ctx, game, gt)
-}
+// CreateRaw creates the game in the store only. Off with bot-vs-bot puzzles
+// (DBStore.CreateRaw).
+// func (c *Cache) CreateRaw(ctx context.Context, game *entity.Game, gt pb.GameType) error {
+// 	return c.backing.CreateRaw(ctx, game, gt)
+// }
 
 func (c *Cache) Exists(ctx context.Context, id string) (bool, error) {
 	return c.backing.Exists(ctx, id)

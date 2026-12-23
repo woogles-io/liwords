@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -772,10 +771,6 @@ func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
 // Set takes in a game entity that _already exists_ in the DB, and writes it to
 // the database.
 func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
 
 	var tourneyID pgtype.Text
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
@@ -809,7 +804,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		History:          hist,
 		Stats:            safeDerefStats(g.Stats),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
@@ -838,7 +832,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 	// runs on a different pooled connection, so a different session. See lock.go.
 	if err := withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
 		if len(pending) > 0 {
-			raw := make([][]byte, len(pending))
 			bins := make([][]byte, len(pending))
 			for i, t := range pending {
 				// AppendGameTurns derives each index as start_idx + ordinal, so
@@ -848,16 +841,14 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 				if want := pending[0].Idx + int32(i); t.Idx != want {
 					return fmt.Errorf("staged turns are not consecutive: row %d has index %d, expected %d", i, t.Idx, want)
 				}
-				raw[i] = t.Event
 				bins[i] = t.EventBin
 			}
 			if err := q.AppendGameTurns(ctx, models.AppendGameTurnsParams{
 				GameUuid:  g.GameID(),
 				StartIdx:  pending[0].Idx,
-				Events:    raw,
 				EventBins: bins,
 			}); err != nil {
-				return fmt.Errorf("appending %d turns from %d: %w", len(raw), pending[0].Idx, err)
+				return fmt.Errorf("appending %d turns from %d: %w", len(bins), pending[0].Idx, err)
 			}
 		}
 		if err := q.UpdateGame(ctx, params); err != nil {
@@ -885,11 +876,11 @@ func (s *DBStore) StageTurns(g *entity.Game, startIdx int, events []*macondopb.G
 	}
 	staged := make([]entity.PendingTurn, len(events))
 	for i, evt := range events {
-		js, bin, err := encodeTurn(evt)
+		bin, err := proto.Marshal(evt)
 		if err != nil {
 			return err
 		}
-		staged[i] = entity.PendingTurn{Idx: int32(startIdx + i), Event: js, EventBin: bin}
+		staged[i] = entity.PendingTurn{Idx: int32(startIdx + i), EventBin: bin}
 	}
 	g.StageTurns(staged)
 	return nil
@@ -904,43 +895,18 @@ func (s *DBStore) AppendTurns(ctx context.Context, gameUUID string, startIdx int
 	if len(events) == 0 {
 		return nil
 	}
-	raw := make([][]byte, len(events))
 	bins := make([][]byte, len(events))
 	for i, evt := range events {
-		js, bin, err := encodeTurn(evt)
+		bin, err := proto.Marshal(evt)
 		if err != nil {
 			return err
 		}
-		raw[i], bins[i] = js, bin
+		bins[i] = bin
 	}
 	return s.queries.AppendGameTurns(ctx, models.AppendGameTurnsParams{
 		GameUuid:  gameUUID,
 		StartIdx:  int32(startIdx),
-		Events:    raw,
 		EventBins: bins,
-	})
-}
-
-// encodeTurn gives the two encodings a game_turns row is written in: protojson
-// for `event`, which the previous release reads, and binary proto for
-// `event_bin`, which this one reads. Once no release that reads `event` can be
-// rolled back to, only the binary one is needed.
-func encodeTurn(evt *macondopb.GameEvent) (js, bin []byte, err error) {
-	if js, err = protojson.Marshal(evt); err != nil {
-		return nil, nil, err
-	}
-	if bin, err = proto.Marshal(evt); err != nil {
-		return nil, nil, err
-	}
-	return js, bin, nil
-}
-
-// AppendTurn appends one proto-marshaled event to game_turns.
-func (s *DBStore) AppendTurn(ctx context.Context, gameUUID string, turnIdx int32, event []byte) error {
-	return s.queries.AppendGameTurn(ctx, models.AppendGameTurnParams{
-		GameUuid: gameUUID,
-		TurnIdx:  turnIdx,
-		Event:    event,
 	})
 }
 
@@ -1000,10 +966,6 @@ func (s *DBStore) Exists(ctx context.Context, id string) (bool, error) {
 
 // Create saves a brand new entity to the database
 func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
 
 	var tourneyID pgtype.Text
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
@@ -1036,7 +998,6 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		History:          hist,
 		Stats:            safeDerefStats(g.Stats),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
@@ -1064,25 +1025,29 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 	})
 }
 
-func (s *DBStore) CreateRaw(ctx context.Context, g *entity.Game, gt pb.GameType) error {
-	if gt == pb.GameType_NATIVE {
-		return fmt.Errorf("this game already exists: %s", g.Uid())
-	}
-
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
-
-	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
-		Uuid:          common.ToPGTypeText(g.Uid()),
-		History:       hist,
-		Timers:        g.Timers,
-		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
-		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
-		GameRequest:   safeDerefGameRequest(g.GameReq),
-	})
-}
+// CreateRaw stored a bot-vs-bot puzzle game (no players, no turn rows) as its
+// history bytea alone. Off with bot-vs-bot puzzle generation until it
+// archives such a game to S3 instead (HistoryArchiver), games.history being
+// no longer written.
+// func (s *DBStore) CreateRaw(ctx context.Context, g *entity.Game, gt pb.GameType) error {
+// 	if gt == pb.GameType_NATIVE {
+// 		return fmt.Errorf("this game already exists: %s", g.Uid())
+// 	}
+//
+// 	hist, err := proto.Marshal(g.History())
+// 	if err != nil {
+// 		return err
+// 	}
+//
+// 	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
+// 		Uuid:          common.ToPGTypeText(g.Uid()),
+// 		History:       hist,
+// 		Timers:        g.Timers,
+// 		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
+// 		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
+// 		GameRequest:   safeDerefGameRequest(g.GameReq),
+// 	})
+// }
 
 // ListActive lists all active games, except for correspondence games.
 func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (*pb.GameInfoResponses, error) {
@@ -1413,6 +1378,11 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 	}
 	if err != nil {
 		span.RecordError(err)
+		if errors.Is(err, context.Canceled) {
+			// The caller gave up (a browser leaving the page): not a failure.
+			log.Info().Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-canceled")
+			return nil, err
+		}
 		log.Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-failed")
 		return nil, err
 	}

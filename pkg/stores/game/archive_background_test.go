@@ -127,6 +127,12 @@ func TestArchiveInBackgroundSurvivesAPanic(t *testing.T) {
 	is.NoErr(archiver.Wait(ctx))
 	// The count is process-wide, and a background goroutine left by another
 	// test may panic too, so this asserts that ours was counted, not that
-	// nothing else was.
+	// nothing else was. Wait returns when inFlight.Done runs, as the panic
+	// unwinds, a moment before safego recovers and counts it: so the count
+	// is waited for.
+	deadline := time.Now().Add(5 * time.Second)
+	for safego.Panics() <= before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
 	is.True(safego.Panics() > before)
 }

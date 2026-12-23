@@ -61,7 +61,7 @@ func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondo
 		bucketIndexToArrayIndex[bucket.Index] = arrayIndex
 	}
 	// Only create if there were puzzles
-	gameCreated := false
+	// gameCreated := false // bot-vs-bot games are off
 	if len(pzls) > 0 {
 		// If the mcg game is not from a game that already
 		// exists in the database, then create the game
@@ -80,12 +80,16 @@ func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondo
 				return nil, fmt.Errorf("bucket index does not exist in buckets: %d", pzl.BucketIndex)
 			}
 			if req.Buckets[arrIndex].Size > 0 {
-				if gt != ipc.GameType_NATIVE && !gameCreated {
-					err = gs.CreateRaw(ctx, g, gt)
-					if err != nil {
-						return nil, err
-					}
-					gameCreated = true
+				// Bot-vs-bot games (gt BOT_VS_BOT) are off: see processJob.
+				// if gt != ipc.GameType_NATIVE && !gameCreated {
+				// 	err = gs.CreateRaw(ctx, g, gt)
+				// 	if err != nil {
+				// 		return nil, err
+				// 	}
+				// 	gameCreated = true
+				// }
+				if gt != ipc.GameType_NATIVE {
+					return nil, errors.New("bot-vs-bot puzzle games are off")
 				}
 				err := ps.CreatePuzzle(ctx, pzl.GameId, pzl.TurnNumber, pzl.Answer, authorId, g.GameReq.Lexicon, "", "", pzl.Tags, reqId, pzl.BucketIndex)
 				if err != nil {

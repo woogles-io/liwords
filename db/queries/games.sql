@@ -302,12 +302,12 @@ OFFSET @offset_games::integer;
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    history, meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
+    meta_events, stats, tournament_id, tournament_data, game_request, player_on_turn,
     league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     @created_at, @updated_at, @uuid, @type, @player0_id, @player1_id,
     @ready_flag, @timers, @started, @game_end_reason, @winner_idx, @loser_idx,
-    @history, @meta_events, @stats, @tournament_id, @tournament_data, @game_request, @player_on_turn,
+    @meta_events, @stats, @tournament_id, @tournament_data, @game_request, @player_on_turn,
     @league_id, @season_id, @league_division_id, @last_known_racks
 );
 
@@ -328,7 +328,9 @@ UPDATE games SET
     game_end_reason = @game_end_reason,
     winner_idx = @winner_idx,
     loser_idx = @loser_idx,
-    history = @history,
+    -- history (the bytea) is no longer written: a game's history is its turn
+    -- rows until it is archived to S3. A live game saved before keeps its
+    -- stale bytea, unread, until the column is dropped.
     -- meta_events is not written: a live game's are in its ongoing_games row,
     -- and nothing reads them after the game ends (see GetGameWithTurns).
     stats = @stats,
@@ -353,12 +355,14 @@ UPDATE games SET
     last_known_racks = @last_known_racks
 WHERE uuid = @uuid;
 
--- name: CreateRawGame :exec
-INSERT INTO games (
-    uuid, history, timers, game_end_reason, type, game_request
-) VALUES (
-    @uuid, @history, @timers, @game_end_reason, @type, @game_request
-);
+-- Bot-vs-bot puzzle games (CreateRaw), off until they are archived to S3:
+-- they would be stored only in games.history, which is no longer written.
+-- (was) name: CreateRawGame :exec
+-- INSERT INTO games (
+--     uuid, history, timers, game_end_reason, type, game_request
+-- ) VALUES (
+--     @uuid, @history, @timers, @game_end_reason, @type, @game_request
+-- );
 
 -- name: SetReady :one
 -- Returns the flag as it now stands, including when this player's bit was

@@ -62,7 +62,7 @@ type GameStore interface {
 	ListActiveCorrespondenceForUser(ctx context.Context, userID string) (*pb.GameInfoResponses, error)
 	Set(context.Context, *entity.Game) error
 	Create(context.Context, *entity.Game) error
-	CreateRaw(context.Context, *entity.Game, pb.GameType) error
+	// CreateRaw(context.Context, *entity.Game, pb.GameType) error // off with bot-vs-bot puzzles
 	Exists(ctx context.Context, id string) (bool, error)
 	ListActive(context.Context, string, bool) (*pb.GameInfoResponses, error)
 	Count(ctx context.Context) (int64, error)

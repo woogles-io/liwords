@@ -20,7 +20,9 @@ import (
 	"context"
 	"testing"
 
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/matryer/is"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores/models"
@@ -36,6 +38,16 @@ func countTurns(t *testing.T, gstore *DBStore, gid string) int {
 		t.Fatal(err)
 	}
 	return int(n)
+}
+
+// passEvent is a pass, as a turn row holds it.
+func passEvent(t *testing.T) []byte {
+	t.Helper()
+	b, err := proto.Marshal(&macondopb.GameEvent{Type: macondopb.GameEvent_PASS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 func playOneMove(t *testing.T, gstore *DBStore, gid, coords, word string) *entity.Game {
@@ -111,7 +123,7 @@ func TestSetRollsBackGameWhenTurnsFail(t *testing.T) {
 
 	// Occupy turn_idx 0 so the staged insert collides with it.
 	is.NoErr(gstore.queries.AppendGameTurn(ctx, models.AppendGameTurnParams{
-		GameUuid: atomGID, TurnIdx: 0, Event: []byte(`{"type":"PASS"}`),
+		GameUuid: atomGID, TurnIdx: 0, EventBin: passEvent(t),
 	}))
 
 	err := gstore.Set(ctx, entGame)
@@ -141,8 +153,8 @@ func TestSetRejectsNonConsecutiveStagedTurns(t *testing.T) {
 	entGame, err := gstore.Get(ctx, atomGID)
 	is.NoErr(err)
 	entGame.StageTurns([]entity.PendingTurn{
-		{Idx: 0, Event: []byte(`{"type":"PASS"}`)},
-		{Idx: 7, Event: []byte(`{"type":"PASS"}`)},
+		{Idx: 0, EventBin: passEvent(t)},
+		{Idx: 7, EventBin: passEvent(t)},
 	})
 
 	err = gstore.Set(ctx, entGame)
