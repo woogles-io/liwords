@@ -204,6 +204,13 @@ func TestSummaryIsLast100PerPool(t *testing.T) {
 	is.Equal(p.HighTurn, int32(80))
 	is.True(proto.Equal(resp.Msg.Pools[1].Record, &pb.Record{Games: 3, Losses: 3}))
 
+	resp, err = e.s.GetPlayerSummary(e.anon, connect.NewRequest(&pb.PlayerSummaryRequest{Username: "alice", Window: pb.Window_LAST_500}))
+	is.NoErr(err)
+	is.True(proto.Equal(resp.Msg.Pools[0].Record, &pb.Record{Games: 105, Wins: 100, Losses: 5}))
+	stats, err := e.s.GetPlayerStats(e.anon, connect.NewRequest(&pb.PlayerStatsRequest{Username: "alice", Pool: pool, Window: pb.Window_LAST_500}))
+	is.NoErr(err)
+	is.Equal(stats.Msg.Summary.Record.Games, int32(105))
+
 	all := connect.NewRequest(&pb.PlayerSummaryRequest{Username: "alice", Window: pb.Window_ALL_TIME})
 	_, err = e.s.GetPlayerSummary(e.anon, all)
 	is.Equal(code(err), connect.CodeUnauthenticated)

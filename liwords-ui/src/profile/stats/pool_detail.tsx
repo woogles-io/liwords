@@ -278,7 +278,7 @@ const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
       )}
       {!plays && (
         <p className="stats-note">
-          Too many games to go through play by play. Last 100 games has more.
+          Too many games to go through play by play. Last 500 has more.
         </p>
       )}
     </div>
@@ -394,6 +394,12 @@ const More = ({ username, pool }: { username: string; pool: string }) => {
   );
 };
 
+const windowNames = {
+  [Window.LAST_100]: "Last 100 games",
+  [Window.LAST_500]: "Last 500 games",
+  [Window.ALL_TIME]: "All games",
+};
+
 type Props = {
   username: string;
   pool: string;
@@ -428,9 +434,7 @@ export const PoolDetail = ({
         <RatingChart lines={ratings.data.lines} />
       )}
       <div className="pool-detail-head">
-        <strong>
-          {statsWindow === Window.ALL_TIME ? "All games" : "Last 100 games"}
-        </strong>
+        <strong>{windowNames[statsWindow]}</strong>
         <Switch
           size="xs"
           label="Only games against humans"

@@ -75,6 +75,18 @@ func (r *summaryRow) proto() *pb.PoolSummary {
 	}
 }
 
+// lastGames is how many of a pool's latest games a window holds, or 0 for all.
+func lastGames(w pb.Window) int {
+	switch w {
+	case pb.Window_ALL_TIME:
+		return 0
+	case pb.Window_LAST_500:
+		return 500
+	default:
+		return 100
+	}
+}
+
 func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.PlayerSummaryRequest],
 ) (*connect.Response[pb.PlayerSummaryResponse], error) {
 	allTime := r.Msg.Window == pb.Window_ALL_TIME
@@ -87,7 +99,9 @@ func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.Pl
 	if err != nil {
 		return nil, err
 	}
-	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) { return s.summary(ctx, p, allTime) }
+	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) {
+		return s.summary(ctx, p, lastGames(r.Msg.Window))
+	}
 	var resp *pb.PlayerSummaryResponse
 	if allTime {
 		resp, err = cached(ctx, s, s.allTime, cacheKey("summary", p.id, p.since.Unix()), compute)
@@ -100,7 +114,7 @@ func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.Pl
 	return connect.NewResponse(resp), nil
 }
 
-func (s *Service) summary(ctx context.Context, p *subject, allTime bool) (*pb.PlayerSummaryResponse, error) {
+func (s *Service) summary(ctx context.Context, p *subject, last int) (*pb.PlayerSummaryResponse, error) {
 	release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -108,9 +122,9 @@ func (s *Service) summary(ctx context.Context, p *subject, allTime bool) (*pb.Pl
 	defer release()
 	from := countedGames
 	args := []any{p.id, p.since}
-	if !allTime {
+	if last > 0 {
 		from = `(SELECT * FROM ` + countedGames + ` ORDER BY ended_at DESC, game_uuid DESC LIMIT ? BY rating_key)`
-		args = append(args, lastGames)
+		args = append(args, last)
 	}
 	var rows []summaryRow
 	if err := s.ch.Select(ctx, &rows, `SELECT toString(rating_key) AS rating_key, `+summaryColumns+`
@@ -142,7 +156,7 @@ func (s *Service) GetPlayerStats(ctx context.Context, r *connect.Request[pb.Play
 	if err != nil {
 		return nil, err
 	}
-	w := games{p: p, pool: r.Msg.Pool, humansOnly: r.Msg.HumansOnly, allTime: allTime}
+	w := games{p: p, pool: r.Msg.Pool, humansOnly: r.Msg.HumansOnly, last: lastGames(r.Msg.Window)}
 	compute := func(ctx context.Context) (*pb.PlayerStatsResponse, error) { return s.stats(ctx, w) }
 	var resp *pb.PlayerStatsResponse
 	if allTime {
@@ -158,9 +172,10 @@ func (s *Service) GetPlayerStats(ctx context.Context, r *connect.Request[pb.Play
 
 // games are the games a request is about.
 type games struct {
-	p                   *subject
-	pool                string
-	humansOnly, allTime bool
+	p          *subject
+	pool       string
+	humansOnly bool
+	last       int // only this many, the latest; 0 for all
 }
 
 // from is a subquery of the games' player_games rows, with its arguments.
@@ -170,9 +185,9 @@ func (g games) from(columns string) (string, []any) {
 	if g.humansOnly {
 		q += ` AND NOT opponent_is_bot`
 	}
-	if !g.allTime {
+	if g.last > 0 {
 		q += ` ORDER BY ended_at DESC, game_uuid DESC LIMIT ?`
-		args = append(args, lastGames)
+		args = append(args, g.last)
 	}
 	return q + `)`, args
 }
@@ -273,7 +288,7 @@ func (s *Service) stats(ctx context.Context, w games) (*pb.PlayerStatsResponse, 
 	}
 	// A bot has millions of games: too many to go through move by move, or
 	// in order.
-	if w.allTime && w.p.user.IsBot {
+	if w.last == 0 && w.p.user.IsBot {
 		return resp, nil
 	}
 	if err := s.streaks(ctx, w, resp); err != nil {
@@ -328,7 +343,7 @@ func (s *Service) highlights(ctx context.Context, w games, resp *pb.PlayerStatsR
 		gameRow
 		OppRating float32 `ch:"opp_rating"`
 	}
-	if !w.allTime {
+	if w.last > 0 {
 		// Looked up by the ratings' whole sort key, so it stays cheap; over
 		// every game it wouldn't be. Newest rating system only: ratings of
 		// two systems can't be compared.
@@ -593,7 +608,7 @@ func (s *Service) GetPlayerTrends(ctx context.Context, r *connect.Request[pb.Pla
 	if err != nil {
 		return nil, err
 	}
-	w := games{p: p, pool: r.Msg.Pool, allTime: true}
+	w := games{p: p, pool: r.Msg.Pool}
 	resp, err := cached(ctx, s, s.allTime, cacheKey("trends", p.id, p.since.Unix(), w.pool),
 		func(ctx context.Context) (*pb.PlayerTrendsResponse, error) {
 			release, err := s.acquire(ctx)

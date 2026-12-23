@@ -119,6 +119,7 @@ export const GameRatings = React.memo((props: Props) => {
           onChange={(v) => props.onWindowChange(Number(v))}
           data={[
             { value: String(Window.LAST_100), label: "Last 100 games" },
+            { value: String(Window.LAST_500), label: "Last 500" },
             {
               value: String(Window.ALL_TIME),
               label: props.loggedIn ? "All time" : "All time (log in)",

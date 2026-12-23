@@ -614,8 +614,8 @@ Rated games only.
 
 **Decisions (2026-12-22):**
 
-- "Last 100" is per rating (`CSW24.classic.rapid`), and is the default. All
-  time needs a login.
+- "Last 100" and "last 500" are per rating (`CSW24.classic.rapid`); last 100 is
+  the default. All time needs a login.
 - A moderator's stats reset is honored by leaving out the games before it.
   Suspended players aren't found, and aren't on leaderboards.
 - `SearchWord` goes back a month at a time and stops when the page is full or
@@ -630,7 +630,7 @@ Rated games only.
   ```
 
 - Players with too many games (the bots) get no play-by-play stats for all
-  time, only for the last 100.
+  time, only for the last 100 or 500.
 
 **Guarding the database:**
 

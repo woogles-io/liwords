@@ -13,6 +13,7 @@ import "google/protobuf/timestamp.proto";
 enum Window {
   LAST_100 = 0; // the last 100 games in each pool
   ALL_TIME = 1; // needs a login
+  LAST_500 = 2; // the last 500 games in each pool
 }
 
 // A game, from one player's side.

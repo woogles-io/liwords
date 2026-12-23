@@ -41,8 +41,6 @@ const (
 	allTimeTTL     = 10 * time.Minute
 	leaderboardTTL = time.Hour
 	usersTTL       = 10 * time.Minute
-
-	lastGames = 100
 )
 
 // Settings are the site settings the service reads. The config store

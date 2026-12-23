@@ -27,6 +27,7 @@ type Window int32
 const (
 	Window_LAST_100 Window = 0 // the last 100 games in each pool
 	Window_ALL_TIME Window = 1 // needs a login
+	Window_LAST_500 Window = 2 // the last 500 games in each pool
 )
 
 // Enum value maps for Window.
@@ -34,10 +35,12 @@ var (
 	Window_name = map[int32]string{
 		0: "LAST_100",
 		1: "ALL_TIME",
+		2: "LAST_500",
 	}
 	Window_value = map[string]int32{
 		"LAST_100": 0,
 		"ALL_TIME": 1,
+		"LAST_500": 2,
 	}
 )
 
@@ -2956,10 +2959,11 @@ const file_proto_stats_service_stats_service_proto_rawDesc = "" +
 	"\aentries\x18\x01 \x03(\v2\x1f.stats_service.LeaderboardEntryR\aentries\x12,\n" +
 	"\x12min_opponent_score\x18\x02 \x01(\x05R\x10minOpponentScore\x129\n" +
 	"\n" +
-	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt*$\n" +
+	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt*2\n" +
 	"\x06Window\x12\f\n" +
 	"\bLAST_100\x10\x00\x12\f\n" +
-	"\bALL_TIME\x10\x01*;\n" +
+	"\bALL_TIME\x10\x01\x12\f\n" +
+	"\bLAST_500\x10\x02*;\n" +
 	"\x0fLeaderboardKind\x12\n" +
 	"\n" +
 	"\x06RATING\x10\x00\x12\r\n" +
