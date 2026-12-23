@@ -294,8 +294,7 @@ type Game struct {
 // this one reads when it is there.
 type PendingTurn struct {
 	Idx      int32
-	Event    []byte
-	EventBin []byte
+	EventBin []byte // binary proto
 }
 
 // StageTurns queues rows to be written to game_turns by the next save.

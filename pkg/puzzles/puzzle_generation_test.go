@@ -36,6 +36,9 @@ var DefaultPuzzleGenerationJobRequest = &pb.PuzzleGenerationJobRequest{
 // got. Puzzles come from bot-vs-bot games played on the engine, and every
 // puzzle asked for costs games, so the buckets are small.
 func TestPuzzleGeneration(t *testing.T) {
+	// Bot-vs-bot generation is off (processJob): its games were stored only as
+	// the history bytea, which is no longer written.
+	t.Skip("bot-vs-bot puzzle generation is off")
 	is := is.New(t)
 	dbc, _, _ := RecreateDB()
 	defer func() {

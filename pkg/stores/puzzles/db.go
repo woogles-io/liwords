@@ -13,7 +13,6 @@ import (
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
@@ -43,50 +42,39 @@ func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
 	s.histories = f
 }
 
-// gameSource is where a puzzle's game's history is: its S3 key, or, for a
-// game with none, its bytea -- only a game made for puzzles (CreateRaw), which
-// isn't archived. The history is fetched before GetPuzzle's transaction, so
-// no connection is held during an S3 download, and a failed fetch records no
-// attempt.
+// gameSource is where a puzzle's game's history is: its S3 key. The history
+// is fetched before GetPuzzle's transaction, so no connection is held during
+// an S3 download.
 type gameSource struct {
 	gameID int
 	key    pgtype.Text
-	bytea  []byte
 }
 
 // readGameSource is a puzzle's game's source; found is false for no such
 // puzzle.
 func (s *DBStore) readGameSource(ctx context.Context, puzzleUUID string) (src gameSource, found bool, err error) {
-	err = s.dbPool.QueryRow(ctx, `SELECT g.id, g.history_s3_key,
-		CASE WHEN g.history_s3_key IS NULL OR g.history_s3_key IN ('', '0') THEN g.history END
+	err = s.dbPool.QueryRow(ctx, `SELECT g.id, g.history_s3_key
 		FROM puzzles p JOIN games g ON g.id = p.game_id WHERE p.uuid = $1`, puzzleUUID).
-		Scan(&src.gameID, &src.key, &src.bytea)
+		Scan(&src.gameID, &src.key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return src, false, nil
 	}
 	return src, err == nil, err
 }
 
-// gameHistory is the history of a puzzle's game: from S3 when it is archived
-// there, else (a game made for puzzles) from its bytea.
+// gameHistory is the history of a puzzle's game, from S3: puzzles are made
+// from finished games, archived there.
 func (s *DBStore) gameHistory(ctx context.Context, src gameSource) (*macondopb.GameHistory, error) {
 	key, gameID := src.key.String, src.gameID
-	if src.key.Valid && key != "" && key != "0" {
-		if s.histories == nil {
-			return nil, fmt.Errorf("game %d is archived, and there is no S3 to read it from", gameID)
-		}
-		hist, err := s.histories.Fetch(ctx, key)
-		if err != nil {
-			return nil, fmt.Errorf("game %d: reading its archive %s: %w", gameID, key, err)
-		}
-		return hist, nil
+	if !src.key.Valid || key == "" || key == "0" {
+		return nil, fmt.Errorf("game %d is not archived", gameID)
 	}
-	if len(src.bytea) == 0 {
-		return nil, fmt.Errorf("game %d: not archived, and no history", gameID)
+	if s.histories == nil {
+		return nil, fmt.Errorf("game %d is archived, and there is no S3 to read it from", gameID)
 	}
-	hist := &macondopb.GameHistory{}
-	if err := proto.Unmarshal(src.bytea, hist); err != nil {
-		return nil, err
+	hist, err := s.histories.Fetch(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("game %d: reading its archive %s: %w", gameID, key, err)
 	}
 	return hist, nil
 }

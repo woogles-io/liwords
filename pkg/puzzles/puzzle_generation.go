@@ -23,7 +23,7 @@ import (
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 
-	"github.com/domino14/macondo/automatic"
+	// "github.com/domino14/macondo/automatic" // bot-vs-bot generation is off
 	macondoconfig "github.com/domino14/macondo/config"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/domino14/macondo/siuengine"
@@ -180,35 +180,42 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	defer e.Close()
 	if !req.BotVsBot {
 		return processWithRealGames(ctx, cfg, req, ps, gs, genId, e.ListMoves)
-	} else {
-		// HastyBot against itself, played by the engine (a second one,
-		// the runner's own, started once for all the games).
-		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
-		defer r.Close()
-		gamesCreated := 0
-		for i := 0; i < int(req.GameConsiderationLimit); i++ {
-			err := r.CompVsCompStatic(true)
-			if err != nil {
-				return false, err
-			}
-			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
-			// equity loss total limit is some big number for this, don't worry about it.
-			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
-			if err != nil {
-				return false, err
-			}
-			if gameCreated {
-				gamesCreated++
-			}
-			if fulfilled {
-				return true, nil
-			}
-			if gamesCreated >= int(req.GameCreationLimit) {
-				return false, nil
-			}
-		}
 	}
-	return false, nil
+	// Bot-vs-bot generation is off: its games have no players or turn rows,
+	// and were stored only as their history bytea, which is no longer
+	// written. To bring it back, archive each game to S3 (HistoryArchiver)
+	// where CreateRaw stored it, and uncomment it here, in
+	// CreatePuzzlesFromGame and in the game store.
+	return false, errors.New("bot-vs-bot puzzle generation is off")
+// 	} else {
+// 		// HastyBot against itself, played by the engine (a second one,
+// 		// the runner's own, started once for all the games).
+// 		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
+// 		defer r.Close()
+// 		gamesCreated := 0
+// 		for i := 0; i < int(req.GameConsiderationLimit); i++ {
+// 			err := r.CompVsCompStatic(true)
+// 			if err != nil {
+// 				return false, err
+// 			}
+// 			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
+// 			// equity loss total limit is some big number for this, don't worry about it.
+// 			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
+// 			if err != nil {
+// 				return false, err
+// 			}
+// 			if gameCreated {
+// 				gamesCreated++
+// 			}
+// 			if fulfilled {
+// 				return true, nil
+// 			}
+// 			if gamesCreated >= int(req.GameCreationLimit) {
+// 				return false, nil
+// 			}
+// 		}
+// 	}
+// 	return false, nil
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,
