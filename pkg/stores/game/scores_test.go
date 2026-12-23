@@ -54,8 +54,6 @@ func TestOngoingProgress(t *testing.T) {
 
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE ongoing_games SET game_mode = 1 WHERE game_uuid = $1`, id)
 	is.NoErr(err)
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history = '\x0102' WHERE uuid = $1`, id)
-	is.NoErr(err)
 	moverID := g.History().Players[mover].UserId
 	listed := func() []int32 {
 		resp, err := gstore.ListActiveCorrespondenceForUser(ctx, moverID)

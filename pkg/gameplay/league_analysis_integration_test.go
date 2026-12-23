@@ -8,9 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/matryer/is"
-	"google.golang.org/protobuf/proto"
 
-	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -59,26 +57,13 @@ func TestLeagueGameEnqueuedForAnalysis(t *testing.T) {
 	})
 	is.NoErr(err)
 
-	// Create a minimal game history with players
-	minimalHistory := &macondopb.GameHistory{
-		Players: []*macondopb.PlayerInfo{
-			{Nickname: "cesar4", RealName: "Cesar", UserId: "xjCWug7EZtDxDHX5fRZTLo"},
-			{Nickname: "Mina", RealName: "Mina", UserId: "qUQkST8CendYA3baHNoPjk"},
-		},
-		FinalScores: []int32{400, 350},
-		Lexicon:     "CSW21",
-		IdAuth:      "xjCWug7EZtDxDHX5fRZTLo",
-	}
-	histBytes, err := proto.Marshal(minimalHistory)
-	is.NoErr(err)
-
 	// Create a game in the database with league metadata
 	// Game IDs must be 24 chars or less
 	gameID := "leaguegame" + uuid.New().String()[:10]
 	_, err = pool.Exec(ctx, `
 		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              history, last_known_racks, timers, league_id, league_division_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			              last_known_racks, timers, league_id, league_division_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		gameID,
 		1, // player0_id (cesar4)
 		2, // player1_id (Mina)
@@ -86,7 +71,6 @@ func TestLeagueGameEnqueuedForAnalysis(t *testing.T) {
 		int(pb.GameEndReason_STANDARD), // Game ended normally
 		0,                              // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
-		histBytes,
 		[]string{"", ""}, // last_known_racks
 		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`, // minimal timers - no overtime, 1500s each
 		leagueID,
@@ -126,26 +110,13 @@ func TestNonLeagueGameNotEnqueued(t *testing.T) {
 	pool, stores, _ := recreateDB()
 	defer stores.Disconnect()
 
-	// Create a minimal history for non-league game too
-	minimalHistory := &macondopb.GameHistory{
-		Players: []*macondopb.PlayerInfo{
-			{Nickname: "cesar4", RealName: "Cesar", UserId: "xjCWug7EZtDxDHX5fRZTLo"},
-			{Nickname: "Mina", RealName: "Mina", UserId: "qUQkST8CendYA3baHNoPjk"},
-		},
-		FinalScores: []int32{300, 250},
-		Lexicon:     "CSW21",
-		IdAuth:      "xjCWug7EZtDxDHX5fRZTLo",
-	}
-	histBytes, err := proto.Marshal(minimalHistory)
-	is.NoErr(err)
-
 	// Create a regular (non-league) game in the database
 	// Game IDs must be 24 chars or less
 	gameID := "regulargame" + uuid.New().String()[:10]
-	_, err = pool.Exec(ctx, `
+	_, err := pool.Exec(ctx, `
 		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              history, last_known_racks, timers)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+			              last_known_racks, timers)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		gameID,
 		1, // player0_id
 		2, // player1_id
@@ -153,7 +124,6 @@ func TestNonLeagueGameNotEnqueued(t *testing.T) {
 		int(pb.GameEndReason_STANDARD),
 		0, // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
-		histBytes,
 		[]string{"", ""}, // last_known_racks
 		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`,
 	)

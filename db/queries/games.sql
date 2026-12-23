@@ -55,7 +55,7 @@ SELECT
     pr1.birth_date AS player1_birth_date,
     CASE WHEN @with_turns::boolean THEN (
         -- Binary when the row has it; see GetGameTurns.
-        SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
+        SELECT array_agg(t.event_bin ORDER BY t.turn_idx)
         FROM game_turns t
         WHERE t.game_uuid = g.uuid
     ) END::bytea[] AS turn_events

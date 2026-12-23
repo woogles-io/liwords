@@ -51,7 +51,7 @@ SELECT g.uuid, g.game_request, g.created_at, g.updated_at, g.timers, g.history_s
        u0.id AS player0_id, u0.uuid AS player0_uuid, COALESCE(u0.internal_bot, false)::boolean AS player0_bot,
        u1.id AS player1_id, u1.uuid AS player1_uuid, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
        gp0.score AS player0_official_score, gp1.score AS player1_official_score,
-       (SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
+       (SELECT array_agg(t.event_bin ORDER BY t.turn_idx)
           FROM game_turns t WHERE t.game_uuid = g.uuid)::bytea[] AS turn_events
   FROM games g
   JOIN users u0 ON u0.id = g.player0_id

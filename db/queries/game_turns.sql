@@ -1,6 +1,7 @@
 -- A row is written in binary proto (event_bin) only. Rows written before
--- 2026-12-23 have the protojson copy (event) too, and some older ones only
--- that: readers take event_bin when there is one.
+-- 2026-12-23 have the protojson copy (event) too; the few with only that were
+-- given their binary copy on 2026-12-23, and event is no longer read. It is
+-- dropped with the next batch of dropped columns.
 -- name: AppendGameTurn :exec
 INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
 VALUES (@game_uuid, @turn_idx, @event_bin);
@@ -36,15 +37,13 @@ INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
 SELECT @game_uuid, (sqlc.arg(start_idx)::int4 + t.ord::int4 - 1), t.evt
 FROM unnest(@event_bins::bytea[]) WITH ORDINALITY AS t(evt, ord);
 
--- Readers take the binary copy when the row has one and the protojson text
--- otherwise; xwordbridge.DecodeTurn tells them apart by their first byte.
 -- name: GetGameTurns :many
-SELECT turn_idx, COALESCE(event_bin, convert_to(event::text, 'UTF8'))::bytea AS event FROM game_turns
+SELECT turn_idx, event_bin AS event FROM game_turns
 WHERE game_uuid = @game_uuid
 ORDER BY turn_idx ASC;
 
 -- name: GetLastGameTurn :one
-SELECT turn_idx, COALESCE(event_bin, convert_to(event::text, 'UTF8'))::bytea AS event FROM game_turns
+SELECT turn_idx, event_bin AS event FROM game_turns
 WHERE game_uuid = @game_uuid
 ORDER BY turn_idx DESC
 LIMIT 1;

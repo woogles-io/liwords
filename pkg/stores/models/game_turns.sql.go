@@ -21,8 +21,9 @@ type AppendGameTurnParams struct {
 }
 
 // A row is written in binary proto (event_bin) only. Rows written before
-// 2026-12-23 have the protojson copy (event) too, and some older ones only
-// that: readers take event_bin when there is one.
+// 2026-12-23 have the protojson copy (event) too; the few with only that were
+// given their binary copy on 2026-12-23, and event is no longer read. It is
+// dropped with the next batch of dropped columns.
 func (q *Queries) AppendGameTurn(ctx context.Context, arg AppendGameTurnParams) error {
 	_, err := q.db.Exec(ctx, appendGameTurn, arg.GameUuid, arg.TurnIdx, arg.EventBin)
 	return err
@@ -91,7 +92,7 @@ func (q *Queries) DeleteGameTurns(ctx context.Context, gameUuid string) error {
 }
 
 const getGameTurns = `-- name: GetGameTurns :many
-SELECT turn_idx, COALESCE(event_bin, convert_to(event::text, 'UTF8'))::bytea AS event FROM game_turns
+SELECT turn_idx, event_bin AS event FROM game_turns
 WHERE game_uuid = $1
 ORDER BY turn_idx ASC
 `
@@ -101,8 +102,6 @@ type GetGameTurnsRow struct {
 	Event   []byte
 }
 
-// Readers take the binary copy when the row has one and the protojson text
-// otherwise; xwordbridge.DecodeTurn tells them apart by their first byte.
 func (q *Queries) GetGameTurns(ctx context.Context, gameUuid string) ([]GetGameTurnsRow, error) {
 	rows, err := q.db.Query(ctx, getGameTurns, gameUuid)
 	if err != nil {
@@ -124,7 +123,7 @@ func (q *Queries) GetGameTurns(ctx context.Context, gameUuid string) ([]GetGameT
 }
 
 const getLastGameTurn = `-- name: GetLastGameTurn :one
-SELECT turn_idx, COALESCE(event_bin, convert_to(event::text, 'UTF8'))::bytea AS event FROM game_turns
+SELECT turn_idx, event_bin AS event FROM game_turns
 WHERE game_uuid = $1
 ORDER BY turn_idx DESC
 LIMIT 1
