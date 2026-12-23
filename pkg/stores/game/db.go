@@ -1378,6 +1378,11 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 	}
 	if err != nil {
 		span.RecordError(err)
+		if errors.Is(err, context.Canceled) {
+			// The caller gave up (a browser leaving the page): not a failure.
+			log.Info().Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-canceled")
+			return nil, err
+		}
 		log.Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-failed")
 		return nil, err
 	}
