@@ -55,7 +55,7 @@ func (s *State) ApplyReturnedPhony(r *Rules, prev *State) (*ApplyResult, error) 
 	// caller needs that the position no longer shows.
 	res.Score = tmp.LostScore
 	res.TimeAttributedTo = int8(challenger)
-	s.endIfScorelessStalemate(r.LetterDistribution, res)
+	s.endIfScorelessStalemate(r, res)
 	s.LastWordsFormed = nil
 	return res, nil
 }
