@@ -383,7 +383,10 @@ func TestRatings(t *testing.T) {
 	is.Equal(len(h.Msg.Lines[0].Points), 2)
 	is.Equal(h.Msg.Lines[0].Points[1].Rating, float32(1505))
 	is.Equal(h.Msg.Lines[0].Peak, float32(1510)) // not the 1700, before it was established
+	is.True(h.Msg.Lines[0].Points[0].Provisional)
+	is.True(!h.Msg.Lines[0].Points[1].Provisional)
 	is.Equal(h.Msg.Lines[1].Points[0].Date, "2026-11-01")
+	is.True(!h.Msg.Lines[1].Points[0].Provisional) // not known
 
 	addGame := func(id string, ended time.Time, mode string, reason int) {
 		e.exec(`INSERT INTO games (created_at, updated_at, uuid, type, player0_id, player1_id, game_end_reason, game_request)

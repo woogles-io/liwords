@@ -1549,9 +1549,12 @@ func (x *RatingHistoryRequest) GetPool() string {
 }
 
 type RatingPoint struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`       // YYYY-MM-DD, UTC
-	Rating        float32                `protobuf:"fixed32,2,opt,name=rating,proto3" json:"rating,omitempty"` // after the day's last game
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Date   string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`       // YYYY-MM-DD, UTC
+	Rating float32                `protobuf:"fixed32,2,opt,name=rating,proto3" json:"rating,omitempty"` // after the day's last game
+	// The rating wasn't established yet, so it doesn't count toward the peak.
+	// Never set for version 1, which has no record of it.
+	Provisional   bool `protobuf:"varint,3,opt,name=provisional,proto3" json:"provisional,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1598,6 +1601,13 @@ func (x *RatingPoint) GetRating() float32 {
 		return x.Rating
 	}
 	return 0
+}
+
+func (x *RatingPoint) GetProvisional() bool {
+	if x != nil {
+		return x.Provisional
+	}
+	return false
 }
 
 type RatingLine struct {
@@ -2814,10 +2824,11 @@ const file_proto_stats_service_stats_service_proto_rawDesc = "" +
 	"\x06points\x18\x01 \x03(\v2\x19.stats_service.TrendPointR\x06points\"F\n" +
 	"\x14RatingHistoryRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x12\n" +
-	"\x04pool\x18\x02 \x01(\tR\x04pool\"9\n" +
+	"\x04pool\x18\x02 \x01(\tR\x04pool\"[\n" +
 	"\vRatingPoint\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x16\n" +
-	"\x06rating\x18\x02 \x01(\x02R\x06rating\"\xd1\x01\n" +
+	"\x06rating\x18\x02 \x01(\x02R\x06rating\x12 \n" +
+	"\vprovisional\x18\x03 \x01(\bR\vprovisional\"\xd1\x01\n" +
 	"\n" +
 	"RatingLine\x12%\n" +
 	"\x0esystem_version\x18\x01 \x01(\x05R\rsystemVersion\x127\n" +

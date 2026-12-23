@@ -187,6 +187,9 @@ message RatingHistoryRequest {
 message RatingPoint {
   string date = 1; // YYYY-MM-DD, UTC
   float rating = 2; // after the day's last game
+  // The rating wasn't established yet, so it doesn't count toward the peak.
+  // Never set for version 1, which has no record of it.
+  bool provisional = 3;
 }
 
 message RatingLine {

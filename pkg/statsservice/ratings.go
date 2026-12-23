@@ -55,13 +55,15 @@ func (s *Service) GetRatingHistory(ctx context.Context, r *connect.Request[pb.Ra
 		Day     time.Time `ch:"day"`
 		Last    float32   `ch:"last"`
 		High    float32   `ch:"high"`
+		HasRD   bool      `ch:"has_rd"`
 	}
 	// A rating counts toward the peak once its RD says it is established.
 	// Two games can end in the same second; the id makes the day's last one
 	// the same every time.
 	if err := s.ch.Select(ctx, &rows, `SELECT system_version, toDate(ts) AS day,
 			argMax(rating_after, (ts, game_uuid)) AS last,
-			maxIf(rating_after, ifNull(rd_after, 1000) <= ?) AS high
+			maxIf(rating_after, ifNull(rd_after, 1000) <= ?) AS high,
+			max(rd_after IS NOT NULL) = 1 AS has_rd
 		FROM rating_history FINAL
 		WHERE user_id = ? AND rating_key = ? AND system_version IN (SELECT system_version FROM rating_systems)
 		GROUP BY system_version, day ORDER BY system_version DESC, day`,
@@ -76,10 +78,11 @@ func (s *Service) GetRatingHistory(ctx context.Context, r *connect.Request[pb.Ra
 				continue
 			}
 			day := row.Day.Format(time.DateOnly)
-			line.Points = append(line.Points, &pb.RatingPoint{Date: day, Rating: row.Last})
 			if row.High > line.Peak {
 				line.Peak, line.PeakDate = row.High, day
 			}
+			line.Points = append(line.Points, &pb.RatingPoint{Date: day, Rating: row.Last,
+				Provisional: row.HasRD && line.Peak == 0})
 		}
 		if len(line.Points) > 0 {
 			resp.Lines = append(resp.Lines, line)

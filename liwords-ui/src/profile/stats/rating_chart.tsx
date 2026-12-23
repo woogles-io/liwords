@@ -14,19 +14,30 @@ import moment from "moment";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { type RatingLine } from "../../gen/api/proto/stats_service/stats_service_pb";
 
-type Point = { at: number; current?: number; old?: number };
+type Point = {
+  at: number;
+  current?: number;
+  // The rating until it was established; the first established one is in both,
+  // so that the lines meet.
+  early?: number;
+  old?: number;
+};
 
 // The lines' days merged into one list, for a chart that has one tooltip.
 export const mergeLines = (current: RatingLine, old?: RatingLine): Point[] => {
   const days = new Map<number, Point>();
-  const add = (line: RatingLine, key: "current" | "old") => {
-    for (const p of line.points) {
-      const at = Date.parse(p.date);
-      days.set(at, { ...days.get(at), at, [key]: Math.round(p.rating) });
-    }
+  const add = (date: string, ratings: Omit<Point, "at">) => {
+    const at = Date.parse(date);
+    days.set(at, { ...days.get(at), at, ...ratings });
   };
-  if (old) add(old, "old");
-  add(current, "current");
+  old?.points.forEach((p) => add(p.date, { old: Math.round(p.rating) }));
+  current.points.forEach((p, i) => {
+    const rating = Math.round(p.rating);
+    if (p.provisional) add(p.date, { early: rating });
+    else if (current.points[i - 1]?.provisional)
+      add(p.date, { early: rating, current: rating });
+    else add(p.date, { current: rating });
+  });
   return [...days.values()].sort((a, b) => a.at - b.at);
 };
 
@@ -36,12 +47,14 @@ const ChartTooltip = (props: {
 }) => {
   const point = props.active ? props.payload?.[0]?.payload : undefined;
   if (!point) return null;
+  const rating = point.current ?? point.early;
   return (
     <div className="rating-tooltip">
       <div>{moment.utc(point.at).format("MMM D, YYYY")}</div>
-      {point.current !== undefined && (
+      {rating !== undefined && (
         <div>
-          <strong>{point.current}</strong> rating
+          <strong>{rating}</strong> rating
+          {point.current === undefined && ", not established yet"}
         </div>
       )}
       {point.old !== undefined && (
@@ -65,6 +78,7 @@ export const RatingChart = React.memo(({ lines }: { lines: RatingLine[] }) => {
     () => mergeLines(current, showOld ? old : undefined),
     [current, old, showOld],
   );
+  const hasEarly = current.points.some((p) => p.provisional);
   const switched = current.liveFrom
     ? timestampDate(current.liveFrom).getTime()
     : undefined;
@@ -81,7 +95,8 @@ export const RatingChart = React.memo(({ lines }: { lines: RatingLine[] }) => {
           {current.peak > 0 && (
             <>
               Peak <strong>{Math.round(current.peak)}</strong> on{" "}
-              {moment(current.peakDate).format("MMM D, YYYY")}
+              {moment(current.peakDate).format("MMM D, YYYY")} (once
+              established)
             </>
           )}
         </span>
@@ -154,6 +169,20 @@ export const RatingChart = React.memo(({ lines }: { lines: RatingLine[] }) => {
               isAnimationActive={false}
             />
           )}
+          {hasEarly && (
+            <Line
+              dataKey="early"
+              name="Not established yet"
+              stroke="var(--woogles-color-primary-dark)"
+              strokeOpacity={0.5}
+              strokeWidth={2}
+              strokeDasharray="4 3"
+              dot={current.points.length === 1}
+              activeDot={{ r: 4 }}
+              connectNulls
+              isAnimationActive={false}
+            />
+          )}
           <Line
             dataKey="current"
             name="Rating"
@@ -166,10 +195,19 @@ export const RatingChart = React.memo(({ lines }: { lines: RatingLine[] }) => {
           />
         </LineChart>
       </ResponsiveContainer>
-      {showOld && old && (
+      {(hasEarly || (showOld && old)) && (
         <div className="rating-legend">
           <span className="key current" /> Rating
-          <span className="key old" /> Old system
+          {hasEarly && (
+            <>
+              <span className="key early" /> Not established yet
+            </>
+          )}
+          {showOld && old && (
+            <>
+              <span className="key old" /> Old system
+            </>
+          )}
         </div>
       )}
       {showSwitch && (

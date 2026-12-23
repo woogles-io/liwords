@@ -70,6 +70,15 @@
       width: 18px;
       height: 2px;
       background: m($primary-dark);
+      &.early {
+        margin-left: 12px;
+        background: repeating-linear-gradient(
+          90deg,
+          m($primary-dark) 0 4px,
+          transparent 4px 7px
+        );
+        opacity: 0.5;
+      }
       &.old {
         margin-left: 12px;
         background: m($gray-medium);

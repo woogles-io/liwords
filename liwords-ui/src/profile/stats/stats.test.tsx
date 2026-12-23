@@ -75,6 +75,23 @@ describe("mergeLines", () => {
   });
 });
 
+describe("mergeLines before a rating is established", () => {
+  it("has a line of its own, which meets the established one", () => {
+    const line = create(RatingLineSchema, {
+      points: [
+        { date: "2026-12-01", rating: 2100, provisional: true },
+        { date: "2026-12-02", rating: 1900 },
+        { date: "2026-12-03", rating: 1910 },
+      ],
+    });
+    expect(mergeLines(line)).toEqual([
+      { at: Date.UTC(2026, 11, 1), early: 2100 },
+      { at: Date.UTC(2026, 11, 2), early: 1900, current: 1900 },
+      { at: Date.UTC(2026, 11, 3), current: 1910 },
+    ]);
+  });
+});
+
 describe("RatingChange", () => {
   it("asks only when clicked, and shows a bot's rating as fixed", async () => {
     const getGameRatingChange = vi.fn(() => ({
