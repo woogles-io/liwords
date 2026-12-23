@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from "react";
-import { Card, Carousel } from "antd";
+import { Card } from "antd";
 import { Button, SegmentedControl } from "@mantine/core";
 import moment from "moment";
 import {
   Window,
   type PoolSummary,
 } from "../../gen/api/proto/stats_service/stats_service_pb";
+import { CardRow } from "../card_row";
 import { signed, winPercent } from "./format";
 import { PoolDetail } from "./pool_detail";
 import { PoolName } from "./pool_name";
@@ -72,11 +73,10 @@ type Props = {
   statsWindow: Window;
   onWindowChange: (w: Window) => void;
   loggedIn: boolean;
-  eltsPerRow: number;
 };
 
 export const GameRatings = React.memo((props: Props) => {
-  const { pools, failed, ratings, statsWindow, eltsPerRow } = props;
+  const { pools, failed, ratings, statsWindow } = props;
   const [openPool, setOpenPool] = useState<string | null>(null);
 
   const cards = useMemo(() => {
@@ -98,14 +98,6 @@ export const GameRatings = React.memo((props: Props) => {
 
   if (!cards.length) {
     return null;
-  }
-  const empty = [];
-  for (
-    let n = cards.length;
-    n % (n <= eltsPerRow ? eltsPerRow : n) !== 0;
-    ++n
-  ) {
-    empty.push(<div key={`empty-${n}`} />);
   }
   return (
     <section className="game-ratings">
@@ -133,15 +125,7 @@ export const GameRatings = React.memo((props: Props) => {
           Stats aren&apos;t available right now. Try again in a minute.
         </p>
       )}
-      <Carousel
-        arrows
-        className="variant-items"
-        slidesToScroll={eltsPerRow}
-        slidesToShow={eltsPerRow}
-        swipeToSlide
-        swipe
-        infinite={false}
-      >
+      <CardRow label="Game ratings">
         {cards.map((c) => (
           <PoolCard
             key={c.pool}
@@ -152,8 +136,7 @@ export const GameRatings = React.memo((props: Props) => {
             }
           />
         ))}
-        {empty}
-      </Carousel>
+      </CardRow>
       {openPool && (
         <PoolDetail
           key={openPool}

@@ -6,7 +6,8 @@ import React, {
   useState,
 } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { Card, Carousel, message } from "antd";
+import { Card, message } from "antd";
+import { CardRow } from "./card_row";
 import { TopBar } from "../navigation/topbar";
 import { PettableAvatar, PlayerAvatar } from "../shared/player_avatar";
 import { UsernameWithContext } from "../shared/usernameWithContext";
@@ -460,15 +461,6 @@ export const PlayerProfile = React.memo(() => {
     return ret;
   }, [latestArray, userID, analyzedGameIds]);
 
-  const emptyCards = (n: number, f: (n: number) => boolean) => {
-    const ret = [];
-    while (f(n)) {
-      ret.push(<div key={`empty-${n}`} />);
-      ++n;
-    }
-    return ret;
-  };
-
   return (
     <>
       <TopBar />
@@ -543,7 +535,6 @@ export const PlayerProfile = React.memo(() => {
                 statsWindow={statsWindow}
                 onWindowChange={setStatsWindow}
                 loggedIn={loginState.loggedIn}
-                eltsPerRow={eltsPerRow}
               />
               {loginState.loggedIn && (
                 <HeadToHeadCard
@@ -557,42 +548,19 @@ export const PlayerProfile = React.memo(() => {
           {!!puzzleCards?.length && (
             <>
               <h2>Puzzle Ratings</h2>
-              <Carousel
-                arrows
-                className="puzzle-items"
-                slidesToScroll={eltsPerRow}
-                slidesToShow={eltsPerRow}
-                swipeToSlide
-                swipe
-                infinite={false}
-              >
-                {puzzleCards}
-                {emptyCards(
-                  puzzleCards.length,
-                  (n) => n % (n <= eltsPerRow ? eltsPerRow : n) !== 0,
-                )}
-              </Carousel>
+              <CardRow label="Puzzle ratings">{puzzleCards}</CardRow>
             </>
           )}
           {!!gameCards?.length && (
             <>
               <h2>Recent games</h2>
-              <Carousel
-                arrows
+              <CardRow
+                label="Recent games"
                 className="game-items"
-                slidesToScroll={eltsPerRow}
-                slidesToShow={eltsPerRow}
                 rows={gameCards.length > eltsPerRow ? 2 : 1}
-                swipeToSlide
-                swipe
-                infinite={false}
               >
                 {gameCards}
-                {emptyCards(
-                  gameCards.length,
-                  (n) => n % (n <= 2 * eltsPerRow ? eltsPerRow : n) !== 0,
-                )}
-              </Carousel>
+              </CardRow>
             </>
           )}
           <p
