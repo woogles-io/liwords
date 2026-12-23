@@ -83,11 +83,14 @@ func TestHistoryHasNoFallback(t *testing.T) {
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := testCtx()
 
-	// Ended before anyone moved: from its games row, though it has a bytea.
+	// Ended before anyone moved: from its games row, its bytea not read
+	// (made unreadable here).
 	id := newLiveGame(t, gstore, ustore)
 	g, err := gstore.Get(ctx, id)
 	is.NoErr(err)
 	resign(t, gstore, g, 0)
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history = '\x0102' WHERE uuid = $1`, id)
+	is.NoErr(err)
 	g, err = gstore.Get(ctx, id)
 	is.NoErr(err)
 	is.Equal(g.History().PlayState, macondopb.PlayState_GAME_OVER)

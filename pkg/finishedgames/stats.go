@@ -40,9 +40,9 @@ func (s *Stats) Rows(g models.GamesForStatsRow) ([]gamestats.PlayerGame, []games
 	return s.RowsFrom(g, nil)
 }
 
-// RowsFrom is Rows, with archived the game's history from S3 for a game that
-// has neither turn rows nor a history bytea (one requeued after its turn rows
-// were deleted, once the bytea isn't written). nil without one.
+// RowsFrom is Rows, with archived the game's history from S3 for an archived
+// game with no turn rows (one requeued after they were deleted, or
+// backfilled). nil without one.
 func (s *Stats) RowsFrom(g models.GamesForStatsRow, archived *macondopb.GameHistory) ([]gamestats.PlayerGame, []gamestats.Turn, string, error) {
 	in, why := s.gameInput(g, archived)
 	if why != "" {
