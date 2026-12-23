@@ -765,3 +765,26 @@ func TestBackfillFromS3(t *testing.T) {
 	is.Equal(len(rows), 2)
 	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"])) // matched by UUID, though the games row has them swapped
 }
+
+// A rated game that ended before anyone moved, saved with
+// config:history-bytea off, has no turn rows, no bytea and, when the job
+// reads it, no archive yet: its stats come from its games row, with no turns.
+func TestZeroMoveGameWithoutBytea(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	e.insert(t, testGame{id: "zeromove", reason: pb.GameEndReason_RESIGNED, winner: 1})
+	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'zeromove'`)
+	is.NoErr(err)
+	_, err = e.pool.Exec(e.ctx, `DELETE FROM game_turns WHERE game_uuid = 'zeromove'`)
+	is.NoErr(err)
+
+	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))
+	is.Equal(e.s3.calls, []string{"zeromove"})
+	rows := e.playerGames(t, "zeromove")
+	is.Equal(len(rows), 2)
+	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"]))
+	is.Equal(rows[0].Result, "loss")
+	is.Equal(rows[1].Result, "win")
+	is.Equal(e.chCount(t, `SELECT count() FROM turns FINAL WHERE game_uuid = 'zeromove'`), uint64(0))
+	is.Equal(e.queued(t, "zeromove"), 0)
+}

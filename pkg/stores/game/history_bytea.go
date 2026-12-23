@@ -52,15 +52,17 @@ func (s *DBStore) writeHistoryBytea(ctx context.Context) bool {
 		return true
 	}
 	if c.fetched.IsZero() {
-		c.write = true
+		c.write = true // until it is read
 	}
 	if time.Since(c.fetched) >= historyByteaTTL {
 		v, err := c.src.HistoryByteaSetting(ctx)
 		if err != nil {
+			// Kept as it was; tried again after the TTL, not on every save.
 			log.Err(err).Msg("read-history-bytea-setting")
 		} else {
-			c.write, c.fetched = v != "off", time.Now()
+			c.write = v != "off"
 		}
+		c.fetched = time.Now()
 	}
 	return c.write
 }

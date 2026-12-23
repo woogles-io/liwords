@@ -819,12 +819,13 @@ func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
 // Set takes in a game entity that _already exists_ in the DB, and writes it to
 // the database.
 func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
-	if !s.writeHistoryBytea(ctx) {
-		hist = nil // config:history-bytea is off (history_bytea.go)
+	// NULL when config:history-bytea is off (history_bytea.go).
+	var hist []byte
+	if s.writeHistoryBytea(ctx) {
+		var err error
+		if hist, err = proto.Marshal(g.History()); err != nil {
+			return err
+		}
 	}
 
 	var tourneyID pgtype.Text
@@ -1050,12 +1051,13 @@ func (s *DBStore) Exists(ctx context.Context, id string) (bool, error) {
 
 // Create saves a brand new entity to the database
 func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
-	if !s.writeHistoryBytea(ctx) {
-		hist = nil // config:history-bytea is off (history_bytea.go)
+	// NULL when config:history-bytea is off (history_bytea.go).
+	var hist []byte
+	if s.writeHistoryBytea(ctx) {
+		var err error
+		if hist, err = proto.Marshal(g.History()); err != nil {
+			return err
+		}
 	}
 
 	var tourneyID pgtype.Text
@@ -1469,7 +1471,17 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 			hist, loadSource = g.History(), "game"
 		case !errors.Is(gerr, ErrAnnotatedGame):
 			log.Warn().Err(gerr).Str("gid", id).Msg("get-history-load-failed, falling back to bytea")
+			if len(row.History) == 0 {
+				// Not annotated (its empty history means that to callers):
+				// a game that couldn't be loaded, with no bytea to fall
+				// back to.
+				err = fmt.Errorf("game %s: history could not be loaded (%w), and it has no bytea", id, gerr)
+			}
 		}
+	}
+	if err != nil {
+		span.RecordError(err)
+		return nil, err
 	}
 	if hist == nil {
 		hist = &macondopb.GameHistory{}

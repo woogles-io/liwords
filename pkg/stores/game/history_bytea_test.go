@@ -99,13 +99,38 @@ func TestGamesWithoutTheHistoryBytea(t *testing.T) {
 	is.NoErr(err)
 	_, err = gstore.Get(ctx, gone)
 	is.True(err != nil)
+	_, err = gstore.GetHistory(ctx, gone) // an error, not an empty history
+	is.True(err != nil)
 
-	// Back on: the next save writes the bytea again, and loads check it.
+	// Back on (the undo): a game saved without the bytea gets it at its next
+	// save, and loads check it again; a new game is written with it.
+	undone := newLiveGame(t, gstore, ustore)
+	is.Equal(byteaLen(t, gstore, undone), 0)
 	gstore.SetHistoryByteaSetting(byteaSetting{"on"})
-	again := newLiveGame(t, gstore, ustore)
-	is.True(byteaLen(t, gstore, again) > 0)
+	u, err := gstore.Get(ctx, undone)
+	is.NoErr(err)
+	playWord(t, gstore, u, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, u))
+	is.True(byteaLen(t, gstore, undone) > 0)
 	is.Equal(counts(func() {
-		_, err := gstore.Get(ctx, again)
+		u, err = gstore.Get(ctx, undone)
 		is.NoErr(err)
 	}), [3]int64{1, 0, 0})
+	is.Equal(len(u.History().Events), 1)
+	again := newLiveGame(t, gstore, ustore)
+	is.True(byteaLen(t, gstore, again) > 0)
+
+	// Off mid-game: a game with a bytea saves without it, and loads from
+	// its rows with nothing to check.
+	gstore.SetHistoryByteaSetting(byteaSetting{"off"})
+	a, err := gstore.Get(ctx, again)
+	is.NoErr(err)
+	playWord(t, gstore, a, "8E", "AGUE")
+	is.NoErr(gstore.Set(ctx, a))
+	is.Equal(byteaLen(t, gstore, again), 0)
+	is.Equal(counts(func() {
+		a, err = gstore.Get(ctx, again)
+		is.NoErr(err)
+	}), [3]int64{0, 0, 0})
+	is.Equal(len(a.History().Events), 1)
 }

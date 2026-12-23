@@ -78,8 +78,13 @@ func (s *Stats) gameInput(g models.GamesForStatsRow, archived *macondopb.GameHis
 	p1 := gamestats.Player{ID: uint32(g.Player1ID), IsBot: g.Player1Bot}
 	var h *macondopb.GameHistory
 	var players [2]gamestats.Player
+	key := g.HistoryS3Key.String
+	unarchived := !g.HistoryS3Key.Valid || key == "" || key == "0"
 	switch {
-	case len(g.TurnEvents) > 0:
+	// With turn rows; or with none, no bytea and no archive yet: a game that
+	// ended before anyone moved, saved with config:history-bytea off (a game
+	// with moves keeps its turn rows until it is archived).
+	case len(g.TurnEvents) > 0 || (len(g.History) == 0 && archived == nil && unarchived):
 		events, err := xwordbridge.DecodeTurns(g.TurnEvents)
 		if err != nil {
 			return gamestats.Game{}, "bad-turns"
