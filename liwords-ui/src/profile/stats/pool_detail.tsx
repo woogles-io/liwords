@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link } from "react-router";
-import { Button, Loader, Switch } from "@mantine/core";
+import { LeftOutlined, RightOutlined } from "@ant-design/icons";
+import { ActionIcon, Loader, Switch } from "@mantine/core";
 import { useInfiniteQuery, useQuery } from "@connectrpc/connect-query";
 import moment from "moment";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
@@ -76,16 +77,18 @@ const PlayLink = ({ play }: { play: PlayRef }) => (
 const TopList = ({
   title,
   items,
+  start = 1,
   children,
 }: {
   title: string;
   items: React.ReactNode[];
+  start?: number; // the first item's number
   children?: React.ReactNode;
 }) =>
   items.length ? (
-    <div className="stat-group">
+    <div className={`stat-group${children ? " paged" : ""}`}>
       <h4>{title}</h4>
-      <ol>
+      <ol start={start}>
         {items.map((item, i) => (
           <li key={i}>{item}</li>
         ))}
@@ -102,10 +105,10 @@ type Games = {
   humansOnly: boolean;
 };
 
-const listStep = 5;
+const pageSize = 5;
 
-// A list whose first few came with the stats, and that can go on. More of it
-// is fetched than is shown at a time, so most clicks need no request.
+// A list whose first page came with the stats, and that can go on. Several
+// pages are fetched at a time, so most clicks need no request.
 const LongList = ({
   title,
   games,
@@ -119,14 +122,14 @@ const LongList = ({
   first: (GameRef | PlayRef)[];
   total: number;
 }) => {
-  const [shown, setShown] = useState(listStep);
-  const { data, error, isFetching, hasNextPage, fetchNextPage, refetch } =
+  const [wanted, setPage] = useState(0);
+  const { data, error, isFetching, hasNextPage, fetchNextPage } =
     useInfiniteQuery(
       getPlayerStatsList,
       { ...games, list, offset: first.length },
       {
         ...statsQueryOptions,
-        enabled: shown > listStep, // once asked for
+        enabled: false, // only when it is asked for
         pageParamKey: "offset",
         getNextPageParam: (last) => last.nextOffset || undefined,
       },
@@ -142,33 +145,50 @@ const LongList = ({
       items.set(item.gameId, <GameLink game={item} />);
     }
   }
-  const more =
-    items.size > shown || (data ? hasNextPage : total > first.length);
-  const showMore = () => {
-    if (error) {
-      // The last click's are still to come.
-      if (data) fetchNextPage();
-      else refetch();
-      return;
+  const unfetched = data ? hasNextPage : total > first.length;
+  // What was fetched can turn out to be nothing new.
+  const page = Math.min(
+    wanted,
+    Math.max(0, Math.ceil(items.size / pageSize) - 1),
+  );
+  const start = page * pageSize;
+  const shown = [...items.values()].slice(start, start + pageSize);
+  const next = async () => {
+    // The page after this one has to be whole, unless it is the last.
+    if (unfetched && items.size < start + 2 * pageSize) {
+      const { isError } = await fetchNextPage();
+      if (isError) return;
     }
-    const next = shown + listStep;
-    setShown(next);
-    if (data && hasNextPage && items.size < next) fetchNextPage();
+    setPage(page + 1);
   };
+  const hasNext = unfetched || items.size > start + pageSize;
   return (
-    <TopList title={title} items={[...items.values()].slice(0, shown)}>
-      {error && <p className="stats-note">{connectErrorMessage(error)}</p>}
-      {more && (
-        <Button
-          variant="default"
-          size="xs"
-          loading={isFetching}
-          onClick={showMore}
-          aria-label={`Load more: ${title}`}
-        >
-          Load more
-        </Button>
+    <TopList title={title} items={shown} start={start + 1}>
+      {(page > 0 || hasNext) && (
+        <div className="stat-pager">
+          <ActionIcon
+            variant="default"
+            aria-label={`Previous: ${title}`}
+            disabled={page === 0 || isFetching}
+            onClick={() => setPage(page - 1)}
+          >
+            <LeftOutlined />
+          </ActionIcon>
+          <span>
+            {start + 1}–{start + shown.length}
+          </span>
+          <ActionIcon
+            variant="default"
+            aria-label={`Next: ${title}`}
+            disabled={!hasNext}
+            loading={isFetching}
+            onClick={next}
+          >
+            <RightOutlined />
+          </ActionIcon>
+        </div>
       )}
+      {error && <p className="stats-note">{connectErrorMessage(error)}</p>}
     </TopList>
   );
 };

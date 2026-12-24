@@ -8,7 +8,7 @@ import {
 import { TransportProvider } from "@connectrpc/connect-query";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -213,7 +213,7 @@ describe("the lists in the details", () => {
       turnNumber: 1,
     }));
 
-  it("go on five at a time, fetching more only when needed", async () => {
+  it("go page by page, fetching more only when needed", async () => {
     const asked: string[] = [];
     let fail = true;
     show(
@@ -227,7 +227,7 @@ describe("the lists in the details", () => {
         service(StatsService, {
           getRatingHistory: () => ({}),
           getPlayerStats: () => ({
-            summary: { record: { games: 5 } },
+            summary: { record: { games: 1 } },
             topGames: [{ gameId: "top", score: 500, opponentScore: 300 }],
             plays: { plays: 33, topPlays: plays(0, 5) },
           }),
@@ -245,24 +245,36 @@ describe("the lists in the details", () => {
         });
       },
     );
-    const button = () => screen.queryByLabelText("Load more: Top plays");
-    const count = () => screen.queryAllByText(/^WORD/).length;
+    const button = (which: string) =>
+      screen.getByLabelText<HTMLButtonElement>(`${which}: Top plays`);
+    const words = () =>
+      screen.queryAllByText(/^WORD/).map((e) => e.textContent?.split(" ")[0]);
+    const page = (from: number, to: number) =>
+      plays(from, to).map((p) => p.word);
     await screen.findByText(/WORD4/);
-    expect(count()).toBe(5);
-    for (const n of [10, 15, 20, 25]) {
-      fireEvent.click(button()!);
-      await waitFor(() => expect(count()).toBe(n));
-      await waitFor(() => expect(button()).not.toHaveAttribute("data-loading"));
+    expect(button("Previous").disabled).toBe(true);
+    for (const n of [5, 10, 15, 20]) {
+      fireEvent.click(button("Next"));
+      await screen.findByText(`${n + 1}–${n + 5}`);
+      expect(words()).toEqual(page(n, n + 5));
       expect(asked.length).toBe(1);
     }
-    fireEvent.click(button()!); // 29 are here, and 30 are wanted
+    // 29 are here. The next page stays away until it is whole.
+    fireEvent.click(button("Next"));
     await screen.findByText(/too fast/);
-    expect(count()).toBe(29);
-    fireEvent.click(button()!);
-    await waitFor(() => expect(count()).toBe(30));
-    fireEvent.click(button()!);
-    await waitFor(() => expect(count()).toBe(33));
-    expect(button()).toBeNull();
+    expect(words()).toEqual(page(20, 25));
+    fireEvent.click(button("Next"));
+    await screen.findByText("26–30");
+    expect(words()).toEqual(page(25, 30));
+    fireEvent.click(button("Next"));
+    await screen.findByText("31–33");
+    expect(words()).toEqual(page(30, 33));
+    expect(button("Next").disabled).toBe(true);
+    fireEvent.click(button("Previous"));
+    expect(words()).toEqual(page(25, 30));
+    // A list that is all here has no arrows.
+    expect(screen.getByText("Top games")).toBeTruthy();
+    expect(screen.queryByLabelText("Next: Top games")).toBeNull();
     expect(asked).toEqual(
       [5, 30, 30].map((o) => `TOP_PLAYS ${Window.LAST_500} ${o}`),
     );

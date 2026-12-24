@@ -52,6 +52,20 @@
       color: m($primary-dark);
     }
   }
+  .stat-pager {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-top: 9px;
+    button {
+      // base.scss gives buttons side margins.
+      margin: 0;
+    }
+    > span {
+      min-width: 4em;
+      text-align: center;
+    }
+  }
   .pool-detail-head,
   .rating-chart-head {
     display: flex;
@@ -125,9 +139,9 @@
     ol {
       padding-left: 2em;
     }
-    ol ~ button {
-      // base.scss gives buttons side margins.
-      margin: 9px 0 0;
+    // A short last page doesn't pull up what is below.
+    &.paged ol {
+      min-height: 5lh;
     }
     dl > div {
       display: flex;
