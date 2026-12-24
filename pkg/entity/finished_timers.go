@@ -16,7 +16,7 @@ import (
 //
 // Close, not exact, in two cases it has no record of: time a player or a
 // league manager added during the game, and the time a player spent on turn
-// before resigning, when startedAt is only approximate.
+// before resigning, as startedAt is only approximate.
 func FinishedTimers(req *pb.GameRequest, events []*macondopb.GameEvent,
 	reason pb.GameEndReason, loserIdx int, startedAt, endedAt time.Time) Timers {
 

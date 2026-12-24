@@ -120,7 +120,7 @@ digraph RedoGameModel {
     KillServerMidGame [label = "Optional: kill an API server mid-game\n(a crash, which deploys don't exercise:\nthey drain first. A move is one transaction,\nso nothing should be lost)"; style = dotted;];
 
     // ── MakeDBFaster prerequisites ────────────────────────────────────────
-    DropLiveColumns [label = "Drop live-game columns from games ✅\n(timers, player_on_turn, ready_flag, started,\nmeta_events; migration 202612250001.\nstarted_at kept for finished games.\nlast_known_racks stays: a finished game is\nread from its rows until it is archived)";];
+    DropLiveColumns [label = "Drop live-game columns from games ✅\n(timers, player_on_turn, ready_flag, started,\nmeta_events; migration 202612250001.\nlast_known_racks stays: a finished game is\nread from its rows until it is archived)";];
     ClearLargeFields [label = "Clear large fields in games table ✅\n(history, stats, quickdata and the\nlive-game columns are gone)";];
 
     // ── Infrastructure ────────────────────────────────────────────────────

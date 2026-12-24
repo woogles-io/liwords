@@ -17,12 +17,12 @@ INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     game_end_reason, winner_idx, loser_idx,
     tournament_id, tournament_data, game_request,
-    league_id, season_id, league_division_id, last_known_racks, started_at
+    league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9,
     $10, $11, $12,
-    $13, $14, $15, $16, $17
+    $13, $14, $15, $16
 )
 `
 
@@ -43,7 +43,6 @@ type CreateGameParams struct {
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
 	LastKnownRacks   []string
-	StartedAt        pgtype.Timestamptz
 }
 
 // What only a live game has (its clocks, readiness, whose turn it is, its meta
@@ -66,7 +65,6 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 		arg.SeasonID,
 		arg.LeagueDivisionID,
 		arg.LastKnownRacks,
-		arg.StartedAt,
 	)
 	return err
 }
@@ -110,8 +108,8 @@ const getGameMetadata = `-- name: GetGameMetadata :one
 SELECT
     g.id, g.uuid, g.type, g.player0_id, g.player1_id,
     -- When the clocks started, in unix milliseconds: a live game's from its
-    -- ongoing row, a finished one's from started_at.
-    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms, g.started_at,
+    -- ongoing row, a finished one's is about created_at.
+    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms,
     g.game_end_reason, g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id,
     g.created_at, g.updated_at, g.game_request,
@@ -141,7 +139,6 @@ type GetGameMetadataRow struct {
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
 	LiveStartedMs    int64
-	StartedAt        pgtype.Timestamptz
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -179,7 +176,6 @@ func (q *Queries) GetGameMetadata(ctx context.Context, uuid pgtype.Text) (GetGam
 		&i.Player0ID,
 		&i.Player1ID,
 		&i.LiveStartedMs,
-		&i.StartedAt,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
@@ -247,7 +243,7 @@ func (q *Queries) GetGamePlayerUpdatedAt(ctx context.Context, arg GetGamePlayerU
 const getGameWithTurns = `-- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
-    g.player0_id, g.player1_id, g.started_at, g.game_end_reason,
+    g.player0_id, g.player1_id, g.game_end_reason,
     g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id, g.type,
     g.game_request, g.league_id, g.season_id, g.league_division_id,
@@ -296,7 +292,6 @@ type GetGameWithTurnsRow struct {
 	Uuid               pgtype.Text
 	Player0ID          pgtype.Int4
 	Player1ID          pgtype.Int4
-	StartedAt          pgtype.Timestamptz
 	GameEndReason      pgtype.Int4
 	WinnerIdx          pgtype.Int4
 	LoserIdx           pgtype.Int4
@@ -360,7 +355,6 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.Uuid,
 		&i.Player0ID,
 		&i.Player1ID,
-		&i.StartedAt,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
@@ -1349,25 +1343,23 @@ UPDATE games SET
                       THEN games.updated_at ELSE $1 END,
     player0_id = $2,
     player1_id = $3,
-    started_at = $4,
-    game_end_reason = $5,
-    winner_idx = $6,
-    loser_idx = $7,
-    tournament_data = $8,
-    tournament_id = $9,
-    game_request = $10,
-    league_id = $11,
-    season_id = $12,
-    league_division_id = $13,
-    last_known_racks = $14
-WHERE uuid = $15
+    game_end_reason = $4,
+    winner_idx = $5,
+    loser_idx = $6,
+    tournament_data = $7,
+    tournament_id = $8,
+    game_request = $9,
+    league_id = $10,
+    season_id = $11,
+    league_division_id = $12,
+    last_known_racks = $13
+WHERE uuid = $14
 `
 
 type UpdateGameParams struct {
 	UpdatedAt        pgtype.Timestamptz
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	StartedAt        pgtype.Timestamptz
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -1386,7 +1378,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.UpdatedAt,
 		arg.Player0ID,
 		arg.Player1ID,
-		arg.StartedAt,
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,

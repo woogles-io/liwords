@@ -1,5 +1,5 @@
 -- What only a live game has is in ongoing_games, and a finished game's clocks
--- come from its events, with games.started_at. Nothing has read these columns
+-- are worked out from its events. Nothing has read these columns
 -- since live-game state moved there, and nothing has written them since the
 -- release after it: deploy this only once that release is the one running,
 -- as its servers serve while this runs.
