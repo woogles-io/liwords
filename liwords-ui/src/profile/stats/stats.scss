@@ -199,5 +199,9 @@
     flex-wrap: wrap;
     gap: 9px;
     margin-top: 18px;
+    // Mantine's own border hardly shows on a card. Focused, it is blue.
+    .mantine-Input-input:not(:focus) {
+      border-color: m($gray-medium);
+    }
   }
 }
