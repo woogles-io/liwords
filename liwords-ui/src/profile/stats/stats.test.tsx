@@ -182,6 +182,23 @@ describe("HeadToHeadCard", () => {
     fireEvent.click(screen.getByText("Look up"));
     await screen.findByText("Ann vs. cat");
   });
+
+  it("goes back to the viewer's record when the search is cleared", async () => {
+    show(<HeadToHeadCard viewer="ann" username="Bob" />, routes);
+    await screen.findByText("ann vs. Bob");
+    const input = screen.getByLabelText<HTMLInputElement>(
+      "Opponent's username",
+    );
+    expect(screen.queryByLabelText("Clear the search")).toBeNull();
+    fireEvent.change(input, { target: { value: "cat" } });
+    fireEvent.click(screen.getByText("Look up"));
+    await screen.findByText("Bob vs. cat");
+    fireEvent.click(screen.getByLabelText("Clear the search"));
+    await screen.findByText("ann vs. Bob");
+    expect(screen.queryByText("Bob vs. cat")).toBeNull();
+    expect(input.value).toBe("");
+    expect(screen.queryByLabelText("Clear the search")).toBeNull();
+  });
 });
 
 describe("word search", () => {
@@ -229,5 +246,10 @@ describe("word search", () => {
     expect(screen.getByText(/also made GRIVATION, phony/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(asked).toEqual(["GRIVATION cesar ", "GRIVATION cesar more"]);
+
+    fireEvent.click(screen.getByLabelText("Clear the search"));
+    expect(screen.queryAllByRole("link")).toEqual([]);
+    expect(screen.getByLabelText<HTMLInputElement>("Word").value).toBe("");
+    expect(asked.length).toBe(2);
   });
 });

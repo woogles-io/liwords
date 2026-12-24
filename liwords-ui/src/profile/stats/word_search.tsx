@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "react-router";
-import { Button, Loader, TextInput } from "@mantine/core";
+import { Button, Loader } from "@mantine/core";
 import { Card } from "antd";
 import { useInfiniteQuery } from "@connectrpc/connect-query";
 import { type WordPlay } from "../../gen/api/proto/stats_service/stats_service_pb";
@@ -8,6 +8,7 @@ import { searchWord } from "../../gen/api/proto/stats_service/stats_service-Stat
 import { connectErrorMessage } from "../../utils/hooks/connect";
 import { day, gamePath } from "./pool_detail";
 import { statsQueryOptions } from "./queries";
+import { SearchBox } from "./search_box";
 
 // Tiles of more than one letter are in brackets.
 const letters = (word: string) => word.replace(/[[\]]/g, "").toUpperCase();
@@ -33,7 +34,6 @@ const Play = ({ found, word }: { found: WordPlay; word: string }) => {
 export const WordSearchCard = React.memo(
   ({ viewer, username }: { viewer: string; username: string }) => {
     const own = viewer.toLowerCase() === username.toLowerCase();
-    const [typed, setTyped] = useState("");
     const [word, setWord] = useState("");
     const { data, error, isFetching, hasNextPage, fetchNextPage } =
       useInfiniteQuery(
@@ -76,22 +76,12 @@ export const WordSearchCard = React.memo(
             {plays.length ? "Show more" : "None yet. Look further back"}
           </Button>
         )}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setWord(typed.trim().toUpperCase());
-          }}
-        >
-          <TextInput
-            aria-label="Word"
-            placeholder="A word, any length"
-            value={typed}
-            onChange={(e) => setTyped(e.currentTarget.value)}
-          />
-          <Button type="submit" variant="default" disabled={!typed.trim()}>
-            Search
-          </Button>
-        </form>
+        <SearchBox
+          label="Word"
+          placeholder="A word, any length"
+          submit="Search"
+          onSearch={(text) => setWord(text.toUpperCase())}
+        />
       </Card>
     );
   },
