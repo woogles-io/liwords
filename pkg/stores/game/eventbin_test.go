@@ -1,8 +1,6 @@
 package game
 
-// game_turns rows are written in binary proto only (event_bin), and read
-// from it. Older rows have the protojson copy (event) too, which is no longer
-// read.
+// A game_turns row is its event in binary proto (event_bin).
 
 import (
 	"context"
@@ -27,12 +25,10 @@ func TestTurnsAreWrittenInBinary(t *testing.T) {
 	is.NoErr(gstore.Set(ctx, entGame))
 	want := entGame.History().Events[0]
 
-	var js *string
 	var bin []byte
 	is.NoErr(gstore.dbPool.QueryRow(ctx,
-		`SELECT event::text, event_bin FROM game_turns WHERE game_uuid = $1 AND turn_idx = 0`,
-		atomGID).Scan(&js, &bin))
-	is.True(js == nil) // no protojson copy
+		`SELECT event_bin FROM game_turns WHERE game_uuid = $1 AND turn_idx = 0`,
+		atomGID).Scan(&bin))
 
 	fromBin := &macondopb.GameEvent{}
 	is.NoErr(proto.Unmarshal(bin, fromBin))

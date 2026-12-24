@@ -557,11 +557,6 @@ func main() {
 		return fmt.Sprintf("%d", runtime.NumGoroutine())
 	}))
 
-	expvar.Publish("userCacheSize", expvar.Func(func() interface{} {
-		ct := stores.UserStore.CachedCount(context.Background())
-		return fmt.Sprintf("%d", ct)
-	}))
-
 	idleConnsClosed := make(chan struct{})
 	sig := make(chan os.Signal, 1)
 
@@ -687,7 +682,6 @@ func main() {
 			}
 		}
 		pubsubCancel()
-		stores.GameStore.StopCleanup()
 		// Send what the handlers published before closing the connection.
 		if err := shutdownStep(ctx, "nats.flush", func(context.Context) error {
 			return natsconn.FlushTimeout(2 * time.Second)

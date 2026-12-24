@@ -41,6 +41,12 @@ type HistoryFetcher interface {
 	Fetch(ctx context.Context, s3Key string) (*macondopb.GameHistory, error)
 }
 
+// TimerModuleCreator makes the timer module for a game loaded from the
+// database.
+type TimerModuleCreator func() entity.Nower
+
+var errNoID = errors.New("game ID was not defined")
+
 // DBStore is a postgres-backed store for games.
 type DBStore struct {
 	cfg     *config.Config
@@ -54,6 +60,10 @@ type DBStore struct {
 	lockSlots     chan struct{}
 
 	userStore pkguser.Store
+
+	// activeList is the site-wide active games listing, for a few seconds
+	// (active_list.go).
+	activeList activeList
 
 	// This reference is here so we can copy it to every game we pull
 	// from the database.
@@ -771,6 +781,9 @@ func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
 // Set takes in a game entity that _already exists_ in the DB, and writes it to
 // the database.
 func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
+	if g.GameID() == "" {
+		return errNoID
+	}
 
 	var tourneyID pgtype.Text
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
@@ -966,6 +979,9 @@ func (s *DBStore) Exists(ctx context.Context, id string) (bool, error) {
 
 // Create saves a brand new entity to the database
 func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
+	if g.GameID() == "" {
+		return errNoID
+	}
 
 	var tourneyID pgtype.Text
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
@@ -1050,7 +1066,8 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 // }
 
 // ListActive lists all active games, except for correspondence games.
-func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (*pb.GameInfoResponses, error) {
+// listActive is ListActive read from the database.
+func (s *DBStore) listActive(ctx context.Context, tourneyID string) (*pb.GameInfoResponses, error) {
 	var responses []*pb.GameInfoResponse
 
 	if tourneyID != "" {
@@ -1329,10 +1346,6 @@ func (s *DBStore) SetReady(ctx context.Context, gid string, pidx int) (int, erro
 func (s *DBStore) Disconnect() {
 	// pgxpool handles connection pooling, just log that we're "disconnecting"
 	log.Info().Msg("game-store-disconnect-called")
-}
-
-func (s *DBStore) CachedCount(ctx context.Context) int {
-	return 0
 }
 
 func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHistory, error) {

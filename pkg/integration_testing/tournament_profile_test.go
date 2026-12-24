@@ -82,7 +82,7 @@ func gameStore(userStore pkguser.Store) (*config.Config, gameplay.GameStore) {
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
 	}
-	gameStore := game.NewCache(tmp)
+	gameStore := tmp
 	return cfg, gameStore
 }
 

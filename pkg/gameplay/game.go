@@ -66,10 +66,9 @@ type GameStore interface {
 	Exists(ctx context.Context, id string) (bool, error)
 	ListActive(context.Context, string, bool) (*pb.GameInfoResponses, error)
 	Count(ctx context.Context) (int64, error)
-	CachedCount(ctx context.Context) int
 	GameEventChan() chan<- *entity.EventWrapper
 	SetGameEventChan(c chan<- *entity.EventWrapper)
-	Unload(context.Context, string)
+	ExpireActiveList()
 	SetReady(ctx context.Context, gid string, pidx int) (int, error)
 	GetHistory(ctx context.Context, id string) (*macondopb.GameHistory, error)
 }

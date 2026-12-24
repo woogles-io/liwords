@@ -1,7 +1,5 @@
--- A row is written in binary proto (event_bin) only. Rows written before
--- 2026-12-23 have the protojson copy (event) too; the few with only that were
--- given their binary copy on 2026-12-23, and event is no longer read. It is
--- dropped with the next batch of dropped columns.
+-- A row is its event in binary proto (event_bin). Until 2026-12-23 rows were
+-- also written as protojson (event, dropped in 202612240004).
 -- name: AppendGameTurn :exec
 INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
 VALUES (@game_uuid, @turn_idx, @event_bin);

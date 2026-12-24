@@ -55,7 +55,7 @@ func main() {
 		panic(err)
 	}
 
-	gs := gamestore.NewCache(tempgs)
+	gs := tempgs
 	if err != nil {
 		panic(err)
 	}

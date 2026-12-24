@@ -109,8 +109,8 @@ Dropped nodes (superseded):
 
 Goal: Redo game model
  ├─ MoreSimultaneousGames ─┐
- ├─ LessDowntimeOnDeploys ─┴─ RemoveGameCache
- │                              ├─ AdvisoryLockWriters
+ ├─ LessDowntimeOnDeploys ─┴─ RemoveGameCache ✅  (pkg/stores/game/cache.go deleted 2026-12-24; stores use DBStore)
+ │                              ├─ AdvisoryLockWriters ✅  (pkg/stores/game/lock.go, tx.go: writers hold a Postgres advisory lock)
  │                              ├─ CheapGameLoad
  │                              │    ├─ ReadPathFromTurns ✅
  │                              │    │    ├─ LastKnownRacksColumn ✅  (text[] col; Set/Create write LastKnownRacks)
@@ -121,7 +121,7 @@ Goal: Redo game model
  │                              │    │    └─ S3LoadPath ✅
  │                              ├─ SplitDBWriters ✅  ← SQLCOtherFuncs ✅
  │                              ├─ OTelObservability ✅  (MeterProvider; cache hit/miss; load duration histogram)
- │                              └─ GracefulCacheDrain
+ │                              └─ GracefulCacheDrain ✅  (cmd/liwords-api/shutdown.go: SIGTERM drains the bus, bus.drain)
  │
  ├─ MakeDBFaster
  │    ├─ EfficientTable
@@ -133,6 +133,7 @@ Goal: Redo game model
  │              ├─ StopReadingBytea ✅  (#2502)
  │              │    └─ StopWritingBytea ✅  (#2503; bot-vs-bot puzzle games off)
  │              │         └─ DropHistoryColumn ✅  (#2508, after a full S3 key-vs-object check)
+ │              ├─ TurnRowsBinaryOnly ✅  (written #2503, read #2508, event dropped 202612240004)
  │              ├─ S3ArchiveOnGameEnd ✅
  │              │    ├─ AssembleHistoryFromTurns ✅
  │              │    ├─ S3UploadPath ✅
@@ -155,10 +156,12 @@ Goal: Redo game model
 
 Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRequestColumns, ImproveMany2ManyTable, UseMany2ManyTable, MigrateToMany2ManyTable, ActivateGameTurnsTable, DualWriteTurns, SplitDBWriters, BuildLiveStateFromTurns, AssembleHistoryFromTurns, S3UploadPath, S3UrlColumnOnGames, S3ArchiveOnGameEnd, ByteaBackfill, OTelObservability, LastKnownRacksColumn, S3LoadPath, ReadPathFromTurns.
 
-**Actionable leaves right now (RemoveGameCache branch):**
-1. **AdvisoryLockWriters** — `pkg/stores/game/tx.go`: `WithGameLock(ctx, pool, gameUUID, fn)` wraps every write in `pg_advisory_xact_lock`. Convert all callers (gameplay, bus, league); remove `Cache.LockGame`/`entGame.Lock`.
-2. **GracefulCacheDrain** — SIGTERM handler refuses new moves, lets in-flight txs drain before shutdown.
-3. **RemoveGameCache** — delete the 400-slot LRU from `cache.go` (only safe after AdvisoryLockWriters lands).
+**RemoveGameCache branch: done.** Writers hold a Postgres advisory lock (`pkg/stores/game/lock.go`, `tx.go`), shutdown drains in-flight work (`cmd/liwords-api/shutdown.go`), and the `Cache` wrapper is gone (2026-12-24): `stores.GameStore` is the `*game.DBStore`. Its one real cache, a five-second per-server copy of the site-wide active games listing, lives in `DBStore.ListActive` (`active_list.go`); a game that ends expires it. The tournament cache went on 2026-11-10. The remaining in-process caches are of slow or external reads (`pkg/statsservice`, `pkg/crosstables`, `pkg/broadcasts`, Patreon).
+
+**MakeDBFaster: what is left (2026-12-24).**
+1. `games.stats` and `profiles.stats`, after the stats API: stop reading, stop writing, then drop -- checking ClickHouse holds everything the plan says it must (every system version, every date range) before each drop.
+2. The live-game columns on `games` (`timers`, `player_on_turn`, `ready_flag`, `started`, `meta_events`): live games keep them in `ongoing_games`; the readers of finished games (end time from `timers`, among others) need auditing first. `last_known_racks` stays while finished games are read from their rows before archiving.
+3. The space comes back only when the table is rewritten: the planned dump and restore onto RDS.
 
 **Actionable leaves right now (DeprecateGameDocument branch):**
 4. **AuditRefereeGap** — enumerate exactly which macondo/game methods are needed for the referee (validation, scoring, challenge, end-game). Output: list of functions to port.
@@ -213,10 +216,10 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 6. **ReadPathFromTurns** ✅ → `buildHistoryFromTurns` assembles `macondopb.GameHistory` from `game_turns` rows + game metadata (Quickdata.PlayerInfo for Players, GameRequest for rules/lexicon/ChallengeRule, `last_known_racks` for post-draw racks). Routing: active+racks populated → turns, finished → S3, else bytea. `GetHistory` follows same routing; rematch handler uses `GetMetadata` only.
 7. **SplitDBWriters** ✅ → `AppendTurn`, `UpdateTimers`, `AppendMetaEvent`, `SetReady`, `EndGame` (narrow writers active alongside `UpdateGame`). Shadow compare (`SpawnShadowCompare`) continues running post-`AppendTurns` to validate turns vs. in-memory.
 
-### Phase 4: Multi-node + remove cache (next)
-8. **AdvisoryLockWriters** → new `pkg/stores/game/tx.go`: `WithGameLock(ctx, pool, gameUUID, fn)` wraps write tx in `pg_advisory_xact_lock(hashtextextended(uuid, 0))`. Convert all callers: `HandleEvent`, `TimedOut`, `AdjudicateGame`, `ForfeitGame`, `HandleMetaEvent`, `SetReady`, bus adjudicator, `pkg/league/force_finish_games.go`. Remove `Cache.LockGame`/`entGame.Lock`. Two-commit split: helper + Tx writers first (no callers), then convert all callers.
-9. **GracefulCacheDrain** → SIGTERM handler refuses new moves; in-flight `WithGameLock` txs drain before shutdown.
-10. **RemoveGameCache** → delete 400-slot LRU from `cache.go`. `Cache.Get` becomes pure pass-through to backing store. Verify on staging with two API nodes (uncomment `socket2` in `docker-compose.yml`, add second `api`).
+### Phase 4: Multi-node + remove cache (done)
+8. ✅ **AdvisoryLockWriters** → new `pkg/stores/game/tx.go`: `WithGameLock(ctx, pool, gameUUID, fn)` wraps write tx in `pg_advisory_xact_lock(hashtextextended(uuid, 0))`. Convert all callers: `HandleEvent`, `TimedOut`, `AdjudicateGame`, `ForfeitGame`, `HandleMetaEvent`, `SetReady`, bus adjudicator, `pkg/league/force_finish_games.go`. Remove `Cache.LockGame`/`entGame.Lock`. Two-commit split: helper + Tx writers first (no callers), then convert all callers.
+9. ✅ **GracefulCacheDrain** → SIGTERM handler refuses new moves; in-flight `WithGameLock` txs drain before shutdown.
+10. ✅ **RemoveGameCache** → delete 400-slot LRU from `cache.go`. `Cache.Get` becomes pure pass-through to backing store. Verify on staging with two API nodes (uncomment `socket2` in `docker-compose.yml`, add second `api`).
 
 ### Phase 5: Clean up
 11. Remove `SpawnShadowCompare` and `shadowCompareTurns` (`db.go:271-401`) once turns read path is verified in prod for ≥1 week with zero errors.
@@ -224,7 +227,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 13. **ClearLargeFields + ReplaceQuickData** → replace `quickdata` reads with JOINs to `game_players` + `users`. Drop: `games.history`, `games.stats`, `games.quickdata`.
     - `games.quickdata`: done. Reads stopped in #2496, writes in #2499, dropped in #2502 (migration 202612240001).
     - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Writes stopped in #2503; bot-vs-bot puzzle generation (`CreateRaw`, the only games stored as the bytea alone) is commented out until it archives its games to S3. Turn rows are written in binary only from #2503 (`game_turns.event` nullable; drop it once no row has only it). Dropped in #2508 (migration 202612240003), after a full check that every DB key has its S3 object. Each step deployed alone: migrations run while the previous servers still serve.
-    - `game_turns.event` (the protojson copy): not written since #2503; the last rows with only it were given their binary copy on 2026-12-23, and readers stopped reading it in #2508. Drop it with the next batch of dropped columns.
+    - `game_turns.event` (the protojson copy): not written since #2503; the last rows with only it were given their binary copy on 2026-12-23, readers stopped reading it in #2508, and migration 202612240004 drops it and makes `event_bin` NOT NULL.
     - `games.stats` (and `profiles.stats`): after the stats API.
 
 ### Phase 6: Deprecate GameDocument + retire cwgame

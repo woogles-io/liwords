@@ -96,7 +96,6 @@ type Store interface {
 	GetFullBlocks(ctx context.Context, uid uint) ([]*entity.User, error)
 
 	UsersByPrefix(ctx context.Context, prefix string) ([]*upb.BasicUser, error)
-	CachedCount(ctx context.Context) int
 
 	GetAPIKey(ctx context.Context, uuid string) (string, error)
 	ResetAPIKey(ctx context.Context, uuid string) (string, error)

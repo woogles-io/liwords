@@ -152,7 +152,6 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 			if numProcessedGames%1000 == 0 {
 				log.Info().Msgf("processed %d games...", numProcessedGames)
 			}
-			gs.Unload(ctx, uuid)
 			if fulfilled {
 				return true, nil
 			}

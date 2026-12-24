@@ -1,7 +1,8 @@
 package game
 
-// What the cache does when a save fails. Added while splitting PR #1975; see
-// docs/mikado/pr1975_split.md.
+// A save that commits but reports failure. Added while splitting PR #1975
+// (docs/mikado/pr1975_split.md), for the game cache, which is gone; every load
+// reads the database, and this checks that that is enough.
 
 import (
 	"context"
@@ -33,10 +34,11 @@ func (s *lostAckStore) Set(ctx context.Context, g *entity.Game) error {
 	return errors.New("connection reset at commit")
 }
 
-// A game whose save committed but reported failure must not stay cached with
-// its rows staged: every later save would collide with the rows already in
-// game_turns, and the game could never be moved again.
-func TestCacheDropsGameWhenSaveFails(t *testing.T) {
+// After a save that committed but reported failure, the game's next load is
+// the game as committed, not the object with its rows still staged -- whose
+// next save would collide with the rows already in game_turns, so the game
+// could never be moved again.
+func TestLoadAfterLostSaveAck(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
@@ -45,24 +47,22 @@ func TestCacheDropsGameWhenSaveFails(t *testing.T) {
 	const gid = "wJxURccCgSAPivUvj4QdYL"
 	ctx := context.Background()
 	backing := &lostAckStore{DBStore: gstore}
-	cache := NewCache(backing)
 
 	play := func(g *entity.Game, coords, word string) {
 		playWord(t, gstore, g, coords, word)
 	}
 
-	g, err := cache.Get(ctx, gid)
+	g, err := backing.Get(ctx, gid)
 	is.NoErr(err)
-	is.True(!g.IsCorrespondence()) // the precondition: this game is cached
 
 	backing.fail = true
 	play(g, "8E", "AGUE")
-	is.True(cache.Set(ctx, g) != nil)
+	is.True(backing.Set(ctx, g) != nil)
 	backing.fail = false
 
 	// The next request must get the game as committed, not the object whose
 	// rows are still staged.
-	g2, err := cache.Get(ctx, gid)
+	g2, err := backing.Get(ctx, gid)
 	is.NoErr(err)
 	is.True(g2 != g)
 	is.Equal(len(g2.PendingTurns()), 0)
@@ -70,7 +70,7 @@ func TestCacheDropsGameWhenSaveFails(t *testing.T) {
 
 	// And it can still be played.
 	play(g2, "E8", "AVE")
-	is.NoErr(cache.Set(ctx, g2))
+	is.NoErr(backing.Set(ctx, g2))
 	turns, err := gstore.GetTurns(ctx, gid)
 	is.NoErr(err)
 	is.Equal(len(turns), len(g2.History().Events))

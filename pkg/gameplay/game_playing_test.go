@@ -29,27 +29,6 @@ func ctxForTests() context.Context {
 	return ctx
 }
 
-// func gameStore(userStore pkguser.Store) (*config.Config, *game.Cache) {
-// 	cfg := DefaultConfig
-// 	cfg.DBConnDSN = common.TestingPostgresConnDSN(pkg)
-
-// 	tmp, err := game.NewDBStore(&cfg, userStore)
-// 	if err != nil {
-// 		log.Fatal().Err(err).Msg("error")
-// 	}
-// 	gameStore := game.NewCache(tmp)
-// 	return &cfg, gameStore
-// }
-
-// func tournamentStore(cfg *config.Config, gs *game.Cache) tournament.TournamentStore {
-// 	tmp, err := ts.NewDBStore(cfg, gs)
-// 	if err != nil {
-// 		log.Fatal().Err(err).Msg("error")
-// 	}
-// 	tournamentStore := ts.NewCache(tmp)
-// 	return tournamentStore
-// }
-
 type evtConsumer struct {
 	evts []*entity.EventWrapper
 	ch   chan *entity.EventWrapper
@@ -393,8 +372,6 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 
 	//  "mina" HastyBot waits a while before challenging this very plausible word.
 	gs.nower.Sleep(7620)
-	// unload the game to simulate a restart
-	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
 
 	entGame, err = gameplay.HandleEvent(ctx, gs.stores,
 		"qUQkST8CendYA3baHNoPjk", &pb.ClientGameplayEvent{
@@ -408,8 +385,6 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
 
 	gs.nower.Sleep(1000)
-	// unload the game to simulate a restart
-	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
 
 	cge2 := &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
@@ -423,8 +398,6 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	gs.g = entGame
 	is.Equal(gs.g.Playing(), macondopb.PlayState_PLAYING)
 	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
-	// unload the game to simulate a restart
-	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
 
 	cge3 := &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
@@ -438,9 +411,6 @@ func TestEndOfGameChallengeBadWord(t *testing.T) {
 	gs.g = entGame
 	is.Equal(gs.g.Playing(), macondopb.PlayState_PLAYING)
 	is.Equal(gs.g.History().PlayState, macondopb.PlayState_PLAYING)
-
-	// unload the game to simulate a restart
-	gs.stores.GameStore.Unload(ctx, gs.g.GameID())
 
 	cge4 := &pb.ClientGameplayEvent{
 		Type:           pb.ClientGameplayEvent_TILE_PLACEMENT,
