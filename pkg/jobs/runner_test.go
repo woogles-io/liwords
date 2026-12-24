@@ -698,7 +698,9 @@ func TestSpans(t *testing.T) {
 
 	polls := map[trace.SpanID]bool{}
 	var runs []sdktrace.ReadOnlySpan
-	eventually(t, time.Second, "three job.run spans", func() bool {
+	// A run can end before the poll that claimed it does, so this also waits
+	// for the polls the runs link to.
+	eventually(t, time.Second, "three job.run spans and their polls", func() bool {
 		runs = runs[:0]
 		for _, s := range rec.Ended() {
 			switch s.Name() {
@@ -708,7 +710,15 @@ func TestSpans(t *testing.T) {
 				runs = append(runs, s)
 			}
 		}
-		return len(runs) == 3
+		if len(runs) != 3 {
+			return false
+		}
+		for _, s := range runs {
+			if len(s.Links()) == 1 && !polls[s.Links()[0].SpanContext.SpanID()] {
+				return false
+			}
+		}
+		return true
 	})
 
 	outcomes := map[string]int{}
