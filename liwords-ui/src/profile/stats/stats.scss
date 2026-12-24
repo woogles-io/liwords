@@ -20,6 +20,13 @@
   .mantine-Switch-input:not(:checked) + .mantine-Switch-track {
     background-color: m($gray-subtle);
   }
+  .aggregate-note {
+    width: 100%;
+    margin: 9px 0;
+    text-align: center;
+    font-size: 14px;
+    color: m($gray-medium);
+  }
   .stats-note {
     margin: 9px;
     color: m($gray-medium);

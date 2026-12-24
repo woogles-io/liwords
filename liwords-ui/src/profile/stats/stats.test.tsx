@@ -13,11 +13,14 @@ import React from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import {
+  PoolSummarySchema,
   RatingLineSchema,
   RecordSchema,
   StatsService,
+  Window,
 } from "../../gen/api/proto/stats_service/stats_service_pb";
 import { RatingChange } from "../../gameroom/rating_change";
+import { AggregateStatsCard } from "./aggregate_stats";
 import { recordText, scoreText, signed, winPercent } from "./format";
 import { HeadToHeadCard } from "./head_to_head";
 import { mergeLines } from "./rating_chart";
@@ -126,6 +129,29 @@ describe("RatingChange", () => {
     fireEvent.click(screen.getByText("Show rating change"));
     await screen.findByText("slow down");
     expect(getGameRatingChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("AggregateStatsCard", () => {
+  const pool = (name: string, games: number) =>
+    create(PoolSummarySchema, { pool: name, record: { games } });
+  const text = (pools: ReturnType<typeof pool>[], statsWindow: Window) =>
+    show(
+      <AggregateStatsCard pools={pools} statsWindow={statsWindow} />,
+      () => {},
+    ).container.querySelector(".aggregate-stats")?.textContent;
+
+  it("says that the totals are of each rating's last games", () => {
+    const two = [
+      pool("CSW19.classic.rapid", 100),
+      pool("NWL18.classic.blitz", 65),
+    ];
+    expect(text(two, Window.LAST_100)).toMatch(
+      /^165games played.*Last 100 games of each rating below, added up$/,
+    );
+    expect(text(two, Window.LAST_500)).toContain("Last 500 games of each");
+    expect(text(two, Window.ALL_TIME)).toMatch(/All rated games$/);
+    expect(text(two.slice(0, 1), Window.LAST_100)).toMatch(/Last 100 games$/);
   });
 });
 
