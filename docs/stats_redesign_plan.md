@@ -747,9 +747,8 @@ Each step is one PR unless noted, and each can ship on its own.
    - Puzzle generation finds games without phonies with `gamestats`.
 
    This also closes the stats half of #2074.
-9. **Drop the `games.stats` and `profiles.stats` columns**, once a release
-   with step 8 is live everywhere, with the other slimming drops (mikado
-   step 5). The space comes back at the dump/restore onto RDS.
+9. **Drop the `games.stats` and `profiles.stats` columns:** done (migration
+   202612240005; step 8 went live on 2026-12-24). The space comes back at the dump/restore onto RDS.
 
 The analysis mistake index joins in step 3 or later, as a second export source
 (`analysis_jobs` rows, by `completed_at` watermark). `rating_history` gets
