@@ -160,15 +160,22 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 // tests.
 var maxPuzzleGamePage = 1000
 
+// maxUnreadableInARow is how many games in a row may fail to load before the
+// job stops: then it is not about one bad game, but the database or S3.
+const maxUnreadableInARow = 10
+
 // eachCleanGame calls use with the finished games created between from and to
 // that can have puzzles made from them, newest first, until it returns true
 // (and so does eachCleanGame) or fails. Only games with no phonies are used,
-// and only those count toward req.GameConsiderationLimit.
+// and only those count toward req.GameConsiderationLimit. A game that can't be
+// read is logged and left out.
 func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
 	req *pb.PuzzleGenerationJobRequest, from, to time.Time, lex gamestats.Lexicon,
 	use func(*entity.Game) (bool, error)) (bool, error) {
-	clean, phony := 0, 0
-	defer func() { log.Info().Int("ct", clean).Int("withPhonies", phony).Msg("potential-games") }()
+	clean, phony, unreadable, inARow := 0, 0, 0, 0
+	defer func() {
+		log.Info().Int("ct", clean).Int("withPhonies", phony).Int("unreadable", unreadable).Msg("potential-games")
+	}()
 
 	limit := int(req.GameConsiderationLimit)
 	beforeID := int32(math.MaxInt32)
@@ -185,13 +192,21 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 			beforeID = pg.ID
 			uuid := pg.Uuid.String
 			g, err := gs.Get(ctx, uuid)
-			if err != nil {
-				return false, err
+			ok := false
+			if err == nil {
+				ok, err = noPhonies(g, wgl, lex)
 			}
-			ok, err := noPhonies(g, wgl, lex)
 			if err != nil {
-				return false, err
+				gs.Unload(ctx, uuid)
+				unreadable++
+				inARow++
+				if ctx.Err() != nil || inARow == maxUnreadableInARow {
+					return false, fmt.Errorf("game %s: %w", uuid, err)
+				}
+				log.Err(err).Str("gid", uuid).Msg("puzzle-game-unreadable")
+				continue
 			}
+			inARow = 0
 			done := false
 			if ok {
 				clean++
@@ -217,7 +232,7 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 func noPhonies(g *entity.Game, wgl *wglconfig.Config, lex gamestats.Lexicon) (bool, error) {
 	rows, _, err := gamestats.OfGame(g, wgl, lex)
 	if err != nil {
-		return false, fmt.Errorf("game %s: %w", g.GameID(), err)
+		return false, err
 	}
 	return rows[0].PhoniesPlayed == 0 && rows[1].PhoniesPlayed == 0, nil
 }

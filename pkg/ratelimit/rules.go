@@ -59,12 +59,13 @@ var (
 		IPCeiling: Limit{Rate: 60, Per: time.Minute, Burst: 40},
 		User:      Limit{Rate: 30, Per: time.Minute, Burst: 20},
 	}
-	// Word searches, which can read for over a second each. They need a login.
+	// Word searches. They need a login, and people try one word after another.
+	// Most take a tenth of a second, the slowest about one.
 	wordSearchBucket = bucket{
 		Name:      "word-search",
 		Anon:      Limit{Rate: 2, Per: time.Minute, Burst: 2},
 		IPCeiling: Limit{Rate: 10, Per: time.Minute, Burst: 10},
-		User:      Limit{Rate: 6, Per: time.Minute, Burst: 5},
+		User:      Limit{Rate: 20, Per: time.Minute, Burst: 15},
 	}
 	// Endpoints that send an email. The ceiling leaves room for a class
 	// signing up together.
