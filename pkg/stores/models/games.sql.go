@@ -20,12 +20,12 @@ INSERT INTO games (
     -- ongoing_games is what is read. They are to be dropped.
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
     meta_events, tournament_id, tournament_data, game_request, player_on_turn,
-    league_id, season_id, league_division_id, last_known_racks, started_at
+    league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
     $13, $14, $15, $16, $17,
-    $18, $19, $20, $21, $22
+    $18, $19, $20, $21
 )
 `
 
@@ -51,7 +51,6 @@ type CreateGameParams struct {
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
 	LastKnownRacks   []string
-	StartedAt        pgtype.Timestamptz
 }
 
 func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
@@ -77,7 +76,6 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 		arg.SeasonID,
 		arg.LeagueDivisionID,
 		arg.LastKnownRacks,
-		arg.StartedAt,
 	)
 	return err
 }
@@ -121,8 +119,8 @@ const getGameMetadata = `-- name: GetGameMetadata :one
 SELECT
     g.id, g.uuid, g.type, g.player0_id, g.player1_id,
     -- When the clocks started, in unix milliseconds: a live game's from its
-    -- ongoing row, a finished one's from started_at.
-    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms, g.started_at,
+    -- ongoing row, a finished one's is about created_at.
+    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms,
     g.game_end_reason, g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id,
     g.created_at, g.updated_at, g.game_request,
@@ -152,7 +150,6 @@ type GetGameMetadataRow struct {
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
 	LiveStartedMs    int64
-	StartedAt        pgtype.Timestamptz
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -190,7 +187,6 @@ func (q *Queries) GetGameMetadata(ctx context.Context, uuid pgtype.Text) (GetGam
 		&i.Player0ID,
 		&i.Player1ID,
 		&i.LiveStartedMs,
-		&i.StartedAt,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
@@ -258,7 +254,7 @@ func (q *Queries) GetGamePlayerUpdatedAt(ctx context.Context, arg GetGamePlayerU
 const getGameWithTurns = `-- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
-    g.player0_id, g.player1_id, g.started_at, g.game_end_reason,
+    g.player0_id, g.player1_id, g.game_end_reason,
     g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id, g.type,
     g.game_request, g.league_id, g.season_id, g.league_division_id,
@@ -307,7 +303,6 @@ type GetGameWithTurnsRow struct {
 	Uuid               pgtype.Text
 	Player0ID          pgtype.Int4
 	Player1ID          pgtype.Int4
-	StartedAt          pgtype.Timestamptz
 	GameEndReason      pgtype.Int4
 	WinnerIdx          pgtype.Int4
 	LoserIdx           pgtype.Int4
@@ -371,7 +366,6 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.Uuid,
 		&i.Player0ID,
 		&i.Player1ID,
-		&i.StartedAt,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
@@ -1382,17 +1376,16 @@ UPDATE games SET
     -- release's servers: ongoing_games is what is read. To be dropped.
     timers = $4,
     started = $5,
-    started_at = $6,
-    game_end_reason = $7,
-    winner_idx = $8,
-    loser_idx = $9,
+    game_end_reason = $6,
+    winner_idx = $7,
+    loser_idx = $8,
     -- history (the bytea) is no longer written: a game's history is its turn
     -- rows until it is archived to S3. A live game saved before keeps its
     -- stale bytea, unread, until the column is dropped.
     -- meta_events is not written: a live game's are in its ongoing_games row,
     -- and nothing reads them after the game ends (see GetGameWithTurns).
-    tournament_data = $10,
-    tournament_id = $11,
+    tournament_data = $9,
+    tournament_id = $10,
     -- ready_flag is deliberately absent. It is owned by SetReady, which ORs one
     -- bit per player into it inside a single statement, and this UPDATE is
     -- built from the in-memory game -- which has no ready_flag field, so it had
@@ -1404,13 +1397,13 @@ UPDATE games SET
     -- The rule this is an instance of: a column the database accumulates -- an
     -- OR, an increment, a counter -- must never appear in a whole-row UPDATE
     -- built from in-memory state. One owner or the other, never both.
-    game_request = $12,
-    player_on_turn = $13,
-    league_id = $14,
-    season_id = $15,
-    league_division_id = $16,
-    last_known_racks = $17
-WHERE uuid = $18
+    game_request = $11,
+    player_on_turn = $12,
+    league_id = $13,
+    season_id = $14,
+    league_division_id = $15,
+    last_known_racks = $16
+WHERE uuid = $17
 `
 
 type UpdateGameParams struct {
@@ -1419,7 +1412,6 @@ type UpdateGameParams struct {
 	Player1ID        pgtype.Int4
 	Timers           entity.Timers
 	Started          pgtype.Bool
-	StartedAt        pgtype.Timestamptz
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -1441,7 +1433,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.Player1ID,
 		arg.Timers,
 		arg.Started,
-		arg.StartedAt,
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,

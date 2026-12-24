@@ -204,8 +204,8 @@ func TestLiveStateIsTheOngoingRows(t *testing.T) {
 	is.True(err != nil)
 }
 
-// A finished game's clocks and start are worked out from its events and
-// started_at, and are what they were when it ended.
+// A finished game's clocks are worked out from its events, and are what they
+// were when it ended. It started about when it was created.
 func TestFinishedGameKeepsItsClocks(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
@@ -215,8 +215,6 @@ func TestFinishedGameKeepsItsClocks(t *testing.T) {
 
 	g := createGame(ustore, gstore, "cesar", "mina", 300, is)
 	id := g.GameID()
-	started := g.Timers.TimeStarted
-	is.True(started != 0)
 
 	// The first player spends 40 seconds on a pass; the second loses on time.
 	first := g.PlayerOnTurn()
@@ -245,12 +243,7 @@ func TestFinishedGameKeepsItsClocks(t *testing.T) {
 		is.NoErr(err)
 		is.Equal(md.TimeStarted, wantStart)
 	}
-	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET timers = NULL, started = NULL WHERE uuid = $1`, id)
-	is.NoErr(err)
-	check(started)
-
-	// A game from before the column: its creation stands in.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET started_at = NULL,
+	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET timers = NULL, started = NULL,
 		created_at = to_timestamp(1700000000) WHERE uuid = $1`, id)
 	is.NoErr(err)
 	check(1700000000_000)

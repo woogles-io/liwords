@@ -277,7 +277,6 @@ type Game struct {
 	LeagueDivisionID pgtype.UUID
 	HistoryS3Key     pgtype.Text
 	LastKnownRacks   []string
-	StartedAt        pgtype.Timestamptz
 }
 
 type GameComment struct {
