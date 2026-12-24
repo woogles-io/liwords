@@ -10,10 +10,6 @@ sql:
       overrides:
       - db_type: "uuid"
         go_type: "github.com/google/uuid.UUID"
-      - column: "games.timers"
-        go_type:
-          import: "github.com/woogles-io/liwords/pkg/entity"
-          type: "Timers"
       - column: "ongoing_games.timers"
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
@@ -22,10 +18,6 @@ sql:
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
           type: "TournamentData"
-      - column: "games.meta_events"
-        go_type:
-          import: "github.com/woogles-io/liwords/pkg/entity"
-          type: "MetaEventData"
       - column: "games.game_request"
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
