@@ -159,7 +159,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 **RemoveGameCache branch: done.** Writers hold a Postgres advisory lock (`pkg/stores/game/lock.go`, `tx.go`), shutdown drains in-flight work (`cmd/liwords-api/shutdown.go`), and the `Cache` wrapper is gone (2026-12-24): `stores.GameStore` is the `*game.DBStore`. Its one real cache, a five-second per-server copy of the site-wide active games listing, lives in `DBStore.ListActive` (`active_list.go`); a game that ends expires it. The tournament cache went on 2026-11-10. The remaining in-process caches are of slow or external reads (`pkg/statsservice`, `pkg/crosstables`, `pkg/broadcasts`, Patreon).
 
 **MakeDBFaster: what is left (2026-12-24).**
-1. `games.stats` and `profiles.stats`: unused since the stats API (#2507); drop them -- after checking ClickHouse holds everything the plan says it must (every system version, every date range).
+1. `games.stats` and `profiles.stats`: dropped (migration 202612240005). Unused since #2507. Checked first: ClickHouse has at least as many games as `profiles.stats` counted, in every rating.
 2. The live-game columns on `games` (`timers`, `player_on_turn`, `ready_flag`, `started`, `meta_events`): live games keep them in `ongoing_games`; the readers of finished games (end time from `timers`, among others) need auditing first. `last_known_racks` stays while finished games are read from their rows before archiving.
 3. The space comes back only when the table is rewritten: the planned dump and restore onto RDS.
 
@@ -228,7 +228,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
     - `games.quickdata`: done. Reads stopped in #2496, writes in #2499, dropped in #2502 (migration 202612240001).
     - `games.history`: reads stopped in #2502 (no check against it, no fallback to it; an S3 failure is an error). Writes stopped in #2503; bot-vs-bot puzzle generation (`CreateRaw`, the only games stored as the bytea alone) is commented out until it archives its games to S3. Turn rows are written in binary only from #2503 (`game_turns.event` nullable; drop it once no row has only it). Dropped in #2508 (migration 202612240003), after a full check that every DB key has its S3 object. Each step deployed alone: migrations run while the previous servers still serve.
     - `game_turns.event` (the protojson copy): not written since #2503; the last rows with only it were given their binary copy on 2026-12-23, readers stopped reading it in #2508, and migration 202612240004 drops it and makes `event_bin` NOT NULL.
-    - `games.stats` (and `profiles.stats`): unused since the stats API; drop them.
+    - `games.stats` (and `profiles.stats`): unused since the stats API (#2507), dropped (migration 202612240005).
 
 ### Phase 6: Deprecate GameDocument + retire cwgame
 14. **MoveGameHistoryProto** → `api/proto/ipc/game_history.proto`, regenerate Go+TS. Macondo still in `go.mod`; existing imports unchanged.
