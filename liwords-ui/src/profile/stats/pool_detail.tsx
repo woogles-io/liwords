@@ -208,12 +208,9 @@ const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
             "Average spread",
             signed((s?.averageScore ?? 0) - (s?.averageOpponentScore ?? 0), 1),
           ],
-          ["Points per turn", s?.averageTurn.toFixed(1)],
+          ["Average turn", s?.averageTurn.toFixed(1)],
           ...(plays
-            ? ([
-                ["Points per play", plays.averagePlay.toFixed(1)],
-                ["Opening play", plays.averageOpening.toFixed(1)],
-              ] as Row[])
+            ? ([["Opening play", plays.averageOpening.toFixed(1)]] as Row[])
             : []),
           ["Tiles per game", stats.tilesPerGame.toFixed(1)],
           ["Blanks per game", stats.blanksPerGame.toFixed(2)],
