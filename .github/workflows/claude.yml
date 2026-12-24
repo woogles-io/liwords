@@ -1,0 +1,30 @@
+name: Claude Code
+
+# Comment "@claude <request>" on an issue or pull request to have Claude work on it.
+# The action only runs for people with write access to this repository.
+# Needs the Claude GitHub App (https://github.com/apps/claude) and the
+# CLAUDE_CODE_OAUTH_TOKEN secret (from `claude setup-token`).
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+
+jobs:
+  claude:
+    if: contains(github.event.comment.body, '@claude')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read # lets Claude read CI results on PRs
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
