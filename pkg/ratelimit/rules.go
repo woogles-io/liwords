@@ -108,6 +108,7 @@ var procedureBuckets = map[string][]bucket{
 	"/crosstables_service.CrossTablesService/ListAnnotatedGames": {crossTablesBucket},
 	"/stats_service.StatsService/GetPlayerSummary":               {statsBucket},
 	"/stats_service.StatsService/GetPlayerStats":                 {statsBucket},
+	"/stats_service.StatsService/GetPlayerStatsList":             {statsBucket},
 	"/stats_service.StatsService/GetPlayerTrends":                {statsBucket},
 	"/stats_service.StatsService/GetRatingHistory":               {statsBucket},
 	"/stats_service.StatsService/GetHeadToHead":                  {statsBucket},

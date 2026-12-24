@@ -605,6 +605,7 @@ Rated games only.
 | `GetPlayerSummary` | each rating's numbers, for the profile's cards, and the totals of all games | the cards' all time only |
 | `GetPlayerStats` | one rating's stats: top games and plays, highlights, results, scoring, bingos, challenges, time | all time only |
 | `GetRatingHistory` | the points of each rating system's line, the newest first, with its peak and when it went live | no |
+| `GetPlayerStatsList` | more of the top games, top plays or latest long bingos, 25 at a time, up to 500 | all time only |
 | `GetPlayerTrends` | a rating's numbers by month | yes |
 | `GetHeadToHead` | the record between two players, by rating, and the latest games | yes |
 | `GetOpponents` | the most played opponents, and the best and worst records | yes |

@@ -1,10 +1,11 @@
 import React, { useState } from "react";
 import { Link } from "react-router";
-import { Loader, Switch } from "@mantine/core";
-import { useQuery } from "@connectrpc/connect-query";
+import { Button, Loader, Switch } from "@mantine/core";
+import { useInfiniteQuery, useQuery } from "@connectrpc/connect-query";
 import moment from "moment";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import {
+  StatsList,
   Window,
   type GameRef,
   type OpponentRecord,
@@ -15,6 +16,7 @@ import {
 import {
   getOpponents,
   getPlayerStats,
+  getPlayerStatsList,
   getPlayerTrends,
   getRatingHistory,
 } from "../../gen/api/proto/stats_service/stats_service-StatsService_connectquery";
@@ -74,9 +76,11 @@ const PlayLink = ({ play }: { play: PlayRef }) => (
 const TopList = ({
   title,
   items,
+  children,
 }: {
   title: string;
   items: React.ReactNode[];
+  children?: React.ReactNode;
 }) =>
   items.length ? (
     <div className="stat-group">
@@ -86,13 +90,99 @@ const TopList = ({
           <li key={i}>{item}</li>
         ))}
       </ol>
+      {children}
     </div>
   ) : null;
+
+// The games a card's details are about.
+type Games = {
+  username: string;
+  pool: string;
+  window: Window;
+  humansOnly: boolean;
+};
+
+const listStep = 5;
+
+// A list whose first few came with the stats, and that can go on. More of it
+// is fetched than is shown at a time, so most clicks need no request.
+const LongList = ({
+  title,
+  games,
+  list,
+  first,
+  total,
+}: {
+  title: string;
+  games: Games;
+  list: StatsList;
+  first: (GameRef | PlayRef)[];
+  total: number;
+}) => {
+  const [shown, setShown] = useState(listStep);
+  const { data, error, isFetching, hasNextPage, fetchNextPage, refetch } =
+    useInfiniteQuery(
+      getPlayerStatsList,
+      { ...games, list, offset: first.length },
+      {
+        ...statsQueryOptions,
+        enabled: shown > listStep, // once asked for
+        pageParamKey: "offset",
+        getNextPageParam: (last) => last.nextOffset || undefined,
+      },
+    );
+  const items = new Map<string, React.ReactNode>();
+  for (const item of [
+    ...first,
+    ...(data?.pages.flatMap((p) => [...p.games, ...p.plays]) ?? []),
+  ]) {
+    if ("word" in item) {
+      items.set(`${item.gameId}-${item.turnNumber}`, <PlayLink play={item} />);
+    } else {
+      items.set(item.gameId, <GameLink game={item} />);
+    }
+  }
+  const more =
+    items.size > shown || (data ? hasNextPage : total > first.length);
+  const showMore = () => {
+    if (error) {
+      // The last click's are still to come.
+      if (data) fetchNextPage();
+      else refetch();
+      return;
+    }
+    const next = shown + listStep;
+    setShown(next);
+    if (data && hasNextPage && items.size < next) fetchNextPage();
+  };
+  return (
+    <TopList title={title} items={[...items.values()].slice(0, shown)}>
+      {error && <p className="stats-note">{connectErrorMessage(error)}</p>}
+      {more && (
+        <Button
+          variant="default"
+          size="xs"
+          loading={isFetching}
+          onClick={showMore}
+          aria-label={`Load more: ${title}`}
+        >
+          Load more
+        </Button>
+      )}
+    </TopList>
+  );
+};
 
 const withRecord = (r: PlayerStatsResponse["goingFirst"]) =>
   r?.games ? `${winPercent(r)} (${recordText(r)})` : "–";
 
-const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
+const Numbers = ({
+  stats,
+  games: which,
+}: {
+  stats: PlayerStatsResponse;
+  games: Games;
+}) => {
   const s = stats.summary;
   const games = s?.record?.games ?? 0;
   const { plays, time } = stats;
@@ -153,25 +243,28 @@ const Numbers = ({ stats }: { stats: PlayerStatsResponse }) => {
   }
   return (
     <div className="stat-groups">
-      <TopList
+      <LongList
         title="Top games"
-        items={stats.topGames.map((g) => (
-          <GameLink game={g} key={g.gameId} />
-        ))}
+        games={which}
+        list={StatsList.TOP_GAMES}
+        first={stats.topGames}
+        total={games}
       />
       {plays && (
         <div className="stat-group-stack">
-          <TopList
+          <LongList
             title="Top plays"
-            items={plays.topPlays.map((p) => (
-              <PlayLink play={p} key={`${p.gameId}-${p.turnNumber}`} />
-            ))}
+            games={which}
+            list={StatsList.TOP_PLAYS}
+            first={plays.topPlays}
+            total={plays.plays}
           />
-          <TopList
+          <LongList
             title="Latest bingos of 9 letters or more"
-            items={plays.latestLongBingos.map((p) => (
-              <PlayLink play={p} key={`${p.gameId}-${p.turnNumber}`} />
-            ))}
+            games={which}
+            list={StatsList.LATEST_LONG_BINGOS}
+            first={plays.latestLongBingos}
+            total={plays.bingosOf9Plus}
           />
         </div>
       )}
@@ -425,11 +518,8 @@ export const PoolDetail = ({
     { username, pool },
     statsQueryOptions,
   );
-  const stats = useQuery(
-    getPlayerStats,
-    { username, pool, window: statsWindow, humansOnly },
-    statsQueryOptions,
-  );
+  const games = { username, pool, window: statsWindow, humansOnly };
+  const stats = useQuery(getPlayerStats, games, statsQueryOptions);
   return (
     <div className="pool-detail">
       <h3>
@@ -453,7 +543,11 @@ export const PoolDetail = ({
       )}
       {stats.data &&
         (stats.data.summary?.record?.games ? (
-          <Numbers stats={stats.data} />
+          <Numbers
+            stats={stats.data}
+            games={games}
+            key={`${pool} ${statsWindow} ${humansOnly}`}
+          />
         ) : (
           <p className="stats-note">No such games yet.</p>
         ))}

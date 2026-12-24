@@ -123,7 +123,11 @@
       list-style: none;
     }
     ol {
-      padding-left: 1.5em;
+      padding-left: 2em;
+    }
+    ol ~ button {
+      // base.scss gives buttons side margins.
+      margin: 9px 0 0;
     }
     dl > div {
       display: flex;

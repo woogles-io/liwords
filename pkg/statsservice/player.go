@@ -186,27 +186,14 @@ func (s *Service) summary(ctx context.Context, p *subject, last int) (*pb.Player
 
 func (s *Service) GetPlayerStats(ctx context.Context, r *connect.Request[pb.PlayerStatsRequest],
 ) (*connect.Response[pb.PlayerStatsResponse], error) {
-	allTime := r.Msg.Window == pb.Window_ALL_TIME
-	if allTime {
-		if err := s.login(ctx); err != nil {
-			return nil, err
-		}
-	}
-	if r.Msg.Pool == "" {
-		return nil, apiserver.InvalidArg("a pool is needed")
-	}
-	if err := checkPool(r.Msg.Pool); err != nil {
-		return nil, err
-	}
-	p, err := s.subject(ctx, r.Msg.Username)
+	w, err := s.window(ctx, r.Msg)
 	if err != nil {
 		return nil, err
 	}
-	w := games{p: p, pool: r.Msg.Pool, humansOnly: r.Msg.HumansOnly, last: lastGames(r.Msg.Window)}
 	compute := func(ctx context.Context) (*pb.PlayerStatsResponse, error) { return s.stats(ctx, w) }
 	var resp *pb.PlayerStatsResponse
-	if allTime {
-		resp, err = cached(ctx, s, s.allTime, cacheKey("stats", p.id, p.since.Unix(), w.pool, w.humansOnly), compute)
+	if w.last == 0 {
+		resp, err = cached(ctx, s, s.allTime, cacheKey("stats", w.p.id, w.p.since.Unix(), w.pool, w.humansOnly), compute)
 	} else {
 		resp, err = compute(ctx)
 	}
@@ -222,6 +209,44 @@ type games struct {
 	pool       string
 	humansOnly bool
 	last       int // only this many, the latest; 0 for all
+}
+
+// window finds the games a request is about, if the viewer may see them.
+func (s *Service) window(ctx context.Context, r interface {
+	GetUsername() string
+	GetPool() string
+	GetWindow() pb.Window
+	GetHumansOnly() bool
+}) (games, error) {
+	if r.GetWindow() == pb.Window_ALL_TIME {
+		if err := s.login(ctx); err != nil {
+			return games{}, err
+		}
+	}
+	if r.GetPool() == "" {
+		return games{}, apiserver.InvalidArg("a pool is needed")
+	}
+	if err := checkPool(r.GetPool()); err != nil {
+		return games{}, err
+	}
+	p, err := s.subject(ctx, r.GetUsername())
+	if err != nil {
+		return games{}, err
+	}
+	return games{p: p, pool: r.GetPool(), humansOnly: r.GetHumansOnly(), last: lastGames(r.GetWindow())}, nil
+}
+
+// tooMany is whether they are too many to go through move by move, or in
+// order: a bot has millions.
+func (g games) tooMany() bool { return g.last == 0 && g.p.user.IsBot }
+
+// plays is what to select the games' plays from, with its arguments. A play
+// counts if it wasn't a phony. In a lexicon whose word list is gone, nobody
+// knows, and it counts.
+func (g games) plays() (string, []any) {
+	in, args := g.from("ended_at, game_uuid")
+	return `turns FINAL WHERE user_id = ? AND ended_at > ? AND kind = 'play' AND NOT ifNull(phony, false)
+		AND (ended_at, game_uuid) IN ` + in, append([]any{g.p.id, g.p.since}, args...)
 }
 
 // from is a subquery of the games' player_games rows, with its arguments.
@@ -332,9 +357,7 @@ func (s *Service) stats(ctx context.Context, w games) (*pb.PlayerStatsResponse, 
 	if err := s.highlights(ctx, w, resp); err != nil {
 		return nil, failed(ctx, "highlights", err)
 	}
-	// A bot has millions of games: too many to go through move by move, or
-	// in order.
-	if w.last == 0 && w.p.user.IsBot {
+	if w.tooMany() {
 		return resp, nil
 	}
 	if err := s.streaks(ctx, w, resp); err != nil {
@@ -354,13 +377,11 @@ func (s *Service) stats(ctx context.Context, w games) (*pb.PlayerStatsResponse, 
 
 // highlights finds the games worth linking to.
 func (s *Service) highlights(ctx context.Context, w games, resp *pb.PlayerStatsResponse) error {
-	from, args := w.from("*, " + realScore + " AS real_score")
-	var top []gameRow
-	if err := s.ch.Select(ctx, &top, `SELECT `+gameColumns+` FROM `+from+`
-		WHERE real_score ORDER BY score DESC, ended_at LIMIT 5`, args...); err != nil {
+	top, err := s.topGames(ctx, w, firstOfList, 0)
+	if err != nil {
 		return err
 	}
-	from, args = w.from("*")
+	from, args := w.from("*")
 	var back []struct {
 		gameRow
 		MaxDeficit int16 `ch:"max_deficit"`
@@ -504,12 +525,7 @@ const playTuple = `(word, score, game_uuid, ended_at, turn_idx)`
 
 // plays goes through the games move by move.
 func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
-	in, inArgs := w.from("ended_at, game_uuid")
-	// A play counts if it wasn't a phony. In a lexicon whose word list is
-	// gone, nobody knows, and it counts.
-	from := `turns FINAL WHERE user_id = ? AND ended_at > ? AND kind = 'play' AND NOT ifNull(phony, false)
-		AND (ended_at, game_uuid) IN ` + in
-	args := append([]any{w.p.id, w.p.since}, inArgs...)
+	from, args := w.plays()
 	var rows []struct {
 		Plays         uint64  `ch:"plays"`
 		AveragePlay   float64 `ch:"average_play"`
@@ -552,26 +568,14 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 		EndedAt  time.Time `ch:"ended_at"`
 		TurnIdx  uint16    `ch:"turn_idx"`
 	}
-	// The lists need a sort; the single plays are all picked in one pass.
-	if err := s.ch.Select(ctx, &picks, `
-		SELECT 'top' AS what, word, score, game_uuid, ended_at, turn_idx
-		FROM `+from+` ORDER BY score DESC, ended_at LIMIT 5`, args...); err != nil {
+	var err error
+	if out.TopPlays, err = s.playList(ctx, w, pb.StatsList_TOP_PLAYS, firstOfList, 0); err != nil {
 		return nil, err
 	}
-	for _, p := range picks {
-		out.TopPlays = append(out.TopPlays, playRef(p.Word, p.Score, p.GameUUID, p.EndedAt, p.TurnIdx))
-	}
-	picks = nil
-	if err := s.ch.Select(ctx, &picks, `
-		SELECT 'long' AS what, word, score, game_uuid, ended_at, turn_idx
-		FROM `+from+` AND is_bingo AND word_len >= 9
-		ORDER BY ended_at DESC, game_uuid DESC, turn_idx DESC LIMIT 5`, args...); err != nil {
+	if out.LatestLongBingos, err = s.playList(ctx, w, pb.StatsList_LATEST_LONG_BINGOS, firstOfList, 0); err != nil {
 		return nil, err
 	}
-	for _, p := range picks {
-		out.LatestLongBingos = append(out.LatestLongBingos, playRef(p.Word, p.Score, p.GameUUID, p.EndedAt, p.TurnIdx))
-	}
-	picks = nil
+	// The single plays are all picked in one pass.
 	if err := s.ch.Select(ctx, &picks, `
 		SELECT pick.1 AS what, pick.2.1 AS word, pick.2.2 AS score, pick.2.3 AS game_uuid,
 		       pick.2.4 AS ended_at, pick.2.5 AS turn_idx
@@ -611,6 +615,7 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 
 	// A streak is numbered by how many of the game's turns before it weren't
 	// bingos: other plays, phonies, exchanges, passes and lost turns.
+	in, _ := w.from("ended_at, game_uuid")
 	var runs []struct {
 		GameUUID string    `ch:"game_uuid"`
 		EndedAt  time.Time `ch:"ended_at"`
@@ -646,6 +651,121 @@ func (s *Service) plays(ctx context.Context, w games) (*pb.PlayStats, error) {
 func playRef(word string, score int16, game string, ended time.Time, turn uint16) *pb.PlayRef {
 	return &pb.PlayRef{GameId: game, Word: word, Score: int32(score),
 		EndedAt: timestamppb.New(ended), TurnNumber: int32(turn) + 1}
+}
+
+const (
+	firstOfList = 5  // how much of a list comes with the stats
+	listPage    = 25 // how much more of it at a time
+	listEnd     = 500
+)
+
+func (s *Service) GetPlayerStatsList(ctx context.Context, r *connect.Request[pb.PlayerStatsListRequest],
+) (*connect.Response[pb.PlayerStatsListResponse], error) {
+	w, err := s.window(ctx, r.Msg)
+	if err != nil {
+		return nil, err
+	}
+	list, offset := r.Msg.List, int(r.Msg.Offset)
+	if _, ok := pb.StatsList_name[int32(list)]; !ok {
+		return nil, apiserver.InvalidArg("no such list")
+	}
+	if offset < 0 || offset >= listEnd {
+		return nil, apiserver.InvalidArg("the offset is out of range")
+	}
+	if list != pb.StatsList_TOP_GAMES && w.tooMany() {
+		return nil, apiserver.InvalidArg("too many games to go through play by play")
+	}
+	compute := func(ctx context.Context) (*pb.PlayerStatsListResponse, error) {
+		return s.statsList(ctx, w, list, offset)
+	}
+	var resp *pb.PlayerStatsListResponse
+	if w.last == 0 {
+		resp, err = cached(ctx, s, s.allTime, cacheKey("stats-list", w.p.id, w.p.since.Unix(), w.pool, w.humansOnly,
+			int32(list), offset), compute)
+	} else {
+		resp, err = compute(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func (s *Service) statsList(ctx context.Context, w games, list pb.StatsList, offset int) (*pb.PlayerStatsListResponse, error) {
+	release, err := s.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	resp := &pb.PlayerStatsListResponse{}
+	size := min(listPage, listEnd-offset)
+	n := 0
+	// One more than the page tells whether there is another.
+	if list == pb.StatsList_TOP_GAMES {
+		rows, err := s.topGames(ctx, w, size+1, offset)
+		if err != nil {
+			return nil, failed(ctx, "stats-list", err)
+		}
+		n = len(rows)
+		rows = rows[:min(n, size)]
+		var ids []uint32
+		for i := range rows {
+			ids = append(ids, rows[i].OpponentID)
+		}
+		names, err := s.players(ctx, ids...)
+		if err != nil {
+			return nil, failed(ctx, "stats-list-players", err)
+		}
+		for i := range rows {
+			resp.Games = append(resp.Games, rows[i].proto(names))
+		}
+	} else {
+		plays, err := s.playList(ctx, w, list, size+1, offset)
+		if err != nil {
+			return nil, failed(ctx, "stats-list", err)
+		}
+		n = len(plays)
+		resp.Plays = plays[:min(n, size)]
+	}
+	if n > size && offset+size < listEnd {
+		resp.NextOffset = int32(offset + size)
+	}
+	return resp, nil
+}
+
+// topGames are the games with the highest scores.
+func (s *Service) topGames(ctx context.Context, w games, limit, offset int) ([]gameRow, error) {
+	from, args := w.from("*, " + realScore + " AS real_score")
+	var rows []gameRow
+	err := s.ch.Select(ctx, &rows, `SELECT `+gameColumns+` FROM `+from+`
+		WHERE real_score ORDER BY score DESC, ended_at, game_uuid LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	return rows, err
+}
+
+// playList is part of one of the lists of plays.
+func (s *Service) playList(ctx context.Context, w games, list pb.StatsList, limit, offset int) ([]*pb.PlayRef, error) {
+	from, args := w.plays()
+	by := ` ORDER BY score DESC, ended_at, game_uuid, turn_idx`
+	if list == pb.StatsList_LATEST_LONG_BINGOS {
+		by = ` AND is_bingo AND word_len >= 9 ORDER BY ended_at DESC, game_uuid DESC, turn_idx DESC`
+	}
+	var rows []struct {
+		Word     string    `ch:"word"`
+		Score    int16     `ch:"score"`
+		GameUUID string    `ch:"game_uuid"`
+		EndedAt  time.Time `ch:"ended_at"`
+		TurnIdx  uint16    `ch:"turn_idx"`
+	}
+	if err := s.ch.Select(ctx, &rows, `SELECT word, score, game_uuid, ended_at, turn_idx FROM `+from+by+
+		` LIMIT ? OFFSET ?`, append(args, limit, offset)...); err != nil {
+		return nil, err
+	}
+	var out []*pb.PlayRef
+	for _, p := range rows {
+		out = append(out, playRef(p.Word, p.Score, p.GameUUID, p.EndedAt, p.TurnIdx))
+	}
+	return out, nil
 }
 
 func (s *Service) GetPlayerTrends(ctx context.Context, r *connect.Request[pb.PlayerTrendsRequest],

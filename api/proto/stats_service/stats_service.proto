@@ -185,6 +185,30 @@ message PlayStats {
   repeated PlayRef latest_long_bingos = 19;
 }
 
+// The lists of PlayerStatsResponse that go on past their first five.
+enum StatsList {
+  TOP_GAMES = 0;
+  TOP_PLAYS = 1;
+  LATEST_LONG_BINGOS = 2;
+}
+
+message PlayerStatsListRequest {
+  string username = 1;
+  string pool = 2;
+  Window window = 3;
+  bool humans_only = 4;
+  StatsList list = 5;
+  int32 offset = 6; // how many to skip: 5 to go on from PlayerStatsResponse
+}
+
+// Up to 25, in the same order as PlayerStatsResponse. A game that ends between
+// two requests can move the rest down, so one can come twice.
+message PlayerStatsListResponse {
+  repeated GameRef games = 1; // for TOP_GAMES
+  repeated PlayRef plays = 2; // for the others
+  int32 next_offset = 3;      // 0 if there are no more
+}
+
 message PlayerTrendsRequest {
   string username = 1;
   string pool = 2;
@@ -359,6 +383,10 @@ service StatsService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   rpc GetPlayerStats(PlayerStatsRequest) returns (PlayerStatsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+  rpc GetPlayerStatsList(PlayerStatsListRequest)
+      returns (PlayerStatsListResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
   rpc GetPlayerTrends(PlayerTrendsRequest) returns (PlayerTrendsResponse) {

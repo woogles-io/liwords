@@ -8,14 +8,16 @@ import {
 import { TransportProvider } from "@connectrpc/connect-query";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import {
   RatingLineSchema,
   RecordSchema,
+  StatsList,
   StatsService,
+  Window,
   TotalsSchema,
   type Totals,
 } from "../../gen/api/proto/stats_service/stats_service_pb";
@@ -24,6 +26,7 @@ import { AggregateStatsCard } from "./aggregate_stats";
 import { recordText, scoreText, signed, winPercent } from "./format";
 import { HeadToHeadCard } from "./head_to_head";
 import { mergeLines } from "./rating_chart";
+import { PoolDetail } from "./pool_detail";
 import { WordSearchCard } from "./word_search";
 
 const show = (ui: React.ReactNode, routes: (r: ConnectRouter) => void) =>
@@ -198,6 +201,71 @@ describe("HeadToHeadCard", () => {
     expect(screen.queryByText("Bob vs. cat")).toBeNull();
     expect(input.value).toBe("");
     expect(screen.queryByLabelText("Clear the search")).toBeNull();
+  });
+});
+
+describe("the lists in the details", () => {
+  const plays = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => ({
+      gameId: `g${from + i}`,
+      word: `WORD${from + i}`,
+      score: 200 - from - i,
+      turnNumber: 1,
+    }));
+
+  it("go on five at a time, fetching more only when needed", async () => {
+    const asked: string[] = [];
+    let fail = true;
+    show(
+      <PoolDetail
+        username="cesar"
+        pool="CSW24.classic.regular"
+        statsWindow={Window.LAST_500}
+        loggedIn={false}
+      />,
+      ({ service }) => {
+        service(StatsService, {
+          getRatingHistory: () => ({}),
+          getPlayerStats: () => ({
+            summary: { record: { games: 5 } },
+            topGames: [{ gameId: "top", score: 500, opponentScore: 300 }],
+            plays: { plays: 33, topPlays: plays(0, 5) },
+          }),
+          getPlayerStatsList: (req) => {
+            asked.push(`${StatsList[req.list]} ${req.window} ${req.offset}`);
+            if (req.offset === 30 && fail) {
+              fail = false;
+              throw new ConnectError("too fast", Code.ResourceExhausted);
+            }
+            // A new game moved the list down by one: g4 comes again.
+            return req.offset === 5
+              ? { plays: plays(4, 29), nextOffset: 30 }
+              : { plays: plays(29, 33) };
+          },
+        });
+      },
+    );
+    const button = () => screen.queryByLabelText("Load more: Top plays");
+    const count = () => screen.queryAllByText(/^WORD/).length;
+    await screen.findByText(/WORD4/);
+    expect(count()).toBe(5);
+    for (const n of [10, 15, 20, 25]) {
+      fireEvent.click(button()!);
+      await waitFor(() => expect(count()).toBe(n));
+      await waitFor(() => expect(button()).not.toHaveAttribute("data-loading"));
+      expect(asked.length).toBe(1);
+    }
+    fireEvent.click(button()!); // 29 are here, and 30 are wanted
+    await screen.findByText(/too fast/);
+    expect(count()).toBe(29);
+    fireEvent.click(button()!);
+    await waitFor(() => expect(count()).toBe(30));
+    fireEvent.click(button()!);
+    await waitFor(() => expect(count()).toBe(33));
+    expect(button()).toBeNull();
+    expect(asked).toEqual(
+      [5, 30, 30].map((o) => `TOP_PLAYS ${Window.LAST_500} ${o}`),
+    );
   });
 });
 

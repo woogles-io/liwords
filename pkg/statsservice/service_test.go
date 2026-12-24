@@ -1,10 +1,12 @@
 package statsservice
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -327,6 +329,83 @@ func TestLatestLongBingos(t *testing.T) {
 	}
 	is.Equal(words, []string{"EEEEEEEEE", "CCCCCCCCCC", "AAAAAAAAA"})
 	is.Equal(resp.Msg.Plays.LatestLongBingos[1].TurnNumber, int32(3))
+}
+
+func TestPlayerStatsList(t *testing.T) {
+	is := is.New(t)
+	e := setup(t)
+	// Many ties, so the order depends on more than the score.
+	for i := range 60 {
+		at := now.Add(-time.Duration(i+1) * time.Hour)
+		g := e.game("alice", "bob", int16(300+i%7), 200, at, nil)
+		e.play("alice", g, at, 0, "AAAAAAAAA", int16(60+i%3), func(t *gamestats.Turn) { t.IsBingo = i%2 == 0 })
+	}
+	first, err := e.s.GetPlayerStats(e.anon, connect.NewRequest(&pb.PlayerStatsRequest{Username: "alice", Pool: pool}))
+	is.NoErr(err)
+	type entry struct {
+		game  string
+		score int32
+		at    time.Time
+	}
+	games := func(gs []*pb.GameRef) (out []entry) {
+		for _, g := range gs {
+			is.Equal(g.Opponent.Username, "bob")
+			out = append(out, entry{g.GameId, g.Score, g.EndedAt.AsTime()})
+		}
+		return
+	}
+	plays := func(ps []*pb.PlayRef) (out []entry) {
+		for _, p := range ps {
+			out = append(out, entry{p.GameId, p.Score, p.EndedAt.AsTime()})
+		}
+		return
+	}
+	byScore := func(a, b entry) int { return cmp.Or(cmp.Compare(b.score, a.score), a.at.Compare(b.at)) }
+	latest := func(a, b entry) int { return b.at.Compare(a.at) }
+	for _, c := range []struct {
+		list  pb.StatsList
+		got   []entry
+		order func(a, b entry) int
+		total int
+		pages int
+	}{
+		{pb.StatsList_TOP_GAMES, games(first.Msg.TopGames), byScore, 60, 3},
+		{pb.StatsList_TOP_PLAYS, plays(first.Msg.Plays.TopPlays), byScore, 60, 3},
+		// 5 and 25 is all of them: there is no empty page after.
+		{pb.StatsList_LATEST_LONG_BINGOS, plays(first.Msg.Plays.LatestLongBingos), latest, 30, 1},
+	} {
+		is.Equal(len(c.got), 5)
+		pages := 0
+		for offset := int32(5); offset > 0; pages++ {
+			resp, err := e.s.GetPlayerStatsList(e.anon, connect.NewRequest(&pb.PlayerStatsListRequest{
+				Username: "alice", Pool: pool, List: c.list, Offset: offset}))
+			is.NoErr(err)
+			c.got = append(append(c.got, games(resp.Msg.Games)...), plays(resp.Msg.Plays)...)
+			offset = resp.Msg.NextOffset
+		}
+		is.Equal(pages, c.pages)
+		is.Equal(len(c.got), c.total)
+		is.True(slices.IsSortedFunc(c.got, c.order))
+		seen := map[string]bool{}
+		for _, g := range c.got {
+			is.True(!seen[g.game])
+			seen[g.game] = true
+		}
+	}
+
+	ask := func(ctx context.Context, r *pb.PlayerStatsListRequest) connect.Code {
+		r.Username, r.Pool = cmp.Or(r.Username, "alice"), pool
+		_, err := e.s.GetPlayerStatsList(ctx, connect.NewRequest(r))
+		if err == nil {
+			return 0
+		}
+		return connect.CodeOf(err)
+	}
+	is.Equal(ask(e.anon, &pb.PlayerStatsListRequest{Window: pb.Window_ALL_TIME}), connect.CodeUnauthenticated)
+	is.Equal(ask(e.ctx, &pb.PlayerStatsListRequest{Window: pb.Window_ALL_TIME, Offset: 5}), connect.Code(0))
+	is.Equal(ask(e.anon, &pb.PlayerStatsListRequest{Offset: -1}), connect.CodeInvalidArgument)
+	is.Equal(ask(e.anon, &pb.PlayerStatsListRequest{Offset: 500}), connect.CodeInvalidArgument)
+	is.Equal(ask(e.anon, &pb.PlayerStatsListRequest{List: 9}), connect.CodeInvalidArgument)
 }
 
 func TestPlayerStats(t *testing.T) {

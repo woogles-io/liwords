@@ -39,6 +39,9 @@ const (
 	// StatsServiceGetPlayerStatsProcedure is the fully-qualified name of the StatsService's
 	// GetPlayerStats RPC.
 	StatsServiceGetPlayerStatsProcedure = "/stats_service.StatsService/GetPlayerStats"
+	// StatsServiceGetPlayerStatsListProcedure is the fully-qualified name of the StatsService's
+	// GetPlayerStatsList RPC.
+	StatsServiceGetPlayerStatsListProcedure = "/stats_service.StatsService/GetPlayerStatsList"
 	// StatsServiceGetPlayerTrendsProcedure is the fully-qualified name of the StatsService's
 	// GetPlayerTrends RPC.
 	StatsServiceGetPlayerTrendsProcedure = "/stats_service.StatsService/GetPlayerTrends"
@@ -65,6 +68,7 @@ const (
 type StatsServiceClient interface {
 	GetPlayerSummary(context.Context, *connect.Request[stats_service.PlayerSummaryRequest]) (*connect.Response[stats_service.PlayerSummaryResponse], error)
 	GetPlayerStats(context.Context, *connect.Request[stats_service.PlayerStatsRequest]) (*connect.Response[stats_service.PlayerStatsResponse], error)
+	GetPlayerStatsList(context.Context, *connect.Request[stats_service.PlayerStatsListRequest]) (*connect.Response[stats_service.PlayerStatsListResponse], error)
 	GetPlayerTrends(context.Context, *connect.Request[stats_service.PlayerTrendsRequest]) (*connect.Response[stats_service.PlayerTrendsResponse], error)
 	GetRatingHistory(context.Context, *connect.Request[stats_service.RatingHistoryRequest]) (*connect.Response[stats_service.RatingHistoryResponse], error)
 	GetHeadToHead(context.Context, *connect.Request[stats_service.HeadToHeadRequest]) (*connect.Response[stats_service.HeadToHeadResponse], error)
@@ -96,6 +100,13 @@ func NewStatsServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+StatsServiceGetPlayerStatsProcedure,
 			connect.WithSchema(statsServiceMethods.ByName("GetPlayerStats")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getPlayerStatsList: connect.NewClient[stats_service.PlayerStatsListRequest, stats_service.PlayerStatsListResponse](
+			httpClient,
+			baseURL+StatsServiceGetPlayerStatsListProcedure,
+			connect.WithSchema(statsServiceMethods.ByName("GetPlayerStatsList")),
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
@@ -155,6 +166,7 @@ func NewStatsServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 type statsServiceClient struct {
 	getPlayerSummary    *connect.Client[stats_service.PlayerSummaryRequest, stats_service.PlayerSummaryResponse]
 	getPlayerStats      *connect.Client[stats_service.PlayerStatsRequest, stats_service.PlayerStatsResponse]
+	getPlayerStatsList  *connect.Client[stats_service.PlayerStatsListRequest, stats_service.PlayerStatsListResponse]
 	getPlayerTrends     *connect.Client[stats_service.PlayerTrendsRequest, stats_service.PlayerTrendsResponse]
 	getRatingHistory    *connect.Client[stats_service.RatingHistoryRequest, stats_service.RatingHistoryResponse]
 	getHeadToHead       *connect.Client[stats_service.HeadToHeadRequest, stats_service.HeadToHeadResponse]
@@ -172,6 +184,11 @@ func (c *statsServiceClient) GetPlayerSummary(ctx context.Context, req *connect.
 // GetPlayerStats calls stats_service.StatsService.GetPlayerStats.
 func (c *statsServiceClient) GetPlayerStats(ctx context.Context, req *connect.Request[stats_service.PlayerStatsRequest]) (*connect.Response[stats_service.PlayerStatsResponse], error) {
 	return c.getPlayerStats.CallUnary(ctx, req)
+}
+
+// GetPlayerStatsList calls stats_service.StatsService.GetPlayerStatsList.
+func (c *statsServiceClient) GetPlayerStatsList(ctx context.Context, req *connect.Request[stats_service.PlayerStatsListRequest]) (*connect.Response[stats_service.PlayerStatsListResponse], error) {
+	return c.getPlayerStatsList.CallUnary(ctx, req)
 }
 
 // GetPlayerTrends calls stats_service.StatsService.GetPlayerTrends.
@@ -213,6 +230,7 @@ func (c *statsServiceClient) GetLeaderboard(ctx context.Context, req *connect.Re
 type StatsServiceHandler interface {
 	GetPlayerSummary(context.Context, *connect.Request[stats_service.PlayerSummaryRequest]) (*connect.Response[stats_service.PlayerSummaryResponse], error)
 	GetPlayerStats(context.Context, *connect.Request[stats_service.PlayerStatsRequest]) (*connect.Response[stats_service.PlayerStatsResponse], error)
+	GetPlayerStatsList(context.Context, *connect.Request[stats_service.PlayerStatsListRequest]) (*connect.Response[stats_service.PlayerStatsListResponse], error)
 	GetPlayerTrends(context.Context, *connect.Request[stats_service.PlayerTrendsRequest]) (*connect.Response[stats_service.PlayerTrendsResponse], error)
 	GetRatingHistory(context.Context, *connect.Request[stats_service.RatingHistoryRequest]) (*connect.Response[stats_service.RatingHistoryResponse], error)
 	GetHeadToHead(context.Context, *connect.Request[stats_service.HeadToHeadRequest]) (*connect.Response[stats_service.HeadToHeadResponse], error)
@@ -240,6 +258,13 @@ func NewStatsServiceHandler(svc StatsServiceHandler, opts ...connect.HandlerOpti
 		StatsServiceGetPlayerStatsProcedure,
 		svc.GetPlayerStats,
 		connect.WithSchema(statsServiceMethods.ByName("GetPlayerStats")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	statsServiceGetPlayerStatsListHandler := connect.NewUnaryHandler(
+		StatsServiceGetPlayerStatsListProcedure,
+		svc.GetPlayerStatsList,
+		connect.WithSchema(statsServiceMethods.ByName("GetPlayerStatsList")),
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
@@ -298,6 +323,8 @@ func NewStatsServiceHandler(svc StatsServiceHandler, opts ...connect.HandlerOpti
 			statsServiceGetPlayerSummaryHandler.ServeHTTP(w, r)
 		case StatsServiceGetPlayerStatsProcedure:
 			statsServiceGetPlayerStatsHandler.ServeHTTP(w, r)
+		case StatsServiceGetPlayerStatsListProcedure:
+			statsServiceGetPlayerStatsListHandler.ServeHTTP(w, r)
 		case StatsServiceGetPlayerTrendsProcedure:
 			statsServiceGetPlayerTrendsHandler.ServeHTTP(w, r)
 		case StatsServiceGetRatingHistoryProcedure:
@@ -327,6 +354,10 @@ func (UnimplementedStatsServiceHandler) GetPlayerSummary(context.Context, *conne
 
 func (UnimplementedStatsServiceHandler) GetPlayerStats(context.Context, *connect.Request[stats_service.PlayerStatsRequest]) (*connect.Response[stats_service.PlayerStatsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("stats_service.StatsService.GetPlayerStats is not implemented"))
+}
+
+func (UnimplementedStatsServiceHandler) GetPlayerStatsList(context.Context, *connect.Request[stats_service.PlayerStatsListRequest]) (*connect.Response[stats_service.PlayerStatsListResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("stats_service.StatsService.GetPlayerStatsList is not implemented"))
 }
 
 func (UnimplementedStatsServiceHandler) GetPlayerTrends(context.Context, *connect.Request[stats_service.PlayerTrendsRequest]) (*connect.Response[stats_service.PlayerTrendsResponse], error) {
