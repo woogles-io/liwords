@@ -13,11 +13,11 @@ import React from "react";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import {
-  PoolSummarySchema,
   RatingLineSchema,
   RecordSchema,
   StatsService,
-  Window,
+  TotalsSchema,
+  type Totals,
 } from "../../gen/api/proto/stats_service/stats_service_pb";
 import { RatingChange } from "../../gameroom/rating_change";
 import { AggregateStatsCard } from "./aggregate_stats";
@@ -133,25 +133,25 @@ describe("RatingChange", () => {
 });
 
 describe("AggregateStatsCard", () => {
-  const pool = (name: string, games: number) =>
-    create(PoolSummarySchema, { pool: name, record: { games } });
-  const text = (pools: ReturnType<typeof pool>[], statsWindow: Window) =>
+  const card = (totals?: Totals) =>
     show(
-      <AggregateStatsCard pools={pools} statsWindow={statsWindow} />,
+      <AggregateStatsCard totals={totals} />,
       () => {},
     ).container.querySelector(".aggregate-stats")?.textContent;
 
-  it("says that the totals are of each rating's last games", () => {
-    const two = [
-      pool("CSW19.classic.rapid", 100),
-      pool("NWL18.classic.blitz", 65),
-    ];
-    expect(text(two, Window.LAST_100)).toMatch(
-      /^165games played.*Last 100 games of each rating below, added up$/,
+  it("shows the totals of all rated games", () => {
+    const totals = create(TotalsSchema, {
+      games: 1598,
+      points: BigInt(205923),
+    });
+    expect(card(totals)).toMatch(
+      /^1,598games played.*205,923points scored.*All rated games$/,
     );
-    expect(text(two, Window.LAST_500)).toContain("Last 500 games of each");
-    expect(text(two, Window.ALL_TIME)).toMatch(/All rated games$/);
-    expect(text(two.slice(0, 1), Window.LAST_100)).toMatch(/Last 100 games$/);
+  });
+
+  it("is left out without games, or from a server without totals", () => {
+    expect(card(create(TotalsSchema, {}))).toBeUndefined();
+    expect(card(undefined)).toBeUndefined();
   });
 });
 

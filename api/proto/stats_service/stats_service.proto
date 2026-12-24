@@ -74,6 +74,17 @@ message PoolSummary {
 // A summary of every pool the player has played, most games first.
 message PlayerSummaryResponse {
   repeated PoolSummary pools = 1;
+  // Over all time and every pool, whatever the window. Needs no login.
+  Totals totals = 2;
+}
+
+message Totals {
+  int32 games = 1;
+  int32 wins = 2;
+  int64 points = 3;
+  int32 bingos = 4;
+  int32 phonies_played = 5;
+  int32 challenges_won = 6;
 }
 
 message PlayerStatsRequest {

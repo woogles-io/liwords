@@ -669,8 +669,10 @@ func (x *PoolSummary) GetLastPlayed() *timestamppb.Timestamp {
 
 // A summary of every pool the player has played, most games first.
 type PlayerSummaryResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pools         []*PoolSummary         `protobuf:"bytes,1,rep,name=pools,proto3" json:"pools,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pools []*PoolSummary         `protobuf:"bytes,1,rep,name=pools,proto3" json:"pools,omitempty"`
+	// Over all time and every pool, whatever the window. Needs no login.
+	Totals        *Totals `protobuf:"bytes,2,opt,name=totals,proto3" json:"totals,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -712,6 +714,97 @@ func (x *PlayerSummaryResponse) GetPools() []*PoolSummary {
 	return nil
 }
 
+func (x *PlayerSummaryResponse) GetTotals() *Totals {
+	if x != nil {
+		return x.Totals
+	}
+	return nil
+}
+
+type Totals struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Games         int32                  `protobuf:"varint,1,opt,name=games,proto3" json:"games,omitempty"`
+	Wins          int32                  `protobuf:"varint,2,opt,name=wins,proto3" json:"wins,omitempty"`
+	Points        int64                  `protobuf:"varint,3,opt,name=points,proto3" json:"points,omitempty"`
+	Bingos        int32                  `protobuf:"varint,4,opt,name=bingos,proto3" json:"bingos,omitempty"`
+	PhoniesPlayed int32                  `protobuf:"varint,5,opt,name=phonies_played,json=phoniesPlayed,proto3" json:"phonies_played,omitempty"`
+	ChallengesWon int32                  `protobuf:"varint,6,opt,name=challenges_won,json=challengesWon,proto3" json:"challenges_won,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Totals) Reset() {
+	*x = Totals{}
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Totals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Totals) ProtoMessage() {}
+
+func (x *Totals) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Totals.ProtoReflect.Descriptor instead.
+func (*Totals) Descriptor() ([]byte, []int) {
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Totals) GetGames() int32 {
+	if x != nil {
+		return x.Games
+	}
+	return 0
+}
+
+func (x *Totals) GetWins() int32 {
+	if x != nil {
+		return x.Wins
+	}
+	return 0
+}
+
+func (x *Totals) GetPoints() int64 {
+	if x != nil {
+		return x.Points
+	}
+	return 0
+}
+
+func (x *Totals) GetBingos() int32 {
+	if x != nil {
+		return x.Bingos
+	}
+	return 0
+}
+
+func (x *Totals) GetPhoniesPlayed() int32 {
+	if x != nil {
+		return x.PhoniesPlayed
+	}
+	return 0
+}
+
+func (x *Totals) GetChallengesWon() int32 {
+	if x != nil {
+		return x.ChallengesWon
+	}
+	return 0
+}
+
 type PlayerStatsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Username      string                 `protobuf:"bytes,1,opt,name=username,proto3" json:"username,omitempty"`
@@ -724,7 +817,7 @@ type PlayerStatsRequest struct {
 
 func (x *PlayerStatsRequest) Reset() {
 	*x = PlayerStatsRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[7]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -736,7 +829,7 @@ func (x *PlayerStatsRequest) String() string {
 func (*PlayerStatsRequest) ProtoMessage() {}
 
 func (x *PlayerStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[7]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -749,7 +842,7 @@ func (x *PlayerStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerStatsRequest.ProtoReflect.Descriptor instead.
 func (*PlayerStatsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{7}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PlayerStatsRequest) GetUsername() string {
@@ -831,7 +924,7 @@ type PlayerStatsResponse struct {
 
 func (x *PlayerStatsResponse) Reset() {
 	*x = PlayerStatsResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[8]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +936,7 @@ func (x *PlayerStatsResponse) String() string {
 func (*PlayerStatsResponse) ProtoMessage() {}
 
 func (x *PlayerStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[8]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +949,7 @@ func (x *PlayerStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerStatsResponse.ProtoReflect.Descriptor instead.
 func (*PlayerStatsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{8}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PlayerStatsResponse) GetSummary() *PoolSummary {
@@ -1087,7 +1180,7 @@ type TimeStats struct {
 
 func (x *TimeStats) Reset() {
 	*x = TimeStats{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[9]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1192,7 @@ func (x *TimeStats) String() string {
 func (*TimeStats) ProtoMessage() {}
 
 func (x *TimeStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[9]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1205,7 @@ func (x *TimeStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TimeStats.ProtoReflect.Descriptor instead.
 func (*TimeStats) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{9}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *TimeStats) GetSecondsPerTurn() float64 {
@@ -1146,7 +1239,7 @@ type BingoCount struct {
 
 func (x *BingoCount) Reset() {
 	*x = BingoCount{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[10]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1251,7 @@ func (x *BingoCount) String() string {
 func (*BingoCount) ProtoMessage() {}
 
 func (x *BingoCount) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[10]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1264,7 @@ func (x *BingoCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BingoCount.ProtoReflect.Descriptor instead.
 func (*BingoCount) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{10}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *BingoCount) GetWord() string {
@@ -1218,7 +1311,7 @@ type PlayStats struct {
 
 func (x *PlayStats) Reset() {
 	*x = PlayStats{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[11]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1323,7 @@ func (x *PlayStats) String() string {
 func (*PlayStats) ProtoMessage() {}
 
 func (x *PlayStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[11]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1336,7 @@ func (x *PlayStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayStats.ProtoReflect.Descriptor instead.
 func (*PlayStats) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{11}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PlayStats) GetAveragePlay() float64 {
@@ -1389,7 +1482,7 @@ type PlayerTrendsRequest struct {
 
 func (x *PlayerTrendsRequest) Reset() {
 	*x = PlayerTrendsRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[12]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1401,7 +1494,7 @@ func (x *PlayerTrendsRequest) String() string {
 func (*PlayerTrendsRequest) ProtoMessage() {}
 
 func (x *PlayerTrendsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[12]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1414,7 +1507,7 @@ func (x *PlayerTrendsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerTrendsRequest.ProtoReflect.Descriptor instead.
 func (*PlayerTrendsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{12}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *PlayerTrendsRequest) GetUsername() string {
@@ -1444,7 +1537,7 @@ type TrendPoint struct {
 
 func (x *TrendPoint) Reset() {
 	*x = TrendPoint{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[13]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1456,7 +1549,7 @@ func (x *TrendPoint) String() string {
 func (*TrendPoint) ProtoMessage() {}
 
 func (x *TrendPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[13]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1469,7 +1562,7 @@ func (x *TrendPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrendPoint.ProtoReflect.Descriptor instead.
 func (*TrendPoint) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{13}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TrendPoint) GetMonth() string {
@@ -1516,7 +1609,7 @@ type PlayerTrendsResponse struct {
 
 func (x *PlayerTrendsResponse) Reset() {
 	*x = PlayerTrendsResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[14]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1528,7 +1621,7 @@ func (x *PlayerTrendsResponse) String() string {
 func (*PlayerTrendsResponse) ProtoMessage() {}
 
 func (x *PlayerTrendsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[14]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1541,7 +1634,7 @@ func (x *PlayerTrendsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlayerTrendsResponse.ProtoReflect.Descriptor instead.
 func (*PlayerTrendsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{14}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *PlayerTrendsResponse) GetPoints() []*TrendPoint {
@@ -1561,7 +1654,7 @@ type RatingHistoryRequest struct {
 
 func (x *RatingHistoryRequest) Reset() {
 	*x = RatingHistoryRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[15]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1573,7 +1666,7 @@ func (x *RatingHistoryRequest) String() string {
 func (*RatingHistoryRequest) ProtoMessage() {}
 
 func (x *RatingHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[15]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1586,7 +1679,7 @@ func (x *RatingHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RatingHistoryRequest.ProtoReflect.Descriptor instead.
 func (*RatingHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{15}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RatingHistoryRequest) GetUsername() string {
@@ -1616,7 +1709,7 @@ type RatingPoint struct {
 
 func (x *RatingPoint) Reset() {
 	*x = RatingPoint{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[16]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1628,7 +1721,7 @@ func (x *RatingPoint) String() string {
 func (*RatingPoint) ProtoMessage() {}
 
 func (x *RatingPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[16]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1641,7 +1734,7 @@ func (x *RatingPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RatingPoint.ProtoReflect.Descriptor instead.
 func (*RatingPoint) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{16}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RatingPoint) GetDate() string {
@@ -1680,7 +1773,7 @@ type RatingLine struct {
 
 func (x *RatingLine) Reset() {
 	*x = RatingLine{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[17]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1692,7 +1785,7 @@ func (x *RatingLine) String() string {
 func (*RatingLine) ProtoMessage() {}
 
 func (x *RatingLine) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[17]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1705,7 +1798,7 @@ func (x *RatingLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RatingLine.ProtoReflect.Descriptor instead.
 func (*RatingLine) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{17}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RatingLine) GetSystemVersion() int32 {
@@ -1754,7 +1847,7 @@ type RatingHistoryResponse struct {
 
 func (x *RatingHistoryResponse) Reset() {
 	*x = RatingHistoryResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[18]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1859,7 @@ func (x *RatingHistoryResponse) String() string {
 func (*RatingHistoryResponse) ProtoMessage() {}
 
 func (x *RatingHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[18]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1872,7 @@ func (x *RatingHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RatingHistoryResponse.ProtoReflect.Descriptor instead.
 func (*RatingHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{18}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RatingHistoryResponse) GetLines() []*RatingLine {
@@ -1800,7 +1893,7 @@ type HeadToHeadRequest struct {
 
 func (x *HeadToHeadRequest) Reset() {
 	*x = HeadToHeadRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[19]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1812,7 +1905,7 @@ func (x *HeadToHeadRequest) String() string {
 func (*HeadToHeadRequest) ProtoMessage() {}
 
 func (x *HeadToHeadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[19]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1825,7 +1918,7 @@ func (x *HeadToHeadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadToHeadRequest.ProtoReflect.Descriptor instead.
 func (*HeadToHeadRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{19}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *HeadToHeadRequest) GetUsername() string {
@@ -1852,7 +1945,7 @@ type PoolRecord struct {
 
 func (x *PoolRecord) Reset() {
 	*x = PoolRecord{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[20]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1864,7 +1957,7 @@ func (x *PoolRecord) String() string {
 func (*PoolRecord) ProtoMessage() {}
 
 func (x *PoolRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[20]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1877,7 +1970,7 @@ func (x *PoolRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PoolRecord.ProtoReflect.Descriptor instead.
 func (*PoolRecord) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{20}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PoolRecord) GetPool() string {
@@ -1909,7 +2002,7 @@ type HeadToHeadResponse struct {
 
 func (x *HeadToHeadResponse) Reset() {
 	*x = HeadToHeadResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[21]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1921,7 +2014,7 @@ func (x *HeadToHeadResponse) String() string {
 func (*HeadToHeadResponse) ProtoMessage() {}
 
 func (x *HeadToHeadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[21]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1934,7 +2027,7 @@ func (x *HeadToHeadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeadToHeadResponse.ProtoReflect.Descriptor instead.
 func (*HeadToHeadResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{21}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *HeadToHeadResponse) GetPlayer() *Player {
@@ -1997,7 +2090,7 @@ type OpponentsRequest struct {
 
 func (x *OpponentsRequest) Reset() {
 	*x = OpponentsRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[22]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2009,7 +2102,7 @@ func (x *OpponentsRequest) String() string {
 func (*OpponentsRequest) ProtoMessage() {}
 
 func (x *OpponentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[22]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2022,7 +2115,7 @@ func (x *OpponentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpponentsRequest.ProtoReflect.Descriptor instead.
 func (*OpponentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{22}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *OpponentsRequest) GetUsername() string {
@@ -2049,7 +2142,7 @@ type OpponentRecord struct {
 
 func (x *OpponentRecord) Reset() {
 	*x = OpponentRecord{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[23]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2061,7 +2154,7 @@ func (x *OpponentRecord) String() string {
 func (*OpponentRecord) ProtoMessage() {}
 
 func (x *OpponentRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[23]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2074,7 +2167,7 @@ func (x *OpponentRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpponentRecord.ProtoReflect.Descriptor instead.
 func (*OpponentRecord) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{23}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *OpponentRecord) GetOpponent() *Player {
@@ -2104,7 +2197,7 @@ type OpponentsResponse struct {
 
 func (x *OpponentsResponse) Reset() {
 	*x = OpponentsResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[24]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2116,7 +2209,7 @@ func (x *OpponentsResponse) String() string {
 func (*OpponentsResponse) ProtoMessage() {}
 
 func (x *OpponentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[24]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2129,7 +2222,7 @@ func (x *OpponentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpponentsResponse.ProtoReflect.Descriptor instead.
 func (*OpponentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{24}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *OpponentsResponse) GetMostPlayed() []*OpponentRecord {
@@ -2163,7 +2256,7 @@ type GameRatingChangeRequest struct {
 
 func (x *GameRatingChangeRequest) Reset() {
 	*x = GameRatingChangeRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[25]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2175,7 +2268,7 @@ func (x *GameRatingChangeRequest) String() string {
 func (*GameRatingChangeRequest) ProtoMessage() {}
 
 func (x *GameRatingChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[25]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2188,7 +2281,7 @@ func (x *GameRatingChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GameRatingChangeRequest.ProtoReflect.Descriptor instead.
 func (*GameRatingChangeRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{25}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GameRatingChangeRequest) GetGameId() string {
@@ -2210,7 +2303,7 @@ type RatingChange struct {
 
 func (x *RatingChange) Reset() {
 	*x = RatingChange{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[26]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2222,7 +2315,7 @@ func (x *RatingChange) String() string {
 func (*RatingChange) ProtoMessage() {}
 
 func (x *RatingChange) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[26]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2235,7 +2328,7 @@ func (x *RatingChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RatingChange.ProtoReflect.Descriptor instead.
 func (*RatingChange) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{26}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RatingChange) GetPlayer() *Player {
@@ -2277,7 +2370,7 @@ type GameRatingChangeResponse struct {
 
 func (x *GameRatingChangeResponse) Reset() {
 	*x = GameRatingChangeResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[27]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2289,7 +2382,7 @@ func (x *GameRatingChangeResponse) String() string {
 func (*GameRatingChangeResponse) ProtoMessage() {}
 
 func (x *GameRatingChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[27]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2302,7 +2395,7 @@ func (x *GameRatingChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GameRatingChangeResponse.ProtoReflect.Descriptor instead.
 func (*GameRatingChangeResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{27}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GameRatingChangeResponse) GetChanges() []*RatingChange {
@@ -2330,7 +2423,7 @@ type SearchWordRequest struct {
 
 func (x *SearchWordRequest) Reset() {
 	*x = SearchWordRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[28]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2342,7 +2435,7 @@ func (x *SearchWordRequest) String() string {
 func (*SearchWordRequest) ProtoMessage() {}
 
 func (x *SearchWordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[28]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2355,7 +2448,7 @@ func (x *SearchWordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchWordRequest.ProtoReflect.Descriptor instead.
 func (*SearchWordRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{28}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *SearchWordRequest) GetWord() string {
@@ -2412,7 +2505,7 @@ type WordPlay struct {
 
 func (x *WordPlay) Reset() {
 	*x = WordPlay{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[29]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2424,7 +2517,7 @@ func (x *WordPlay) String() string {
 func (*WordPlay) ProtoMessage() {}
 
 func (x *WordPlay) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[29]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2437,7 +2530,7 @@ func (x *WordPlay) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WordPlay.ProtoReflect.Descriptor instead.
 func (*WordPlay) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{29}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *WordPlay) GetPlay() *PlayRef {
@@ -2483,7 +2576,7 @@ type SearchWordResponse struct {
 
 func (x *SearchWordResponse) Reset() {
 	*x = SearchWordResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[30]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2495,7 +2588,7 @@ func (x *SearchWordResponse) String() string {
 func (*SearchWordResponse) ProtoMessage() {}
 
 func (x *SearchWordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[30]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2508,7 +2601,7 @@ func (x *SearchWordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchWordResponse.ProtoReflect.Descriptor instead.
 func (*SearchWordResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{30}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SearchWordResponse) GetPlays() []*WordPlay {
@@ -2548,7 +2641,7 @@ type LeaderboardRequest struct {
 
 func (x *LeaderboardRequest) Reset() {
 	*x = LeaderboardRequest{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[31]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2560,7 +2653,7 @@ func (x *LeaderboardRequest) String() string {
 func (*LeaderboardRequest) ProtoMessage() {}
 
 func (x *LeaderboardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[31]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2573,7 +2666,7 @@ func (x *LeaderboardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaderboardRequest.ProtoReflect.Descriptor instead.
 func (*LeaderboardRequest) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{31}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *LeaderboardRequest) GetKind() LeaderboardKind {
@@ -2624,7 +2717,7 @@ type LeaderboardEntry struct {
 
 func (x *LeaderboardEntry) Reset() {
 	*x = LeaderboardEntry{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[32]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2636,7 +2729,7 @@ func (x *LeaderboardEntry) String() string {
 func (*LeaderboardEntry) ProtoMessage() {}
 
 func (x *LeaderboardEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[32]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2649,7 +2742,7 @@ func (x *LeaderboardEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaderboardEntry.ProtoReflect.Descriptor instead.
 func (*LeaderboardEntry) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{32}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *LeaderboardEntry) GetPlayer() *Player {
@@ -2698,7 +2791,7 @@ type LeaderboardResponse struct {
 
 func (x *LeaderboardResponse) Reset() {
 	*x = LeaderboardResponse{}
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[33]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2710,7 +2803,7 @@ func (x *LeaderboardResponse) String() string {
 func (*LeaderboardResponse) ProtoMessage() {}
 
 func (x *LeaderboardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_stats_service_stats_service_proto_msgTypes[33]
+	mi := &file_proto_stats_service_stats_service_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2723,7 +2816,7 @@ func (x *LeaderboardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaderboardResponse.ProtoReflect.Descriptor instead.
 func (*LeaderboardResponse) Descriptor() ([]byte, []int) {
-	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{33}
+	return file_proto_stats_service_stats_service_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *LeaderboardResponse) GetEntries() []*LeaderboardEntry {
@@ -2795,9 +2888,17 @@ const file_proto_stats_service_stats_service_proto_rawDesc = "" +
 	"\x0ephonies_played\x18\v \x01(\x05R\rphoniesPlayed\x12%\n" +
 	"\x0echallenges_won\x18\f \x01(\x05R\rchallengesWon\x12;\n" +
 	"\vlast_played\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"lastPlayed\"I\n" +
+	"lastPlayed\"x\n" +
 	"\x15PlayerSummaryResponse\x120\n" +
-	"\x05pools\x18\x01 \x03(\v2\x1a.stats_service.PoolSummaryR\x05pools\"\x94\x01\n" +
+	"\x05pools\x18\x01 \x03(\v2\x1a.stats_service.PoolSummaryR\x05pools\x12-\n" +
+	"\x06totals\x18\x02 \x01(\v2\x15.stats_service.TotalsR\x06totals\"\xb0\x01\n" +
+	"\x06Totals\x12\x14\n" +
+	"\x05games\x18\x01 \x01(\x05R\x05games\x12\x12\n" +
+	"\x04wins\x18\x02 \x01(\x05R\x04wins\x12\x16\n" +
+	"\x06points\x18\x03 \x01(\x03R\x06points\x12\x16\n" +
+	"\x06bingos\x18\x04 \x01(\x05R\x06bingos\x12%\n" +
+	"\x0ephonies_played\x18\x05 \x01(\x05R\rphoniesPlayed\x12%\n" +
+	"\x0echallenges_won\x18\x06 \x01(\x05R\rchallengesWon\"\x94\x01\n" +
 	"\x12PlayerStatsRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x12\n" +
 	"\x04pool\x18\x02 \x01(\tR\x04pool\x12-\n" +
@@ -3010,7 +3111,7 @@ func file_proto_stats_service_stats_service_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_stats_service_stats_service_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_proto_stats_service_stats_service_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_proto_stats_service_stats_service_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_proto_stats_service_stats_service_proto_goTypes = []any{
 	(Window)(0),                      // 0: stats_service.Window
 	(LeaderboardKind)(0),             // 1: stats_service.LeaderboardKind
@@ -3022,117 +3123,119 @@ var file_proto_stats_service_stats_service_proto_goTypes = []any{
 	(*PlayerSummaryRequest)(nil),     // 7: stats_service.PlayerSummaryRequest
 	(*PoolSummary)(nil),              // 8: stats_service.PoolSummary
 	(*PlayerSummaryResponse)(nil),    // 9: stats_service.PlayerSummaryResponse
-	(*PlayerStatsRequest)(nil),       // 10: stats_service.PlayerStatsRequest
-	(*PlayerStatsResponse)(nil),      // 11: stats_service.PlayerStatsResponse
-	(*TimeStats)(nil),                // 12: stats_service.TimeStats
-	(*BingoCount)(nil),               // 13: stats_service.BingoCount
-	(*PlayStats)(nil),                // 14: stats_service.PlayStats
-	(*PlayerTrendsRequest)(nil),      // 15: stats_service.PlayerTrendsRequest
-	(*TrendPoint)(nil),               // 16: stats_service.TrendPoint
-	(*PlayerTrendsResponse)(nil),     // 17: stats_service.PlayerTrendsResponse
-	(*RatingHistoryRequest)(nil),     // 18: stats_service.RatingHistoryRequest
-	(*RatingPoint)(nil),              // 19: stats_service.RatingPoint
-	(*RatingLine)(nil),               // 20: stats_service.RatingLine
-	(*RatingHistoryResponse)(nil),    // 21: stats_service.RatingHistoryResponse
-	(*HeadToHeadRequest)(nil),        // 22: stats_service.HeadToHeadRequest
-	(*PoolRecord)(nil),               // 23: stats_service.PoolRecord
-	(*HeadToHeadResponse)(nil),       // 24: stats_service.HeadToHeadResponse
-	(*OpponentsRequest)(nil),         // 25: stats_service.OpponentsRequest
-	(*OpponentRecord)(nil),           // 26: stats_service.OpponentRecord
-	(*OpponentsResponse)(nil),        // 27: stats_service.OpponentsResponse
-	(*GameRatingChangeRequest)(nil),  // 28: stats_service.GameRatingChangeRequest
-	(*RatingChange)(nil),             // 29: stats_service.RatingChange
-	(*GameRatingChangeResponse)(nil), // 30: stats_service.GameRatingChangeResponse
-	(*SearchWordRequest)(nil),        // 31: stats_service.SearchWordRequest
-	(*WordPlay)(nil),                 // 32: stats_service.WordPlay
-	(*SearchWordResponse)(nil),       // 33: stats_service.SearchWordResponse
-	(*LeaderboardRequest)(nil),       // 34: stats_service.LeaderboardRequest
-	(*LeaderboardEntry)(nil),         // 35: stats_service.LeaderboardEntry
-	(*LeaderboardResponse)(nil),      // 36: stats_service.LeaderboardResponse
-	(*timestamppb.Timestamp)(nil),    // 37: google.protobuf.Timestamp
+	(*Totals)(nil),                   // 10: stats_service.Totals
+	(*PlayerStatsRequest)(nil),       // 11: stats_service.PlayerStatsRequest
+	(*PlayerStatsResponse)(nil),      // 12: stats_service.PlayerStatsResponse
+	(*TimeStats)(nil),                // 13: stats_service.TimeStats
+	(*BingoCount)(nil),               // 14: stats_service.BingoCount
+	(*PlayStats)(nil),                // 15: stats_service.PlayStats
+	(*PlayerTrendsRequest)(nil),      // 16: stats_service.PlayerTrendsRequest
+	(*TrendPoint)(nil),               // 17: stats_service.TrendPoint
+	(*PlayerTrendsResponse)(nil),     // 18: stats_service.PlayerTrendsResponse
+	(*RatingHistoryRequest)(nil),     // 19: stats_service.RatingHistoryRequest
+	(*RatingPoint)(nil),              // 20: stats_service.RatingPoint
+	(*RatingLine)(nil),               // 21: stats_service.RatingLine
+	(*RatingHistoryResponse)(nil),    // 22: stats_service.RatingHistoryResponse
+	(*HeadToHeadRequest)(nil),        // 23: stats_service.HeadToHeadRequest
+	(*PoolRecord)(nil),               // 24: stats_service.PoolRecord
+	(*HeadToHeadResponse)(nil),       // 25: stats_service.HeadToHeadResponse
+	(*OpponentsRequest)(nil),         // 26: stats_service.OpponentsRequest
+	(*OpponentRecord)(nil),           // 27: stats_service.OpponentRecord
+	(*OpponentsResponse)(nil),        // 28: stats_service.OpponentsResponse
+	(*GameRatingChangeRequest)(nil),  // 29: stats_service.GameRatingChangeRequest
+	(*RatingChange)(nil),             // 30: stats_service.RatingChange
+	(*GameRatingChangeResponse)(nil), // 31: stats_service.GameRatingChangeResponse
+	(*SearchWordRequest)(nil),        // 32: stats_service.SearchWordRequest
+	(*WordPlay)(nil),                 // 33: stats_service.WordPlay
+	(*SearchWordResponse)(nil),       // 34: stats_service.SearchWordResponse
+	(*LeaderboardRequest)(nil),       // 35: stats_service.LeaderboardRequest
+	(*LeaderboardEntry)(nil),         // 36: stats_service.LeaderboardEntry
+	(*LeaderboardResponse)(nil),      // 37: stats_service.LeaderboardResponse
+	(*timestamppb.Timestamp)(nil),    // 38: google.protobuf.Timestamp
 }
 var file_proto_stats_service_stats_service_proto_depIdxs = []int32{
 	5,  // 0: stats_service.GameRef.opponent:type_name -> stats_service.Player
-	37, // 1: stats_service.GameRef.ended_at:type_name -> google.protobuf.Timestamp
-	37, // 2: stats_service.PlayRef.ended_at:type_name -> google.protobuf.Timestamp
+	38, // 1: stats_service.GameRef.ended_at:type_name -> google.protobuf.Timestamp
+	38, // 2: stats_service.PlayRef.ended_at:type_name -> google.protobuf.Timestamp
 	0,  // 3: stats_service.PlayerSummaryRequest.window:type_name -> stats_service.Window
 	6,  // 4: stats_service.PoolSummary.record:type_name -> stats_service.Record
-	37, // 5: stats_service.PoolSummary.last_played:type_name -> google.protobuf.Timestamp
+	38, // 5: stats_service.PoolSummary.last_played:type_name -> google.protobuf.Timestamp
 	8,  // 6: stats_service.PlayerSummaryResponse.pools:type_name -> stats_service.PoolSummary
-	0,  // 7: stats_service.PlayerStatsRequest.window:type_name -> stats_service.Window
-	8,  // 8: stats_service.PlayerStatsResponse.summary:type_name -> stats_service.PoolSummary
-	6,  // 9: stats_service.PlayerStatsResponse.going_first:type_name -> stats_service.Record
-	6,  // 10: stats_service.PlayerStatsResponse.going_second:type_name -> stats_service.Record
-	6,  // 11: stats_service.PlayerStatsResponse.against_humans:type_name -> stats_service.Record
-	6,  // 12: stats_service.PlayerStatsResponse.against_bots:type_name -> stats_service.Record
-	6,  // 13: stats_service.PlayerStatsResponse.close_games:type_name -> stats_service.Record
-	6,  // 14: stats_service.PlayerStatsResponse.after_win:type_name -> stats_service.Record
-	6,  // 15: stats_service.PlayerStatsResponse.after_loss:type_name -> stats_service.Record
-	3,  // 16: stats_service.PlayerStatsResponse.biggest_comeback:type_name -> stats_service.GameRef
-	3,  // 17: stats_service.PlayerStatsResponse.top_games:type_name -> stats_service.GameRef
-	12, // 18: stats_service.PlayerStatsResponse.time:type_name -> stats_service.TimeStats
-	14, // 19: stats_service.PlayerStatsResponse.plays:type_name -> stats_service.PlayStats
-	3,  // 20: stats_service.PlayerStatsResponse.best_win:type_name -> stats_service.GameRef
-	3,  // 21: stats_service.PlayerStatsResponse.biggest_win:type_name -> stats_service.GameRef
-	3,  // 22: stats_service.PlayerStatsResponse.most_bingos:type_name -> stats_service.GameRef
-	4,  // 23: stats_service.PlayStats.top_plays:type_name -> stats_service.PlayRef
-	4,  // 24: stats_service.PlayStats.best_non_bingo:type_name -> stats_service.PlayRef
-	4,  // 25: stats_service.PlayStats.rarest_7:type_name -> stats_service.PlayRef
-	4,  // 26: stats_service.PlayStats.rarest_8:type_name -> stats_service.PlayRef
-	13, // 27: stats_service.PlayStats.favorite_bingos:type_name -> stats_service.BingoCount
-	4,  // 28: stats_service.PlayStats.bingo_streak_start:type_name -> stats_service.PlayRef
-	4,  // 29: stats_service.PlayStats.latest_long_bingos:type_name -> stats_service.PlayRef
-	6,  // 30: stats_service.TrendPoint.record:type_name -> stats_service.Record
-	16, // 31: stats_service.PlayerTrendsResponse.points:type_name -> stats_service.TrendPoint
-	37, // 32: stats_service.RatingLine.live_from:type_name -> google.protobuf.Timestamp
-	19, // 33: stats_service.RatingLine.points:type_name -> stats_service.RatingPoint
-	20, // 34: stats_service.RatingHistoryResponse.lines:type_name -> stats_service.RatingLine
-	6,  // 35: stats_service.PoolRecord.record:type_name -> stats_service.Record
-	5,  // 36: stats_service.HeadToHeadResponse.player:type_name -> stats_service.Player
-	5,  // 37: stats_service.HeadToHeadResponse.opponent:type_name -> stats_service.Player
-	6,  // 38: stats_service.HeadToHeadResponse.record:type_name -> stats_service.Record
-	23, // 39: stats_service.HeadToHeadResponse.pools:type_name -> stats_service.PoolRecord
-	3,  // 40: stats_service.HeadToHeadResponse.recent_games:type_name -> stats_service.GameRef
-	5,  // 41: stats_service.OpponentRecord.opponent:type_name -> stats_service.Player
-	6,  // 42: stats_service.OpponentRecord.record:type_name -> stats_service.Record
-	26, // 43: stats_service.OpponentsResponse.most_played:type_name -> stats_service.OpponentRecord
-	26, // 44: stats_service.OpponentsResponse.favorites:type_name -> stats_service.OpponentRecord
-	26, // 45: stats_service.OpponentsResponse.nemeses:type_name -> stats_service.OpponentRecord
-	5,  // 46: stats_service.RatingChange.player:type_name -> stats_service.Player
-	29, // 47: stats_service.GameRatingChangeResponse.changes:type_name -> stats_service.RatingChange
-	4,  // 48: stats_service.WordPlay.play:type_name -> stats_service.PlayRef
-	5,  // 49: stats_service.WordPlay.player:type_name -> stats_service.Player
-	32, // 50: stats_service.SearchWordResponse.plays:type_name -> stats_service.WordPlay
-	37, // 51: stats_service.SearchWordResponse.searched_back_to:type_name -> google.protobuf.Timestamp
-	1,  // 52: stats_service.LeaderboardRequest.kind:type_name -> stats_service.LeaderboardKind
-	2,  // 53: stats_service.LeaderboardRequest.period:type_name -> stats_service.LeaderboardPeriod
-	5,  // 54: stats_service.LeaderboardEntry.player:type_name -> stats_service.Player
-	3,  // 55: stats_service.LeaderboardEntry.game:type_name -> stats_service.GameRef
-	35, // 56: stats_service.LeaderboardResponse.entries:type_name -> stats_service.LeaderboardEntry
-	37, // 57: stats_service.LeaderboardResponse.updated_at:type_name -> google.protobuf.Timestamp
-	7,  // 58: stats_service.StatsService.GetPlayerSummary:input_type -> stats_service.PlayerSummaryRequest
-	10, // 59: stats_service.StatsService.GetPlayerStats:input_type -> stats_service.PlayerStatsRequest
-	15, // 60: stats_service.StatsService.GetPlayerTrends:input_type -> stats_service.PlayerTrendsRequest
-	18, // 61: stats_service.StatsService.GetRatingHistory:input_type -> stats_service.RatingHistoryRequest
-	22, // 62: stats_service.StatsService.GetHeadToHead:input_type -> stats_service.HeadToHeadRequest
-	25, // 63: stats_service.StatsService.GetOpponents:input_type -> stats_service.OpponentsRequest
-	28, // 64: stats_service.StatsService.GetGameRatingChange:input_type -> stats_service.GameRatingChangeRequest
-	31, // 65: stats_service.StatsService.SearchWord:input_type -> stats_service.SearchWordRequest
-	34, // 66: stats_service.StatsService.GetLeaderboard:input_type -> stats_service.LeaderboardRequest
-	9,  // 67: stats_service.StatsService.GetPlayerSummary:output_type -> stats_service.PlayerSummaryResponse
-	11, // 68: stats_service.StatsService.GetPlayerStats:output_type -> stats_service.PlayerStatsResponse
-	17, // 69: stats_service.StatsService.GetPlayerTrends:output_type -> stats_service.PlayerTrendsResponse
-	21, // 70: stats_service.StatsService.GetRatingHistory:output_type -> stats_service.RatingHistoryResponse
-	24, // 71: stats_service.StatsService.GetHeadToHead:output_type -> stats_service.HeadToHeadResponse
-	27, // 72: stats_service.StatsService.GetOpponents:output_type -> stats_service.OpponentsResponse
-	30, // 73: stats_service.StatsService.GetGameRatingChange:output_type -> stats_service.GameRatingChangeResponse
-	33, // 74: stats_service.StatsService.SearchWord:output_type -> stats_service.SearchWordResponse
-	36, // 75: stats_service.StatsService.GetLeaderboard:output_type -> stats_service.LeaderboardResponse
-	67, // [67:76] is the sub-list for method output_type
-	58, // [58:67] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	10, // 7: stats_service.PlayerSummaryResponse.totals:type_name -> stats_service.Totals
+	0,  // 8: stats_service.PlayerStatsRequest.window:type_name -> stats_service.Window
+	8,  // 9: stats_service.PlayerStatsResponse.summary:type_name -> stats_service.PoolSummary
+	6,  // 10: stats_service.PlayerStatsResponse.going_first:type_name -> stats_service.Record
+	6,  // 11: stats_service.PlayerStatsResponse.going_second:type_name -> stats_service.Record
+	6,  // 12: stats_service.PlayerStatsResponse.against_humans:type_name -> stats_service.Record
+	6,  // 13: stats_service.PlayerStatsResponse.against_bots:type_name -> stats_service.Record
+	6,  // 14: stats_service.PlayerStatsResponse.close_games:type_name -> stats_service.Record
+	6,  // 15: stats_service.PlayerStatsResponse.after_win:type_name -> stats_service.Record
+	6,  // 16: stats_service.PlayerStatsResponse.after_loss:type_name -> stats_service.Record
+	3,  // 17: stats_service.PlayerStatsResponse.biggest_comeback:type_name -> stats_service.GameRef
+	3,  // 18: stats_service.PlayerStatsResponse.top_games:type_name -> stats_service.GameRef
+	13, // 19: stats_service.PlayerStatsResponse.time:type_name -> stats_service.TimeStats
+	15, // 20: stats_service.PlayerStatsResponse.plays:type_name -> stats_service.PlayStats
+	3,  // 21: stats_service.PlayerStatsResponse.best_win:type_name -> stats_service.GameRef
+	3,  // 22: stats_service.PlayerStatsResponse.biggest_win:type_name -> stats_service.GameRef
+	3,  // 23: stats_service.PlayerStatsResponse.most_bingos:type_name -> stats_service.GameRef
+	4,  // 24: stats_service.PlayStats.top_plays:type_name -> stats_service.PlayRef
+	4,  // 25: stats_service.PlayStats.best_non_bingo:type_name -> stats_service.PlayRef
+	4,  // 26: stats_service.PlayStats.rarest_7:type_name -> stats_service.PlayRef
+	4,  // 27: stats_service.PlayStats.rarest_8:type_name -> stats_service.PlayRef
+	14, // 28: stats_service.PlayStats.favorite_bingos:type_name -> stats_service.BingoCount
+	4,  // 29: stats_service.PlayStats.bingo_streak_start:type_name -> stats_service.PlayRef
+	4,  // 30: stats_service.PlayStats.latest_long_bingos:type_name -> stats_service.PlayRef
+	6,  // 31: stats_service.TrendPoint.record:type_name -> stats_service.Record
+	17, // 32: stats_service.PlayerTrendsResponse.points:type_name -> stats_service.TrendPoint
+	38, // 33: stats_service.RatingLine.live_from:type_name -> google.protobuf.Timestamp
+	20, // 34: stats_service.RatingLine.points:type_name -> stats_service.RatingPoint
+	21, // 35: stats_service.RatingHistoryResponse.lines:type_name -> stats_service.RatingLine
+	6,  // 36: stats_service.PoolRecord.record:type_name -> stats_service.Record
+	5,  // 37: stats_service.HeadToHeadResponse.player:type_name -> stats_service.Player
+	5,  // 38: stats_service.HeadToHeadResponse.opponent:type_name -> stats_service.Player
+	6,  // 39: stats_service.HeadToHeadResponse.record:type_name -> stats_service.Record
+	24, // 40: stats_service.HeadToHeadResponse.pools:type_name -> stats_service.PoolRecord
+	3,  // 41: stats_service.HeadToHeadResponse.recent_games:type_name -> stats_service.GameRef
+	5,  // 42: stats_service.OpponentRecord.opponent:type_name -> stats_service.Player
+	6,  // 43: stats_service.OpponentRecord.record:type_name -> stats_service.Record
+	27, // 44: stats_service.OpponentsResponse.most_played:type_name -> stats_service.OpponentRecord
+	27, // 45: stats_service.OpponentsResponse.favorites:type_name -> stats_service.OpponentRecord
+	27, // 46: stats_service.OpponentsResponse.nemeses:type_name -> stats_service.OpponentRecord
+	5,  // 47: stats_service.RatingChange.player:type_name -> stats_service.Player
+	30, // 48: stats_service.GameRatingChangeResponse.changes:type_name -> stats_service.RatingChange
+	4,  // 49: stats_service.WordPlay.play:type_name -> stats_service.PlayRef
+	5,  // 50: stats_service.WordPlay.player:type_name -> stats_service.Player
+	33, // 51: stats_service.SearchWordResponse.plays:type_name -> stats_service.WordPlay
+	38, // 52: stats_service.SearchWordResponse.searched_back_to:type_name -> google.protobuf.Timestamp
+	1,  // 53: stats_service.LeaderboardRequest.kind:type_name -> stats_service.LeaderboardKind
+	2,  // 54: stats_service.LeaderboardRequest.period:type_name -> stats_service.LeaderboardPeriod
+	5,  // 55: stats_service.LeaderboardEntry.player:type_name -> stats_service.Player
+	3,  // 56: stats_service.LeaderboardEntry.game:type_name -> stats_service.GameRef
+	36, // 57: stats_service.LeaderboardResponse.entries:type_name -> stats_service.LeaderboardEntry
+	38, // 58: stats_service.LeaderboardResponse.updated_at:type_name -> google.protobuf.Timestamp
+	7,  // 59: stats_service.StatsService.GetPlayerSummary:input_type -> stats_service.PlayerSummaryRequest
+	11, // 60: stats_service.StatsService.GetPlayerStats:input_type -> stats_service.PlayerStatsRequest
+	16, // 61: stats_service.StatsService.GetPlayerTrends:input_type -> stats_service.PlayerTrendsRequest
+	19, // 62: stats_service.StatsService.GetRatingHistory:input_type -> stats_service.RatingHistoryRequest
+	23, // 63: stats_service.StatsService.GetHeadToHead:input_type -> stats_service.HeadToHeadRequest
+	26, // 64: stats_service.StatsService.GetOpponents:input_type -> stats_service.OpponentsRequest
+	29, // 65: stats_service.StatsService.GetGameRatingChange:input_type -> stats_service.GameRatingChangeRequest
+	32, // 66: stats_service.StatsService.SearchWord:input_type -> stats_service.SearchWordRequest
+	35, // 67: stats_service.StatsService.GetLeaderboard:input_type -> stats_service.LeaderboardRequest
+	9,  // 68: stats_service.StatsService.GetPlayerSummary:output_type -> stats_service.PlayerSummaryResponse
+	12, // 69: stats_service.StatsService.GetPlayerStats:output_type -> stats_service.PlayerStatsResponse
+	18, // 70: stats_service.StatsService.GetPlayerTrends:output_type -> stats_service.PlayerTrendsResponse
+	22, // 71: stats_service.StatsService.GetRatingHistory:output_type -> stats_service.RatingHistoryResponse
+	25, // 72: stats_service.StatsService.GetHeadToHead:output_type -> stats_service.HeadToHeadResponse
+	28, // 73: stats_service.StatsService.GetOpponents:output_type -> stats_service.OpponentsResponse
+	31, // 74: stats_service.StatsService.GetGameRatingChange:output_type -> stats_service.GameRatingChangeResponse
+	34, // 75: stats_service.StatsService.SearchWord:output_type -> stats_service.SearchWordResponse
+	37, // 76: stats_service.StatsService.GetLeaderboard:output_type -> stats_service.LeaderboardResponse
+	68, // [68:77] is the sub-list for method output_type
+	59, // [59:68] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_proto_stats_service_stats_service_proto_init() }
@@ -3140,14 +3243,14 @@ func file_proto_stats_service_stats_service_proto_init() {
 	if File_proto_stats_service_stats_service_proto != nil {
 		return
 	}
-	file_proto_stats_service_stats_service_proto_msgTypes[31].OneofWrappers = []any{}
+	file_proto_stats_service_stats_service_proto_msgTypes[32].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_stats_service_stats_service_proto_rawDesc), len(file_proto_stats_service_stats_service_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

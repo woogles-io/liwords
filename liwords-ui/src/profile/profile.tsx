@@ -522,10 +522,7 @@ export const PlayerProfile = React.memo(() => {
                 </div>
               )}
             </div>
-            <AggregateStatsCard
-              pools={summary.data?.pools}
-              statsWindow={statsWindow}
-            />
+            <AggregateStatsCard totals={summary.data?.totals} />
           </header>
           {username && (
             <>

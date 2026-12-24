@@ -1,7 +1,9 @@
 package statsservice
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"connectrpc.com/connect"
@@ -89,8 +91,7 @@ func lastGames(w pb.Window) int {
 
 func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.PlayerSummaryRequest],
 ) (*connect.Response[pb.PlayerSummaryResponse], error) {
-	allTime := r.Msg.Window == pb.Window_ALL_TIME
-	if allTime {
+	if r.Msg.Window == pb.Window_ALL_TIME {
 		if err := s.login(ctx); err != nil {
 			return nil, err
 		}
@@ -99,12 +100,12 @@ func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.Pl
 	if err != nil {
 		return nil, err
 	}
-	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) {
-		return s.summary(ctx, p, lastGames(r.Msg.Window))
-	}
+	last := lastGames(r.Msg.Window)
+	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) { return s.summary(ctx, p, last) }
 	var resp *pb.PlayerSummaryResponse
-	if allTime {
-		resp, err = cached(ctx, s, s.allTime, cacheKey("summary", p.id, p.since.Unix()), compute)
+	if p.user.IsBot {
+		// Millions of games, and a few more don't show.
+		resp, err = cached(ctx, s, s.allTime, cacheKey("summary", p.id, p.since.Unix(), last), compute)
 	} else {
 		resp, err = compute(ctx)
 	}
@@ -114,24 +115,69 @@ func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.Pl
 	return connect.NewResponse(resp), nil
 }
 
+// summary reads all of a player's games first. That costs no more than
+// finding the latest ones of each pool, which can be from any year, and it
+// gives the totals. It is also the whole answer for a pool with no more
+// games than the window, as every pool of most players is. A second, narrower
+// query reads the latest games of the others.
 func (s *Service) summary(ctx context.Context, p *subject, last int) (*pb.PlayerSummaryResponse, error) {
 	release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	from := countedGames
-	args := []any{p.id, p.since}
+
+	// window_start is when the oldest game of the window ended, in a pool
+	// with more games than that.
+	start := `toUInt32(0)`
+	var args []any
 	if last > 0 {
-		from = `(SELECT * FROM ` + countedGames + ` ORDER BY ended_at DESC, game_uuid DESC LIMIT ? BY rating_key)`
-		args = append(args, last)
+		start = `if(games > ?, toUInt32(-(groupArraySorted(?)(-toInt64(toUnixTimestamp(ended_at)))[-1])), 0)`
+		args = append(args, last, last)
 	}
-	var rows []summaryRow
-	if err := s.ch.Select(ctx, &rows, `SELECT toString(rating_key) AS rating_key, `+summaryColumns+`
-		FROM `+from+` GROUP BY rating_key ORDER BY games DESC, last_played DESC`, args...); err != nil {
+	var all []struct {
+		summaryRow
+		WindowStart uint32 `ch:"window_start"`
+	}
+	if err := s.ch.Select(ctx, &all, `SELECT toString(rating_key) AS rating_key, `+summaryColumns+`,
+			`+start+` AS window_start
+		FROM `+countedGames+` GROUP BY rating_key`, append(args, p.id, p.since)...); err != nil {
 		return nil, failed(ctx, "summary", err)
 	}
-	resp := &pb.PlayerSummaryResponse{}
+
+	resp := &pb.PlayerSummaryResponse{Totals: &pb.Totals{}}
+	var rows []summaryRow
+	var pools []string
+	var starts []uint32
+	for i := range all {
+		r := &all[i]
+		resp.Totals.Games += int32(r.Games)
+		resp.Totals.Wins += int32(r.Wins)
+		resp.Totals.Points += r.Points
+		resp.Totals.Bingos += int32(r.Bingos)
+		resp.Totals.PhoniesPlayed += int32(r.PhoniesPlayed)
+		resp.Totals.ChallengesWon += int32(r.ChallengesWon)
+		if r.WindowStart == 0 {
+			rows = append(rows, r.summaryRow)
+		} else {
+			pools = append(pools, r.RatingKey)
+			starts = append(starts, r.WindowStart)
+		}
+	}
+	if len(pools) > 0 {
+		var latest []summaryRow
+		if err := s.ch.Select(ctx, &latest, `SELECT toString(rating_key) AS rating_key, `+summaryColumns+` FROM (
+				SELECT * FROM `+countedGames+` AND ended_at >= toDateTime(?)
+				  AND toUnixTimestamp(ended_at) >= transform(toString(rating_key), ?, ?, toUInt32(4294967295))
+				ORDER BY ended_at DESC, game_uuid DESC LIMIT ? BY rating_key
+			) GROUP BY rating_key`, p.id, p.since, slices.Min(starts), pools, starts, last); err != nil {
+			return nil, failed(ctx, "summary-latest", err)
+		}
+		rows = append(rows, latest...)
+	}
+	slices.SortFunc(rows, func(a, b summaryRow) int {
+		return cmp.Or(cmp.Compare(b.Games, a.Games), b.LastPlayed.Compare(a.LastPlayed), cmp.Compare(a.RatingKey, b.RatingKey))
+	})
 	for i := range rows {
 		resp.Pools = append(resp.Pools, rows[i].proto())
 	}
