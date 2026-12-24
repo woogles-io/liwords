@@ -265,7 +265,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	entGame.SetHistory(hist)
 	if !live {
 		// Its clocks went with its ongoing row; its events say how they stood.
-		started := startedAt(g.StartedAt, g.CreatedAt, entGame.GameEndReason)
+		started := startedAt(g.CreatedAt, entGame.GameEndReason)
 		entGame.Started = !started.IsZero()
 		entGame.Timers = entity.FinishedTimers(gamereq.GameRequest, hist.Events,
 			entGame.GameEndReason, entGame.LoserIdx, started, g.UpdatedAt.Time)
@@ -286,26 +286,15 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	return entGame, nil
 }
 
-// startedAt is when a finished game's clocks started. Games from before the
-// column have only created_at, which is that or a few seconds before it (a
-// real-time game waits up to a minute for both players). Zero for a game that
-// never started: a cancelled one.
-func startedAt(started, created pgtype.Timestamptz, reason pb.GameEndReason) time.Time {
-	switch {
-	case started.Valid:
-		return started.Time
-	case reason == pb.GameEndReason_CANCELLED || !created.Valid:
+// startedAt is about when a finished game's clocks started: when the game was
+// created, which is a second or two earlier for most (a real-time game waits up
+// to a minute for both players). The exact time goes with its ongoing row.
+// Zero for a game that never started: a cancelled one.
+func startedAt(created pgtype.Timestamptz, reason pb.GameEndReason) time.Time {
+	if reason == pb.GameEndReason_CANCELLED || !created.Valid {
 		return time.Time{}
 	}
 	return created.Time
-}
-
-// startedAtColumn is games.started_at for a game being saved.
-func startedAtColumn(g *entity.Game) pgtype.Timestamptz {
-	if g.Timers.TimeStarted == 0 {
-		return pgtype.Timestamptz{}
-	}
-	return pgtype.Timestamptz{Time: time.UnixMilli(g.Timers.TimeStarted), Valid: true}
 }
 
 // GetMetadata gets metadata about the game, but does not actually play the game.
@@ -343,7 +332,7 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 
 	timeStarted := g.LiveStartedMs
 	if gameType == pb.GameType_NATIVE && gameEndReason != pb.GameEndReason_NONE {
-		if t := startedAt(g.StartedAt, g.CreatedAt, gameEndReason); !t.IsZero() {
+		if t := startedAt(g.CreatedAt, gameEndReason); !t.IsZero() {
 			timeStarted = t.UnixMilli()
 		}
 	}
@@ -822,7 +811,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
-		StartedAt:        startedAtColumn(g),
 	}
 
 	// One transaction containing both the event rows and the games row.
@@ -1016,7 +1004,6 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
-		StartedAt:        startedAtColumn(g),
 	}
 
 	// A game is ongoing from the moment it exists, not from its first save:

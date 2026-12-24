@@ -210,11 +210,11 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	if g.season != nil {
 		season = *g.season
 	}
-	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id, started_at,
+	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id,
 		game_end_reason, winner_idx, loser_idx, type, game_request, created_at, updated_at,
 		history_s3_key, season_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		g.id, p0, p1, ended.Add(-time.Hour),
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		g.id, p0, p1,
 		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), ended.Add(-time.Hour), ended,
 		key, season)
 	if err != nil {

@@ -22,7 +22,7 @@
 -- name: GetGameWithTurns :one
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
-    g.player0_id, g.player1_id, g.started_at, g.game_end_reason,
+    g.player0_id, g.player1_id, g.game_end_reason,
     g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id, g.type,
     g.game_request, g.league_id, g.season_id, g.league_division_id,
@@ -84,8 +84,8 @@ LIMIT 1;
 SELECT
     g.id, g.uuid, g.type, g.player0_id, g.player1_id,
     -- When the clocks started, in unix milliseconds: a live game's from its
-    -- ongoing row, a finished one's from started_at.
-    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms, g.started_at,
+    -- ongoing row, a finished one's is about created_at.
+    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms,
     g.game_end_reason, g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id,
     g.created_at, g.updated_at, g.game_request,
@@ -298,12 +298,12 @@ INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
     game_end_reason, winner_idx, loser_idx,
     tournament_id, tournament_data, game_request,
-    league_id, season_id, league_division_id, last_known_racks, started_at
+    league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     @created_at, @updated_at, @uuid, @type, @player0_id, @player1_id,
     @game_end_reason, @winner_idx, @loser_idx,
     @tournament_id, @tournament_data, @game_request,
-    @league_id, @season_id, @league_division_id, @last_known_racks, @started_at
+    @league_id, @season_id, @league_division_id, @last_known_racks
 );
 
 -- name: UpdateGame :exec
@@ -318,7 +318,6 @@ UPDATE games SET
                       THEN games.updated_at ELSE @updated_at END,
     player0_id = @player0_id,
     player1_id = @player1_id,
-    started_at = @started_at,
     game_end_reason = @game_end_reason,
     winner_idx = @winner_idx,
     loser_idx = @loser_idx,
