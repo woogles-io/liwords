@@ -824,10 +824,6 @@ func (s *DBStore) Count(ctx context.Context) (int64, error) {
 	return s.queries.CountUsers(ctx)
 }
 
-func (s *DBStore) CachedCount(ctx context.Context) int {
-	return 0
-}
-
 func (s *DBStore) Username(ctx context.Context, uuid string) (string, error) {
 	return s.queries.GetUsernameFromUUID(ctx, uuid)
 }

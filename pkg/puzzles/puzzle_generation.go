@@ -197,7 +197,6 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 				ok, err = noPhonies(g, wgl, lex)
 			}
 			if err != nil {
-				gs.Unload(ctx, uuid)
 				unreadable++
 				inARow++
 				if ctx.Err() != nil || inARow == maxUnreadableInARow {
@@ -216,7 +215,6 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 			} else {
 				phony++
 			}
-			gs.Unload(ctx, uuid)
 			if done {
 				return true, nil
 			}

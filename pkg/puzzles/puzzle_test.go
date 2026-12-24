@@ -97,7 +97,7 @@ type DBController struct {
 
 func (dbc *DBController) cleanup() {
 	dbc.us.Disconnect()
-	dbc.gs.(*gamestore.Cache).Disconnect()
+	dbc.gs.(*gamestore.DBStore).Disconnect()
 	dbc.ps.Disconnect()
 	dbc.pool.Close()
 }
@@ -998,7 +998,7 @@ func RecreateDB() (*DBController, int, int) {
 		panic(err)
 	}
 
-	gameStore := gamestore.NewCache(tempGameStore)
+	gameStore := tempGameStore
 
 	puzzlesStore, err := puzzlesstore.NewDBStore(pool)
 	if err != nil {

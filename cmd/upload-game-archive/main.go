@@ -85,7 +85,7 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("game-store-failed")
 	}
-	cache := gamestore.NewCache(dbStore)
+	cache := dbStore
 
 	archiver := gamestore.NewHistoryArchiver(bucket, s3Client, cache)
 	queries := models.New(pool)

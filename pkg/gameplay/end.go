@@ -285,7 +285,7 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	}
 
 	log.Info().Msg("game-ended-unload-cache")
-	stores.GameStore.Unload(ctx, g.GameID())
+	stores.GameStore.ExpireActiveList()
 	g.SendChange(ctx, g.NewActiveGameEntry(false))
 
 	// send each player their new profile with updated ratings.
@@ -405,7 +405,7 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 	}
 	// Drop it from the cached lobby listing.
 	log.Info().Msg("game-aborted-unload-cache")
-	stores.GameStore.Unload(ctx, g.GameID())
+	stores.GameStore.ExpireActiveList()
 
 	// We use this instead of the game's event channel directly because there's
 	// a possibility that a game that never got started never got its channel

@@ -315,7 +315,6 @@ type GamePlayer struct {
 type GameTurn struct {
 	GameUuid  string
 	TurnIdx   int32
-	Event     []byte
 	CreatedAt pgtype.Timestamptz
 	EventBin  []byte
 }

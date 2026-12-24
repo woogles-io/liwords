@@ -29,7 +29,7 @@ type DBStore struct {
 	dbPool              *pgxpool.Pool
 	queries             *models.Queries
 	tournamentEventChan chan<- *entity.EventWrapper
-	gameStore           *game.Cache
+	gameStore           *game.DBStore
 	// local holds each tournament on this server while it is changed. See
 	// LockForChange.
 	local keyedMutex
@@ -45,7 +45,7 @@ func (s *DBStore) SetJobsWake(f func()) {
 }
 
 // NewDBStore creates a new DB store for tournament managers.
-func NewDBStore(p *pgxpool.Pool, gs *game.Cache) (*DBStore, error) {
+func NewDBStore(p *pgxpool.Pool, gs *game.DBStore) (*DBStore, error) {
 	return &DBStore{dbPool: p, queries: models.New(p), gameStore: gs}, nil
 }
 

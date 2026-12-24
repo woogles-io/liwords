@@ -24,9 +24,8 @@ from the repo root; it needs only ssh access to `woogles-jaeger`.
 | What's slow / busy overall? | `jaeger_es.py ops --since 1h --sort total` (or `--sort p99`, `--prefix tournament_service`) |
 | How is a deploy doing? | `ops` with `--from <deploy time>`; compare with the same window before it |
 | Requests per second over time | `jaeger_es.py rate gameplay.HandleEvent --since 6h --interval 5m` |
-| Cache hit rate | `jaeger_es.py tag cache.Get cache.hit --where otel.scope.name=tournament-cache` |
-| Busiest tournaments, games… | `jaeger_es.py tag cache.Get tournament.id --where otel.scope.name=tournament-cache` |
-| What calls this? | `jaeger_es.py parents cache.Get --where otel.scope.name=tournament-cache` |
+| Busiest tournaments, games… | `jaeger_es.py tag tournament.Get tournament.key` |
+| What calls this? | `jaeger_es.py parents tournament.Get` |
 | Slowest instances, with links | `jaeger_es.py slow gameplay.HandleEvent --since 1h --show game.id` |
 | Where did one request spend its time? | `jaeger_es.py trace <traceID>` |
 | N+1 loops, repeated queries, uninstrumented time | `jaeger_es.py fetch --out <scratchpad>/traces --since 6h`, then `scripts/jaeger-audit.py --cache-dir <scratchpad>/traces` |
@@ -65,8 +64,9 @@ consider adding a subcommand.
   `api.shutdown` traces (spans `bus.drain`, `http.shutdown`, `archive.wait`,
   `nats.flush`); the messages a drain waited for are the spans with the same
   `host.name` inside the `bus.drain` span's time window.
-- `cache.Get` is used by more than one cache. `otel.scope.name` tells them apart:
-  `tournament-cache`, `game-cache`.
+- There are no `cache.Get` spans any more: the tournament cache went on
+  2026-11-10 and the game cache on 2026-12-24. Loads are `tournament.Get` and
+  `game.Get`.
 - Query spans are named after the sqlc query: `query ListActiveGames`,
   `prepare ListActiveGames` (batched ones too). SQL that sqlc didn't generate is
   named after its first 100 characters, whitespace collapsed. The full SQL is in
@@ -93,7 +93,7 @@ get no socket span.
 
 Useful operations: RPCs (`tournament_service.TournamentService/GetTournament`),
 `gameplay.HandleEvent` (a move, from NATS), `nats.publish.*` (the NATS handler's
-root span), `game.lock.wait` / `game.lock.held`, `game.Get`, `cache.Get`,
+root span), `game.lock.wait` / `game.lock.held`, `game.Get`,
 `pool.acquire`, `middleware.*` (one per HTTP request each; `middleware.hlog`
 roughly counts HTTP requests).
 
@@ -124,9 +124,9 @@ ssh -o LogLevel=ERROR woogles-jaeger \
 {"size": 0, "timeout": "30s",
  "query": {"bool": {"filter": [
    {"range": {"startTimeMillis": {"gte": "now-1h"}}},
-   {"term": {"operationName": "cache.Get"}},
+   {"term": {"operationName": "game.Get"}},
    {"nested": {"path": "tags", "query": {"bool": {"must": [
-     {"term": {"tags.key": "otel.scope.name"}}, {"term": {"tags.value": "tournament-cache"}}]}}}}]}},
+     {"term": {"tags.key": "otel.scope.name"}}, {"term": {"tags.value": "game-store"}}]}}}}]}},
  "aggs": {"p": {"percentiles": {"field": "duration", "percents": [50, 90, 99]}}}}
 JSON
 ```

@@ -26,7 +26,7 @@ import (
 
 type Stores struct {
 	UserStore       *user.DBStore
-	GameStore       *game.Cache // we need to get rid of this cache
+	GameStore       *game.DBStore
 	SoughtGameStore *soughtgame.DBStore
 	PresenceStore   *redis.RedisPresenceStore
 	ChatStore       pkguser.ChatStore
@@ -79,12 +79,10 @@ func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg
 		return nil, err
 	}
 
-	tmpGameStore, err := game.NewDBStore(cfg, stores.UserStore, dbPool)
+	stores.GameStore, err = game.NewDBStore(cfg, stores.UserStore, dbPool)
 	if err != nil {
 		return nil, err
 	}
-
-	stores.GameStore = game.NewCache(tmpGameStore)
 
 	stores.TournamentStore, err = tournament.NewDBStore(dbPool, stores.GameStore)
 	if err != nil {

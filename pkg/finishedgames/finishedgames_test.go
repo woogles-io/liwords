@@ -225,16 +225,12 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	}
 	if !g.noTurns {
 		for i, ev := range h.Events {
-			js, err := protojson.Marshal(ev)
-			if err != nil {
-				t.Fatal(err)
-			}
 			bin, err := proto.Marshal(ev)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.pool.Exec(e.ctx, `INSERT INTO game_turns (game_uuid, turn_idx, event, event_bin)
-				VALUES ($1, $2, $3, $4)`, g.id, i, string(js), bin); err != nil {
+			if _, err := e.pool.Exec(e.ctx, `INSERT INTO game_turns (game_uuid, turn_idx, event_bin)
+				VALUES ($1, $2, $3)`, g.id, i, bin); err != nil {
 				t.Fatal(err)
 			}
 		}
