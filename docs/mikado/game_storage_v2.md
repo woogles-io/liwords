@@ -2,7 +2,9 @@
 
 ## Context
 
-Three operational pains are forcing this refactor:
+**Status, 2026-12-24.** The first pain is gone, and the second nearly: there is no game cache, deploys overlap with two API servers serving, live games are in `ongoing_games` and `game_turns`, finished games in S3, stats in ClickHouse, and `history`, `stats` and `quickdata` are dropped from `games`. What is left is in "What is left" below. `remove-game-caches.dot` is the current graph; the tree, the design and the phases below are the original plan with notes on how it went, and some names differ in the code (`pkg/game/` became `pkg/xwordgame`, and the write lock is a session advisory lock).
+
+Three operational pains forced this refactor, as it stood at the start:
 
 1. **Deploy downtime.** `pkg/stores/game/cache.go` holds live `*entity.Game` objects in a 400-slot in-process LRU and provides the only serialization point for real-time game writes. Multi-node is not safe (two nodes can cache the same game; `entity.Game.Lock()` is a different mutex on each), so deploys require a hard cutover.
 2. **DB backup time.** `games` has 11M rows; daily backup takes ~2 hours. Large per-row columns drive this: `history bytea`, `stats jsonb`, `meta_events jsonb`, `timers jsonb`, `quickdata jsonb`.
@@ -120,7 +122,7 @@ Goal: Redo game model
  │                              │    │    ├─ BuildLiveStateFromTurns ✅  (active→turns, finished→S3; no bytea fallback since #2502)
  │                              │    │    └─ S3LoadPath ✅
  │                              ├─ SplitDBWriters ✅  ← SQLCOtherFuncs ✅
- │                              ├─ OTelObservability ✅  (MeterProvider; cache hit/miss; load duration histogram)
+ │                              ├─ OTelObservability  (traces are on; metrics are disabled for a memory leak, `cmd/liwords-api/otel.go`)
  │                              └─ GracefulCacheDrain ✅  (cmd/liwords-api/shutdown.go: SIGTERM drains the bus, bus.drain)
  │
  ├─ MakeDBFaster
@@ -144,9 +146,9 @@ Goal: Redo game model
  └─ DeprecateGameDocument
       ├─ MoveGameHistoryProto
       │    └─ UpdateGoImports (leaf)
-      ├─ PortMacondoReferee        ← replaces CwgameNativeRules
-      │    └─ AuditRefereeGap (leaf) — diff macondo/game vs. needed subset
-      ├─ MigrateNativeGamesToPkgGame ← PortMacondoReferee
+      ├─ PortMacondoReferee ✅     ← replaces CwgameNativeRules
+      │    └─ AuditRefereeGap ✅ — diff macondo/game vs. needed subset
+      ├─ MigrateNativeGamesToPkgGame ✅ ← PortMacondoReferee  (#2446)
       │    └─ entity.Game stops embedding macondogame.Game
       ├─ MigrateAnnotatorToPkgGame ← PortMacondoReferee + game_turns
       │    ├─ DropGameDocumentsTable
@@ -154,23 +156,32 @@ Goal: Redo game model
       └─ RemoveMacondoRuntimeDep   ← both migrations above
 ```
 
-Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRequestColumns, ImproveMany2ManyTable, UseMany2ManyTable, MigrateToMany2ManyTable, ActivateGameTurnsTable, DualWriteTurns, SplitDBWriters, BuildLiveStateFromTurns, AssembleHistoryFromTurns, S3UploadPath, S3UrlColumnOnGames, S3ArchiveOnGameEnd, ByteaBackfill, OTelObservability, LastKnownRacksColumn, S3LoadPath, ReadPathFromTurns.
+Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRequestColumns, ImproveMany2ManyTable, UseMany2ManyTable, MigrateToMany2ManyTable, ActivateGameTurnsTable, DualWriteTurns, SplitDBWriters, BuildLiveStateFromTurns, AssembleHistoryFromTurns, S3UploadPath, S3UrlColumnOnGames, S3ArchiveOnGameEnd, ByteaBackfill, LastKnownRacksColumn, S3LoadPath, ReadPathFromTurns, EfficientTable, OnlyUseNewStorage, AuditRefereeGap, PortMacondoReferee, MigrateNativeGamesToPkgGame.
 
 **RemoveGameCache branch: done.** Writers hold a Postgres advisory lock (`pkg/stores/game/lock.go`, `tx.go`), shutdown drains in-flight work (`cmd/liwords-api/shutdown.go`), and the `Cache` wrapper is gone (2026-12-24): `stores.GameStore` is the `*game.DBStore`. Its one real cache, a five-second per-server copy of the site-wide active games listing, lives in `DBStore.ListActive` (`active_list.go`); a game that ends expires it. The tournament cache went on 2026-11-10. The remaining in-process caches are of slow or external reads (`pkg/statsservice`, `pkg/crosstables`, `pkg/broadcasts`, Patreon).
 
-**MakeDBFaster: what is left (2026-12-24).**
-1. `games.stats` and `profiles.stats`: dropped (migration 202612240005). Unused since #2507. Checked first: ClickHouse has at least as many games as `profiles.stats` counted, in every rating.
-2. The live-game columns on `games` (`timers`, `player_on_turn`, `ready_flag`, `started`, `meta_events`): live games keep them in `ongoing_games`; the readers of finished games (end time from `timers`, among others) need auditing first. `last_known_racks` stays while finished games are read from their rows before archiving.
-3. The space comes back only when the table is rewritten: the planned dump and restore onto RDS.
+### What is left (2026-12-24)
 
-**Actionable leaves right now (DeprecateGameDocument branch):**
-4. **AuditRefereeGap** — enumerate exactly which macondo/game methods are needed for the referee (validation, scoring, challenge, end-game). Output: list of functions to port.
-5. **MoveGameHistoryProto** — copy `GameHistory`/`GameEvent`/`PlayerInfo`/enums into `api/proto/ipc/game_history.proto`.
+**MakeDBFaster**
+1. The live-game columns on `games` (`timers`, `player_on_turn`, `ready_flag`, `started`, `meta_events`): live games keep them in `ongoing_games`; the readers of finished games (end time from `timers`, among others) need auditing first. `last_known_racks` stays while finished games are read from their rows before archiving.
+2. `idx_games_game_end_reason` (159 MB): 6 scans in the two days to 2026-12-24, so nothing regular uses it. Before dropping it, check the one query left that filters `games` on `game_end_reason = 0` (`db/queries/ongoing_games.sql`).
+3. The space comes back only when the table is rewritten: the planned dump and restore onto RDS. On 2026-12-24 the database is 88 GB, about 30 of it live.
+
+Done: `games.stats` and `profiles.stats` were the last large columns (#2512, migration 202612240005). Checked first: ClickHouse has at least as many games as `profiles.stats` counted, in every rating.
+
+**DeprecateGameDocument.** The referee is ported and serves every live game. Two leaves can start now:
+
+4. **MoveGameHistoryProto** — copy `GameHistory`/`GameEvent`/`PlayerInfo`/enums into `api/proto/ipc/game_history.proto`.
+5. **MigrateAnnotatorToPkgGame** — `pkg/omgwords` onto `pkg/xwordgame` and `game_turns`. Then `game_documents` and `pkg/cwgame` can go, and macondo from `go.mod` (puzzles and memento aside).
+
+**Monitoring.** Re-enable the OTel meter provider: disabled for a memory leak whose cause hasn't been found (`TODO(metrics-leak)` in `cmd/liwords-api/otel.go`). Traces are unaffected.
+
+**Optional.** Kill an API server mid-game. Deploys already run two servers side by side, but drain the old one, so they don't exercise a crash.
 
 ## Critical Files
 
 ### Must-modify
-- `pkg/stores/game/cache.go` — remove the 400-slot LRU; keep (or delete) active-games list cache only.
+- ✅ `pkg/stores/game/cache.go` — deleted (#2510).
 - `pkg/stores/game/db.go` — `Get` (93-265): replace with `GetMetadata` + `GetTurns` + `game.Rebuild`. `Set` (643-693): delete; replace with `AppendTurn`, `UpdateTimers`, etc.
 - `pkg/entity/game.go:229` — remove `embed macondogame.Game`. The new `game.Game` lives in `pkg/game/`.
 - `pkg/gameplay/game.go:601-619` — move flow: `WithGameLock → GetMetadata + GetTurns → game.Rebuild → g.ApplyClientEvent → AppendTurn`.
@@ -202,7 +213,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 ## Phased Execution
 
 ### Phase 1: Observability ✅ (deployed)
-1. **OTelObservability** ✅ → MeterProvider enabled; `game.cache.lookups` counter, `game.load.duration_ms` histogram, gameplay spans on `PlayMove`/`HandleEvent`/`TimedOut`, runtime memstats gauge. `RegisterRealm` switched from `Get` to `GetMetadata` (no history load).
+1. **OTelObservability** → traces are on. The MeterProvider was enabled, then disabled for a memory leak (see "What is left"). It had the `game.cache.lookups` (gone with the cache) counter, `game.load.duration_ms` histogram, gameplay spans on `PlayMove`/`HandleEvent`/`TimedOut`, runtime memstats gauge. `RegisterRealm` switched from `Get` to `GetMetadata` (no history load).
 
 ### Phase 2: S3 read path ✅ (deployed)
 2. **S3LoadPath** ✅ → `Get`/`GetHistory` for finished games (and active → turns) routes through S3. `HistoryArchiver.Fetch` fetches gzipped protojson; bytea fallback during transition. Routing: active → turns, finished → S3, else bytea.
@@ -232,9 +243,9 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 
 ### Phase 6: Deprecate GameDocument + retire cwgame
 14. **MoveGameHistoryProto** → `api/proto/ipc/game_history.proto`, regenerate Go+TS. Macondo still in `go.mod`; existing imports unchanged.
-15. **AuditRefereeGap** → enumerate macondo/game methods needed (output: list). Timebox this.
-16. **PortMacondoReferee** → `pkg/game/` with Go structs, `Rebuild`, `ApplyClientEvent`, scoring, challenge, end-game. Parity test: run same scenarios through macondo and new engine, diff results.
-17. **MigrateNativeGamesToPkgGame** → `entity.Game` stops embedding `macondogame.Game`; full native game path runs through `pkg/game/`.
+15. ✅ **AuditRefereeGap** → enumerate macondo/game methods needed (output: list). Timebox this.
+16. ✅ **PortMacondoReferee** → `pkg/game/` with Go structs, `Rebuild`, `ApplyClientEvent`, scoring, challenge, end-game. Parity test: run same scenarios through macondo and new engine, diff results.
+17. ✅ **MigrateNativeGamesToPkgGame** → `entity.Game` stops embedding `macondogame.Game`; full native game path runs through `pkg/game/`.
 18. **MigrateAnnotatorToPkgGame** → `pkg/omgwords/*` rewritten to use `game_turns` + `pkg/game/`. GCG import via `pkg/game/formats/gcg.go`.
 19. **DropGameDocumentsTable** → drop `game_documents`. `annotated_game_metadata` shrinks or merges.
 20. **RetireCwgame** → delete `pkg/cwgame/*`.
