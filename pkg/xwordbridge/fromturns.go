@@ -57,28 +57,6 @@ type TurnsInput struct {
 	// reason itself because the position only cares *that* the game ended; why
 	// it ended is liwords' business and lives on the games row.
 	GameEnded bool
-
-	// PlayerOnTurn is games.player_on_turn, used as a cross-check rather than
-	// as the answer -- see TurnsResult.OnTurnDisagreed.
-	PlayerOnTurn int
-	// PlayerOnTurnKnown distinguishes "player 0" from "column not set", since
-	// zero is a real player index.
-	PlayerOnTurnKnown bool
-}
-
-// TurnsResult is a ReplayResult plus what the cross-checks found.
-type TurnsResult struct {
-	*ReplayResult
-
-	// OnTurnDisagreed reports that the replay derived a different player on
-	// turn than games.player_on_turn says.
-	//
-	// The replay's answer is the one returned. The column is kept as a check
-	// on the derivation, not as a crutch for it: if this stays at zero across
-	// production traffic, the column is redundant and can go.
-	OnTurnDisagreed bool
-	// StoredOnTurn is what the column said, when it disagreed.
-	StoredOnTurn int
 }
 
 // StateFromTurns reconstructs the current position of a game from its event
@@ -95,7 +73,7 @@ type TurnsResult struct {
 // site: CommitArchival deletes turns and sets history_s3_key in one
 // transaction, and archival only ever runs on a finished game, so
 // game_end_reason == NONE implies the turns are still there.
-func StateFromTurns(in TurnsInput, r *xwordgame.Rules, rng xwordgame.Rand) (*TurnsResult, error) {
+func StateFromTurns(in TurnsInput, r *xwordgame.Rules, rng xwordgame.Rand) (*ReplayResult, error) {
 	hist := &macondopb.GameHistory{
 		Events:         in.Events,
 		LastKnownRacks: in.LastKnownRacks,
@@ -109,17 +87,7 @@ func StateFromTurns(in TurnsInput, r *xwordgame.Rules, rng xwordgame.Rand) (*Tur
 		hist.PlayState = macondopb.PlayState_PLAYING
 	}
 
-	res, err := ReplayHistory(hist, r, rng)
-	if err != nil {
-		return nil, err
-	}
-
-	out := &TurnsResult{ReplayResult: res}
-	if in.PlayerOnTurnKnown && int(res.State.OnTurn) != in.PlayerOnTurn {
-		out.OnTurnDisagreed = true
-		out.StoredOnTurn = in.PlayerOnTurn
-	}
-	return out, nil
+	return ReplayHistory(hist, r, rng)
 }
 
 // DecodeTurn reads one game_turns row.

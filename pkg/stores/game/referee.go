@@ -29,7 +29,7 @@ import (
 // A finished game's comes from replaying its history. If that fails the game
 // is still served for reading, with no position: the accessors on
 // entity.Game fall back to what the history records.
-func (s *DBStore) buildPosition(ctx context.Context, g models.Game, turnRows [][]byte,
+func (s *DBStore) buildPosition(ctx context.Context, row models.GetGameWithTurnsRow,
 	entGame *entity.Game) error {
 
 	log := zerolog.Ctx(ctx)
@@ -48,24 +48,24 @@ func (s *DBStore) buildPosition(ctx context.Context, g models.Game, turnRows [][
 				return nil
 			}
 		}
-		log.Warn().Err(err).Str("gameID", g.Uuid.String).Msg("finished-game-replay-failed")
+		log.Warn().Err(err).Str("gameID", row.Uuid.String).Msg("finished-game-replay-failed")
 		span.SetAttributes(attribute.String("game.position.source", "none"))
 		return nil
 	}
 
 	rules, err := xwordbridge.RulesForLive(s.cfg.MacondoConfig(), spec)
 	if err != nil {
-		return fmt.Errorf("game %s: rules: %w", g.Uuid.String, err)
+		return fmt.Errorf("game %s: rules: %w", row.Uuid.String, err)
 	}
-	st, why := fromTurnRows(g, turnRows, hist, rules)
+	st, why := fromTurnRows(row, hist, rules)
 	source := "turns"
 	if st == nil {
 		// Never seen in production since every live game has had turn rows
 		// (checked 2026-12-13), so it is logged: it means rows went missing.
-		log.Warn().Str("gameID", g.Uuid.String).Str("reason", why).Msg("game-position-from-history")
+		log.Warn().Str("gameID", row.Uuid.String).Str("reason", why).Msg("game-position-from-history")
 		res, err := xwordbridge.ReplayHistory(hist, rules, nil)
 		if err != nil {
-			return fmt.Errorf("game %s: no position (turn rows: %s; history: %w)", g.Uuid.String, why, err)
+			return fmt.Errorf("game %s: no position (turn rows: %s; history: %w)", row.Uuid.String, why, err)
 		}
 		st, source = res.State, "history"
 	}
@@ -76,13 +76,13 @@ func (s *DBStore) buildPosition(ctx context.Context, g models.Game, turnRows [][
 
 // fromTurnRows rebuilds a live game's position from its turn rows, or says
 // why it can't.
-func fromTurnRows(g models.Game, turnRows [][]byte, hist *macondopb.GameHistory,
+func fromTurnRows(row models.GetGameWithTurnsRow, hist *macondopb.GameHistory,
 	rules *xwordgame.Rules) (*xwordgame.State, string) {
 
-	if len(g.LastKnownRacks) != xwordgame.MaxPlayers {
+	if len(row.LastKnownRacks) != xwordgame.MaxPlayers {
 		return nil, "no last known racks"
 	}
-	events, err := xwordbridge.DecodeTurns(turnRows)
+	events, err := xwordbridge.DecodeTurns(row.TurnEvents)
 	if err != nil {
 		return nil, "decoding turns: " + err.Error()
 	}
@@ -94,7 +94,7 @@ func fromTurnRows(g models.Game, turnRows [][]byte, hist *macondopb.GameHistory,
 	}
 	res, err := xwordbridge.StateFromTurns(xwordbridge.TurnsInput{
 		Events:         events,
-		LastKnownRacks: append([]string(nil), g.LastKnownRacks...),
+		LastKnownRacks: append([]string(nil), row.LastKnownRacks...),
 	}, rules, nil)
 	if err != nil {
 		return nil, "rebuilding from turns: " + err.Error()

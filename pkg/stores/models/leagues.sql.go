@@ -14,126 +14,138 @@ import (
 )
 
 const addTimeBankAllPlayers = `-- name: AddTimeBankAllPlayers :one
-WITH updated AS (
-    UPDATE games g
-    SET timers = jsonb_set(
-        jsonb_set(g.timers, '{tb,0}', to_jsonb((g.timers->'tb'->0)::bigint + $1::bigint)),
-        '{tb,1}',
-        to_jsonb((g.timers->'tb'->1)::bigint + $1::bigint)
-    ),
-    updated_at = NOW()
+WITH live AS MATERIALIZED (
+    SELECT g.uuid
     FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = $2
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
+    JOIN games g ON g.uuid = o.game_uuid
+    WHERE o.season_id = $1
+      AND o.timers->'tb' IS NOT NULL
+      AND jsonb_array_length(o.timers->'tb') = 2
+    ORDER BY g.id
+    FOR UPDATE OF g
+), updated AS (
     UPDATE ongoing_games o
-    SET timers = updated.timers
+    SET timers = jsonb_set(
+        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + $2::bigint)),
+        '{tb,1}',
+        to_jsonb((o.timers->'tb'->1)::bigint + $2::bigint)
+    )
+    FROM live
+    WHERE o.game_uuid = live.uuid
+    RETURNING o.game_uuid, o.timers
+), games_copy AS (
+    UPDATE games g
+    SET timers = updated.timers, updated_at = NOW()
     FROM updated
-    WHERE o.game_uuid = updated.uuid
+    WHERE g.uuid = updated.game_uuid
 )
 SELECT COUNT(*)::bigint FROM updated
 `
 
 type AddTimeBankAllPlayersParams struct {
-	AdditionalMs int64
 	SeasonID     pgtype.UUID
+	AdditionalMs int64
 }
 
 // Add time bank to all in-progress games in a season
-// The ongoing_games row gets the same timers in the same statement: it must
-// not disagree with games, and the correspondence adjudicator reads its timers.
-// Returns the number of games updated, as :execrows did.
+// (see AddTimeBankSinglePlayer).
 func (q *Queries) AddTimeBankAllPlayers(ctx context.Context, arg AddTimeBankAllPlayersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankAllPlayers, arg.AdditionalMs, arg.SeasonID)
+	row := q.db.QueryRow(ctx, addTimeBankAllPlayers, arg.SeasonID, arg.AdditionalMs)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
 const addTimeBankPlayerAndOpponent = `-- name: AddTimeBankPlayerAndOpponent :one
-WITH updated AS (
-    UPDATE games g
-    SET timers = jsonb_set(
-        jsonb_set(g.timers, '{tb,0}', to_jsonb((g.timers->'tb'->0)::bigint + $1::bigint)),
-        '{tb,1}',
-        to_jsonb((g.timers->'tb'->1)::bigint + $1::bigint)
-    ),
-    updated_at = NOW()
+WITH live AS MATERIALIZED (
+    SELECT g.uuid
     FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = $2
-      AND (o.player0_id = $3 OR o.player1_id = $3)
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
+    JOIN games g ON g.uuid = o.game_uuid
+    WHERE o.season_id = $1
+      AND (o.player0_id = $2 OR o.player1_id = $2)
+      AND o.timers->'tb' IS NOT NULL
+      AND jsonb_array_length(o.timers->'tb') = 2
+    ORDER BY g.id
+    FOR UPDATE OF g
+), updated AS (
     UPDATE ongoing_games o
-    SET timers = updated.timers
+    SET timers = jsonb_set(
+        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + $3::bigint)),
+        '{tb,1}',
+        to_jsonb((o.timers->'tb'->1)::bigint + $3::bigint)
+    )
+    FROM live
+    WHERE o.game_uuid = live.uuid
+    RETURNING o.game_uuid, o.timers
+), games_copy AS (
+    UPDATE games g
+    SET timers = updated.timers, updated_at = NOW()
     FROM updated
-    WHERE o.game_uuid = updated.uuid
+    WHERE g.uuid = updated.game_uuid
 )
 SELECT COUNT(*)::bigint FROM updated
 `
 
 type AddTimeBankPlayerAndOpponentParams struct {
-	AdditionalMs int64
 	SeasonID     pgtype.UUID
 	PlayerID     int32
+	AdditionalMs int64
 }
 
 // Add time bank to both sides of a player's in-progress games
-// The ongoing_games row gets the same timers in the same statement: it must
-// not disagree with games, and the correspondence adjudicator reads its timers.
-// Returns the number of games updated, as :execrows did.
+// (see AddTimeBankSinglePlayer).
 func (q *Queries) AddTimeBankPlayerAndOpponent(ctx context.Context, arg AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankPlayerAndOpponent, arg.AdditionalMs, arg.SeasonID, arg.PlayerID)
+	row := q.db.QueryRow(ctx, addTimeBankPlayerAndOpponent, arg.SeasonID, arg.PlayerID, arg.AdditionalMs)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
 }
 
 const addTimeBankSinglePlayer = `-- name: AddTimeBankSinglePlayer :one
-WITH updated AS (
-    UPDATE games g
+WITH live AS MATERIALIZED (
+    SELECT g.uuid
+    FROM ongoing_games o
+    JOIN games g ON g.uuid = o.game_uuid
+    WHERE o.season_id = $1
+      AND (o.player0_id = $2 OR o.player1_id = $2)
+      AND o.timers->'tb' IS NOT NULL
+      AND jsonb_array_length(o.timers->'tb') = 2
+    ORDER BY g.id
+    FOR UPDATE OF g
+), updated AS (
+    UPDATE ongoing_games o
     SET timers = jsonb_set(
-        g.timers,
+        o.timers,
         -- text[]: jsonb_set takes a path array, and a CASE of bare literals is
         -- text, which made this query fail every time before the cast.
-        (CASE WHEN o.player0_id = $1 THEN '{tb,0}' ELSE '{tb,1}' END)::text[],
-        to_jsonb((g.timers->'tb'->(CASE WHEN o.player0_id = $1 THEN 0 ELSE 1 END))::bigint + $2::bigint)
-    ),
-    updated_at = NOW()
-    FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = $3
-      AND (o.player0_id = $1 OR o.player1_id = $1)
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
-    UPDATE ongoing_games o
-    SET timers = updated.timers
+        (CASE WHEN o.player0_id = $2 THEN '{tb,0}' ELSE '{tb,1}' END)::text[],
+        to_jsonb((o.timers->'tb'->(CASE WHEN o.player0_id = $2 THEN 0 ELSE 1 END))::bigint + $3::bigint)
+    )
+    FROM live
+    WHERE o.game_uuid = live.uuid
+    RETURNING o.game_uuid, o.timers
+), games_copy AS (
+    UPDATE games g
+    SET timers = updated.timers, updated_at = NOW()
     FROM updated
-    WHERE o.game_uuid = updated.uuid
+    WHERE g.uuid = updated.game_uuid
 )
 SELECT COUNT(*)::bigint FROM updated
 `
 
 type AddTimeBankSinglePlayerParams struct {
+	SeasonID     pgtype.UUID
 	PlayerID     int32
 	AdditionalMs int64
-	SeasonID     pgtype.UUID
 }
 
-// Add time bank to only the specified player's side in their in-progress games
-// The ongoing_games row gets the same timers in the same statement: it must
-// not disagree with games, and the correspondence adjudicator reads its timers.
-// Returns the number of games updated, as :execrows did.
+// Add time bank to only the specified player's side in their in-progress games.
+// The clocks are the ongoing row's; games.timers is only a copy, for the
+// previous release's servers. The games rows are locked first, as a save
+// does (games, then ongoing_games), so the two can't deadlock.
+// Returns the number of games updated.
 func (q *Queries) AddTimeBankSinglePlayer(ctx context.Context, arg AddTimeBankSinglePlayerParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankSinglePlayer, arg.PlayerID, arg.AdditionalMs, arg.SeasonID)
+	row := q.db.QueryRow(ctx, addTimeBankSinglePlayer, arg.SeasonID, arg.PlayerID, arg.AdditionalMs)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -470,7 +482,7 @@ SELECT
     u1.uuid AS player1_uuid,
     g.game_end_reason,
     g.winner_idx,
-    g.player_on_turn,
+    o.on_turn AS player_on_turn,
     COALESCE(gp0.score, 0)::INT AS player0_score,
     COALESCE(gp1.score, 0)::INT AS player1_score,
     o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed
@@ -490,7 +502,7 @@ type GetDivisionCrosstableGamesRow struct {
 	Player1Uuid   string
 	GameEndReason pgtype.Int4
 	WinnerIdx     pgtype.Int4
-	PlayerOnTurn  pgtype.Int4
+	PlayerOnTurn  pgtype.Int2
 	Player0Score  int32
 	Player1Score  int32
 	LiveScore0    pgtype.Int4
@@ -536,19 +548,22 @@ func (q *Queries) GetDivisionCrosstableGames(ctx context.Context, divisionID uui
 }
 
 const getDivisionGamePlayers = `-- name: GetDivisionGamePlayers :many
-SELECT uuid, player0_id, player1_id, started FROM games
-WHERE league_division_id = $1
+SELECT g.uuid, g.player0_id, g.player1_id, COALESCE(o.started, true)::boolean AS started
+FROM games g
+LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
+WHERE g.league_division_id = $1
 `
 
 type GetDivisionGamePlayersRow struct {
 	Uuid      pgtype.Text
 	Player0ID pgtype.Int4
 	Player1ID pgtype.Int4
-	Started   pgtype.Bool
+	Started   bool
 }
 
 // Every game in a division, with its players and whether it started, for a
-// season start carrying on after being cut off.
+// season start carrying on after being cut off. A game with no ongoing row
+// has ended, so it had started.
 func (q *Queries) GetDivisionGamePlayers(ctx context.Context, leagueDivisionID pgtype.UUID) ([]GetDivisionGamePlayersRow, error) {
 	rows, err := q.db.Query(ctx, getDivisionGamePlayers, leagueDivisionID)
 	if err != nil {
@@ -766,20 +781,19 @@ SELECT
     u.username,
     COUNT(*) as low_timebank_game_count
 FROM ongoing_games o
-JOIN games g ON g.uuid = o.game_uuid
 JOIN users u ON (
     (o.on_turn = 0 AND u.id = o.player0_id) OR
     (o.on_turn = 1 AND u.id = o.player1_id)
 )
 WHERE o.league_division_id = $1
-  AND g.timers->'tb' IS NOT NULL
-  AND jsonb_array_length(g.timers->'tb') = 2
+  AND o.timers->'tb' IS NOT NULL
+  AND jsonb_array_length(o.timers->'tb') = 2
   AND (
     -- Effective time bank = stored_tb + MIN(effective_tr, 0)
-    (g.timers->'tb'->(g.player_on_turn))::bigint +
+    (o.timers->'tb'->(o.on_turn::int))::bigint +
     LEAST(
-        (g.timers->'tr'->(g.player_on_turn))::bigint -
-        ($2::bigint - (g.timers->>'lu')::bigint),
+        (o.timers->'tr'->(o.on_turn::int))::bigint -
+        ($2::bigint - (o.timers->>'lu')::bigint),
         0
     )
   ) < $3::bigint
@@ -959,175 +973,6 @@ func (q *Queries) GetLeagueByUUID(ctx context.Context, argUuid uuid.UUID) (Leagu
 		&i.CreatedBy,
 	)
 	return i, err
-}
-
-const getLeagueGames = `-- name: GetLeagueGames :many
-
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games
-WHERE league_division_id = $1
-ORDER BY created_at
-`
-
-type GetLeagueGamesRow struct {
-	ID               int32
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	DeletedAt        pgtype.Timestamptz
-	Uuid             pgtype.Text
-	Player0ID        pgtype.Int4
-	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
-	GameEndReason    pgtype.Int4
-	WinnerIdx        pgtype.Int4
-	LoserIdx         pgtype.Int4
-	TournamentData   entity.TournamentData
-	TournamentID     pgtype.Text
-	ReadyFlag        pgtype.Int8
-	MetaEvents       entity.MetaEventData
-	Type             pgtype.Int4
-	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
-	LeagueID         pgtype.UUID
-	SeasonID         pgtype.UUID
-	LeagueDivisionID pgtype.UUID
-}
-
-// Game queries for league games
-func (q *Queries) GetLeagueGames(ctx context.Context, leagueDivisionID pgtype.UUID) ([]GetLeagueGamesRow, error) {
-	rows, err := q.db.Query(ctx, getLeagueGames, leagueDivisionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetLeagueGamesRow
-	for rows.Next() {
-		var i GetLeagueGamesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
-			&i.Uuid,
-			&i.Player0ID,
-			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
-			&i.GameEndReason,
-			&i.WinnerIdx,
-			&i.LoserIdx,
-			&i.TournamentData,
-			&i.TournamentID,
-			&i.ReadyFlag,
-			&i.MetaEvents,
-			&i.Type,
-			&i.GameRequest,
-			&i.PlayerOnTurn,
-			&i.LeagueID,
-			&i.SeasonID,
-			&i.LeagueDivisionID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const getLeagueGamesByStatus = `-- name: GetLeagueGamesByStatus :many
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games g
-WHERE g.league_division_id = $1
-  AND ($2::boolean = true
-       OR EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = g.uuid))
-ORDER BY g.created_at
-`
-
-type GetLeagueGamesByStatusParams struct {
-	LeagueDivisionID pgtype.UUID
-	IncludeFinished  bool
-}
-
-type GetLeagueGamesByStatusRow struct {
-	ID               int32
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	DeletedAt        pgtype.Timestamptz
-	Uuid             pgtype.Text
-	Player0ID        pgtype.Int4
-	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
-	GameEndReason    pgtype.Int4
-	WinnerIdx        pgtype.Int4
-	LoserIdx         pgtype.Int4
-	TournamentData   entity.TournamentData
-	TournamentID     pgtype.Text
-	ReadyFlag        pgtype.Int8
-	MetaEvents       entity.MetaEventData
-	Type             pgtype.Int4
-	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
-	LeagueID         pgtype.UUID
-	SeasonID         pgtype.UUID
-	LeagueDivisionID pgtype.UUID
-}
-
-func (q *Queries) GetLeagueGamesByStatus(ctx context.Context, arg GetLeagueGamesByStatusParams) ([]GetLeagueGamesByStatusRow, error) {
-	rows, err := q.db.Query(ctx, getLeagueGamesByStatus, arg.LeagueDivisionID, arg.IncludeFinished)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetLeagueGamesByStatusRow
-	for rows.Next() {
-		var i GetLeagueGamesByStatusRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.DeletedAt,
-			&i.Uuid,
-			&i.Player0ID,
-			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
-			&i.GameEndReason,
-			&i.WinnerIdx,
-			&i.LoserIdx,
-			&i.TournamentData,
-			&i.TournamentID,
-			&i.ReadyFlag,
-			&i.MetaEvents,
-			&i.Type,
-			&i.GameRequest,
-			&i.PlayerOnTurn,
-			&i.LeagueID,
-			&i.SeasonID,
-			&i.LeagueDivisionID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const getLeagueRoster = `-- name: GetLeagueRoster :many
@@ -1579,10 +1424,10 @@ SELECT
     u_player0.username as player0_username,
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
-    g.player_on_turn,
+    o.on_turn AS player_on_turn,
     -- The running scores and tiles, from the ongoing row.
     o.score0, o.score1, o.tiles_played0, o.tiles_played1, o.tiles_unplayed,
-    g.timers,
+    o.timers,
     g.game_request
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -1610,7 +1455,7 @@ type GetPlayerSeasonInProgressGamesRow struct {
 	Player0Username string
 	Player1Uuid     string
 	Player1Username string
-	PlayerOnTurn    pgtype.Int4
+	PlayerOnTurn    pgtype.Int2
 	Score0          int32
 	Score1          int32
 	TilesPlayed0    int16
@@ -2087,7 +1932,7 @@ INNER JOIN users u ON (
     (o.on_turn = 1 AND u.id = o.player1_id)
 )
 WHERE o.season_id = $1
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 GROUP BY u.uuid, u.username
 ORDER BY unstarted_game_count DESC, u.username
 `
@@ -2203,7 +2048,7 @@ JOIN games g ON g.uuid = o.game_uuid
 INNER JOIN users u_player0 ON g.player0_id = u_player0.id
 INNER JOIN users u_player1 ON g.player1_id = u_player1.id
 WHERE o.season_id = $1
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 ORDER BY g.created_at ASC
 `
 
@@ -2220,7 +2065,7 @@ type GetSeasonZeroMoveGamesRow struct {
 }
 
 // Get all in-progress games in a season that have zero moves
-// Uses timers field: if lu (last update) == ts (time started), no moves have been made
+// Uses the ongoing row's timers: if lu (last update) == ts (time started), no moves have been made
 // This helps league managers identify players who haven't started their games
 func (q *Queries) GetSeasonZeroMoveGames(ctx context.Context, seasonID pgtype.UUID) ([]GetSeasonZeroMoveGamesRow, error) {
 	rows, err := q.db.Query(ctx, getSeasonZeroMoveGames, seasonID)
@@ -2664,6 +2509,37 @@ func (q *Queries) IncrementStandingsAtomic(ctx context.Context, arg IncrementSta
 		arg.TotalOpponentTilesPlayed,
 	)
 	return err
+}
+
+const listDivisionLiveGames = `-- name: ListDivisionLiveGames :many
+
+SELECT o.game_uuid
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
+WHERE o.league_division_id = $1::uuid
+ORDER BY g.created_at
+`
+
+// Game queries for league games
+// The games of a division still being played, oldest first.
+func (q *Queries) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDivisionLiveGames, divisionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var game_uuid string
+		if err := rows.Scan(&game_uuid); err != nil {
+			return nil, err
+		}
+		items = append(items, game_uuid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markDivisionComplete = `-- name: MarkDivisionComplete :exec

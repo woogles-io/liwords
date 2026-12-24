@@ -53,8 +53,15 @@ func (f *fakeGameCreator) InstantiateNewGame(ctx context.Context, users [2]*enti
 	if g.LeagueDivisionID != nil {
 		division = *g.LeagueDivisionID
 	}
-	if _, err := f.pool.Exec(ctx, `INSERT INTO games (uuid, player0_id, player1_id, league_division_id, started, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, false, NOW(), NOW())`, id, users[0].ID, users[1].ID, division); err != nil {
+	if _, err := f.pool.Exec(ctx, `INSERT INTO games (uuid, player0_id, player1_id, league_division_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, NOW(), NOW())`, id, users[0].ID, users[1].ID, division); err != nil {
+		return nil, err
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, player0_id, player1_id, league_division_id,
+		lexicon, letter_distribution, board_layout, variant, timers, started,
+		score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
+		VALUES ($1, $2, $3, $4, 'CSW24', 'english', 'CrosswordGame', 'classic', '{}', false, 0, 0, 0, 0, 86)`,
+		id, users[0].ID, users[1].ID, division); err != nil {
 		return nil, err
 	}
 	f.games[id], f.ids[g] = g, id
@@ -67,7 +74,7 @@ func (f *fakeGameCreator) StartGame(ctx context.Context, g *entity.Game, _ user.
 		f.stopBeforeStart = false
 		return errors.New("cut off")
 	}
-	if _, err := f.pool.Exec(ctx, `UPDATE games SET started = true WHERE uuid = $1`, f.ids[g]); err != nil {
+	if _, err := f.pool.Exec(ctx, `UPDATE ongoing_games SET started = true WHERE game_uuid = $1`, f.ids[g]); err != nil {
 		return err
 	}
 	f.started++
@@ -135,7 +142,7 @@ func checkStartedOnce(t *testing.T, ctx context.Context, store *leaguestore.DBSt
 		k := fmt.Sprint(a, b)
 		is.True(!seen[k]) // a pair with two games
 		seen[k] = true
-		is.True(r.Started.Bool)
+		is.True(r.Started)
 	}
 	season, err := store.GetSeason(ctx, seasonID)
 	is.NoErr(err)

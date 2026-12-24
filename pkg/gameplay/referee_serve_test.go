@@ -145,8 +145,12 @@ func TestXwordgameChargesTheChallengerWhenTheChallengeEndsTheGame(t *testing.T) 
 		teardownGame(gs)
 	}()
 	ctx := servedCtx()
-	before := gs.g.Timers.TimeRemaining
-	jesse, cesar := before[0], before[1]
+	cesar := gs.g.Timers.TimeRemaining[1]
+	// What jesse had left after going out, as that event records it: a
+	// finished game's clocks come from its events.
+	events := gs.g.History().Events
+	jesse := int(events[len(events)-1].MillisRemaining)
+	is.Equal(events[len(events)-1].PlayerIndex, uint32(0))
 
 	n := servedDelta(t, "challenge/DOUBLE", func() {
 		gs.nower.Sleep(10000)
@@ -162,4 +166,7 @@ func TestXwordgameChargesTheChallengerWhenTheChallengeEndsTheGame(t *testing.T) 
 	is.Equal(g.GameEndReason, pb.GameEndReason_STANDARD)
 	is.Equal(g.Timers.TimeRemaining[1], cesar-10000) // the challenger's clock ran
 	is.Equal(g.Timers.TimeRemaining[0], jesse)       // the other player's did not
+	for _, e := range g.History().Events {
+		is.True(e.Type != macondopb.GameEvent_TIME_PENALTY)
+	}
 }

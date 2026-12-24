@@ -277,6 +277,7 @@ type Game struct {
 	LeagueDivisionID pgtype.UUID
 	HistoryS3Key     pgtype.Text
 	LastKnownRacks   []string
+	StartedAt        pgtype.Timestamptz
 }
 
 type GameComment struct {
@@ -480,7 +481,7 @@ type OngoingGame struct {
 	ChallengeRule      int16
 	Player0ID          int32
 	Player1ID          int32
-	Timers             []byte
+	Timers             entity.Timers
 	MetaEvents         []byte
 	ReadyFlag          int64
 	Started            bool

@@ -66,33 +66,3 @@ func TestMetaEventsLiveInTheOngoingRow(t *testing.T) {
 	is.Equal(len(again.MetaEvents.Events), 2)
 	is.Equal(again.MetaEvents.Events[1].Type, pb.GameMetaEvent_ADJUDICATION_DENIED)
 }
-
-// A game with no ongoing row -- a finished one, or one that never got a row
-// -- keeps whatever the games column holds.
-func TestMetaEventsWithoutOngoingRowComeFromGames(t *testing.T) {
-	is := is.New(t)
-	ustore, gstore := recreateDB()
-	defer gstore.Disconnect()
-	defer ustore.(*user.DBStore).Disconnect()
-	ctx := testCtx()
-
-	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET meta_events =
-		'{"events": [{"type": 1, "orig_event_id": "old", "game_id": "`+ongoingGID+`"}]}'
-		WHERE uuid = $1`, ongoingGID)
-	is.NoErr(err)
-	is.Equal(ongoingCount(t, gstore), 0)
-
-	entGame, err := gstore.Get(ctx, ongoingGID)
-	is.NoErr(err)
-	is.Equal(len(entGame.MetaEvents.Events), 1)
-	is.Equal(entGame.MetaEvents.Events[0].OrigEventId, "old")
-
-	// The first save gives it a row carrying those events, and from then on
-	// the row is what is read.
-	is.NoErr(gstore.Set(ctx, entGame))
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET meta_events = '{"events": null}' WHERE uuid = $1`, ongoingGID)
-	is.NoErr(err)
-	reloaded, err := gstore.Get(ctx, ongoingGID)
-	is.NoErr(err)
-	is.Equal(len(reloaded.MetaEvents.Events), 1)
-}

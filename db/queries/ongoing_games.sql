@@ -2,8 +2,8 @@
 --
 -- A game gets its row when it is created (Create) and keeps it, updated by
 -- every save (Set), until it ends. The games that were already live when the
--- table was introduced got theirs from `cmd/backfill-ongoing-games`, which
--- goes through this same query under the game's lock.
+-- table was introduced got theirs from a one-off backfill. It is the only
+-- place a live game's clocks, readiness and meta events are read from.
 --
 -- The rules and player columns are immutable, so ON CONFLICT deliberately does
 -- not rewrite them -- if they ever disagreed with the row that exists, the
@@ -35,11 +35,7 @@ INSERT INTO ongoing_games (
     @lexicon, @letter_distribution, @board_layout, @variant, @challenge_rule,
     @player0_id, @player1_id,
     @timers, @meta_events,
-    -- Readiness is copied from the games row on insert, so a game whose row is
-    -- created after a player has readied (the backfill, or the first save
-    -- after the flag goes on) does not lose that player's bit. From then on
-    -- SetReady writes both.
-    COALESCE((SELECT g.ready_flag FROM games g WHERE g.uuid = @game_uuid), 0),
+    0, -- nobody is ready yet; from here on SetOngoingGameReady owns it
     @started,
     @game_mode, @game_type, @tournament_id,
     @league_id, @season_id, @league_division_id,
@@ -69,9 +65,10 @@ ON CONFLICT (game_uuid) DO UPDATE SET
     -- ready_flag is deliberately NOT updated here. It is owned by
     -- SetOngoingGameReady, which ORs one bit per player into it, and a save
     -- landing between the two players readying would otherwise wipe the first
-    -- one and make them ready up again (the bug games.ready_flag had until
-    -- UpdateGame stopped writing it). The value in the INSERT above therefore
-    -- applies only when the row is first created.
+    -- one and make them ready up again (a bug games.ready_flag once had). The
+    -- rule this is an instance of: a column the database accumulates -- an OR,
+    -- an increment, a counter -- must never appear in a whole-row UPDATE built
+    -- from in-memory state. One owner or the other, never both.
     started = EXCLUDED.started,
     -- Filled in, never rewritten. Create writes the row as soon as the game
     -- exists, and season start tags a game with its league only after that,
@@ -87,9 +84,12 @@ ON CONFLICT (game_uuid) DO UPDATE SET
 SELECT * FROM ongoing_games WHERE game_uuid = @game_uuid;
 
 -- name: SetOngoingGameReady :one
--- Mirrors games.SetReady: a re-ready is a no-op on the bits, not a miss, so
--- the row stays in step with games.ready_flag. No rows means the game has no
--- ongoing row (yet), which the caller ignores.
+-- Returns the flag as it now stands, including when this player's bit was
+-- already set. readyForGame starts the game when it reads 3, so a start that
+-- failed after both players readied is retried the next time either one opens
+-- the game room. Two simultaneous readies can't both start it: readyForGame
+-- holds the game's lock, reloads the game and stops if it has started, and
+-- StartGame refuses a started game. No rows means the game isn't live.
 UPDATE ongoing_games
 SET ready_flag = ready_flag | (1 << @player_idx::integer),
     updated_at = now()
@@ -113,20 +113,10 @@ ON CONFLICT (game_uuid) DO NOTHING;
 -- name: CountOngoingGames :one
 SELECT COUNT(*)::int FROM ongoing_games;
 
--- name: ListLiveGamesWithoutOngoingRow :many
--- For the backfill: games that are still being played and have no row. Not
--- annotated games (type 1), which are never saved through Set.
-SELECT g.uuid::text AS uuid
-FROM games g
-WHERE g.game_end_reason = 0
-    AND g.type IS DISTINCT FROM 1
-    AND NOT EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = g.uuid)
-ORDER BY g.id;
-
--- The active-game listings. ongoing_games picks the games; the columns still
--- come from games, joined on its unique uuid index. (They used to filter games
--- by game_end_reason = 0, walking an index over 12M rows full of dead entries
--- for a few thousand live games.)
+-- The active-game listings. ongoing_games picks the games and has their clocks
+-- and whose turn it is; the rest comes from games, joined on its unique uuid
+-- index. (They used to filter games by game_end_reason = 0, walking an index
+-- over 12M rows full of dead entries for a few thousand live games.)
 --
 -- Filters use the ongoing_games columns: game_mode for
 -- game_request->>'game_mode', on_turn for player_on_turn, and tournament_id,
@@ -138,7 +128,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 JOIN users u0 ON u0.id = o.player0_id
@@ -147,7 +137,7 @@ WHERE o.game_mode != 1 -- Exclude CORRESPONDENCE games
 ORDER BY g.id;
 
 -- name: ListActiveRealTimeGamesForAdjudication :many
-SELECT g.uuid, g.started, g.player_on_turn, g.timers, g.game_request, g.type, g.created_at, g.tournament_id,
+SELECT g.uuid, o.started, o.on_turn AS player_on_turn, o.timers, g.game_request, g.type, g.created_at, g.tournament_id,
     u0.uuid AS player0_uuid, u1.uuid AS player1_uuid
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -161,7 +151,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 JOIN users u0 ON u0.id = o.player0_id
@@ -175,7 +165,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -191,7 +181,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
@@ -211,7 +201,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -275,7 +265,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid

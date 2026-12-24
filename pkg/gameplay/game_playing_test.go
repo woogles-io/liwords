@@ -311,6 +311,15 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 		hist.LastKnownRacks, "98uhDKtp"); err != nil {
 		t.Fatalf("failed to set last known racks: %v", err)
 	}
+	// And its ongoing row, with its clocks.
+	if _, err := pool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, lexicon, letter_distribution,
+		board_layout, variant, player0_id, player1_id, timers, started,
+		score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
+		SELECT uuid, 'CSW21', 'english', 'CrosswordGame', $2, player0_id, player1_id, timers, true,
+		0, 0, 0, 0, 0
+		FROM games WHERE uuid = $1`, "98uhDKtp", hist.Variant); err != nil {
+		t.Fatalf("failed to insert ongoing row: %v", err)
+	}
 
 	entGame, err := stores.GameStore.Get(ctx, "98uhDKtp")
 	if err != nil {

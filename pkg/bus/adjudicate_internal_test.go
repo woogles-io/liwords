@@ -22,7 +22,7 @@ func execOnTestDB(t *testing.T, ctx context.Context, sql string, args ...any) {
 	}
 }
 
-// The adjudicator decides from the games rows. These check that what it
+// The adjudicator decides from the ongoing rows. These check that what it
 // decides from them still ends the games it should, and only those.
 func TestAdjudicateRealTimeFromRows(t *testing.T) {
 	is := is.New(t)
@@ -36,9 +36,9 @@ func TestAdjudicateRealTimeFromRows(t *testing.T) {
 	fresh := readyTestGame(t, ctx, st, users, pb.GameMode_REAL_TIME)
 
 	// 25 minutes each and no overtime: a turn that began two hours ago is over.
-	execOnTestDB(t, ctx, `UPDATE games SET timers = jsonb_set(timers, '{lu}',
+	execOnTestDB(t, ctx, `UPDATE ongoing_games SET timers = jsonb_set(timers, '{lu}',
 		to_jsonb((extract(epoch from now()) * 1000)::bigint - 2 * 3600 * 1000))
-		WHERE uuid = $1`, expired.GameID())
+		WHERE game_uuid = $1`, expired.GameID())
 	execOnTestDB(t, ctx, `UPDATE games SET created_at = now() - interval '2 minutes'
 		WHERE uuid = $1`, unstarted.GameID())
 

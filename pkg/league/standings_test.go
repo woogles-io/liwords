@@ -279,10 +279,7 @@ func (m *mockLeagueStore) GetPlayerStanding(ctx context.Context, arg models.GetP
 func (m *mockLeagueStore) DeleteDivisionStandings(ctx context.Context, divisionID uuid.UUID) error {
 	return nil
 }
-func (m *mockLeagueStore) GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]models.Game, error) {
-	return nil, nil
-}
-func (m *mockLeagueStore) GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeagueGamesByStatusParams) ([]models.Game, error) {
+func (m *mockLeagueStore) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
 	return nil, nil
 }
 func (m *mockLeagueStore) CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error) {

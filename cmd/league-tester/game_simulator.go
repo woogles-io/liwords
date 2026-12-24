@@ -7,13 +7,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/league"
 	"github.com/woogles-io/liwords/pkg/stores"
-	"github.com/woogles-io/liwords/pkg/stores/models"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -70,11 +68,8 @@ func simulateGames(ctx context.Context, leagueSlugOrUUID string, seasonNumber in
 			continue
 		}
 
-		// Get all games for this division
-		games, err := allStores.LeagueStore.GetLeagueGamesByStatus(ctx, models.GetLeagueGamesByStatusParams{
-			LeagueDivisionID: pgtype.UUID{Bytes: divisionUUID, Valid: true},
-			IncludeFinished:  true,
-		})
+		// Get the games of this division still to be played
+		games, err := allStores.LeagueStore.ListDivisionLiveGames(ctx, divisionUUID)
 		if err != nil {
 			log.Err(err).Str("division", divisionUUID.String()).Msg("failed to get games")
 			continue
@@ -86,23 +81,10 @@ func simulateGames(ctx context.Context, leagueSlugOrUUID string, seasonNumber in
 			Msg("simulating games for division")
 
 		gamesCompleted := 0
-		for _, gameRow := range games {
+		for _, gameUUIDStr := range games {
 			// Check if we've reached the count limit (across all divisions)
 			if !all && count > 0 && totalGamesCompleted >= count {
 				break
-			}
-
-			// Check if game is already complete
-			if gameRow.GameEndReason.Valid && gameRow.GameEndReason.Int32 != 0 {
-				// Game already ended
-				continue
-			}
-
-			// Load game from store
-			gameUUIDStr := gameRow.Uuid.String
-			if !gameRow.Uuid.Valid {
-				log.Warn().Msg("game has invalid UUID")
-				continue
 			}
 
 			// Simulate the game

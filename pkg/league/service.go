@@ -1921,11 +1921,11 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 		if userIsPlayer0 {
 			playerScore = scores[0]
 			opponentScore = scores[1]
-			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int32 == 0
+			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int16 == 0
 		} else {
 			playerScore = scores[1]
 			opponentScore = scores[0]
-			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int32 == 1
+			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int16 == 1
 		}
 
 		result := "in_progress"
@@ -1952,7 +1952,7 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			psg.IncrementSecs = row.GameRequest.GameRequest.IncrementSeconds
 		}
 		if row.PlayerOnTurn.Valid {
-			onTurn := int(row.PlayerOnTurn.Int32)
+			onTurn := int(row.PlayerOnTurn.Int16)
 			if onTurn >= 0 && onTurn < len(row.Timers.TimeBank) {
 				psg.OnTurnTimeBankMs = row.Timers.TimeBank[onTurn]
 			}

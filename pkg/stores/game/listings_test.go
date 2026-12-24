@@ -14,29 +14,25 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/user"
 )
 
-// giveLiveGamesRows gives every live fixture game its ongoing row, as every
-// live game in production has, and returns their ids. Saved rather than
-// backfilled: the fixtures were inserted without games.player_on_turn, which a
-// save writes and the bot listings return.
-func giveLiveGamesRows(t *testing.T, s *DBStore) []string {
+// saveLiveGames saves every live fixture game, so its rows hold what a save
+// writes, and returns their ids.
+func saveLiveGames(t *testing.T, s *DBStore) []string {
 	t.Helper()
 	ctx := testCtx()
-	ids, err := s.ListLiveGamesWithoutOngoingRow(ctx)
+	rows, err := s.queries.ListActiveRealTimeGamesForAdjudication(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range ids {
-		g, err := s.Get(ctx, id)
+	var ids []string
+	for _, r := range rows {
+		g, err := s.Get(ctx, r.Uuid.String)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := s.Set(ctx, g); err != nil {
 			t.Fatal(err)
 		}
-	}
-	left, err := s.ListLiveGamesWithoutOngoingRow(ctx)
-	if err != nil || len(left) != 0 {
-		t.Fatalf("live games still without a row: %v (%v)", left, err)
+		ids = append(ids, r.Uuid.String)
 	}
 	return ids
 }
@@ -84,7 +80,7 @@ func TestListings(t *testing.T) {
 	defer ustore.(*user.DBStore).Disconnect()
 	wctx := testCtx()
 
-	ids := giveLiveGamesRows(t, gstore)
+	ids := saveLiveGames(t, gstore)
 	_, err := gstore.queries.GetOngoingGame(wctx, ongoingGID)
 	is.NoErr(err) // the game every clone is made from
 
@@ -99,9 +95,9 @@ func TestListings(t *testing.T) {
 		corres+`, league_id = '`+leagueID.String()+`'`,
 		`game_mode = 1, league_id = '`+leagueID.String()+`'`)
 	cloneLiveGame(t, gstore, "listOtherTurn000000000",
-		`player_on_turn = 1 - player_on_turn`, `on_turn = 1 - on_turn`)
+		"", `on_turn = 1 - on_turn`)
 	cloneLiveGame(t, gstore, "listCorresOtherTurn000",
-		corres+`, player_on_turn = 1 - player_on_turn`, `game_mode = 1, on_turn = 1 - on_turn`)
+		corres, `game_mode = 1, on_turn = 1 - on_turn`)
 	// Ended: its row was deleted with the save that ended it.
 	cloneLiveGame(t, gstore, "listEnded0000000000000", `game_end_reason = 1`, "")
 	cloneLiveGame(t, gstore, "listEndedCorres0000000", corres+`, game_end_reason = 1`, "")
@@ -110,8 +106,8 @@ func TestListings(t *testing.T) {
 	// have something in both modes.
 	_, err = gstore.dbPool.Exec(wctx, `
 		UPDATE users SET internal_bot = true WHERE id = (
-			SELECT CASE WHEN player_on_turn = 0 THEN player0_id ELSE player1_id END
-			FROM games WHERE uuid = $1)`, ongoingGID)
+			SELECT CASE WHEN on_turn = 0 THEN player0_id ELSE player1_id END
+			FROM ongoing_games WHERE game_uuid = $1)`, ongoingGID)
 	is.NoErr(err)
 
 	var userUUID string
@@ -195,7 +191,7 @@ func TestCorrespondenceTimeoutCandidates(t *testing.T) {
 	defer ustore.(*user.DBStore).Disconnect()
 	wctx := testCtx()
 
-	giveLiveGamesRows(t, gstore)
+	saveLiveGames(t, gstore)
 
 	const now = int64(10_000_000_000)
 	timers := func(sinceUpdate, bank int64, rtiat bool, withInc bool) string {
@@ -230,7 +226,7 @@ func TestCorrespondenceTimeoutCandidates(t *testing.T) {
 	const corres = `game_request = jsonb_set(jsonb_set(game_request, '{game_mode}', '1'), '{increment_seconds}', '60')`
 	for _, c := range cases {
 		cloneLiveGame(t, gstore, c.id,
-			corres+`, started = true, timers = '`+c.timers+`'`,
+			corres,
 			`game_mode = 1, started = true, timers = '`+c.timers+`'`)
 	}
 
@@ -253,7 +249,7 @@ func TestCorrespondenceTimeoutCandidates(t *testing.T) {
 	for _, r := range all {
 		tm := r.Timers
 		tm.FillIncrement(r.GameRequest.GameRequest)
-		if r.PlayerOnTurn.Valid && tm.RanOut(int(r.PlayerOnTurn.Int32), now) {
+		if r.PlayerOnTurn.Valid && tm.RanOut(int(r.PlayerOnTurn.Int16), now) {
 			timedOut++
 			if !in[r.Uuid.String] {
 				t.Errorf("%s runs out of time but is not a candidate", r.Uuid.String)

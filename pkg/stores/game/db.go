@@ -138,50 +138,30 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	// turns from after it. See the comment on GetGameWithTurns.
 	//
 	// A live game's position is rebuilt from its turn rows, so they always
-	// come with the row. A finished game keeps them only until the
+	// come with the g. A finished game keeps them only until the
 	// finished_games job is done with it (pkg/finishedgames).
 	withTurns := true
-	row, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
+	g, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
 		WithTurns: withTurns,
 		Uuid:      common.ToPGTypeText(id),
 	})
-	g := gameFromRow(row)
 	if err != nil {
 		span.RecordError(err)
 		log.Err(err).Str("gid", id).Msg("error-get-game")
 		return nil, err
 	}
 
-	// A live game's meta events are kept in its ongoing row only; Set stopped
-	// writing the games copy. A game without a row -- a finished one -- keeps
-	// whatever the games column last held, which nothing reads.
-	if row.OngoingMetaEvents != nil {
-		var me entity.MetaEventData
-		if err := me.Scan(row.OngoingMetaEvents); err != nil {
-			span.RecordError(err)
-			return nil, fmt.Errorf("game %s: ongoing meta events: %w", id, err)
-		}
-		g.MetaEvents = me
-	}
-
 	// Convert to an entity.Game
 	gamereq := &g.GameRequest
 
-	// Timers written before they carried the increment get it from the request,
-	// so everything below can read g.Timers.IncrementSeconds; the next save
-	// stores it.
-	g.Timers.FillIncrement(gamereq.GameRequest)
-
 	entGame := &entity.Game{
-		Started:        g.Started.Bool,
-		Timers:         g.Timers,
 		GameEndReason:  pb.GameEndReason(g.GameEndReason.Int32),
 		WinnerIdx:      int(g.WinnerIdx.Int32),
 		LoserIdx:       int(g.LoserIdx.Int32),
 		ChangeHook:     s.gameEventChan,
 		PlayerDBIDs:    [2]uint{uint(g.Player0ID.Int32), uint(g.Player1ID.Int32)},
-		MetaEvents:     &g.MetaEvents,
-		StartRatings:   [2]string{row.Player0StartRating, row.Player1StartRating},
+		MetaEvents:     &entity.MetaEventData{},
+		StartRatings:   [2]string{g.Player0StartRating, g.Player1StartRating},
 		CreatedAt:      g.CreatedAt.Time,
 		Type:           pb.GameType(g.Type.Int32),
 		DBID:           uint(g.ID),
@@ -216,6 +196,28 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("%w: %s", ErrAnnotatedGame, id)
 	}
 
+	// A live game's clocks and meta events are its ongoing row's. Every live
+	// game has one, from its creation to the save that ends it.
+	live := entGame.GameEndReason == pb.GameEndReason_NONE
+	if live {
+		if !g.HasOngoing {
+			err := fmt.Errorf("live game %s has no ongoing_games row", id)
+			span.RecordError(err)
+			return nil, err
+		}
+		entGame.Started = g.LiveStarted.Bool
+		entGame.Timers = g.LiveTimers
+		// Timers written before they carried the increment get it from the
+		// request; the next save stores it.
+		entGame.Timers.FillIncrement(gamereq.GameRequest)
+		if g.LiveMetaEvents != nil {
+			if err := entGame.MetaEvents.Scan(g.LiveMetaEvents); err != nil {
+				span.RecordError(err)
+				return nil, fmt.Errorf("game %s: ongoing meta events: %w", id, err)
+			}
+		}
+	}
+
 	// Load history: S3 for an archived game; for any other, a live one or a
 	// finished one not archived yet, from its turn rows and games row
 	// (livehistory.go). The history bytea is no longer read.
@@ -223,7 +225,6 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	var loadSource string
 	s3Key := g.HistoryS3Key.String
 	archived := s3Key != "" && s3Key != "0" && g.HistoryS3Key.Valid
-	live := entGame.GameEndReason == pb.GameEndReason_NONE
 	switch {
 	case archived && s.historyFetcher == nil:
 		err = fmt.Errorf("game %s is archived, and there is no S3 to read it from", id)
@@ -234,7 +235,7 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		}
 		loadSource = "s3"
 	default:
-		hist, err = historyFromRows(row, entGame)
+		hist, err = historyFromRows(g, entGame)
 		if err != nil {
 			err = fmt.Errorf("game %s: building its history from its rows: %w", id, err)
 		}
@@ -262,8 +263,14 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		hist.LastKnownRacks = make([]string, len(hist.Players))
 	}
 	entGame.SetHistory(hist)
-	entGame.SetStoredOnTurn(int(g.PlayerOnTurn.Int32))
-	err = s.buildPosition(ctx, g, row.TurnEvents, entGame)
+	if !live {
+		// Its clocks went with its ongoing row; its events say how they stood.
+		started := startedAt(g.StartedAt, g.CreatedAt, entGame.GameEndReason)
+		entGame.Started = !started.IsZero()
+		entGame.Timers = entity.FinishedTimers(gamereq.GameRequest, hist.Events,
+			entGame.GameEndReason, entGame.LoserIdx, started, g.UpdatedAt.Time)
+	}
+	err = s.buildPosition(ctx, g, entGame)
 	if err == nil && loadSource == "turns" && live {
 		err = setLivePlayState(hist, entGame.Referee)
 	}
@@ -277,6 +284,28 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
 
 	return entGame, nil
+}
+
+// startedAt is when a finished game's clocks started. Games from before the
+// column have only created_at, which is that or a few seconds before it (a
+// real-time game waits up to a minute for both players). Zero for a game that
+// never started: a cancelled one.
+func startedAt(started, created pgtype.Timestamptz, reason pb.GameEndReason) time.Time {
+	switch {
+	case started.Valid:
+		return started.Time
+	case reason == pb.GameEndReason_CANCELLED || !created.Valid:
+		return time.Time{}
+	}
+	return created.Time
+}
+
+// startedAtColumn is games.started_at for a game being saved.
+func startedAtColumn(g *entity.Game) pgtype.Timestamptz {
+	if g.Timers.TimeStarted == 0 {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: time.UnixMilli(g.Timers.TimeStarted), Valid: true}
 }
 
 // GetMetadata gets metadata about the game, but does not actually play the game.
@@ -312,6 +341,13 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		gameType = pb.GameType(g.Type.Int32)
 	}
 
+	timeStarted := g.LiveStartedMs
+	if gameType == pb.GameType_NATIVE && gameEndReason != pb.GameEndReason_NONE {
+		if t := startedAt(g.StartedAt, g.CreatedAt, gameEndReason); !t.IsZero() {
+			timeStarted = t.UnixMilli()
+		}
+	}
+
 	info := &pb.GameInfoResponse{
 		Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 		GameEndReason:       gameEndReason,
@@ -327,7 +363,7 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		TournamentRound:     int32(tRound),
 		TournamentGameIndex: int32(tGameIndex),
 		Type:                gameType,
-		TimeStarted:         g.Timers.TimeStarted,
+		TimeStarted:         timeStarted,
 	}
 
 	// Populate league fields if present
@@ -741,41 +777,6 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 	return &pb.GameInfoResponses{GameInfo: responses}, nil
 }
 
-// gameFromRow projects a GetGameWithTurns row onto the plain games row.
-//
-// GetGameWithTurnsRow is GetGame's columns plus turn_events, so this is a total
-// mapping and exists only because sqlc emits a separate struct per query. It is
-// generated from models.Game's field list rather than typed out; if a column is
-// added to games, this stops compiling, which is the intended failure.
-func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
-	return models.Game{
-		ID:               r.ID,
-		CreatedAt:        r.CreatedAt,
-		UpdatedAt:        r.UpdatedAt,
-		DeletedAt:        r.DeletedAt,
-		Uuid:             r.Uuid,
-		Player0ID:        r.Player0ID,
-		Player1ID:        r.Player1ID,
-		Timers:           r.Timers,
-		Started:          r.Started,
-		GameEndReason:    r.GameEndReason,
-		WinnerIdx:        r.WinnerIdx,
-		LoserIdx:         r.LoserIdx,
-		TournamentData:   r.TournamentData,
-		TournamentID:     r.TournamentID,
-		ReadyFlag:        r.ReadyFlag,
-		MetaEvents:       r.MetaEvents,
-		Type:             r.Type,
-		GameRequest:      r.GameRequest,
-		PlayerOnTurn:     r.PlayerOnTurn,
-		LeagueID:         r.LeagueID,
-		SeasonID:         r.SeasonID,
-		LeagueDivisionID: r.LeagueDivisionID,
-		HistoryS3Key:     r.HistoryS3Key,
-		LastKnownRacks:   r.LastKnownRacks,
-	}
-}
-
 // Set takes in a game entity that _already exists_ in the DB, and writes it to
 // the database.
 func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
@@ -824,6 +825,7 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
+		StartedAt:        startedAtColumn(g),
 	}
 
 	// One transaction containing both the event rows and the games row.
@@ -1022,6 +1024,7 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
+		StartedAt:        startedAtColumn(g),
 	}
 
 	// A game is ongoing from the moment it exists, not from its first save:
@@ -1145,7 +1148,7 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1191,7 +1194,7 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1243,7 +1246,7 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 		}
 
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1311,26 +1314,27 @@ func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
 	return gameIDs, nil
 }
 
-// SetReady sets player pidx's ready bit and returns the flag as it now stands
-// (0 if there is no such game). The ongoing row is kept in step, in one
-// transaction. The caller holds the game's lock (readyForGame does), and so
-// does every save, so the row cannot be created between the two updates and
-// miss the bit.
+// SetReady marks a player ready and returns the flag as it now stands, one bit
+// per player; 0 for a game that isn't live. The caller holds the game's lock
+// (readyForGame does).
 func (s *DBStore) SetReady(ctx context.Context, gid string, pidx int) (int, error) {
 	var flag int
 	err := withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
-		readyFlag, err := q.SetReady(ctx, models.SetReadyParams{
+		if err := q.SetReady(ctx, models.SetReadyParams{
 			PlayerIdx: int32(pidx),
 			Uuid:      common.ToPGTypeText(gid),
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil // no such game
-		}
-		if err != nil {
+		}); err != nil {
 			return err
 		}
-		flag = int(readyFlag.Int64)
-		return setOngoingReady(ctx, q, gid, pidx)
+		readyFlag, err := q.SetOngoingGameReady(ctx, models.SetOngoingGameReadyParams{
+			GameUuid:  gid,
+			PlayerIdx: int32(pidx),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		flag = int(readyFlag)
+		return err
 	})
 	if err != nil {
 		log.Err(err).Int("playerIdx", pidx).Str("gid", gid).Msg("setting-ready")
