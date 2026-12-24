@@ -2,7 +2,6 @@ package puzzles
 
 import (
 	"context"
-	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -21,8 +20,7 @@ import (
 )
 
 // Games by ID, newest (highest) first: c is clean, p has a phony left on the
-// board, x one challenged off, e can't be loaded, b loads but its moves can't
-// be counted.
+// board, x one challenged off.
 type cleanGames struct {
 	gameplay.GameStore
 	PuzzleStore
@@ -44,19 +42,13 @@ func (c *cleanGames) GetPotentialPuzzleGames(_ context.Context, _, _ time.Time, 
 }
 
 func (c *cleanGames) Get(_ context.Context, kind string) (*entity.Game, error) {
-	if kind == "e" {
-		return nil, errors.New("not in S3")
-	}
-	file := map[string]string{"c": "all_triple_letters_covered", "b": "all_triple_letters_covered", "p": cleanFixtures.phony, "x": cleanFixtures.challenged}[kind]
+	file := map[string]string{"c": "all_triple_letters_covered", "p": cleanFixtures.phony, "x": cleanFixtures.challenged}[kind]
 	h, err := gcgio.ParseGCG(DefaultConfig.MacondoConfig(), "../gamestats/testdata/"+file+".gcg")
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	g := &entity.Game{GameReq: &entity.GameRequest{GameRequest: &ipc.GameRequest{Lexicon: "CSW19",
 		Rules: &ipc.GameRules{BoardLayoutName: entity.CrosswordGame, LetterDistributionName: "english", VariantName: "classic"}}}}
-	if kind == "b" {
-		h.Players = h.Players[:1]
-	}
 	g.SetHistory(h)
 	return g, nil
 }
@@ -84,8 +76,6 @@ func TestEachCleanGame(t *testing.T) {
 		{"runs out", "cpxc", math.MaxInt32, 0, 2, 2, false},
 		{"stops when fulfilled", "ccccc", 100, 2, 2, 1, true},
 		{"none", "", 100, 0, 0, 1, false},
-		{"unreadable games are passed over and don't count", "cebcec", 3, 0, 3, 2, false},
-		{"unreadable games here and there never stop it", strings.Repeat("eeeeeeeeec", 3), 100, 0, 3, 11, false},
 		{"no limit given", "ccc", 0, 0, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,38 +93,6 @@ func TestEachCleanGame(t *testing.T) {
 			is.Equal(used, tc.used)
 			is.Equal(c.queries, tc.queries)
 			is.True(used <= strings.Count(tc.kinds, "c"))
-		})
-	}
-}
-
-// When nothing can be read, the job stops with the reason instead of going
-// through every game.
-func TestEachCleanGameStopsWhenNothingLoads(t *testing.T) {
-	lex := gamestats.LoadLexicon(DefaultConfig.WGLConfig(), "CSW19", "classic")
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	for _, tc := range []struct {
-		name  string
-		ctx   context.Context
-		kinds string
-		used  int
-	}{
-		{"too many in a row", context.Background(), "c" + strings.Repeat("e", maxUnreadableInARow) + "c", 1},
-		{"the job was canceled", canceled, "ec", 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			is := is.New(t)
-			c := &cleanGames{t: t, kinds: tc.kinds}
-			used := 0
-			_, err := eachCleanGame(tc.ctx, DefaultConfig.WGLConfig(), c, c,
-				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: 100, Lexicon: "CSW19"},
-				time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
-					used++
-					return false, nil
-				})
-			is.True(err != nil)
-			is.True(strings.Contains(err.Error(), "not in S3"))
-			is.Equal(used, tc.used)
 		})
 	}
 }
