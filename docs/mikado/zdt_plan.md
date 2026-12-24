@@ -759,9 +759,12 @@ some jitter, so a deploy doesn't reconnect every client in the same second.
    `pair_round` on the lambda, then resumable league emails.
 5. **Infrastructure:** Fargate (or dynamic ports), overlapping deploys, load
    balancer timings, `stopTimeout` (section 1).
-6. **Two API servers on staging:** bots playing real-time games and a
-   tournament round while deploying, then killing a server mid-game.
-7. **Production:** overlapping deploys first, then two servers.
+6. **Two API servers at once.** Done in production instead of staging: every
+   deploy overlaps the old server and the new one for a few minutes, under
+   real games, bots and tournaments. *Optional:* kill a server mid-game, a
+   crash that deploys don't exercise because the old server drains.
+7. **Production:** overlapping deploys. Done. A second server all the time is
+   only a matter of `DesiredCount`, when the load needs it.
 
 A separate worker service is no longer a step: the runner moves out of the
 API servers only if jobs start to slow requests (section 7).

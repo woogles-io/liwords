@@ -5,7 +5,13 @@ list of what does not, written to be picked up cold. `pr1975_split.md` has the
 record of how #1975 landed and the three phases that put xwordgame on the live
 path; `remove-game-caches.dot` is the graph of all of it.
 
-**Where things stand (2026-11-02):** the referee and the replay are built and
+**Where things stand (2026-12-24):** xwordgame referees and serves every live
+game, and macondo is off the live path. The large columns are gone from
+`games` (`history`, `stats`, `quickdata`), and so are `game_turns.event` and
+the `Cache` wrapper. The open items are the unchecked ones in "What is left,
+in order".
+
+**Where things stood on 2026-11-02:** the referee and the replay are built and
 tested against 113,010 real games, and every step of the #1975 split is merged.
 Steps 1 to 6 are deployed: moves are one transaction, writers hold a session
 advisory lock, and there is no game cache. The two shadows run on production.
@@ -441,7 +447,7 @@ Evidence-gathering, behind flags, serving nothing:
 
 - [x] **Shadows quiet** for a week including a weekend, counted from #2163's
       deploy on 2026-11-02: zero mismatches through 2026-11-11.
-- [ ] **Phases 1 to 3** — xwordgame decides live moves next to macondo, then
+- [x] **Phases 1 to 3** (3a #2446, 3b #2503, `history` dropped in #2508) — xwordgame decides live moves next to macondo, then
       serves, then macondo leaves the live path. They are in
       `pr1975_split.md`, "After the split", and the work items in #2037.
       Serving a position rebuilt from turns is phase 2, not a step before it:
@@ -451,14 +457,16 @@ Evidence-gathering, behind flags, serving nothing:
       which is kept only as the record of what went wrong. Roll out
       correspondence games **last**: a bad real-time game is over in twenty
       minutes, a bad correspondence game carries a corrupt position for weeks.
-- [ ] **When macondo leaves the live path,** only xwordbridge's comparison
+- [x] **When macondo leaves the live path** (done, #2458; the proto move is
+      still open), only xwordbridge's comparison
       scaffolding goes: `StateFromGame`, `Compare` and the `quirks.go`
       exclusions. `ReplayHistory`, `StateFromTurns`, `DecodeTurn(s)`,
       `MoveFromEvent` and `rules.go` are the turns read path; they move into
       xwordgame or a storage package. And removing macondo from `go.mod`
       depends on moving the `GameHistory` proto into liwords, because stored
       event logs and every S3 archive use macondo's `GameHistory`/`GameEvent`.
-- [ ] **`game_turns.event` jsonb → `event_bin bytea`.** ~7× faster to parse, ~4×
+- [x] **`game_turns.event` jsonb → `event_bin bytea`** (#2259; `event`
+      dropped in #2510). ~7× faster to parse, ~4×
       smaller, and **no backfill** -- turn rows are deleted at archival. Write
       both for one release, read `event_bin` when present, then drop `event`.
       `DecodeTurn` already accepts either encoding. Add `cmd/decode-turn` so a
@@ -471,6 +479,7 @@ Evidence-gathering, behind flags, serving nothing:
       `GetLeagueGamesByStatus`, `ListLiveGamesWithoutOngoingRow` and the
       archival audit. Compare `pg_stat_user_indexes.idx_scan` across a few days
       after the cleanup deploys to see what still walks it.
+      It had 6 scans from 2026-12-22 to 2026-12-24.
 - [x] **Correspondence adjudication without reading `games`** -- the
       increment is in the timers (#2235) and the adjudicator pre-filters in
       SQL from `ongoing_games` (rollout step 6).
@@ -478,11 +487,11 @@ Evidence-gathering, behind flags, serving nothing:
       update the timers in SQL; a move saved at the same moment writes the
       timers it loaded and drops the added time. Rare and admin-only; route
       them through the lock (or retry) if it ever matters.
-- [ ] **Delete the `Cache` wrapper.** `pkg/stores/game/cache.go` is a
+- [x] **Delete the `Cache` wrapper** (#2510). `pkg/stores/game/cache.go` is a
       pass-through to `DBStore` now, apart from the per-server `activeGames`
       listing TTL.
-- [ ] **Shrink `games`** -- see above. Quickdata goes with the `game_players`
-      joins.
+- [ ] **Shrink `games`** -- see above. `history`, `stats` and `quickdata` are
+      dropped; the live-game columns are left.
 - [ ] **Re-enable the OTel meter provider** (`cmd/liwords-api/otel.go`,
       `TODO(metrics-leak)`) with delta temporality, deny-by-default views and
       OTLP export, then watch `go.runtime.heap_alloc_bytes` for a full release
