@@ -187,35 +187,36 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	// where CreateRaw stored it, and uncomment it here, in
 	// CreatePuzzlesFromGame and in the game store.
 	return false, errors.New("bot-vs-bot puzzle generation is off")
-// 	} else {
-// 		// HastyBot against itself, played by the engine (a second one,
-// 		// the runner's own, started once for all the games).
-// 		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
-// 		defer r.Close()
-// 		gamesCreated := 0
-// 		for i := 0; i < int(req.GameConsiderationLimit); i++ {
-// 			err := r.CompVsCompStatic(true)
-// 			if err != nil {
-// 				return false, err
-// 			}
-// 			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
-// 			// equity loss total limit is some big number for this, don't worry about it.
-// 			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
-// 			if err != nil {
-// 				return false, err
-// 			}
-// 			if gameCreated {
-// 				gamesCreated++
-// 			}
-// 			if fulfilled {
-// 				return true, nil
-// 			}
-// 			if gamesCreated >= int(req.GameCreationLimit) {
-// 				return false, nil
-// 			}
-// 		}
-// 	}
-// 	return false, nil
+	//	} else {
+	//		// HastyBot against itself, played by the engine (a second one,
+	//		// the runner's own, started once for all the games).
+	//		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
+	//		defer r.Close()
+	//		gamesCreated := 0
+	//		for i := 0; i < int(req.GameConsiderationLimit); i++ {
+	//			err := r.CompVsCompStatic(true)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
+	//			// equity loss total limit is some big number for this, don't worry about it.
+	//			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			if gameCreated {
+	//				gamesCreated++
+	//			}
+	//			if fulfilled {
+	//				return true, nil
+	//			}
+	//			if gamesCreated >= int(req.GameCreationLimit) {
+	//				return false, nil
+	//			}
+	//		}
+	//	}
+	//
+	// return false, nil
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,

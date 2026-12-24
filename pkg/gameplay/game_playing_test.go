@@ -293,14 +293,10 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	if err := protojson.Unmarshal(historyBytes, hist); err != nil {
 		t.Fatalf("failed to unmarshal history.json: %v", err)
 	}
-	bpb, err := proto.Marshal(hist)
-	if err != nil {
-		t.Fatalf("failed to marshal history.json: %v", err)
-	}
 
 	// The players are the history's, as in any game.
-	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request, history)
-	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8, $9)`,
+	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request)
+	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8)`,
 		"98uhDKtp", `{
         "lu": 1707439121587,
         "mo": 1,
@@ -322,8 +318,7 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
         "originalRequestId": "KKaVaNtAc6byE3tJXzLrP8",
         "initialTimeSeconds": 3600,
         "maxOvertimeMinutes": 1
-    }`,
-		bpb)
+    }`)
 	if err != nil {
 		t.Fatalf("failed to insert game: %v", err)
 	}

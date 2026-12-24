@@ -154,9 +154,9 @@ func (e *env) job(ch *clickhouse.DB, archiver Archiver) *Job {
 	return New(e.q, games{}, archiver, ch, cfg.WGLConfig())
 }
 
-// testGame is a finished game to insert, with its turn rows and its history
-// bytea, queued as ending it does: a fixture's history, its players alice
-// (who moved first) and bob.
+// testGame is a finished game to insert, with its turn rows (or, archived,
+// its S3 copy), queued as ending it does: a fixture's history, its players
+// alice (who moved first) and bob.
 type testGame struct {
 	id       string
 	reason   pb.GameEndReason
@@ -179,10 +179,6 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	}
 	h.Players[0].UserId, h.Players[1].UserId = "alice-uuid", "bob-uuid"
 	h.Winner = int32(g.winner)
-	hist, err := proto.Marshal(h)
-	if err != nil {
-		t.Fatal(err)
-	}
 	mode := pb.RatingMode_RATED
 	if g.casual {
 		mode = pb.RatingMode_CASUAL
@@ -218,11 +214,11 @@ func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 		season = *g.season
 	}
 	_, err = e.pool.Exec(e.ctx, `INSERT INTO games (uuid, player0_id, player1_id, timers, started,
-		game_end_reason, winner_idx, loser_idx, type, game_request, history, created_at, updated_at,
+		game_end_reason, winner_idx, loser_idx, type, game_request, created_at, updated_at,
 		history_s3_key, season_id)
-		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		VALUES ($1, $2, $3, $4, true, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		g.id, p0, p1, fmt.Sprintf(`{"lu": %d, "ts": %d}`, lastMove.UnixMilli(), ended.Add(-time.Hour).UnixMilli()),
-		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), hist, ended.Add(-time.Hour), ended,
+		int(g.reason), g.winner, 1-g.winner, int(g.gameType), string(req), ended.Add(-time.Hour), ended,
 		key, season)
 	if err != nil {
 		t.Fatal(err)
@@ -327,8 +323,6 @@ func TestRatedGame(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
 	h := e.insert(t, testGame{id: "rated", reason: pb.GameEndReason_STANDARD, winner: 1})
-	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'rated'`)
-	is.NoErr(err) // read from its turn rows, not the bytea
 	j := e.job(e.ch, e.s3)
 
 	is.NoErr(j.Run(e.ctx))
@@ -497,10 +491,10 @@ func TestCompleteKeepsARequeuedGame(t *testing.T) {
 	is.True(e.turnRows(t, "g") > 0)
 }
 
-// A game read from the history bytea (one whose turn rows are gone): in some
+// An archived game, read from its S3 copy (its turn rows are gone): in some
 // old games games.player0_id is the history's second player, so players are
 // matched by UUID.
-func TestBytea(t *testing.T) {
+func TestArchivedGame(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
 	e.insert(t, testGame{id: "old", reason: pb.GameEndReason_STANDARD, winner: 1, swapped: true,
@@ -605,8 +599,8 @@ func (e *env) gameID(t *testing.T, uuid string) int32 {
 	return int32(e.pgCount(t, `SELECT id FROM games WHERE uuid = $1`, uuid))
 }
 
-// The backfill writes every older rated game's stats from its history
-// bytea, in batches finishing out of order; running again changes nothing.
+// The backfill writes every older rated game's stats from its S3 copy, in
+// batches finishing out of order; running again changes nothing.
 // It writes no ratings.
 func TestBackfill(t *testing.T) {
 	is := is.New(t)
@@ -704,9 +698,8 @@ func (f *fetchingArchiver) Fetch(_ context.Context, key string) (*macondopb.Game
 	return proto.Clone(f.hist).(*macondopb.GameHistory), nil
 }
 
-// A requeued game with neither turn rows nor a history bytea (the bytea not
-// written, the rows deleted when it was first done) is exported from its S3
-// copy, its players matched by UUID as for the bytea.
+// A requeued game, its turn rows deleted when it was first done, is exported
+// from its S3 copy, its players matched by UUID.
 func TestReexportFromS3(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
@@ -714,8 +707,6 @@ func TestReexportFromS3(t *testing.T) {
 		noTurns: true, archived: true})
 	var key string
 	is.NoErr(e.pool.QueryRow(e.ctx, `SELECT history_s3_key FROM games WHERE uuid = 's3only'`).Scan(&key))
-	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 's3only'`)
-	is.NoErr(err)
 	requeue := func() {
 		_, err := e.pool.Exec(e.ctx, `INSERT INTO finished_games (game_uuid) VALUES ('s3only')`)
 		is.NoErr(err)
@@ -747,8 +738,6 @@ func TestBackfillFromS3(t *testing.T) {
 	before := V2LiveFrom.Add(-time.Hour)
 	h := e.insert(t, testGame{id: "nobytea", reason: pb.GameEndReason_STANDARD, winner: 1, swapped: true,
 		noTurns: true, archived: true, unqueued: true, ended: before})
-	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'nobytea'`)
-	is.NoErr(err)
 	last := e.gameID(t, "nobytea")
 
 	nos3 := e.backfill()
@@ -770,16 +759,14 @@ func TestBackfillFromS3(t *testing.T) {
 	is.Equal(rows[0].UserID, uint32(e.ids["alice-uuid"])) // matched by UUID, though the games row has them swapped
 }
 
-// A rated game that ended before anyone moved, saved with
-// config:history-bytea off, has no turn rows, no bytea and, when the job
-// reads it, no archive yet: its stats come from its games row, with no turns.
+// A rated game that ended before anyone moved has no turn rows and, when the
+// job reads it, no archive yet: its stats come from its games row, with no
+// turns.
 func TestZeroMoveGameWithoutBytea(t *testing.T) {
 	is := is.New(t)
 	e := setup(t)
 	e.insert(t, testGame{id: "zeromove", reason: pb.GameEndReason_RESIGNED, winner: 1})
-	_, err := e.pool.Exec(e.ctx, `UPDATE games SET history = NULL WHERE uuid = 'zeromove'`)
-	is.NoErr(err)
-	_, err = e.pool.Exec(e.ctx, `DELETE FROM game_turns WHERE game_uuid = 'zeromove'`)
+	_, err := e.pool.Exec(e.ctx, `DELETE FROM game_turns WHERE game_uuid = 'zeromove'`)
 	is.NoErr(err)
 
 	is.NoErr(e.job(e.ch, e.s3).Run(e.ctx))

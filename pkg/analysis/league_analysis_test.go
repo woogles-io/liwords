@@ -454,9 +454,9 @@ func insertLeagueGame(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	gameID := "leaguegame" + uuid.New().String()[:10]
 	_, err := pool.Exec(ctx, `
 		INSERT INTO games(uuid, created_at, updated_at, player0_id, player1_id, started,
-		                  game_end_reason, type, game_request, history, timers,
+		                  game_end_reason, type, game_request, timers,
 		                  league_id, season_id, league_division_id)
-		VALUES ($1, $2, $2, 1, 2, true, $3, 0, '{}', '', '{}', $4, $5, $6)`,
+		VALUES ($1, $2, $2, 1, 2, true, $3, 0, '{}', '{}', $4, $5, $6)`,
 		gameID, playedAt, int(ipc.GameEndReason_STANDARD), leagueID, seasonID, divisionID)
 	is.NoErr(err)
 
@@ -802,7 +802,7 @@ func TestDivisionCrosstableGames(t *testing.T) {
 	_, err := pool.Exec(ctx, `UPDATE games SET winner_idx = 0 WHERE uuid = $1`, finished)
 	is.NoErr(err)
 	live := insertLeagueGame(t, ctx, pool, leagueID, seasonID, divisionID, now.Add(-time.Hour), 0, 0)
-	_, err = pool.Exec(ctx, `UPDATE games SET game_end_reason = 0, player_on_turn = 1, history = '\x0102' WHERE uuid = $1`, live)
+	_, err = pool.Exec(ctx, `UPDATE games SET game_end_reason = 0, player_on_turn = 1 WHERE uuid = $1`, live)
 	is.NoErr(err)
 	// Its ongoing row, with its progress.
 	_, err = pool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, lexicon, letter_distribution, board_layout, variant,

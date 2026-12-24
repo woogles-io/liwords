@@ -115,37 +115,9 @@ FROM games
 WHERE uuid = $1
 `
 
-type GetGameRow struct {
-	ID               int32
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	DeletedAt        pgtype.Timestamptz
-	Uuid             pgtype.Text
-	Player0ID        pgtype.Int4
-	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
-	GameEndReason    pgtype.Int4
-	WinnerIdx        pgtype.Int4
-	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
-	TournamentData   entity.TournamentData
-	TournamentID     pgtype.Text
-	ReadyFlag        pgtype.Int8
-	MetaEvents       entity.MetaEventData
-	Type             pgtype.Int4
-	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
-	LeagueID         pgtype.UUID
-	SeasonID         pgtype.UUID
-	LeagueDivisionID pgtype.UUID
-	HistoryS3Key     pgtype.Text
-	LastKnownRacks   []string
-}
-
-func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (GetGameRow, error) {
+func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (Game, error) {
 	row := q.db.QueryRow(ctx, getGame, uuid)
-	var i GetGameRow
+	var i Game
 	err := row.Scan(
 		&i.ID,
 		&i.CreatedAt,
@@ -348,7 +320,7 @@ SELECT
     pr1.birth_date AS player1_birth_date,
     CASE WHEN $1::boolean THEN (
         -- Binary when the row has it; see GetGameTurns.
-        SELECT array_agg(COALESCE(t.event_bin, convert_to(t.event::text, 'UTF8')) ORDER BY t.turn_idx)
+        SELECT array_agg(t.event_bin ORDER BY t.turn_idx)
         FROM game_turns t
         WHERE t.game_uuid = g.uuid
     ) END::bytea[] AS turn_events

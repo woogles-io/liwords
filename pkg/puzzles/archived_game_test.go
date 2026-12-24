@@ -42,7 +42,7 @@ func (a *archive) Fetch(_ context.Context, key string) (*pb.GameHistory, error) 
 	return proto.Clone(h).(*pb.GameHistory), nil
 }
 
-// A puzzle's game is read from S3, never from the history bytea: with S3
+// A puzzle's game is read from S3: with S3
 // failing, the puzzle fails, and no attempt is recorded (which would hide it
 // from the user); a game not archived has no history to give.
 func TestPuzzleFromArchivedGame(t *testing.T) {
@@ -92,7 +92,7 @@ func TestPuzzleFromArchivedGame(t *testing.T) {
 	is.True(ans != nil && req != nil)
 	is.Equal(a.asks, asked)
 
-	// Not archived: no history, though the bytea were there.
+	// Not archived: no history.
 	_, err = pool.Exec(ctx, `UPDATE games SET history_s3_key = NULL WHERE history_s3_key = $1`, key)
 	is.NoErr(err)
 	_, _, _, _, _, _, _, _, err = GetPuzzle(ctx, ps, PuzzlerUUID, puzzleUUID)
