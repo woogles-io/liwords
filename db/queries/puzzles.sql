@@ -1,16 +1,13 @@
 -- puzzle generation
 
 -- name: GetPotentialPuzzleGamesAvoidBots :many
-SELECT games.uuid FROM games
+-- As GetPotentialPuzzleGames, without the games against bots.
+SELECT games.id, games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND (stats->'d1'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d1'->'Unchallenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Unchallenged Phonies'->'t' = '0')
-
-    AND games.game_request->>'lexicon' = $3::text
+    AND games.created_at BETWEEN @created_from AND @created_to
+    AND games.id < @before_id
+    AND games.game_request->>'lexicon' = @lexicon::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -22,19 +19,19 @@ WHERE puzzles.id IS NULL
     AND type = 0
 
     ORDER BY games.id DESC
-    LIMIT $4 OFFSET $5;
+    LIMIT @max_games;
 
 
 -- name: GetPotentialPuzzleGames :many
-SELECT games.uuid FROM games
+-- Finished classic games with no puzzles yet, newest first, a page at a time:
+-- @before_id is the last id of the page before. Games with phonies are among
+-- them; the generator leaves those out (pkg/puzzles).
+SELECT games.id, games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND (stats->'d1'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d1'->'Unchallenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Unchallenged Phonies'->'t' = '0')
-    AND games.game_request->>'lexicon' = $3::text
+    AND games.created_at BETWEEN @created_from AND @created_to
+    AND games.id < @before_id
+    AND games.game_request->>'lexicon' = @lexicon::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -45,7 +42,8 @@ WHERE puzzles.id IS NULL
     AND type = 0
 
     ORDER BY games.id DESC
-    LIMIT $4 OFFSET $5;
+    LIMIT @max_games;
+
 -- name: GetPuzzleDBIDFromUUID :one
 SELECT id FROM puzzles WHERE uuid = @uuid;
 

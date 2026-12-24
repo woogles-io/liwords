@@ -50,23 +50,14 @@ type Store interface {
 	// given UUID has an email reaching the same inbox, ignoring case and a
 	// +tag. The UUID is empty for a new account.
 	IsEmailKeyTaken(ctx context.Context, uuid string, email string) (bool, error)
-	// UpdateRatings and UpdateStats change both players' ratings or profile
-	// stats in a variant from their current ones, with both profiles locked,
-	// so that concurrent updates for a player don't undo each other. The
-	// function gets the current values (nil if none yet) and returns the new.
-	// UpdateRatings leaves a player's rating as it is if rate returns no After
+	// UpdateRatings changes both players' ratings in a variant from their
+	// current ones, with both profiles locked, so that concurrent updates for
+	// a player don't undo each other. rate gets the current ratings (nil if
+	// none yet) and returns the new. It leaves a player's rating as it is if rate returns no After
 	// for them. Given a record, it also writes each change to the ratings
 	// outbox, in the same transaction, for the rating history.
 	UpdateRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
 		record *entity.RatingRecord, rate func(r0, r1 *entity.SingleRating) (entity.RatedGame, error)) error
-	UpdateStats(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-		add func(s0, s1 *entity.Stats) (*entity.Stats, *entity.Stats, error)) error
-	// GetProfileStats returns all of the user's profile stats, which the
-	// lookups above leave out.
-	GetProfileStats(ctx context.Context, uuid string) (entity.ProfileStats, error)
-	// GetProfileVariantStats returns the user's profile stats for one
-	// variant, or nil if they have none for it yet.
-	GetProfileVariantStats(ctx context.Context, uuid string, variant entity.VariantKey) (*entity.Stats, error)
 	SetNotoriety(ctx context.Context, uuid string, notoriety int) error
 	// SetRegistrationClient records the IP and client ID an account was created from.
 	SetRegistrationClient(ctx context.Context, uuid string, ip string, clientID string) error
@@ -75,7 +66,6 @@ type Store interface {
 	// PruneClients deletes client records not seen since before the cutoff.
 	PruneClients(ctx context.Context, cutoff time.Time) (int64, error)
 	ResetRatings(ctx context.Context, uuid string) error
-	ResetStats(ctx context.Context, uuid string) error
 	ResetPersonalInfo(ctx context.Context, uuid string) error
 	GetBot(ctx context.Context, botType macondopb.BotRequest_BotCode) (*entity.User, error)
 

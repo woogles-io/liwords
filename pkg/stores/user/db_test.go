@@ -306,46 +306,14 @@ func TestSet(t *testing.T) {
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(newMinaRating, actualMinaRating.Rating))
 
-	// stats
-
-	newCesarStats := &entity.Stats{
-		PlayerOneId: "cesar",
-	}
-	newMinaStats := &entity.Stats{
-		PlayerOneId: "mina",
-	}
-	err = ustore.UpdateStats(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey),
-		func(_, _ *entity.Stats) (*entity.Stats, *entity.Stats, error) {
-			return newCesarStats, newMinaStats, nil
-		})
-	is.NoErr(err)
-	mina, err = ustore.Get(ctx, "mina")
-	is.NoErr(err)
-
-	actualCesarStats, err := common.GetUserStatsWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(newCesarStats.PlayerOneId, actualCesarStats.PlayerOneId)
-	actualMinaStats, err := common.GetUserStatsWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(newMinaStats.PlayerOneId, actualMinaStats.PlayerOneId)
-
-	err = ustore.ResetStats(ctx, cesar.UUID)
-	is.NoErr(err)
-	actualCesarStats, err = common.GetUserStatsWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(actualCesarStats.PlayerOneId, "")
-
 	err = ustore.ResetRatings(ctx, cesar.UUID)
 	is.NoErr(err)
 	actualCesarRating, err = common.GetUserRatingWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(actualCesarRating.Rating, float64(glicko.InitialRating)))
 
-	err = ustore.ResetStatsAndRatings(ctx, mina.UUID)
+	err = ustore.ResetRatings(ctx, mina.UUID)
 	is.NoErr(err)
-	actualMinaStats, err = common.GetUserStatsWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(actualMinaStats.PlayerOneId, "")
 	actualMinaRating, err = common.GetUserRatingWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(actualMinaRating.Rating, float64(glicko.InitialRating)))
@@ -727,7 +695,7 @@ func setNullValues(ctx context.Context, pool *pgxpool.Pool, uuid string) {
 		panic(err)
 	}
 
-	_, err = tx.Exec(ctx, `UPDATE profiles SET first_name = NULL, last_name = NULL, country_code = NULL, title = NULL, about = NULL, ratings = NULL, stats = NULL, avatar_url = NULL, birth_date = NULL WHERE id = $1`, id)
+	_, err = tx.Exec(ctx, `UPDATE profiles SET first_name = NULL, last_name = NULL, country_code = NULL, title = NULL, about = NULL, ratings = NULL, avatar_url = NULL, birth_date = NULL WHERE id = $1`, id)
 	if err != nil {
 		panic(err)
 	}
@@ -758,8 +726,8 @@ func createDummyProfile(ctx context.Context, pool *pgxpool.Pool, userId int) err
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, ratings, stats, created_at, updated_at) VALUES ($1, $2, $3, $4, NOW(), NOW())`,
-		userId, fmt.Sprintf("firstname-%d", userId), entity.Ratings{}, entity.ProfileStats{})
+	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, ratings, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
+		userId, fmt.Sprintf("firstname-%d", userId), entity.Ratings{})
 	if err != nil {
 		return err
 	}
@@ -904,7 +872,7 @@ func TestGetUsersOnEmailDomains(t *testing.T) {
 	is.Equal(len(rows), 0)
 }
 
-func TestProfileStats(t *testing.T) {
+func TestLookupsHaveRatings(t *testing.T) {
 	is := is.New(t)
 	ustore, _, ctx := recreateDB()
 	defer ustore.Disconnect()
@@ -918,12 +886,7 @@ func TestProfileStats(t *testing.T) {
 		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
 			return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06}, &entity.SingleRating{Rating: 1500, RatingDeviation: 60, Volatility: 0.06}}}, nil
 		}))
-	is.NoErr(ustore.UpdateStats(ctx, cesar.UUID, mina.UUID, variant,
-		func(_, _ *entity.Stats) (*entity.Stats, *entity.Stats, error) {
-			return &entity.Stats{PlayerOneId: "cesar"}, &entity.Stats{PlayerOneId: "mina"}, nil
-		}))
 
-	// The lookups have the ratings; the stats are read on their own.
 	u, err := ustore.GetByUUID(ctx, cesar.UUID)
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(u.Profile.Ratings.Data[variant].Rating, 1700))
@@ -931,22 +894,6 @@ func TestProfileStats(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(users), 2)
 	is.True(commontest.WithinEpsilon(users[mina.UUID].Profile.Ratings.Data[variant].Rating, 1500))
-
-	all, err := ustore.GetProfileStats(ctx, cesar.UUID)
-	is.NoErr(err)
-	is.Equal(all.Data[variant].PlayerOneId, "cesar")
-	_, err = ustore.GetProfileStats(ctx, "nobody")
-	is.True(err != nil)
-
-	// One variant's stats, nil for a variant with none.
-	st, err := ustore.GetProfileVariantStats(ctx, mina.UUID, variant)
-	is.NoErr(err)
-	is.Equal(st.PlayerOneId, "mina")
-	st, err = ustore.GetProfileVariantStats(ctx, mina.UUID, "taco")
-	is.NoErr(err)
-	is.True(st == nil)
-	_, err = ustore.GetProfileVariantStats(ctx, "nobody", variant)
-	is.True(err != nil)
 }
 
 // Updates for the same players, at once, all count: each waits for the one
@@ -962,15 +909,6 @@ func TestUpdatesForSamePlayersAllCount(t *testing.T) {
 	is.NoErr(err)
 	variant := entity.VariantKey("burrito")
 
-	games := func(st *entity.Stats) int {
-		if st == nil || st.PlayerOneData["Games"] == nil {
-			return 0
-		}
-		return st.PlayerOneData["Games"].Total
-	}
-	oneMore := func(st *entity.Stats) *entity.Stats {
-		return &entity.Stats{PlayerOneData: map[string]*entity.StatItem{"Games": {Total: games(st) + 1}}}
-	}
 	rating := func(r *entity.SingleRating) float64 {
 		if r == nil {
 			return 0
@@ -980,23 +918,15 @@ func TestUpdatesForSamePlayersAllCount(t *testing.T) {
 
 	const n = 20
 	var wg sync.WaitGroup
-	errs := make(chan error, 2*n)
+	errs := make(chan error, n)
 	for i := 0; i < n; i++ {
-		wg.Add(2)
+		wg.Add(1)
 		// Half with the players one way round, half the other, as two
 		// games between them could be.
 		p0, p1 := cesar.UUID, mina.UUID
 		if i%2 == 1 {
 			p0, p1 = p1, p0
 		}
-		go func() {
-			defer wg.Done()
-			errs <- ustore.UpdateStats(ctx, p0, p1, variant,
-				func(s0, s1 *entity.Stats) (*entity.Stats, *entity.Stats, error) {
-					time.Sleep(time.Millisecond) // widen the window between read and save
-					return oneMore(s0), oneMore(s1), nil
-				})
-		}()
 		go func() {
 			defer wg.Done()
 			errs <- ustore.UpdateRatings(ctx, p0, p1, variant, nil,
@@ -1013,9 +943,6 @@ func TestUpdatesForSamePlayersAllCount(t *testing.T) {
 	}
 
 	for _, uuid := range []string{cesar.UUID, mina.UUID} {
-		st, err := ustore.GetProfileVariantStats(ctx, uuid, variant)
-		is.NoErr(err)
-		is.Equal(games(st), n)
 		u, err := ustore.GetByUUID(ctx, uuid)
 		is.NoErr(err)
 		is.Equal(u.Profile.Ratings.Data[variant].Rating, float64(n))

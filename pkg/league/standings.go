@@ -6,11 +6,12 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/gamestats"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -225,6 +226,8 @@ func (sm *StandingsManager) markDivisionOutcomes(
 
 // RecalculateAndSaveStandings fully recalculates standings from game results.
 // This is used for bootstrapping or repairing standings, NOT for end-of-season marking.
+// It keeps the extended stats that come from the games' moves; those are
+// recounted by RecalculateSeasonExtendedStats.
 // For end-of-season, use CalculateAndSaveStandings which preserves extended stats.
 func (sm *StandingsManager) RecalculateAndSaveStandings(
 	ctx context.Context,
@@ -322,6 +325,8 @@ func (sm *StandingsManager) calculateDivisionStandings(
 			continue
 		}
 
+		addGameTotals(p0Stats, p1Stats, game)
+
 		// Increment games played
 		p0Stats.GamesPlayed++
 		p1Stats.GamesPlayed++
@@ -373,12 +378,25 @@ func (sm *StandingsManager) calculateDivisionStandings(
 	// Calculate expected games per player based on division size
 	expectedGames := CalculateExpectedGamesPerPlayer(len(registrations))
 
+	// The stats that come from the moves (bingos, tiles, ...) are kept: no
+	// change of a result changes them.
+	existing := make(map[int32]models.GetStandingsRow)
+	saved, err := sm.store.GetStandings(ctx, division.Uuid)
+	if err != nil {
+		return fmt.Errorf("failed to get standings: %w", err)
+	}
+	for _, s := range saved {
+		existing[s.UserID] = s
+	}
+
 	// Save to database (rank is not saved - it's calculated on-demand when fetching)
 	for _, standing := range standings {
 		gamesRemaining := expectedGames - standing.GamesPlayed
 		if gamesRemaining < 0 {
 			gamesRemaining = 0 // Safety check
 		}
+
+		kept := existing[standing.UserID]
 
 		// UpsertStanding leaves an existing row's MI alone; these zeros only
 		// seed a new row. RefreshDivisionMistakeIndex owns the MI columns.
@@ -397,6 +415,19 @@ func (sm *StandingsManager) calculateDivisionStandings(
 			Result:            pgtype.Int4{Int32: int32(standing.Outcome), Valid: true},
 			TotalMistakeIndex: totalMistakeIndex,
 			GamesAnalyzed:     gamesAnalyzed,
+
+			TotalScore:         pgtype.Int4{Int32: int32(standing.TotalScore), Valid: true},
+			TotalOpponentScore: pgtype.Int4{Int32: int32(standing.TotalOpponentScore), Valid: true},
+			HighGame:           pgtype.Int4{Int32: int32(standing.HighGame), Valid: true},
+			Timeouts:           pgtype.Int4{Int32: int32(standing.Timeouts), Valid: true},
+
+			TotalBingos:              pgtype.Int4{Int32: kept.TotalBingos.Int32, Valid: true},
+			TotalOpponentBingos:      pgtype.Int4{Int32: kept.TotalOpponentBingos.Int32, Valid: true},
+			TotalTurns:               pgtype.Int4{Int32: kept.TotalTurns.Int32, Valid: true},
+			HighTurn:                 pgtype.Int4{Int32: kept.HighTurn.Int32, Valid: true},
+			BlanksPlayed:             pgtype.Int4{Int32: kept.BlanksPlayed.Int32, Valid: true},
+			TotalTilesPlayed:         pgtype.Int4{Int32: kept.TotalTilesPlayed.Int32, Valid: true},
+			TotalOpponentTilesPlayed: pgtype.Int4{Int32: kept.TotalOpponentTilesPlayed.Int32, Valid: true},
 		})
 		if err != nil {
 			return fmt.Errorf("failed to save standing: %w", err)
@@ -618,12 +649,47 @@ func (sm *StandingsManager) UpdateStandingsIncremental(
 	return nil
 }
 
-// RecalculateSeasonExtendedStats recalculates all extended stats (bingos, turns, blanks, etc.)
-// for all divisions in a season. This is used to backfill stats for existing games.
+// GameStatsSource looks up stats of a division's finished games that come from
+// their moves, by game and user ID (*finishedgames.Lookup).
+type GameStatsSource interface {
+	DivisionGames(ctx context.Context, divisionID uuid.UUID, players []int32, since time.Time,
+		games []string) (map[string]map[int32]gamestats.PlayerGame, error)
+}
+
+// addGameTotals adds a finished game to both players' totals that come from
+// its result: scores, high games and timeouts.
+func addGameTotals(p0, p1 *PlayerStanding, game models.GetDivisionGameResultsRow) {
+	s0, s1 := int(game.Player0Score), int(game.Player1Score)
+	p0.TotalScore += s0
+	p0.TotalOpponentScore += s1
+	p1.TotalScore += s1
+	p1.TotalOpponentScore += s0
+	p0.HighGame = max(p0.HighGame, s0)
+	p1.HighGame = max(p1.HighGame, s1)
+	if game.GameEndReason == int16(pb.GameEndReason_TIME) && game.Player0Won.Valid {
+		// The loser timed out.
+		if game.Player0Won.Bool {
+			p1.Timeouts++
+		} else {
+			p0.Timeouts++
+		}
+	}
+}
+
+// RecalculateSeasonExtendedStats recounts all extended stats (scores, bingos,
+// turns, blanks, etc.) for all divisions in a season from its finished games,
+// to repair them. A division is saved only once all its games' stats are
+// found.
 func (sm *StandingsManager) RecalculateSeasonExtendedStats(
 	ctx context.Context,
 	seasonID uuid.UUID,
+	source GameStatsSource,
 ) error {
+	season, err := sm.store.GetSeason(ctx, seasonID)
+	if err != nil {
+		return fmt.Errorf("failed to get season: %w", err)
+	}
+
 	// Get all divisions for this season
 	divisions, err := sm.store.GetDivisionsBySeason(ctx, seasonID)
 	if err != nil {
@@ -632,7 +698,7 @@ func (sm *StandingsManager) RecalculateSeasonExtendedStats(
 
 	// Calculate stats for each division
 	for _, division := range divisions {
-		err := sm.recalculateDivisionExtendedStats(ctx, division.Uuid)
+		err := sm.recalculateDivisionExtendedStats(ctx, division.Uuid, season.StartDate.Time, source)
 		if err != nil {
 			return fmt.Errorf("failed to recalculate stats for division %d: %w", division.DivisionNumber, err)
 		}
@@ -645,6 +711,8 @@ func (sm *StandingsManager) RecalculateSeasonExtendedStats(
 func (sm *StandingsManager) recalculateDivisionExtendedStats(
 	ctx context.Context,
 	divisionID uuid.UUID,
+	seasonStart time.Time,
+	source GameStatsSource,
 ) error {
 	// Get all registrations for this division
 	registrations, err := sm.store.GetDivisionRegistrations(ctx, divisionID)
@@ -656,119 +724,49 @@ func (sm *StandingsManager) recalculateDivisionExtendedStats(
 		return nil // Nothing to do
 	}
 
-	// Get all games with stats for this division
-	games, err := sm.store.GetDivisionGamesWithStats(ctx, divisionID)
+	results, err := sm.store.GetDivisionGameResults(ctx, divisionID)
 	if err != nil {
-		return fmt.Errorf("failed to get games with stats: %w", err)
+		return fmt.Errorf("failed to get game results: %w", err)
 	}
 
 	// Create a map to track player extended stats
 	playerStats := make(map[int32]*PlayerStanding)
+	players := make([]int32, 0, len(registrations))
 	for _, reg := range registrations {
 		playerStats[reg.UserID] = &PlayerStanding{
 			UserID:     reg.UserID,
 			DivisionID: divisionID,
 		}
+		players = append(players, reg.UserID)
 	}
 
-	// Process each game
+	// The games between players still in the division
+	var games []models.GetDivisionGameResultsRow
+	var uuids []string
+	for _, game := range results {
+		if playerStats[game.Player0ID.Int32] != nil && playerStats[game.Player1ID.Int32] != nil {
+			games = append(games, game)
+			uuids = append(uuids, game.Uuid.String)
+		}
+	}
+	stats, err := source.DivisionGames(ctx, divisionID, players, seasonStart, uuids)
+	if err != nil {
+		return fmt.Errorf("failed to get the games' stats: %w", err)
+	}
+
 	for _, game := range games {
-		player0ID := game.Player0ID.Int32
-		player1ID := game.Player1ID.Int32
-
-		p0Standing, p0Exists := playerStats[player0ID]
-		p1Standing, p1Exists := playerStats[player1ID]
-		if !p0Exists || !p1Exists {
-			continue
-		}
-
-		// Extract scores
-		p0Score := int(game.Player0Score)
-		p1Score := int(game.Player1Score)
-
-		// Accumulate scores
-		p0Standing.TotalScore += p0Score
-		p0Standing.TotalOpponentScore += p1Score
-		p1Standing.TotalScore += p1Score
-		p1Standing.TotalOpponentScore += p0Score
-
-		// Track high game
-		if p0Score > p0Standing.HighGame {
-			p0Standing.HighGame = p0Score
-		}
-		if p1Score > p1Standing.HighGame {
-			p1Standing.HighGame = p1Score
-		}
-
-		// Track timeouts (game_end_reason 1 = TIME)
-		if game.GameEndReason == 1 {
-			// The loser timed out - determine who lost
-			if game.Player0Won.Valid {
-				if game.Player0Won.Bool {
-					// Player 0 won, so player 1 timed out
-					p1Standing.Timeouts++
-				} else {
-					// Player 1 won, so player 0 timed out
-					p0Standing.Timeouts++
-				}
-			}
-		}
-
-		// Extract stats from the game stats blob
-		// PlayerOneData = player who went first = player index 0
-		// PlayerTwoData = player who went second = player index 1
-		stats := &game.Stats
-
-		// Player 0 stats
-		if bingoStat, ok := stats.PlayerOneData[entity.BINGOS_STAT]; ok {
-			p0Standing.TotalBingos += bingoStat.Total
-		}
-		if bingoStat, ok := stats.PlayerTwoData[entity.BINGOS_STAT]; ok {
-			p0Standing.TotalOpponentBingos += bingoStat.Total
-		}
-		if turnsStat, ok := stats.PlayerOneData[entity.TURNS_STAT]; ok {
-			p0Standing.TotalTurns += turnsStat.Total
-		}
-		if highTurnStat, ok := stats.PlayerOneData[entity.HIGH_TURN_STAT]; ok {
-			if highTurnStat.Total > p0Standing.HighTurn {
-				p0Standing.HighTurn = highTurnStat.Total
-			}
-		}
-		if tilesStat, ok := stats.PlayerOneData[entity.TILES_PLAYED_STAT]; ok {
-			p0Standing.TotalTilesPlayed += tilesStat.Total
-			if tilesStat.Subitems != nil {
-				p0Standing.BlanksPlayed += tilesStat.Subitems["?"]
-			}
-		}
-		// Opponent tiles played for p0
-		if tilesStat, ok := stats.PlayerTwoData[entity.TILES_PLAYED_STAT]; ok {
-			p0Standing.TotalOpponentTilesPlayed += tilesStat.Total
-		}
-
-		// Player 1 stats
-		if bingoStat, ok := stats.PlayerTwoData[entity.BINGOS_STAT]; ok {
-			p1Standing.TotalBingos += bingoStat.Total
-		}
-		if bingoStat, ok := stats.PlayerOneData[entity.BINGOS_STAT]; ok {
-			p1Standing.TotalOpponentBingos += bingoStat.Total
-		}
-		if turnsStat, ok := stats.PlayerTwoData[entity.TURNS_STAT]; ok {
-			p1Standing.TotalTurns += turnsStat.Total
-		}
-		if highTurnStat, ok := stats.PlayerTwoData[entity.HIGH_TURN_STAT]; ok {
-			if highTurnStat.Total > p1Standing.HighTurn {
-				p1Standing.HighTurn = highTurnStat.Total
-			}
-		}
-		if tilesStat, ok := stats.PlayerTwoData[entity.TILES_PLAYED_STAT]; ok {
-			p1Standing.TotalTilesPlayed += tilesStat.Total
-			if tilesStat.Subitems != nil {
-				p1Standing.BlanksPlayed += tilesStat.Subitems["?"]
-			}
-		}
-		// Opponent tiles played for p1
-		if tilesStat, ok := stats.PlayerOneData[entity.TILES_PLAYED_STAT]; ok {
-			p1Standing.TotalOpponentTilesPlayed += tilesStat.Total
+		id0, id1 := game.Player0ID.Int32, game.Player1ID.Int32
+		addGameTotals(playerStats[id0], playerStats[id1], game)
+		for _, pair := range [2][2]int32{{id0, id1}, {id1, id0}} {
+			p := playerStats[pair[0]]
+			mine, theirs := stats[game.Uuid.String][pair[0]], stats[game.Uuid.String][pair[1]]
+			p.TotalBingos += int(mine.Bingos)
+			p.TotalOpponentBingos += int(theirs.Bingos)
+			p.TotalTurns += int(mine.Turns)
+			p.HighTurn = max(p.HighTurn, int(mine.HighTurn))
+			p.BlanksPlayed += int(mine.BlanksPlayed)
+			p.TotalTilesPlayed += int(mine.TilesPlayed)
+			p.TotalOpponentTilesPlayed += int(theirs.TilesPlayed)
 		}
 	}
 

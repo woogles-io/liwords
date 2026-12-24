@@ -10,10 +10,8 @@ import (
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/analysis"
-	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/mod"
-	"github.com/woogles-io/liwords/pkg/stats"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -191,8 +189,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 
 	// The users are locked below, but each game end loads its own copies,
 	// so that doesn't keep two game ends for a player apart. What does is
-	// the database: ratings and profile stats are changed with both
-	// profiles locked (UpdateRatings, UpdateStats).
+	// the database: ratings are changed with both profiles locked
+	// (UpdateRatings).
 	var users []*entity.User
 
 	u0, err := stores.UserStore.GetByUUID(ctx, g.History().Players[0].UserId)
@@ -223,22 +221,6 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	}
 	wrapped.AddAudience(entity.AudGameTV, g.GameID())
 
-	// Compute stats for the player and for the game.
-	variantKey, err := g.RatingKey()
-	if err != nil {
-		log.Err(err).Str("gid", g.GameID()).Msg("getting variant key")
-	} else {
-		gameStats, err := ComputeGameStats(ctx, g.History(), g.GameReq.GameRequest, variantKey,
-			evt, stores)
-		if err != nil {
-			log.Err(err).Str("gid", g.GameID()).Msg("computing stats")
-		} else {
-			g.Stats = gameStats
-		}
-	}
-
-	// Send the event here instead of above the computation of Game Stats
-	// to avoid race conditions (ComputeGameStats modifies the history).
 	g.SendChange(ctx, wrapped)
 
 	// Send a notification to the lobby that this
@@ -326,52 +308,6 @@ func sendProfileUpdate(ctx context.Context, g *entity.Game, users []*entity.User
 		wrapped.AddAudience(entity.AudUser, u.UUID)
 		g.SendChange(ctx, wrapped)
 	}
-}
-
-func ComputeGameStats(ctx context.Context, history *macondopb.GameHistory, req *pb.GameRequest,
-	variantKey entity.VariantKey, evt *pb.GameEndedEvent, stores *stores.Stores) (*entity.Stats, error) {
-
-	// stats := entity.InstantiateNewStats(1, 2))
-
-	// Fetch the config
-	cfg, err := config.Ctx(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Here, p0 went first and p1 went second, no matter what.
-	p0id, p1id := history.Players[0].UserId, history.Players[1].UserId
-	gameStats := stats.InstantiateNewStats(p0id, p1id)
-
-	err = stats.AddGame(ctx, gameStats, history, req, cfg.WGLConfig(), evt, history.Uid)
-	if err != nil {
-		return nil, err
-	}
-
-	// Only add the game to profile stats if the game was rated
-	// and was not triple challenge.
-	if req.RatingMode == pb.RatingMode_RATED &&
-		history.ChallengeRule != macondopb.ChallengeRule_TRIPLE {
-		// Added to the players' saved stats with their profiles locked, so a
-		// game of theirs ending at the same time can't undo it.
-		err = stores.UserStore.UpdateStats(ctx, p0id, p1id, variantKey,
-			func(p0ProfileStats, p1ProfileStats *entity.Stats) (*entity.Stats, *entity.Stats, error) {
-				p0New, err := addToProfileStats(p0id, p0ProfileStats, gameStats)
-				if err != nil {
-					return nil, nil, err
-				}
-				p1New, err := addToProfileStats(p1id, p1ProfileStats, gameStats)
-				if err != nil {
-					return nil, nil, err
-				}
-				return p0New, p1New, nil
-			})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return gameStats, nil
 }
 
 func setTimedOut(ctx context.Context, entGame *entity.Game, pidx int,

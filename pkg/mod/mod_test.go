@@ -277,7 +277,7 @@ func TestMod(t *testing.T) {
 	is.True(err.Error() == "Whoops, something went wrong! Please log out and try logging in again.")
 
 	// Apply a delete action and ensure that the profile is deleted, the
-	// ratings and stats are kept, and the account is suspended
+	// ratings are kept, and the account is suspended
 	deleteAbout := "plz delet this"
 	err = us.SetPersonalInfo(ctx, "Deleter", "firstname", "lastname", "2000-01-01", "USA", deleteAbout)
 	is.NoErr(err)
@@ -286,11 +286,6 @@ func TestMod(t *testing.T) {
 	err = us.UpdateRatings(ctx, "Deleter", "Sandbagger", variant, nil,
 		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
 			return entity.RatedGame{After: [2]*entity.SingleRating{deleterRating, entity.NewDefaultRating(false)}}, nil
-		})
-	is.NoErr(err)
-	err = us.UpdateStats(ctx, "Deleter", "Sandbagger", variant,
-		func(_, _ *entity.Stats) (*entity.Stats, *entity.Stats, error) {
-			return &entity.Stats{PlayerOneId: "Deleter"}, &entity.Stats{PlayerOneId: "Sandbagger"}, nil
 		})
 	is.NoErr(err)
 
@@ -313,12 +308,8 @@ func TestMod(t *testing.T) {
 	is.Equal(deleterUser.Profile.LastName, "")
 	is.Equal(deleterUser.Profile.CountryCode, "")
 	is.Equal(deleterUser.Profile.Ratings.Data[variant], *deleterRating)
-	deleterStats, err := us.GetProfileVariantStats(ctx, "Deleter", variant)
-	is.NoErr(err)
-	is.True(deleterStats != nil)
-	is.Equal(deleterStats.PlayerOneId, "Deleter")
 
-	// Removing the suspension restores the account with its ratings and stats intact
+	// Removing the suspension restores the account with its ratings intact
 	err = RemoveActions(ctx, us, "Moderator", []*ms.ModAction{{UserId: "Deleter", Type: ms.ModActionType_SUSPEND_ACCOUNT}})
 	is.NoErr(err)
 	permaban, err = ActionExists(ctx, us, "Deleter", false, []ms.ModActionType{ms.ModActionType_SUSPEND_ACCOUNT})
@@ -327,9 +318,6 @@ func TestMod(t *testing.T) {
 	deleterUser, err = us.GetByUUID(ctx, "Deleter")
 	is.NoErr(err)
 	is.Equal(deleterUser.Profile.Ratings.Data[variant], *deleterRating)
-	deleterStats, err = us.GetProfileVariantStats(ctx, "Deleter", variant)
-	is.NoErr(err)
-	is.Equal(deleterStats.PlayerOneId, "Deleter")
 
 	// TEST UNIQUE TO DB ACTIONS
 

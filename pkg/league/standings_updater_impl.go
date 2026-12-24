@@ -3,6 +3,8 @@ package league
 import (
 	"context"
 
+	wglconfig "github.com/domino14/word-golib/config"
+
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 )
@@ -12,12 +14,14 @@ import (
 // without creating circular dependencies.
 type StandingsUpdaterImpl struct {
 	store league.Store
+	wgl   *wglconfig.Config // letter distributions
 }
 
 // NewStandingsUpdaterImpl creates a new standings updater implementation.
-func NewStandingsUpdaterImpl(store league.Store) *StandingsUpdaterImpl {
+func NewStandingsUpdaterImpl(store league.Store, wgl *wglconfig.Config) *StandingsUpdaterImpl {
 	return &StandingsUpdaterImpl{
 		store: store,
+		wgl:   wgl,
 	}
 }
 
@@ -25,5 +29,5 @@ func NewStandingsUpdaterImpl(store league.Store) *StandingsUpdaterImpl {
 // This implements the stores.LeagueStandingsUpdater interface.
 func (su *StandingsUpdaterImpl) UpdateGameStandings(ctx context.Context, g *entity.Game) error {
 	// Delegate to the existing UpdateGameStandingsWithGame function
-	return UpdateGameStandingsWithGame(ctx, su.store, g)
+	return UpdateGameStandingsWithGame(ctx, su.store, su.wgl, g)
 }

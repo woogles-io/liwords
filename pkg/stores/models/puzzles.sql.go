@@ -23,15 +23,12 @@ func (q *Queries) CreatePuzzleGenerationLog(ctx context.Context, request []byte)
 }
 
 const getPotentialPuzzleGames = `-- name: GetPotentialPuzzleGames :many
-SELECT games.uuid FROM games
+SELECT games.id, games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN $1 AND $2
-    AND (stats->'d1'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d1'->'Unchallenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Unchallenged Phonies'->'t' = '0')
-    AND games.game_request->>'lexicon' = $3::text
+    AND games.id < $3
+    AND games.game_request->>'lexicon' = $4::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -42,36 +39,44 @@ WHERE puzzles.id IS NULL
     AND type = 0
 
     ORDER BY games.id DESC
-    LIMIT $4 OFFSET $5
+    LIMIT $5
 `
 
 type GetPotentialPuzzleGamesParams struct {
-	CreatedAt   pgtype.Timestamptz
-	CreatedAt_2 pgtype.Timestamptz
-	Column3     string
-	Limit       int32
-	Offset      int32
+	CreatedFrom pgtype.Timestamptz
+	CreatedTo   pgtype.Timestamptz
+	BeforeID    int32
+	Lexicon     string
+	MaxGames    int32
 }
 
-func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialPuzzleGamesParams) ([]pgtype.Text, error) {
+type GetPotentialPuzzleGamesRow struct {
+	ID   int32
+	Uuid pgtype.Text
+}
+
+// Finished classic games with no puzzles yet, newest first, a page at a time:
+// @before_id is the last id of the page before. Games with phonies are among
+// them; the generator leaves those out (pkg/puzzles).
+func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialPuzzleGamesParams) ([]GetPotentialPuzzleGamesRow, error) {
 	rows, err := q.db.Query(ctx, getPotentialPuzzleGames,
-		arg.CreatedAt,
-		arg.CreatedAt_2,
-		arg.Column3,
-		arg.Limit,
-		arg.Offset,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.BeforeID,
+		arg.Lexicon,
+		arg.MaxGames,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.Text
+	var items []GetPotentialPuzzleGamesRow
 	for rows.Next() {
-		var uuid pgtype.Text
-		if err := rows.Scan(&uuid); err != nil {
+		var i GetPotentialPuzzleGamesRow
+		if err := rows.Scan(&i.ID, &i.Uuid); err != nil {
 			return nil, err
 		}
-		items = append(items, uuid)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -81,16 +86,12 @@ func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialP
 
 const getPotentialPuzzleGamesAvoidBots = `-- name: GetPotentialPuzzleGamesAvoidBots :many
 
-SELECT games.uuid FROM games
+SELECT games.id, games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN $1 AND $2
-    AND (stats->'d1'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Challenged Phonies'->'t' = '0')
-    AND (stats->'d1'->'Unchallenged Phonies'->'t' = '0')
-    AND (stats->'d2'->'Unchallenged Phonies'->'t' = '0')
-
-    AND games.game_request->>'lexicon' = $3::text
+    AND games.id < $3
+    AND games.game_request->>'lexicon' = $4::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -102,37 +103,43 @@ WHERE puzzles.id IS NULL
     AND type = 0
 
     ORDER BY games.id DESC
-    LIMIT $4 OFFSET $5
+    LIMIT $5
 `
 
 type GetPotentialPuzzleGamesAvoidBotsParams struct {
-	CreatedAt   pgtype.Timestamptz
-	CreatedAt_2 pgtype.Timestamptz
-	Column3     string
-	Limit       int32
-	Offset      int32
+	CreatedFrom pgtype.Timestamptz
+	CreatedTo   pgtype.Timestamptz
+	BeforeID    int32
+	Lexicon     string
+	MaxGames    int32
+}
+
+type GetPotentialPuzzleGamesAvoidBotsRow struct {
+	ID   int32
+	Uuid pgtype.Text
 }
 
 // puzzle generation
-func (q *Queries) GetPotentialPuzzleGamesAvoidBots(ctx context.Context, arg GetPotentialPuzzleGamesAvoidBotsParams) ([]pgtype.Text, error) {
+// As GetPotentialPuzzleGames, without the games against bots.
+func (q *Queries) GetPotentialPuzzleGamesAvoidBots(ctx context.Context, arg GetPotentialPuzzleGamesAvoidBotsParams) ([]GetPotentialPuzzleGamesAvoidBotsRow, error) {
 	rows, err := q.db.Query(ctx, getPotentialPuzzleGamesAvoidBots,
-		arg.CreatedAt,
-		arg.CreatedAt_2,
-		arg.Column3,
-		arg.Limit,
-		arg.Offset,
+		arg.CreatedFrom,
+		arg.CreatedTo,
+		arg.BeforeID,
+		arg.Lexicon,
+		arg.MaxGames,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.Text
+	var items []GetPotentialPuzzleGamesAvoidBotsRow
 	for rows.Next() {
-		var uuid pgtype.Text
-		if err := rows.Scan(&uuid); err != nil {
+		var i GetPotentialPuzzleGamesAvoidBotsRow
+		if err := rows.Scan(&i.ID, &i.Uuid); err != nil {
 			return nil, err
 		}
-		items = append(items, uuid)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

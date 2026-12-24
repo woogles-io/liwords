@@ -27,7 +27,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/mod"
 	"github.com/woogles-io/liwords/pkg/push"
-	"github.com/woogles-io/liwords/pkg/stats"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/pkg/xwordbridge"
@@ -825,23 +824,6 @@ func TimedOut(ctx context.Context, stores *stores.Stores, timedout string, gameI
 	}
 
 	return setTimedOut(ctx, entGame, onTurn, stores)
-}
-
-// addToProfileStats returns a player's profile stats in a variant with a
-// game's stats added; profileStats is what they had before, nil if none.
-func addToProfileStats(userID string, profileStats, gameStats *entity.Stats) (*entity.Stats, error) {
-	newStats := stats.InstantiateNewStats(userID, "")
-	if profileStats == nil {
-		// The second user ID does not matter; this is the per user stat.
-		profileStats = stats.InstantiateNewStats(userID, "")
-	}
-	if err := stats.AddStats(newStats, profileStats); err != nil {
-		return nil, err
-	}
-	if err := stats.AddStats(newStats, gameStats); err != nil {
-		return nil, err
-	}
-	return newStats, nil
 }
 
 // PotentiallySendBotMoveRequest sends a request to the internal Macondo bot to move if user on turn is a bot.

@@ -109,21 +109,6 @@ FROM users u
 LEFT JOIN profiles p ON p.user_id = u.id
 WHERE u.uuid = ANY(@uuids::text[]);
 
--- name: GetProfileStats :one
--- A user's profile stats, which can run to tens of KB of JSON: the user
--- lookups leave them out.
-SELECT p.stats
-FROM profiles p
-JOIN users u ON u.id = p.user_id
-WHERE u.uuid = @uuid;
-
--- name: GetProfileVariantStats :one
--- One variant's profile stats; NULL if the user has none for it.
-SELECT (p.stats -> 'Data' -> sqlc.arg(variant)::text)::jsonb AS stats
-FROM profiles p
-JOIN users u ON u.id = p.user_id
-WHERE u.uuid = @uuid;
-
 -- name: GetUserWithProfileByUsername :one
 SELECT u.id, u.username, u.uuid, u.email, u.password, u.internal_bot,
        u.notoriety, u.verified, u.verification_token, u.verification_expires_at,

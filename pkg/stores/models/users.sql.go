@@ -353,42 +353,6 @@ func (q *Queries) GetMatchingEmails(ctx context.Context, lowercasedEmailLike str
 	return items, nil
 }
 
-const getProfileStats = `-- name: GetProfileStats :one
-SELECT p.stats
-FROM profiles p
-JOIN users u ON u.id = p.user_id
-WHERE u.uuid = $1
-`
-
-// A user's profile stats, which can run to tens of KB of JSON: the user
-// lookups leave them out.
-func (q *Queries) GetProfileStats(ctx context.Context, uuid string) (entity.ProfileStats, error) {
-	row := q.db.QueryRow(ctx, getProfileStats, uuid)
-	var stats entity.ProfileStats
-	err := row.Scan(&stats)
-	return stats, err
-}
-
-const getProfileVariantStats = `-- name: GetProfileVariantStats :one
-SELECT (p.stats -> 'Data' -> $1::text)::jsonb AS stats
-FROM profiles p
-JOIN users u ON u.id = p.user_id
-WHERE u.uuid = $2
-`
-
-type GetProfileVariantStatsParams struct {
-	Variant string
-	Uuid    string
-}
-
-// One variant's profile stats; NULL if the user has none for it.
-func (q *Queries) GetProfileVariantStats(ctx context.Context, arg GetProfileVariantStatsParams) ([]byte, error) {
-	row := q.db.QueryRow(ctx, getProfileVariantStats, arg.Variant, arg.Uuid)
-	var stats []byte
-	err := row.Scan(&stats)
-	return stats, err
-}
-
 const getUserByAPIKey = `-- name: GetUserByAPIKey :one
 SELECT id, username, uuid, email, password, internal_bot, notoriety,
        verified, verification_token, verification_expires_at
