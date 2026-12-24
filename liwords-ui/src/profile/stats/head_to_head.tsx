@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Link } from "react-router";
-import { Button, Loader, TextInput } from "@mantine/core";
+import { Loader } from "@mantine/core";
 import { Card } from "antd";
 import { useQuery } from "@connectrpc/connect-query";
 import moment from "moment";
@@ -12,6 +12,7 @@ import { recordText, scoreText, signed, winPercent } from "./format";
 import { gamePath } from "./pool_detail";
 import { PoolName } from "./pool_name";
 import { statsQueryOptions } from "./queries";
+import { SearchBox } from "./search_box";
 
 const Result = ({ h2h }: { h2h: HeadToHeadResponse }) => {
   const { player, opponent, record } = h2h;
@@ -72,7 +73,6 @@ const Result = ({ h2h }: { h2h: HeadToHeadResponse }) => {
 export const HeadToHeadCard = React.memo(
   ({ viewer, username }: { viewer: string; username: string }) => {
     const own = viewer.toLowerCase() === username.toLowerCase();
-    const [typed, setTyped] = useState("");
     const [searched, setSearched] = useState("");
     const pair = searched
       ? { username, opponentUsername: searched }
@@ -89,22 +89,12 @@ export const HeadToHeadCard = React.memo(
         {isFetching && <Loader size="sm" />}
         {error && <p className="stats-note">{connectErrorMessage(error)}</p>}
         {data && <Result h2h={data} />}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSearched(typed.trim());
-          }}
-        >
-          <TextInput
-            aria-label="Opponent's username"
-            placeholder={`${own ? "Your" : `${username}'s`} record against…`}
-            value={typed}
-            onChange={(e) => setTyped(e.currentTarget.value)}
-          />
-          <Button type="submit" variant="default" disabled={!typed.trim()}>
-            Look up
-          </Button>
-        </form>
+        <SearchBox
+          label="Opponent's username"
+          placeholder={`${own ? "Your" : `${username}'s`} record against…`}
+          submit="Look up"
+          onSearch={setSearched}
+        />
       </Card>
     );
   },

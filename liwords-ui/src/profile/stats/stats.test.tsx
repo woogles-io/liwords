@@ -15,12 +15,18 @@ import { describe, expect, it, vi } from "vitest";
 import {
   RatingLineSchema,
   RecordSchema,
+  StatsList,
   StatsService,
+  Window,
+  TotalsSchema,
+  type Totals,
 } from "../../gen/api/proto/stats_service/stats_service_pb";
 import { RatingChange } from "../../gameroom/rating_change";
+import { AggregateStatsCard } from "./aggregate_stats";
 import { recordText, scoreText, signed, winPercent } from "./format";
 import { HeadToHeadCard } from "./head_to_head";
 import { mergeLines } from "./rating_chart";
+import { PoolDetail } from "./pool_detail";
 import { WordSearchCard } from "./word_search";
 
 const show = (ui: React.ReactNode, routes: (r: ConnectRouter) => void) =>
@@ -129,6 +135,29 @@ describe("RatingChange", () => {
   });
 });
 
+describe("AggregateStatsCard", () => {
+  const card = (totals?: Totals) =>
+    show(
+      <AggregateStatsCard totals={totals} />,
+      () => {},
+    ).container.querySelector(".aggregate-stats")?.textContent;
+
+  it("shows the totals of all rated games", () => {
+    const totals = create(TotalsSchema, {
+      games: 1598,
+      points: BigInt(205923),
+    });
+    expect(card(totals)).toMatch(
+      /^1,598games played.*205,923points scored.*All rated games$/,
+    );
+  });
+
+  it("is left out without games, or from a server without totals", () => {
+    expect(card(create(TotalsSchema, {}))).toBeUndefined();
+    expect(card(undefined)).toBeUndefined();
+  });
+});
+
 describe("HeadToHeadCard", () => {
   const getHeadToHead = vi.fn(
     (req: { username: string; opponentUsername: string }) => ({
@@ -155,6 +184,100 @@ describe("HeadToHeadCard", () => {
     });
     fireEvent.click(screen.getByText("Look up"));
     await screen.findByText("Ann vs. cat");
+  });
+
+  it("goes back to the viewer's record when the search is cleared", async () => {
+    show(<HeadToHeadCard viewer="ann" username="Bob" />, routes);
+    await screen.findByText("ann vs. Bob");
+    const input = screen.getByLabelText<HTMLInputElement>(
+      "Opponent's username",
+    );
+    expect(screen.queryByLabelText("Clear the search")).toBeNull();
+    fireEvent.change(input, { target: { value: "cat" } });
+    fireEvent.click(screen.getByText("Look up"));
+    await screen.findByText("Bob vs. cat");
+    fireEvent.click(screen.getByLabelText("Clear the search"));
+    await screen.findByText("ann vs. Bob");
+    expect(screen.queryByText("Bob vs. cat")).toBeNull();
+    expect(input.value).toBe("");
+    expect(screen.queryByLabelText("Clear the search")).toBeNull();
+  });
+});
+
+describe("the lists in the details", () => {
+  const plays = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => ({
+      gameId: `g${from + i}`,
+      word: `WORD${from + i}`,
+      score: 200 - from - i,
+      turnNumber: 1,
+    }));
+
+  it("go page by page, fetching more only when needed", async () => {
+    const asked: string[] = [];
+    let fail = true;
+    show(
+      <PoolDetail
+        username="cesar"
+        pool="CSW24.classic.regular"
+        statsWindow={Window.LAST_500}
+        loggedIn={false}
+      />,
+      ({ service }) => {
+        service(StatsService, {
+          getRatingHistory: () => ({}),
+          getPlayerStats: () => ({
+            summary: { record: { games: 1 } },
+            topGames: [{ gameId: "top", score: 500, opponentScore: 300 }],
+            plays: { plays: 33, topPlays: plays(0, 5) },
+          }),
+          getPlayerStatsList: (req) => {
+            asked.push(`${StatsList[req.list]} ${req.window} ${req.offset}`);
+            if (req.offset === 30 && fail) {
+              fail = false;
+              throw new ConnectError("too fast", Code.ResourceExhausted);
+            }
+            // A new game moved the list down by one: g4 comes again.
+            return req.offset === 5
+              ? { plays: plays(4, 29), nextOffset: 30 }
+              : { plays: plays(29, 33) };
+          },
+        });
+      },
+    );
+    const button = (which: string) =>
+      screen.getByLabelText<HTMLButtonElement>(`${which}: Top plays`);
+    const words = () =>
+      screen.queryAllByText(/^WORD/).map((e) => e.textContent?.split(" ")[0]);
+    const page = (from: number, to: number) =>
+      plays(from, to).map((p) => p.word);
+    await screen.findByText(/WORD4/);
+    expect(button("Previous").disabled).toBe(true);
+    for (const n of [5, 10, 15, 20]) {
+      fireEvent.click(button("Next"));
+      await screen.findByText(`${n + 1}–${n + 5}`);
+      expect(words()).toEqual(page(n, n + 5));
+      expect(asked.length).toBe(1);
+    }
+    // 29 are here. The next page stays away until it is whole.
+    fireEvent.click(button("Next"));
+    await screen.findByText(/too fast/);
+    expect(words()).toEqual(page(20, 25));
+    fireEvent.click(button("Next"));
+    await screen.findByText("26–30");
+    expect(words()).toEqual(page(25, 30));
+    fireEvent.click(button("Next"));
+    await screen.findByText("31–33");
+    expect(words()).toEqual(page(30, 33));
+    expect(button("Next").disabled).toBe(true);
+    fireEvent.click(button("Previous"));
+    expect(words()).toEqual(page(25, 30));
+    // A list that is all here has no arrows.
+    expect(screen.getByText("Top games")).toBeTruthy();
+    expect(screen.queryByLabelText("Next: Top games")).toBeNull();
+    expect(asked).toEqual(
+      [5, 30, 30].map((o) => `TOP_PLAYS ${Window.LAST_500} ${o}`),
+    );
   });
 });
 
@@ -203,5 +326,10 @@ describe("word search", () => {
     expect(screen.getByText(/also made GRIVATION, phony/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
     expect(asked).toEqual(["GRIVATION cesar ", "GRIVATION cesar more"]);
+
+    fireEvent.click(screen.getByLabelText("Clear the search"));
+    expect(screen.queryAllByRole("link")).toEqual([]);
+    expect(screen.getByLabelText<HTMLInputElement>("Word").value).toBe("");
+    expect(asked.length).toBe(2);
   });
 });

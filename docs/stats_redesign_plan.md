@@ -602,9 +602,10 @@ Rated games only.
 
 | RPC | Returns | Login |
 |---|---|---|
-| `GetPlayerSummary` | each rating's numbers, for the profile's cards | all time only |
+| `GetPlayerSummary` | each rating's numbers, for the profile's cards, and the totals of all games | the cards' all time only |
 | `GetPlayerStats` | one rating's stats: top games and plays, highlights, results, scoring, bingos, challenges, time | all time only |
 | `GetRatingHistory` | the points of each rating system's line, the newest first, with its peak and when it went live | no |
+| `GetPlayerStatsList` | more of the top games, top plays or latest long bingos, 25 at a time, up to 500 | all time only |
 | `GetPlayerTrends` | a rating's numbers by month | yes |
 | `GetHeadToHead` | the record between two players, by rating, and the latest games | yes |
 | `GetOpponents` | the most played opponents, and the best and worst records | yes |
@@ -615,7 +616,8 @@ Rated games only.
 **Decisions (2026-12-22):**
 
 - "Last 100" and "last 500" are per rating (`CSW24.classic.rapid`); last 100 is
-  the default. All time needs a login.
+  the default. All time needs a login, except for the totals at the top of the
+  profile: they are always of all time, for everyone (2026-12-23).
 - A moderator's stats reset is honored by leaving out the games before it.
   Suspended players aren't found, and aren't on leaderboards.
 - `SearchWord` goes back a month at a time and stops when the page is full or
@@ -640,7 +642,9 @@ Rated games only.
   for all its queries at once.
 - Each API server runs at most 3 stats queries at once; a request that waits
   over 3 s for its turn is refused.
-- All-time answers are cached for 10 minutes, leaderboards for an hour.
+- All-time answers are cached for 10 minutes, leaderboards for an hour. A
+  person's `GetPlayerSummary` isn't: it reads all of a player's games in about
+  20 ms, and most players need no second query for the last 100.
 - Rate limits are in `pkg/ratelimit/rules.go`: one bucket for stats, and a
   smaller one for `SearchWord`.
 

@@ -15,6 +15,11 @@ export const getPlayerSummary = StatsService.method.getPlayerSummary;
 export const getPlayerStats = StatsService.method.getPlayerStats;
 
 /**
+ * @generated from rpc stats_service.StatsService.GetPlayerStatsList
+ */
+export const getPlayerStatsList = StatsService.method.getPlayerStatsList;
+
+/**
  * @generated from rpc stats_service.StatsService.GetPlayerTrends
  */
 export const getPlayerTrends = StatsService.method.getPlayerTrends;

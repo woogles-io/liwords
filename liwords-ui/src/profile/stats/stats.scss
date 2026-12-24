@@ -20,6 +20,13 @@
   .mantine-Switch-input:not(:checked) + .mantine-Switch-track {
     background-color: m($gray-subtle);
   }
+  .aggregate-note {
+    width: 100%;
+    margin: 9px 0;
+    text-align: center;
+    font-size: 14px;
+    color: m($gray-medium);
+  }
   .stats-note {
     margin: 9px;
     color: m($gray-medium);
@@ -43,6 +50,20 @@
       cursor: pointer;
       font-weight: 700;
       color: m($primary-dark);
+    }
+  }
+  .stat-pager {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-top: 9px;
+    button {
+      // base.scss gives buttons side margins.
+      margin: 0;
+    }
+    > span {
+      min-width: 4em;
+      text-align: center;
     }
   }
   .pool-detail-head,
@@ -116,7 +137,11 @@
       list-style: none;
     }
     ol {
-      padding-left: 1.5em;
+      padding-left: 2em;
+    }
+    // A short last page doesn't pull up what is below.
+    &.paged ol {
+      min-height: 5lh;
     }
     dl > div {
       display: flex;
@@ -192,5 +217,9 @@
     flex-wrap: wrap;
     gap: 9px;
     margin-top: 18px;
+    // Mantine's own border hardly shows on a card. Focused, it is blue.
+    .mantine-Input-input:not(:focus) {
+      border-color: m($gray-medium);
+    }
   }
 }
