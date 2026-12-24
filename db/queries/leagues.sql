@@ -763,9 +763,8 @@ GROUP BY u.id, u.uuid, u.username;
 
 -- name: AddTimeBankSinglePlayer :one
 -- Add time bank to only the specified player's side in their in-progress games.
--- The clocks are the ongoing row's; games.timers is only a copy, for the
--- previous release's servers. The games rows are locked first, as a save
--- does (games, then ongoing_games), so the two can't deadlock.
+-- The games rows are locked first, as a save does (games, then
+-- ongoing_games), so the two can't deadlock.
 -- Returns the number of games updated.
 WITH live AS MATERIALIZED (
     SELECT g.uuid
@@ -788,10 +787,10 @@ WITH live AS MATERIALIZED (
     )
     FROM live
     WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid, o.timers
-), games_copy AS (
+    RETURNING o.game_uuid
+), touched AS (
     UPDATE games g
-    SET timers = updated.timers, updated_at = NOW()
+    SET updated_at = NOW()
     FROM updated
     WHERE g.uuid = updated.game_uuid
 )
@@ -819,10 +818,10 @@ WITH live AS MATERIALIZED (
     )
     FROM live
     WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid, o.timers
-), games_copy AS (
+    RETURNING o.game_uuid
+), touched AS (
     UPDATE games g
-    SET timers = updated.timers, updated_at = NOW()
+    SET updated_at = NOW()
     FROM updated
     WHERE g.uuid = updated.game_uuid
 )
@@ -849,10 +848,10 @@ WITH live AS MATERIALIZED (
     )
     FROM live
     WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid, o.timers
-), games_copy AS (
+    RETURNING o.game_uuid
+), touched AS (
     UPDATE games g
-    SET timers = updated.timers, updated_at = NOW()
+    SET updated_at = NOW()
     FROM updated
     WHERE g.uuid = updated.game_uuid
 )

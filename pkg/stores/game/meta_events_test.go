@@ -9,20 +9,7 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// gamesMetaEvents reads the games copy of a game's meta events, as text.
-func gamesMetaEvents(t *testing.T, s *DBStore, gid string) string {
-	t.Helper()
-	var me *string
-	if err := s.dbPool.QueryRow(testCtx(), `SELECT meta_events::text FROM games WHERE uuid = $1`, gid).Scan(&me); err != nil {
-		t.Fatal(err)
-	}
-	if me == nil {
-		return "<null>"
-	}
-	return *me
-}
-
-// A live game's meta events are saved to its ongoing row only, and a load
+// A live game's meta events are saved to its ongoing row, and a load
 // reads them from there.
 func TestMetaEventsLiveInTheOngoingRow(t *testing.T) {
 	is := is.New(t)
@@ -30,8 +17,6 @@ func TestMetaEventsLiveInTheOngoingRow(t *testing.T) {
 	defer gstore.Disconnect()
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := testCtx()
-
-	before := gamesMetaEvents(t, gstore, ongoingGID)
 
 	entGame, err := gstore.Get(ctx, ongoingGID)
 	is.NoErr(err)
@@ -44,8 +29,6 @@ func TestMetaEventsLiveInTheOngoingRow(t *testing.T) {
 		Expiry:      120000,
 	})
 	is.NoErr(gstore.Set(ctx, entGame))
-
-	is.Equal(gamesMetaEvents(t, gstore, ongoingGID), before) // games copy untouched
 
 	reloaded, err := gstore.Get(ctx, ongoingGID)
 	is.NoErr(err)

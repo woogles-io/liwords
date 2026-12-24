@@ -15,17 +15,14 @@ import (
 const createGame = `-- name: CreateGame :exec
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
-    -- The live columns (ready_flag, timers, started, meta_events and
-    -- player_on_turn) are only written, for the previous release's servers:
-    -- ongoing_games is what is read. They are to be dropped.
-    ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    meta_events, tournament_id, tournament_data, game_request, player_on_turn,
+    game_end_reason, winner_idx, loser_idx,
+    tournament_id, tournament_data, game_request,
     league_id, season_id, league_division_id, last_known_racks, started_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12,
-    $13, $14, $15, $16, $17,
-    $18, $19, $20, $21, $22
+    $7, $8, $9,
+    $10, $11, $12,
+    $13, $14, $15, $16, $17
 )
 `
 
@@ -36,17 +33,12 @@ type CreateGameParams struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	ReadyFlag        pgtype.Int8
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	MetaEvents       entity.MetaEventData
 	TournamentID     pgtype.Text
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
@@ -54,6 +46,8 @@ type CreateGameParams struct {
 	StartedAt        pgtype.Timestamptz
 }
 
+// What only a live game has (its clocks, readiness, whose turn it is, its meta
+// events) is in its ongoing_games row, written in the same transaction.
 func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 	_, err := q.db.Exec(ctx, createGame,
 		arg.CreatedAt,
@@ -62,17 +56,12 @@ func (q *Queries) CreateGame(ctx context.Context, arg CreateGameParams) error {
 		arg.Type,
 		arg.Player0ID,
 		arg.Player1ID,
-		arg.ReadyFlag,
-		arg.Timers,
-		arg.Started,
 		arg.GameEndReason,
 		arg.WinnerIdx,
 		arg.LoserIdx,
-		arg.MetaEvents,
 		arg.TournamentID,
 		arg.TournamentData,
 		arg.GameRequest,
-		arg.PlayerOnTurn,
 		arg.LeagueID,
 		arg.SeasonID,
 		arg.LeagueDivisionID,
@@ -1199,10 +1188,23 @@ func (q *Queries) InsertGamePlayers(ctx context.Context, arg InsertGamePlayersPa
 }
 
 const listAllIDs = `-- name: ListAllIDs :many
+
 SELECT uuid FROM games
 ORDER BY created_at ASC
 `
 
+// Bot-vs-bot puzzle games (CreateRaw), off until they are archived to S3:
+// they would be stored only in games.history, which is no longer written.
+// (was) name: CreateRawGame :exec
+// INSERT INTO games (
+//
+//	uuid, history, game_end_reason, type, game_request
+//
+// ) VALUES (
+//
+//	@uuid, @history, @game_end_reason, @type, @game_request
+//
+// );
 func (q *Queries) ListAllIDs(ctx context.Context) ([]pgtype.Text, error) {
 	rows, err := q.db.Query(ctx, listAllIDs)
 	if err != nil {
@@ -1335,37 +1337,6 @@ func (q *Queries) SetGameHistoryS3Key(ctx context.Context, arg SetGameHistoryS3K
 	return err
 }
 
-const setReady = `-- name: SetReady :exec
-
-UPDATE games
-SET ready_flag = COALESCE(ready_flag, 0) | (1 << $1::integer)
-WHERE uuid = $2
-`
-
-type SetReadyParams struct {
-	PlayerIdx int32
-	Uuid      pgtype.Text
-}
-
-// Bot-vs-bot puzzle games (CreateRaw), off until they are archived to S3:
-// they would be stored only in games.history, which is no longer written.
-// (was) name: CreateRawGame :exec
-// INSERT INTO games (
-//
-//	uuid, history, timers, game_end_reason, type, game_request
-//
-// ) VALUES (
-//
-//	@uuid, @history, @timers, @game_end_reason, @type, @game_request
-//
-// );
-// The games copy of a player's ready bit, for the previous release's servers
-// only: SetOngoingGameReady is what is read. To be dropped with the column.
-func (q *Queries) SetReady(ctx context.Context, arg SetReadyParams) error {
-	_, err := q.db.Exec(ctx, setReady, arg.PlayerIdx, arg.Uuid)
-	return err
-}
-
 const updateGame = `-- name: UpdateGame :exec
 UPDATE games SET
     -- Once a native game has ended, updated_at is when it ended, and no later
@@ -1378,47 +1349,24 @@ UPDATE games SET
                       THEN games.updated_at ELSE $1 END,
     player0_id = $2,
     player1_id = $3,
-    -- timers, started and player_on_turn are only written, for the previous
-    -- release's servers: ongoing_games is what is read. To be dropped.
-    timers = $4,
-    started = $5,
-    started_at = $6,
-    game_end_reason = $7,
-    winner_idx = $8,
-    loser_idx = $9,
-    -- history (the bytea) is no longer written: a game's history is its turn
-    -- rows until it is archived to S3. A live game saved before keeps its
-    -- stale bytea, unread, until the column is dropped.
-    -- meta_events is not written: a live game's are in its ongoing_games row,
-    -- and nothing reads them after the game ends (see GetGameWithTurns).
-    tournament_data = $10,
-    tournament_id = $11,
-    -- ready_flag is deliberately absent. It is owned by SetReady, which ORs one
-    -- bit per player into it inside a single statement, and this UPDATE is
-    -- built from the in-memory game -- which has no ready_flag field, so it had
-    -- nothing to write and wrote a literal 0. Any save landing between the two
-    -- players readying therefore wiped the first bit, and the second player
-    -- readying returned 2 rather than 3, so the game never started and the
-    -- first player had to ready up again.
-    --
-    -- The rule this is an instance of: a column the database accumulates -- an
-    -- OR, an increment, a counter -- must never appear in a whole-row UPDATE
-    -- built from in-memory state. One owner or the other, never both.
-    game_request = $12,
-    player_on_turn = $13,
-    league_id = $14,
-    season_id = $15,
-    league_division_id = $16,
-    last_known_racks = $17
-WHERE uuid = $18
+    started_at = $4,
+    game_end_reason = $5,
+    winner_idx = $6,
+    loser_idx = $7,
+    tournament_data = $8,
+    tournament_id = $9,
+    game_request = $10,
+    league_id = $11,
+    season_id = $12,
+    league_division_id = $13,
+    last_known_racks = $14
+WHERE uuid = $15
 `
 
 type UpdateGameParams struct {
 	UpdatedAt        pgtype.Timestamptz
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	StartedAt        pgtype.Timestamptz
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
@@ -1426,7 +1374,6 @@ type UpdateGameParams struct {
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
@@ -1439,8 +1386,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.UpdatedAt,
 		arg.Player0ID,
 		arg.Player1ID,
-		arg.Timers,
-		arg.Started,
 		arg.StartedAt,
 		arg.GameEndReason,
 		arg.WinnerIdx,
@@ -1448,7 +1393,6 @@ func (q *Queries) UpdateGame(ctx context.Context, arg UpdateGameParams) error {
 		arg.TournamentData,
 		arg.TournamentID,
 		arg.GameRequest,
-		arg.PlayerOnTurn,
 		arg.LeagueID,
 		arg.SeasonID,
 		arg.LeagueDivisionID,

@@ -112,8 +112,8 @@ func TestOngoingSaveDoesNotClobberReadiness(t *testing.T) {
 // Readiness is accumulated by the database, one bit per player, so a save
 // between the two players readying must leave the first player's bit alone.
 //
-// UpdateGame used to write a literal 0 to games.ready_flag on every save --
-// entity.Game has no such field, so there was nothing else to write. A meta
+// A save once wrote a literal 0 to the flag -- entity.Game has no such field,
+// so there was nothing else to write. A meta
 // event arriving while the first player waited was enough: the second player's
 // ready then returned 2 rather than 3, StartGame never fired, and the first
 // player had to ready up again.
@@ -141,18 +141,15 @@ func TestSaveDoesNotClobberReadiness(t *testing.T) {
 	is.Equal(flag, 3)
 }
 
-// Readiness is the ongoing row's: whatever the games copy says, SetReady
-// returns its flag, and readying again changes no bits and reports the whole
-// flag, so a start that failed after both readied can be retried.
-func TestReadinessIsTheOngoingRows(t *testing.T) {
+// Readying again changes no bits and reports the whole flag, so a start that
+// failed after both readied can be retried.
+func TestReadyingAgainReportsTheFlag(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := testCtx()
 
-	_, err := gstore.dbPool.Exec(ctx, "UPDATE games SET ready_flag = 2 WHERE uuid = $1", ongoingGID)
-	is.NoErr(err)
 	for _, c := range []struct{ player, want int }{{0, 1}, {0, 1}, {1, 3}, {1, 3}} {
 		flag, err := gstore.SetReady(ctx, ongoingGID, c.player)
 		is.NoErr(err)
@@ -165,8 +162,8 @@ func TestReadinessIsTheOngoingRows(t *testing.T) {
 	is.Equal(flag, 0)
 }
 
-// The games copies of the live columns are not read: a live game is the same
-// with them gone, and in its listings too.
+// A live game's clocks, and in its listings whose turn it is, come from its
+// ongoing row.
 func TestLiveStateIsTheOngoingRows(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
@@ -177,15 +174,6 @@ func TestLiveStateIsTheOngoingRows(t *testing.T) {
 	before, err := gstore.Get(ctx, ongoingGID)
 	is.NoErr(err)
 	is.True(before.Started)
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET timers = NULL, started = NULL,
-		player_on_turn = NULL, ready_flag = NULL, meta_events = NULL WHERE uuid = $1`, ongoingGID)
-	is.NoErr(err)
-
-	g, err := gstore.Get(ctx, ongoingGID)
-	is.NoErr(err)
-	is.True(g.Started)
-	is.Equal(g.Timers, before.Timers)
-	is.Equal(g.PlayerOnTurn(), before.PlayerOnTurn())
 	md, err := gstore.GetMetadata(ctx, ongoingGID)
 	is.NoErr(err)
 	is.Equal(md.TimeStarted, before.Timers.TimeStarted)
@@ -245,12 +233,10 @@ func TestFinishedGameKeepsItsClocks(t *testing.T) {
 		is.NoErr(err)
 		is.Equal(md.TimeStarted, wantStart)
 	}
-	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET timers = NULL, started = NULL WHERE uuid = $1`, id)
-	is.NoErr(err)
 	check(started)
 
 	// A game from before the column: its creation stands in.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET started_at = NULL,
+	_, err := gstore.dbPool.Exec(ctx, `UPDATE games SET started_at = NULL,
 		created_at = to_timestamp(1700000000) WHERE uuid = $1`, id)
 	is.NoErr(err)
 	check(1700000000_000)
@@ -288,8 +274,7 @@ func TestOngoingRowFromCreation(t *testing.T) {
 }
 
 // The fixture's stored timers predate the increment. A load fills it from the
-// request, and the next save writes it to both games and ongoing_games, so
-// the adjudicator's SQL can read it.
+// request, and the next save writes it, so the adjudicator's SQL can read it.
 func TestTimersIncrementFilledOnLoadAndSaved(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
@@ -309,16 +294,13 @@ func TestTimersIncrementFilledOnLoadAndSaved(t *testing.T) {
 	is.Equal(g.Timers.IncrementSeconds, int32(7))
 	is.NoErr(gstore.Set(ctx, g))
 
-	var gi, oi int
-	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT (timers->>'inc')::int FROM games WHERE uuid = $1`, ongoingGID).Scan(&gi))
+	var oi int
 	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT (timers->>'inc')::int FROM ongoing_games WHERE game_uuid = $1`, ongoingGID).Scan(&oi))
-	is.Equal(gi, 7)
 	is.Equal(oi, 7)
 }
 
-// Adding time bank is a direct SQL update of the ongoing row's timers, which
-// also refreshes the games copy, however stale that was.
-func TestAddTimeBankKeepsOngoingTimers(t *testing.T) {
+// Adding time bank is a direct SQL update of the ongoing row's timers.
+func TestAddTimeBank(t *testing.T) {
 	is := is.New(t)
 	ustore, gstore := recreateDB()
 	defer gstore.Disconnect()
@@ -333,42 +315,34 @@ func TestAddTimeBankKeepsOngoingTimers(t *testing.T) {
 	g, err := gstore.Get(ctx, ongoingGID)
 	is.NoErr(err)
 	is.NoErr(gstore.Set(ctx, g)) // gives the row its season
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET timers = jsonb_set(timers, '{tb}', '[7, 7]')`)
-	is.NoErr(err)
 
 	var p0 int32
 	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT player0_id FROM games WHERE uuid = $1`, ongoingGID).Scan(&p0))
 	sid := pgtype.UUID{Bytes: season, Valid: true}
 
-	tbs := func() (string, string) {
-		var a, b string
-		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT g.timers->>'tb', o.timers->>'tb'
-			FROM games g JOIN ongoing_games o ON o.game_uuid = g.uuid WHERE g.uuid = $1`, ongoingGID).Scan(&a, &b))
-		return a, b
+	tb := func() string {
+		var tb string
+		is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT timers->>'tb' FROM ongoing_games
+			WHERE game_uuid = $1`, ongoingGID).Scan(&tb))
+		return tb
 	}
 
 	n, err := gstore.queries.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{AdditionalMs: 5, SeasonID: sid})
 	is.NoErr(err)
 	is.Equal(n, int64(1))
-	a, b := tbs()
-	is.Equal(a, "[1005, 2005]")
-	is.Equal(b, a)
+	is.Equal(tb(), "[1005, 2005]")
 
 	n, err = gstore.queries.AddTimeBankSinglePlayer(ctx, models.AddTimeBankSinglePlayerParams{
 		PlayerID: p0, AdditionalMs: 10, SeasonID: sid})
 	is.NoErr(err)
 	is.Equal(n, int64(1))
-	a, b = tbs()
-	is.Equal(a, "[1015, 2005]")
-	is.Equal(b, a)
+	is.Equal(tb(), "[1015, 2005]")
 
 	n, err = gstore.queries.AddTimeBankPlayerAndOpponent(ctx, models.AddTimeBankPlayerAndOpponentParams{
 		PlayerID: p0, AdditionalMs: 1, SeasonID: sid})
 	is.NoErr(err)
 	is.Equal(n, int64(1))
-	a, b = tbs()
-	is.Equal(a, "[1016, 2006]")
-	is.Equal(b, a)
+	is.Equal(tb(), "[1016, 2006]")
 
 	// The games to update are picked from ongoing_games: a game with no row is
 	// not in progress, whatever its games row says, and is left alone.
@@ -377,9 +351,6 @@ func TestAddTimeBankKeepsOngoingTimers(t *testing.T) {
 	n, err = gstore.queries.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{AdditionalMs: 1, SeasonID: sid})
 	is.NoErr(err)
 	is.Equal(n, int64(0))
-	var tb string
-	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT timers->>'tb' FROM games WHERE uuid = $1`, ongoingGID).Scan(&tb))
-	is.Equal(tb, "[1016, 2006]")
 }
 
 // Create writes the ongoing row before season start tags the game with its

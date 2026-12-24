@@ -274,17 +274,9 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	}
 
 	// The players are the history's, as in any game.
-	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, timers, player0_id, player1_id, started, game_end_reason, type, game_request)
-	VALUES ($1, $2, (SELECT id FROM users WHERE uuid = $3), (SELECT id FROM users WHERE uuid = $4), $5, $6, $7, $8)`,
-		"98uhDKtp", `{
-        "lu": 1707439121587,
-        "mo": 1,
-        "tr": [
-            200000,
-            3599676
-        ],
-        "ts": 1707435505427
-    }`, hist.Players[0].UserId, hist.Players[1].UserId, true, 0, 0, `{
+	_, err = pool.Exec(ctx, `INSERT INTO games(uuid, player0_id, player1_id, game_end_reason, type, game_request)
+	VALUES ($1, (SELECT id FROM users WHERE uuid = $2), (SELECT id FROM users WHERE uuid = $3), $4, $5, $6)`,
+		"98uhDKtp", hist.Players[0].UserId, hist.Players[1].UserId, 0, 0, `{
         "rules": {
             "boardLayoutName": "CrosswordGame",
             "letterDistributionName": "english",
@@ -315,9 +307,10 @@ func loadGameForTest(testid string, t *testing.T) *gamesetup {
 	if _, err := pool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, lexicon, letter_distribution,
 		board_layout, variant, player0_id, player1_id, timers, started,
 		score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
-		SELECT uuid, 'CSW21', 'english', 'CrosswordGame', $2, player0_id, player1_id, timers, true,
+		SELECT uuid, 'CSW21', 'english', 'CrosswordGame', $2, player0_id, player1_id, $3, true,
 		0, 0, 0, 0, 0
-		FROM games WHERE uuid = $1`, "98uhDKtp", hist.Variant); err != nil {
+		FROM games WHERE uuid = $1`, "98uhDKtp", hist.Variant,
+		`{"lu": 1707439121587, "mo": 1, "tr": [200000, 3599676], "ts": 1707435505427}`); err != nil {
 		t.Fatalf("failed to insert ongoing row: %v", err)
 	}
 

@@ -488,8 +488,8 @@ Evidence-gathering, behind flags, serving nothing:
       pass-through to `DBStore` now, apart from the per-server `activeGames`
       listing TTL.
 - [ ] **Shrink `games`** -- see above. `history`, `stats` and `quickdata` are
-      dropped. The live-game columns are read only from `ongoing_games`; next
-      they stop being written, then they are dropped.
+      dropped. The live-game columns are neither read nor written; next they
+      are dropped.
 - [ ] **Re-enable the OTel meter provider** (`cmd/liwords-api/otel.go`,
       `TODO(metrics-leak)`) with delta temporality, deny-by-default views and
       OTLP export, then watch `go.runtime.heap_alloc_bytes` for a full release

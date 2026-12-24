@@ -811,8 +811,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		UpdatedAt:        pgtype.Timestamptz{Time: g.LastUpdatedAt, Valid: true},
 		Player0ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[0]), Valid: true},
 		Player1ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[1]), Valid: true},
-		Timers:           g.Timers,
-		Started:          pgtype.Bool{Bool: g.Started, Valid: true},
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
@@ -820,7 +818,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		TournamentID:     tourneyID,
 		Uuid:             common.ToPGTypeText(g.GameID()),
 		GameRequest:      safeDerefGameRequest(g.GameReq),
-		PlayerOnTurn:     pgtype.Int4{Int32: int32(g.PlayerOnTurn()), Valid: true},
 		LeagueID:         leagueID,
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
@@ -1008,18 +1005,13 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		Uuid:             common.ToPGTypeText(g.GameID()),
 		Player0ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[0]), Valid: true},
 		Player1ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[1]), Valid: true},
-		Timers:           g.Timers,
-		Started:          pgtype.Bool{Bool: g.Started, Valid: true},
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
-		ReadyFlag:        pgtype.Int8{Int64: 0, Valid: true}, // Default to 0
-		MetaEvents:       safeDerefMetaEvents(g.MetaEvents),
 		Type:             pgtype.Int4{Int32: int32(g.Type), Valid: true},
 		GameRequest:      safeDerefGameRequest(g.GameReq),
-		PlayerOnTurn:     pgtype.Int4{Int32: 0, Valid: true}, // First player starts
 		LeagueID:         leagueID,
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
@@ -1057,7 +1049,6 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 // 	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
 // 		Uuid:          common.ToPGTypeText(g.Uid()),
 // 		History:       hist,
-// 		Timers:        g.Timers,
 // 		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 // 		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
 // 		GameRequest:   safeDerefGameRequest(g.GameReq),
@@ -1318,29 +1309,18 @@ func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
 // per player; 0 for a game that isn't live. The caller holds the game's lock
 // (readyForGame does).
 func (s *DBStore) SetReady(ctx context.Context, gid string, pidx int) (int, error) {
-	var flag int
-	err := withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
-		if err := q.SetReady(ctx, models.SetReadyParams{
-			PlayerIdx: int32(pidx),
-			Uuid:      common.ToPGTypeText(gid),
-		}); err != nil {
-			return err
-		}
-		readyFlag, err := q.SetOngoingGameReady(ctx, models.SetOngoingGameReadyParams{
-			GameUuid:  gid,
-			PlayerIdx: int32(pidx),
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		flag = int(readyFlag)
-		return err
+	flag, err := s.queries.SetOngoingGameReady(ctx, models.SetOngoingGameReadyParams{
+		GameUuid:  gid,
+		PlayerIdx: int32(pidx),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
 	if err != nil {
 		log.Err(err).Int("playerIdx", pidx).Str("gid", gid).Msg("setting-ready")
 		return 0, err
 	}
-	return flag, nil
+	return int(flag), nil
 }
 
 func (s *DBStore) Disconnect() {
@@ -1429,13 +1409,6 @@ func safeDerefTournamentData(tournamentData *entity.TournamentData) entity.Tourn
 		return *tournamentData
 	}
 	return entity.TournamentData{} // Return zero value if nil
-}
-
-func safeDerefMetaEvents(metaEvents *entity.MetaEventData) entity.MetaEventData {
-	if metaEvents != nil {
-		return *metaEvents
-	}
-	return entity.MetaEventData{} // Return zero value if nil
 }
 
 func safeDerefGameRequest(g *entity.GameRequest) entity.GameRequest {
