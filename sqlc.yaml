@@ -14,10 +14,6 @@ sql:
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
           type: "Timers"
-      - column: "games.stats"
-        go_type:
-          import: "github.com/woogles-io/liwords/pkg/entity"
-          type: "Stats"
       - column: "games.tournament_data"
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
@@ -34,7 +30,3 @@ sql:
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
           type: "Ratings"
-      - column: "profiles.stats"
-        go_type:
-          import: "github.com/woogles-io/liwords/pkg/entity"
-          type: "ProfileStats"

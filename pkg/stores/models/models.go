@@ -265,7 +265,7 @@ type Game struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	Stats            entity.Stats
+	Stats            []byte
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
 	ReadyFlag        pgtype.Int8
@@ -544,7 +544,7 @@ type Profile struct {
 	Title             pgtype.Text
 	About             pgtype.Text
 	Ratings           entity.Ratings
-	Stats             entity.ProfileStats
+	Stats             []byte
 	AvatarUrl         pgtype.Text
 	BirthDate         pgtype.Text
 	TitleOrganization pgtype.Text

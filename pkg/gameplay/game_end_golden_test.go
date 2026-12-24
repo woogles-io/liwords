@@ -17,9 +17,8 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
-// goldenGameEnd is what rating three games and adding their stats leaves:
-// each game's ratings and stats, and the players' saved ratings and profile
-// stats afterward.
+// goldenGameEnd is what rating three games leaves: each game's ratings, and
+// the players' saved ratings afterward.
 type goldenGameEnd struct {
 	Games   []goldenGame
 	Players map[string]goldenPlayer
@@ -31,19 +30,17 @@ type goldenGame struct {
 	Ratings         map[string][2]int32
 	OriginalRatings []float64
 	NewRatings      []float64
-	GameStats       *entity.Stats
 }
 
 type goldenPlayer struct {
 	Ratings entity.Ratings
-	Stats   entity.ProfileStats
 }
 
 // playGoldenGames ends three games between cesar4, who starts with a rating
 // in the variant, and Mina, who has none: game1 (Mina wins), game2 (the
 // players the other way round; cesar4 wins) and game1 again, resigned. Each
 // ends as performEndgameDuties ends a game: the players loaded afresh, the
-// game rated, then its stats added to theirs.
+// game rated.
 func playGoldenGames(t *testing.T, st *stores.Stores) goldenGameEnd {
 	is := is.New(t)
 	ctx := DefaultConfig.WithContext(context.Background())
@@ -79,7 +76,7 @@ func playGoldenGames(t *testing.T, st *stores.Stores) goldenGameEnd {
 		hist, req := load(step.game)
 		nicks := []string{hist.Players[0].Nickname, hist.Players[1].Nickname}
 		scores := map[string]int32{nicks[0]: hist.FinalScores[0], nicks[1]: hist.FinalScores[1]}
-		winner, loser := nicks[hist.Winner], nicks[1-hist.Winner]
+		winner := nicks[hist.Winner]
 
 		users := make([]*entity.User, 2)
 		for j, p := range hist.Players {
@@ -101,40 +98,28 @@ func playGoldenGames(t *testing.T, st *stores.Stores) goldenGameEnd {
 				ORDER BY o.id DESC LIMIT 1`, g.GameID(), p.UserId).Scan(&orig[j], &newr[j]))
 		}
 
-		evt := &pb.GameEndedEvent{
-			Scores:     scores,
-			NewRatings: map[string]int32{nicks[0]: ratings[nicks[0]][1], nicks[1]: ratings[nicks[1]][1]},
-			EndReason:  step.reason,
-			Winner:     winner,
-			Loser:      loser,
-		}
-		gs, err := gameplay.ComputeGameStats(ctx, proto.Clone(hist).(*macondopb.GameHistory), gameReq, variant, evt, st)
-		is.NoErr(err)
 		out.Games = append(out.Games, goldenGame{
 			Game:            step.game + "#" + string(rune('1'+i)),
 			EndReason:       step.reason.String(),
 			Ratings:         ratings,
 			OriginalRatings: orig,
 			NewRatings:      newr,
-			GameStats:       gs,
 		})
 	}
 
 	for _, name := range []string{"cesar4", "Mina"} {
 		u, err := st.UserStore.Get(ctx, name)
 		is.NoErr(err)
-		ps, err := profileStats(ctx, st, u.UUID)
-		is.NoErr(err)
-		out.Players[name] = goldenPlayer{Ratings: u.Profile.Ratings, Stats: ps}
+		out.Players[name] = goldenPlayer{Ratings: u.Profile.Ratings}
 	}
 	return out
 }
 
-// Rating games and adding their stats gives exactly what it did before
-// profile stats left the user lookups (#2355) and game end began locking
-// the players' profiles (#2373): testdata/game_end_golden.json was written
-// by the code before both (commit 3d00f9ebd), with this same scenario and
-// its own ways of seeding a rating and reading profile stats. Don't
+// Rating games gives exactly what it did before game end began locking the
+// players' profiles (#2373): testdata/game_end_golden.json was written by the
+// code before that (commit 3d00f9ebd), with this same scenario and its own
+// way of seeding a rating. (It also had the games' old stats, since removed
+// from it by hand along with the code that computed them.) Don't
 // regenerate it from the current code: that would only check the code
 // against itself.
 func TestGameEndMatchesGolden(t *testing.T) {

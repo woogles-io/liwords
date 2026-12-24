@@ -82,7 +82,6 @@ type Store interface {
 	CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error)
 	CountDivisionGamesTotal(ctx context.Context, divisionID uuid.UUID) (int64, error)
 	GetDivisionGameResults(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGameResultsRow, error)
-	GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error)
 	RefreshDivisionMistakeIndex(ctx context.Context, divisionID uuid.UUID) error
 	GetSeasonOpponentMistakeIndex(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonOpponentMistakeIndexRow, error)
 	GetDivisionCrosstableGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionCrosstableGamesRow, error)
@@ -358,7 +357,6 @@ func (s *DBStore) GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]m
 			GameEndReason:    row.GameEndReason,
 			WinnerIdx:        row.WinnerIdx,
 			LoserIdx:         row.LoserIdx,
-			Stats:            row.Stats,
 			TournamentData:   row.TournamentData,
 			TournamentID:     row.TournamentID,
 			ReadyFlag:        row.ReadyFlag,
@@ -394,7 +392,6 @@ func (s *DBStore) GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeag
 			GameEndReason:    row.GameEndReason,
 			WinnerIdx:        row.WinnerIdx,
 			LoserIdx:         row.LoserIdx,
-			Stats:            row.Stats,
 			TournamentData:   row.TournamentData,
 			TournamentID:     row.TournamentID,
 			ReadyFlag:        row.ReadyFlag,
@@ -420,10 +417,6 @@ func (s *DBStore) CountDivisionGamesTotal(ctx context.Context, divisionID uuid.U
 
 func (s *DBStore) GetDivisionGameResults(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGameResultsRow, error) {
 	return s.queries.GetDivisionGameResults(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
-}
-
-func (s *DBStore) GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error) {
-	return s.queries.GetDivisionGamesWithStats(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
 }
 
 func (s *DBStore) RefreshDivisionMistakeIndex(ctx context.Context, divisionID uuid.UUID) error {

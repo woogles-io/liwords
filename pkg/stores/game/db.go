@@ -170,7 +170,6 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		LoserIdx:       int(g.LoserIdx.Int32),
 		ChangeHook:     s.gameEventChan,
 		PlayerDBIDs:    [2]uint{uint(g.Player0ID.Int32), uint(g.Player1ID.Int32)},
-		Stats:          &g.Stats,
 		MetaEvents:     &g.MetaEvents,
 		StartRatings:   [2]string{row.Player0StartRating, row.Player1StartRating},
 		CreatedAt:      g.CreatedAt.Time,
@@ -752,7 +751,6 @@ func gameFromRow(r models.GetGameWithTurnsRow) models.Game {
 		GameEndReason:    r.GameEndReason,
 		WinnerIdx:        r.WinnerIdx,
 		LoserIdx:         r.LoserIdx,
-		Stats:            r.Stats,
 		TournamentData:   r.TournamentData,
 		TournamentID:     r.TournamentID,
 		ReadyFlag:        r.ReadyFlag,
@@ -804,7 +802,6 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		Stats:            safeDerefStats(g.Stats),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
 		Uuid:             common.ToPGTypeText(g.GameID()),
@@ -998,7 +995,6 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		Stats:            safeDerefStats(g.Stats),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
 		ReadyFlag:        pgtype.Int8{Int64: 0, Valid: true}, // Default to 0
@@ -1411,13 +1407,6 @@ func safeTimeControlFromGameReq(gamereq *entity.GameRequest, gameID string) enti
 }
 
 // Helper functions to safely dereference potentially nil entity pointers
-func safeDerefStats(stats *entity.Stats) entity.Stats {
-	if stats != nil {
-		return *stats
-	}
-	return entity.Stats{} // Return zero value if nil
-}
-
 func safeDerefTournamentData(tournamentData *entity.TournamentData) entity.TournamentData {
 	if tournamentData != nil {
 		return *tournamentData

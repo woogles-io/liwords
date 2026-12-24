@@ -2,7 +2,6 @@ package user
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -216,39 +215,6 @@ func (s *DBStore) GetByUUIDs(ctx context.Context, uuids []string) (map[string]*e
 	return users, nil
 }
 
-// GetProfileStats returns all of the user's profile stats. They can run to
-// tens of KB of JSON, so the user lookups leave them out.
-func (s *DBStore) GetProfileStats(ctx context.Context, uuid string) (entity.ProfileStats, error) {
-	st, err := s.queries.GetProfileStats(ctx, uuid)
-	if err == pgx.ErrNoRows {
-		return entity.ProfileStats{}, errors.New("profile not found")
-	}
-	return st, err
-}
-
-// GetProfileVariantStats returns the user's profile stats for one variant, or
-// nil if they have none for it yet.
-func (s *DBStore) GetProfileVariantStats(ctx context.Context, uuid string, variant entity.VariantKey) (*entity.Stats, error) {
-	data, err := s.queries.GetProfileVariantStats(ctx, models.GetProfileVariantStatsParams{
-		Variant: string(variant),
-		Uuid:    uuid,
-	})
-	if err == pgx.ErrNoRows {
-		return nil, errors.New("profile not found")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if data == nil || string(data) == "null" {
-		return nil, nil
-	}
-	var st entity.Stats
-	if err := json.Unmarshal(data, &st); err != nil {
-		return nil, err
-	}
-	return &st, nil
-}
-
 // GetByAPIKey gets a user by api key. It does not try to fetch the profile. We only
 // call this for API functions where we care about access levels, etc.
 func (s *DBStore) GetByAPIKey(ctx context.Context, apikey string) (*entity.User, error) {
@@ -331,8 +297,8 @@ func (s *DBStore) New(ctx context.Context, u *entity.User) error {
 		prof = &entity.Profile{}
 	}
 
-	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, last_name, country_code, title, about, ratings, stats, avatar_url, birth_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())`,
-		userId, prof.FirstName, prof.LastName, prof.CountryCode, prof.Title, prof.About, prof.Ratings, entity.ProfileStats{}, prof.AvatarUrl, prof.BirthDate)
+	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, last_name, country_code, title, about, ratings, avatar_url, birth_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())`,
+		userId, prof.FirstName, prof.LastName, prof.CountryCode, prof.Title, prof.About, prof.Ratings, prof.AvatarUrl, prof.BirthDate)
 	if err != nil {
 		return err
 	}
@@ -640,41 +606,6 @@ func (s *DBStore) UpdateRatings(ctx context.Context, p0uuid string, p1uuid strin
 	return tx.Commit(ctx)
 }
 
-// UpdateStats changes both players' profile stats in the variant as
-// UpdateRatings does their ratings: add gets each one's current stats (nil
-// if they have none in the variant yet) and returns the new ones.
-func (s *DBStore) UpdateStats(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-	add func(s0, s1 *entity.Stats) (*entity.Stats, *entity.Stats, error)) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	ids, err := lockProfiles(ctx, tx, p0uuid, p1uuid)
-	if err != nil {
-		return err
-	}
-	cur := [2]*entity.Stats{}
-	for i, uuid := range []string{p0uuid, p1uuid} {
-		if err := tx.QueryRow(ctx, "SELECT stats->'Data'->$1 FROM profiles WHERE user_id = $2",
-			variant, ids[uuid]).Scan(&cur[i]); err != nil {
-			return err
-		}
-	}
-	n0, n1, err := add(cur[0], cur[1])
-	if err != nil {
-		return err
-	}
-	if err = common.UpdateUserStats(ctx, tx, ids[p0uuid], variant, n0); err != nil {
-		return err
-	}
-	if err = common.UpdateUserStats(ctx, tx, ids[p1uuid], variant, n1); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
 func (s *DBStore) GetBot(ctx context.Context, botType macondopb.BotRequest_BotCode) (*entity.User, error) {
 	username := botNames[botType]
 
@@ -878,23 +809,8 @@ func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
 	return s.queries.ListAllUserIDs(ctx)
 }
 
-func (s *DBStore) ResetStats(ctx context.Context, uuid string) error {
-	return s.queries.ResetProfileStats(ctx, models.ResetProfileStatsParams{
-		Stats: entity.ProfileStats{},
-		Uuid:  uuid,
-	})
-}
-
 func (s *DBStore) ResetRatings(ctx context.Context, uuid string) error {
 	return s.queries.ResetProfileRatings(ctx, models.ResetProfileRatingsParams{
-		Ratings: entity.Ratings{},
-		Uuid:    uuid,
-	})
-}
-
-func (s *DBStore) ResetStatsAndRatings(ctx context.Context, uuid string) error {
-	return s.queries.ResetProfileStatsAndRatings(ctx, models.ResetProfileStatsAndRatingsParams{
-		Stats:   entity.ProfileStats{},
 		Ratings: entity.Ratings{},
 		Uuid:    uuid,
 	})

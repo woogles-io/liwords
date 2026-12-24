@@ -92,8 +92,6 @@ const (
 	// ProfileServiceGetRatingsProcedure is the fully-qualified name of the ProfileService's GetRatings
 	// RPC.
 	ProfileServiceGetRatingsProcedure = "/user_service.ProfileService/GetRatings"
-	// ProfileServiceGetStatsProcedure is the fully-qualified name of the ProfileService's GetStats RPC.
-	ProfileServiceGetStatsProcedure = "/user_service.ProfileService/GetStats"
 	// ProfileServiceGetProfileProcedure is the fully-qualified name of the ProfileService's GetProfile
 	// RPC.
 	ProfileServiceGetProfileProcedure = "/user_service.ProfileService/GetProfile"
@@ -689,7 +687,6 @@ func (UnimplementedRegistrationServiceHandler) ConfirmEmailChange(context.Contex
 // ProfileServiceClient is a client for the user_service.ProfileService service.
 type ProfileServiceClient interface {
 	GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error)
-	GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error)
 	GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error)
 	GetPersonalInfo(context.Context, *connect.Request[user_service.PersonalInfoRequest]) (*connect.Response[user_service.PersonalInfoResponse], error)
 	UpdatePersonalInfo(context.Context, *connect.Request[user_service.UpdatePersonalInfoRequest]) (*connect.Response[user_service.UpdatePersonalInfoResponse], error)
@@ -714,12 +711,6 @@ func NewProfileServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			httpClient,
 			baseURL+ProfileServiceGetRatingsProcedure,
 			connect.WithSchema(profileServiceMethods.ByName("GetRatings")),
-			connect.WithClientOptions(opts...),
-		),
-		getStats: connect.NewClient[user_service.StatsRequest, user_service.StatsResponse](
-			httpClient,
-			baseURL+ProfileServiceGetStatsProcedure,
-			connect.WithSchema(profileServiceMethods.ByName("GetStats")),
 			connect.WithClientOptions(opts...),
 		),
 		getProfile: connect.NewClient[user_service.ProfileRequest, user_service.ProfileResponse](
@@ -772,7 +763,6 @@ func NewProfileServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 // profileServiceClient implements ProfileServiceClient.
 type profileServiceClient struct {
 	getRatings         *connect.Client[user_service.RatingsRequest, user_service.RatingsResponse]
-	getStats           *connect.Client[user_service.StatsRequest, user_service.StatsResponse]
 	getProfile         *connect.Client[user_service.ProfileRequest, user_service.ProfileResponse]
 	getPersonalInfo    *connect.Client[user_service.PersonalInfoRequest, user_service.PersonalInfoResponse]
 	updatePersonalInfo *connect.Client[user_service.UpdatePersonalInfoRequest, user_service.UpdatePersonalInfoResponse]
@@ -785,11 +775,6 @@ type profileServiceClient struct {
 // GetRatings calls user_service.ProfileService.GetRatings.
 func (c *profileServiceClient) GetRatings(ctx context.Context, req *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error) {
 	return c.getRatings.CallUnary(ctx, req)
-}
-
-// GetStats calls user_service.ProfileService.GetStats.
-func (c *profileServiceClient) GetStats(ctx context.Context, req *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error) {
-	return c.getStats.CallUnary(ctx, req)
 }
 
 // GetProfile calls user_service.ProfileService.GetProfile.
@@ -830,7 +815,6 @@ func (c *profileServiceClient) GetBadgesMetadata(ctx context.Context, req *conne
 // ProfileServiceHandler is an implementation of the user_service.ProfileService service.
 type ProfileServiceHandler interface {
 	GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error)
-	GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error)
 	GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error)
 	GetPersonalInfo(context.Context, *connect.Request[user_service.PersonalInfoRequest]) (*connect.Response[user_service.PersonalInfoResponse], error)
 	UpdatePersonalInfo(context.Context, *connect.Request[user_service.UpdatePersonalInfoRequest]) (*connect.Response[user_service.UpdatePersonalInfoResponse], error)
@@ -851,12 +835,6 @@ func NewProfileServiceHandler(svc ProfileServiceHandler, opts ...connect.Handler
 		ProfileServiceGetRatingsProcedure,
 		svc.GetRatings,
 		connect.WithSchema(profileServiceMethods.ByName("GetRatings")),
-		connect.WithHandlerOptions(opts...),
-	)
-	profileServiceGetStatsHandler := connect.NewUnaryHandler(
-		ProfileServiceGetStatsProcedure,
-		svc.GetStats,
-		connect.WithSchema(profileServiceMethods.ByName("GetStats")),
 		connect.WithHandlerOptions(opts...),
 	)
 	profileServiceGetProfileHandler := connect.NewUnaryHandler(
@@ -907,8 +885,6 @@ func NewProfileServiceHandler(svc ProfileServiceHandler, opts ...connect.Handler
 		switch r.URL.Path {
 		case ProfileServiceGetRatingsProcedure:
 			profileServiceGetRatingsHandler.ServeHTTP(w, r)
-		case ProfileServiceGetStatsProcedure:
-			profileServiceGetStatsHandler.ServeHTTP(w, r)
 		case ProfileServiceGetProfileProcedure:
 			profileServiceGetProfileHandler.ServeHTTP(w, r)
 		case ProfileServiceGetPersonalInfoProcedure:
@@ -934,10 +910,6 @@ type UnimplementedProfileServiceHandler struct{}
 
 func (UnimplementedProfileServiceHandler) GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.ProfileService.GetRatings is not implemented"))
-}
-
-func (UnimplementedProfileServiceHandler) GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.ProfileService.GetStats is not implemented"))
 }
 
 func (UnimplementedProfileServiceHandler) GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error) {

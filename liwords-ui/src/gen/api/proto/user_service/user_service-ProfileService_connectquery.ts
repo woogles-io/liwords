@@ -10,11 +10,6 @@ import { ProfileService } from "./user_service_pb";
 export const getRatings = ProfileService.method.getRatings;
 
 /**
- * @generated from rpc user_service.ProfileService.GetStats
- */
-export const getStats = ProfileService.method.getStats;
-
-/**
  * @generated from rpc user_service.ProfileService.GetProfile
  */
 export const getProfile = ProfileService.method.getProfile;

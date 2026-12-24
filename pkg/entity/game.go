@@ -253,8 +253,6 @@ type Game struct {
 	WinnerIdx int
 	LoserIdx  int
 
-	Stats *Stats
-
 	ChangeHook chan<- *EventWrapper
 	nower      Nower
 
@@ -285,9 +283,9 @@ type Game struct {
 
 // PendingTurn is one already-marshaled game_turns row waiting to be written.
 //
-// The bytes are captured when the move is played rather than when it is saved,
-// because the history is mutated in between -- ComputeGameStats edits it during
-// the end-of-game sequence -- and the log must record the event as it happened.
+// The bytes are captured when the move is played rather than when it is saved:
+// the log must record the event as it happened, whatever the end-of-game
+// sequence does to the history in between.
 //
 // Each row is written in both encodings for one release: Event as protojson,
 // which the release before this one reads, and EventBin as binary proto, which

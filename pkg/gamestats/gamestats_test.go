@@ -1,7 +1,7 @@
 package gamestats
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
-	"github.com/woogles-io/liwords/pkg/stats"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
@@ -30,7 +29,7 @@ func TestMain(m *testing.M) {
 
 // The old stats' fixtures: 43 annotated games, 31 of them one player's
 // national championship, CSW19, five-point challenge.
-const fixtures = "../stats/testdata"
+const fixtures = "testdata"
 
 func fixtureRequest() *pb.GameRequest {
 	return &pb.GameRequest{
@@ -149,7 +148,7 @@ func TestRowsHoldTogether(t *testing.T) {
 }
 
 // The 31 games of one player's championship, totaled, against the totals the
-// old stats' tests checked by hand (pkg/stats TestStats).
+// old stats' tests checked by hand.
 func TestChampionshipTotals(t *testing.T) {
 	is := is.New(t)
 	ld := english(t)
@@ -220,81 +219,102 @@ func TestChampionshipTotals(t *testing.T) {
 	is.Equal(turnsN, 375)
 }
 
-// Side by side with the old stats (pkg/stats), game by game and player by
-// player, for every stat both compute. The old ones left out on purpose are
-// wrong there (Games with no Bingos never counts; Time Taken double-counts),
-// always zero (Mistakes, Comments), or have no column here (per-letter tiles,
-// notables). One differs on purpose: the old High Turn counts a phony that
-// was challenged off the board, which scored nothing; here it doesn't.
+// The same as the stats module this one replaced, game by game and player by
+// player, for every stat both computed that it got right.
+// testdata/old_stats.json has its results for each fixture, written by its
+// last version; there is no code left to write it again. One stat differs on
+// purpose: the old High Turn counts a phony that was challenged off the
+// board, which scored nothing; here it doesn't.
 func TestSameAsTheOldStats(t *testing.T) {
 	ld := english(t)
 	lex := LoadLexicon(cfg.WGLConfig(), "CSW19", "classic")
+	b, err := os.ReadFile(filepath.Join(fixtures, "old_stats.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var golden map[string][2]map[string]int
+	if err := json.Unmarshal(b, &golden); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(fixtureFiles(t)); len(golden) != n {
+		t.Fatalf("old stats of %d games, not %d", len(golden), n)
+	}
 	for _, f := range fixtureFiles(t) {
 		t.Run(filepath.Base(f), func(t *testing.T) {
 			is := is.New(t)
 			g := fixtureGame(t, f)
-			h := g.History
-			old := stats.InstantiateNewStats("1", "2")
-			winner, loser := h.Players[0].Nickname, h.Players[1].Nickname
-			if g.Winner == 1 {
-				winner, loser = loser, winner
-			}
-			is.NoErr(stats.AddGame(context.Background(), old, h, fixtureRequest(), cfg.WGLConfig(),
-				&pb.GameEndedEvent{
-					Scores: map[string]int32{h.Players[0].Nickname: h.FinalScores[0],
-						h.Players[1].Nickname: h.FinalScores[1]},
-					EndReason: pb.GameEndReason_STANDARD,
-					Winner:    winner, Loser: loser, Tie: g.Winner == -1,
-				}, g.UUID))
 			pgs, turns, err := Rows(g, ld, lex)
 			is.NoErr(err)
 
-			for i, d := range []map[string]*entity.StatItem{old.PlayerOneData, old.PlayerTwoData} {
+			for i, old := range golden[filepath.Base(f)] {
 				p := pgs[i]
-				oldTotal := func(name string) int { return d[name].Total }
 				validChallenged := 0
 				anyPlay, stood := 0, 0 // the best placement, and the best that stood
 				for j, tr := range turns {
-					if tr.UserID == p.UserID && tr.Kind == "play" {
-						anyPlay = max(anyPlay, int(tr.Score))
-						if j+1 == len(turns) || turns[j+1].Kind != "phony_returned" {
-							stood = max(stood, int(tr.Score))
+					if tr.UserID != p.UserID || tr.Kind != "play" {
+						continue
+					}
+					anyPlay = max(anyPlay, int(tr.Score))
+					if j+1 == len(turns) || turns[j+1].Kind != "phony_returned" {
+						stood = max(stood, int(tr.Score))
+						if tr.Challenged {
+							validChallenged++
 						}
 					}
-					if tr.UserID == p.UserID && tr.Kind == "play" && tr.Challenged &&
-						(j+1 == len(turns) || h.Events[j+1].Type != macondopb.GameEvent_PHONY_TILES_RETURNED) {
-						validChallenged++
-					}
 				}
-				if oldTotal(entity.HIGH_TURN_STAT) != anyPlay || int(p.HighTurn) != stood {
+				if old["High Turn"] != anyPlay || int(p.HighTurn) != stood {
 					t.Errorf("player %d high turn: old %d (best placement %d), new %d (best that stood %d)",
-						i, oldTotal(entity.HIGH_TURN_STAT), anyPlay, p.HighTurn, stood)
+						i, old["High Turn"], anyPlay, p.HighTurn, stood)
 				}
-				for _, c := range []struct {
-					name     string
-					old, new int
-				}{
-					{entity.BINGOS_STAT, oldTotal(entity.BINGOS_STAT), int(p.Bingos)},
-					{entity.EXCHANGES_STAT, oldTotal(entity.EXCHANGES_STAT), int(p.Exchanges)},
-					{entity.TILES_PLAYED_STAT, oldTotal(entity.TILES_PLAYED_STAT), int(p.TilesPlayed)},
-					{entity.SCORE_STAT, oldTotal(entity.SCORE_STAT), int(p.Score)},
-					{entity.TURNS_STAT, oldTotal(entity.TURNS_STAT), int(p.Turns)},
-					{entity.FIRSTS_STAT, oldTotal(entity.FIRSTS_STAT), b2i(p.WentFirst)},
-					{entity.WINS_STAT, oldTotal(entity.WINS_STAT), b2i(p.Result == "win")},
-					{entity.LOSSES_STAT, oldTotal(entity.LOSSES_STAT), b2i(p.Result == "loss")},
-					{entity.CHALLENGES_WON_STAT, oldTotal(entity.CHALLENGES_WON_STAT), int(p.ChallengesWon)},
-					{entity.CHALLENGES_LOST_STAT, oldTotal(entity.CHALLENGES_LOST_STAT), int(p.ChallengesMade - p.ChallengesWon)},
-					{entity.CHALLENGED_PHONIES_STAT, oldTotal(entity.CHALLENGED_PHONIES_STAT), int(p.PhoniesChallengedOff)},
-					{entity.UNCHALLENGED_PHONIES_STAT, oldTotal(entity.UNCHALLENGED_PHONIES_STAT), int(p.PhoniesPlayed - p.PhoniesChallengedOff)},
-					{entity.VALID_PLAYS_THAT_WERE_CHALLENGED_STAT, oldTotal(entity.VALID_PLAYS_THAT_WERE_CHALLENGED_STAT), validChallenged},
-				} {
-					if c.old != c.new {
-						t.Errorf("player %d %s: old %d, new %d", i, c.name, c.old, c.new)
-					}
-				}
+				is.Equal(map[string]int{
+					"High Turn":                        old["High Turn"], // compared above
+					"Bingos":                           int(p.Bingos),
+					"Exchanges":                        int(p.Exchanges),
+					"Tiles Played":                     int(p.TilesPlayed),
+					"Blanks Played":                    int(p.BlanksPlayed),
+					"Score":                            int(p.Score),
+					"Turns":                            int(p.Turns),
+					"Firsts":                           b2i(p.WentFirst),
+					"Wins":                             b2i(p.Result == "win"),
+					"Losses":                           b2i(p.Result == "loss"),
+					"Challenges Won":                   int(p.ChallengesWon),
+					"Challenges Lost":                  int(p.ChallengesMade - p.ChallengesWon),
+					"Challenged Phonies":               int(p.PhoniesChallengedOff),
+					"Unchallenged Phonies":             int(p.PhoniesPlayed - p.PhoniesChallengedOff),
+					"Valid Plays That Were Challenged": validChallenged,
+				}, old)
 			}
 		})
 	}
+}
+
+// A game in memory gives the same numbers as the exporter's rows, and none of
+// what the league standings use needs the word list.
+func TestOfGame(t *testing.T) {
+	is := is.New(t)
+	ld := english(t)
+	lex := LoadLexicon(cfg.WGLConfig(), "CSW19", "classic")
+	for _, f := range fixtureFiles(t) {
+		g := fixtureGame(t, f)
+		g.StartedAt, g.EndedAt = time.Time{}, time.Time{}
+		eg := &entity.Game{GameReq: &entity.GameRequest{GameRequest: g.Request}, WinnerIdx: g.Winner,
+			GameEndReason: g.EndReason, PlayerDBIDs: [2]uint{1, 2}}
+		g.History.Uid = g.UUID
+		eg.SetHistory(g.History)
+		want, _, err := Rows(g, ld, lex)
+		is.NoErr(err)
+		got, _, err := OfGame(eg, cfg.WGLConfig(), lex)
+		is.NoErr(err)
+		is.Equal(got, want)
+		got, _, err = OfGame(eg, cfg.WGLConfig(), nil)
+		is.NoErr(err)
+		for i := range got {
+			got[i].PhoniesPlayed, got[i].PhonyPoints = want[i].PhoniesPlayed, want[i].PhonyPoints
+		}
+		is.Equal(got, want)
+	}
+	_, _, err := OfGame(&entity.Game{}, cfg.WGLConfig(), nil)
+	is.True(err != nil)
 }
 
 func b2i(b bool) int {

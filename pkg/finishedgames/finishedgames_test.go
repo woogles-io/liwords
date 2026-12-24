@@ -173,7 +173,7 @@ type testGame struct {
 
 func (e *env) insert(t *testing.T, g testGame) *macondopb.GameHistory {
 	t.Helper()
-	h, err := gcgio.ParseGCG(cfg.MacondoConfig(), "../stats/testdata/josh_nationals_round_18.gcg")
+	h, err := gcgio.ParseGCG(cfg.MacondoConfig(), "../gamestats/testdata/josh_nationals_round_18.gcg")
 	if err != nil {
 		t.Fatal(err)
 	}

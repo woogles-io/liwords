@@ -120,11 +120,6 @@ message RatingsRequest { string username = 1; }
 // figure out how to display it.
 message RatingsResponse { string json = 1; }
 
-message StatsRequest { string username = 1; }
-
-// See ratings JSON note above.
-message StatsResponse { string json = 1; }
-
 // Organization Title (defined early for use in ProfileResponse)
 message OrganizationTitle {
   string organization_code = 1;
@@ -147,7 +142,7 @@ message ProfileResponse {
   string title = 4; // Highest normalized title
   string about = 5;
   string ratings_json = 6;
-  string stats_json = 7;
+  reserved 7; // stats_json
   string user_id = 8;
   string avatar_url = 9;
   string full_name = 10;
@@ -218,7 +213,6 @@ message BadgeMetadataResponse { map<string, string> badges = 1; }
 
 service ProfileService {
   rpc GetRatings(RatingsRequest) returns (RatingsResponse);
-  rpc GetStats(StatsRequest) returns (StatsResponse);
   rpc GetProfile(ProfileRequest) returns (ProfileResponse);
   rpc GetPersonalInfo(PersonalInfoRequest) returns (PersonalInfoResponse);
   rpc UpdatePersonalInfo(UpdatePersonalInfoRequest)

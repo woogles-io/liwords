@@ -820,27 +820,30 @@ func (s *DBStore) GetJobInfo(ctx context.Context, genId int) (time.Time, time.Ti
 	return createdAtTime.Time, completedAtTime.Time, completedAtTime.Time.Sub(createdAtTime.Time), fulfilledOption, errorStatusOption, numTotalPuzzles, numTotalGames, breakdowns, nil
 }
 
-func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, time1, time2 time.Time,
-	limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error) {
-
-	if avoidBots {
-		ids, err := s.queries.GetPotentialPuzzleGamesAvoidBots(ctx, models.GetPotentialPuzzleGamesAvoidBotsParams{
-			CreatedAt:   pgtype.Timestamptz{Valid: true, Time: time1},
-			CreatedAt_2: pgtype.Timestamptz{Valid: true, Time: time2},
-			Column3:     lexicon,
-			Limit:       int32(limit),
-			Offset:      0,
-		})
-		return ids, err
+// GetPotentialPuzzleGames is up to limit finished classic games in lexicon,
+// created between from and to, that have no puzzles yet: newest first, with
+// IDs below beforeID.
+func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, beforeID int32,
+	limit int, lexicon string, avoidBots bool) ([]models.GetPotentialPuzzleGamesRow, error) {
+	params := models.GetPotentialPuzzleGamesParams{
+		CreatedFrom: pgtype.Timestamptz{Valid: true, Time: from},
+		CreatedTo:   pgtype.Timestamptz{Valid: true, Time: to},
+		BeforeID:    beforeID,
+		Lexicon:     lexicon,
+		MaxGames:    int32(limit),
 	}
-	ids, err := s.queries.GetPotentialPuzzleGames(ctx, models.GetPotentialPuzzleGamesParams{
-		CreatedAt:   pgtype.Timestamptz{Valid: true, Time: time1},
-		CreatedAt_2: pgtype.Timestamptz{Valid: true, Time: time2},
-		Column3:     lexicon,
-		Limit:       int32(limit),
-		Offset:      0,
-	})
-	return ids, err
+	if !avoidBots {
+		return s.queries.GetPotentialPuzzleGames(ctx, params)
+	}
+	rows, err := s.queries.GetPotentialPuzzleGamesAvoidBots(ctx, models.GetPotentialPuzzleGamesAvoidBotsParams(params))
+	if err != nil {
+		return nil, err
+	}
+	games := make([]models.GetPotentialPuzzleGamesRow, len(rows))
+	for i, r := range rows {
+		games[i] = models.GetPotentialPuzzleGamesRow(r)
+	}
+	return games, nil
 }
 
 func getUserRating(ctx context.Context, tx pgx.Tx, userID string, ratingKey entity.VariantKey) (*entity.SingleRating, error) {
