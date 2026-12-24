@@ -265,7 +265,6 @@ type Game struct {
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
-	History          []byte
 	Stats            []byte
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text

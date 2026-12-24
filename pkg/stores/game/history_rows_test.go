@@ -105,9 +105,7 @@ func TestFinishedGameLoadsFromItsRows(t *testing.T) {
 	is.NoErr(err)
 	is.True(proto.Equal(served, h))
 
-	// With the bytea unreadable, both still serve the game, from its rows.
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history = '\x0102' WHERE uuid = $1`, id)
-	is.NoErr(err)
+	// Both serve the game from its rows.
 	load()
 	is.Equal(len(g.History().Events), 1)
 	served, err = gstore.GetHistory(ctx, id)
@@ -136,8 +134,6 @@ func TestArchiveWithoutTheBytea(t *testing.T) {
 	resign(t, gstore, g, 0)
 	racks := append([]string(nil), g.History().LastKnownRacks...)
 
-	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET history = '\x0102' WHERE uuid = $1`, id)
-	is.NoErr(err)
 	_, err = gstore.dbPool.Exec(ctx, `UPDATE users SET username = 'cesar_now' WHERE username = 'cesar'`)
 	is.NoErr(err)
 
