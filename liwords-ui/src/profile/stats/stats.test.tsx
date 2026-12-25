@@ -204,6 +204,41 @@ describe("HeadToHeadCard", () => {
   });
 });
 
+describe("results after a win or a loss", () => {
+  const details = (pool: string) =>
+    show(
+      <PoolDetail
+        username="cesar"
+        pool={pool}
+        statsWindow={Window.ALL_TIME}
+        loggedIn={false}
+      />,
+      ({ service }) => {
+        service(StatsService, {
+          getRatingHistory: () => ({}),
+          getPlayerStats: () => ({
+            summary: { record: { games: 20 } },
+            afterWin: { games: 6, wins: 3, losses: 3 },
+            afterLoss: { games: 10, wins: 5, losses: 5 },
+            plays: { plays: 33 },
+          }),
+        });
+      },
+    );
+
+  it("say how soon after", async () => {
+    details("CSW24.classic.regular");
+    expect(await screen.findByText("Within 15 min of a win")).toBeTruthy();
+    expect(screen.getByText("Within 15 min of a loss")).toBeTruthy();
+  });
+
+  it("are left out for correspondence, where games overlap", async () => {
+    details("RD28.classic.corres");
+    expect(await screen.findByText("Longest win streak")).toBeTruthy();
+    expect(screen.queryByText(/Within 15 min/)).toBeNull();
+  });
+});
+
 describe("the lists in the details", () => {
   const plays = (from: number, to: number) =>
     Array.from({ length: to - from }, (_, i) => ({
