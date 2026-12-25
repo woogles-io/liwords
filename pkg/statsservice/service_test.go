@@ -226,7 +226,7 @@ func TestSummaryIsLast100PerPool(t *testing.T) {
 	is.NoErr(err)
 	is.True(proto.Equal(resp.Msg.Pools[0].Record, &pb.Record{Games: 105, Wins: 100, Losses: 5}))
 
-	// The default: all time, the last 500 without a login, a bot's last 100.
+	// The default: all time, the last 500 without a login or for a bot.
 	for _, c := range []struct {
 		ctx  context.Context
 		user string
@@ -234,8 +234,8 @@ func TestSummaryIsLast100PerPool(t *testing.T) {
 	}{
 		{e.ctx, "alice", pb.Window_ALL_TIME},
 		{e.anon, "alice", pb.Window_LAST_500},
-		{e.ctx, "HastyBot", pb.Window_LAST_100},
-		{e.anon, "HastyBot", pb.Window_LAST_100},
+		{e.ctx, "HastyBot", pb.Window_LAST_500},
+		{e.anon, "HastyBot", pb.Window_LAST_500},
 	} {
 		def, err := e.s.GetPlayerSummary(c.ctx, connect.NewRequest(&pb.PlayerSummaryRequest{Username: c.user, Window: pb.Window_DEFAULT}))
 		is.NoErr(err)
