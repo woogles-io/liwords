@@ -61,8 +61,15 @@ export const PlayerProfile = React.memo(() => {
   const location = useLocation();
   // Show username's profile
   const [ratings, setRatings] = useState<ProfileRatings | null>(null);
-  const [statsWindow, setStatsWindow] = useState(Window.LAST_100);
-  const summary = usePlayerSummary(username, statsWindow);
+  const [pickedWindow, setPickedWindow] = useState(Window.DEFAULT);
+  const summary = usePlayerSummary(username, pickedWindow);
+  // Until one is picked, the server says which window it chose. It says
+  // nothing if the stats are down.
+  const statsWindow =
+    pickedWindow !== Window.DEFAULT
+      ? pickedWindow
+      : (summary.data?.window ??
+        (loginState.loggedIn ? Window.ALL_TIME : Window.LAST_500));
   const [userID, setUserID] = useState("");
   // The URL's spelling of the name may differ in case from the account's
   // ("hastybot" for HastyBot); show the account's.
@@ -534,7 +541,7 @@ export const PlayerProfile = React.memo(() => {
                 loading={summary.isFetching}
                 ratings={ratings}
                 statsWindow={statsWindow}
-                onWindowChange={setStatsWindow}
+                onWindowChange={setPickedWindow}
                 loggedIn={loginState.loggedIn}
               />
               {loginState.loggedIn && (

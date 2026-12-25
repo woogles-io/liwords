@@ -304,8 +304,13 @@ const Numbers = ({
             ? ([
                 ["Longest win streak", stats.longestWinStreak],
                 ["Current win streak", stats.currentWinStreak],
-                ["Right after a win", withRecord(stats.afterWin)],
-                ["Right after a loss", withRecord(stats.afterLoss)],
+              ] as Row[])
+            : []),
+          // Correspondence games overlap, so hardly any follows another.
+          ...(plays && !which.pool.endsWith(".corres")
+            ? ([
+                ["Within 15 min of a win", withRecord(stats.afterWin)],
+                ["Within 15 min of a loss", withRecord(stats.afterLoss)],
               ] as Row[])
             : []),
           ["Wins from 100 behind", stats.comebacks.toLocaleString()],
@@ -516,6 +521,7 @@ const windowNames = {
   [Window.LAST_100]: "Last 100 games",
   [Window.LAST_500]: "Last 500 games",
   [Window.ALL_TIME]: "All games",
+  [Window.DEFAULT]: "", // the profile passes what it came to
 };
 
 type Props = {
