@@ -1543,8 +1543,8 @@ export enum Window {
   LAST_500 = 2,
 
   /**
-   * Whichever suits the player and the viewer: LAST_100 for a bot, else
-   * ALL_TIME, or LAST_500 without a login.
+   * Whichever suits the player and the viewer: ALL_TIME, or LAST_500 for a
+   * bot or without a login.
    *
    * @generated from enum value: DEFAULT = 3;
    */

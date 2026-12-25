@@ -84,11 +84,8 @@ func (s *Service) resolveWindow(ctx context.Context, w pb.Window, p *subject) (p
 	case pb.Window_ALL_TIME:
 		return w, s.login(ctx)
 	case pb.Window_DEFAULT:
-		if p.user.IsBot {
-			// A bot's all-time stats leave out everything about single plays.
-			return pb.Window_LAST_100, nil
-		}
-		if s.login(ctx) != nil {
+		// A bot's all-time stats leave out everything about single plays.
+		if p.user.IsBot || s.login(ctx) != nil {
 			return pb.Window_LAST_500, nil
 		}
 		return pb.Window_ALL_TIME, nil

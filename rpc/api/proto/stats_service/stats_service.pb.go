@@ -28,8 +28,8 @@ const (
 	Window_LAST_100 Window = 0 // the last 100 games in each pool
 	Window_ALL_TIME Window = 1 // needs a login
 	Window_LAST_500 Window = 2 // the last 500 games in each pool
-	// Whichever suits the player and the viewer: LAST_100 for a bot, else
-	// ALL_TIME, or LAST_500 without a login.
+	// Whichever suits the player and the viewer: ALL_TIME, or LAST_500 for a
+	// bot or without a login.
 	Window_DEFAULT Window = 3
 )
 
