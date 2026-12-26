@@ -474,9 +474,10 @@ Evidence-gathering, behind flags, serving nothing:
 - [x] **Move the listings onto `ongoing_games`** -- on since 2026-11-13; the
       `games` queries, the unused `ListOngoing*` queries and both flags are
       deleted (rollout step 7).
-- [x] **`idx_games_game_end_reason`** (159 MB) stays. No query filters `games`
-      on `game_end_reason = 0` any more, but the daily cleanup of cancelled
-      games finds them with it: that is its few scans.
+- [x] **`idx_games_game_end_reason`** (159 MB) is dropped. No query filters
+      `games` on `game_end_reason = 0` any more, and the daily cleanup of
+      cancelled games has a partial index of only those,
+      `idx_games_cancelled` (migrations 202612240013 and 0014).
 - [x] **Correspondence adjudication without reading `games`** -- the
       increment is in the timers (#2235) and the adjudicator pre-filters in
       SQL from `ongoing_games` (rollout step 6).

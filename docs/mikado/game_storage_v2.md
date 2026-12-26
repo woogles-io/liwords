@@ -164,7 +164,7 @@ Completed ✅: DBGet, AddOtherTables, SQLCDBStore, SQLCOtherFuncs, ConsolidateRe
 
 **MakeDBFaster**
 1. The live-game columns on `games` (`timers`, `player_on_turn`, `ready_flag`, `started`, `meta_events`): read only from `ongoing_games` now. A finished game's clocks are worked out from its events (`entity.FinishedTimers`; within 200 ms of the stored ones for 700 of 700 production games checked), and when it started is taken to be `created_at`, usually a second or two early (only the scorecard's approximate move times and a resigner's final clock use it). It takes three deploys, because the previous servers run beside the new ones: stop reading, stop writing, drop. `last_known_racks` stays while finished games are read from their rows before archiving.
-2. `idx_games_game_end_reason` (159 MB) stays: the daily cleanup of cancelled games (`pkg/maintenance/cleanup.go`) finds them with it. Nothing filters `games` on `game_end_reason = 0` any more, and six unused indexes (2.3 GB, most of it on `game_players` and `puzzle_attempts`) are dropped (migrations 202612240007 to 0012).
+2. Unused indexes are dropped: six (2.3 GB, most of it on `game_players` and `puzzle_attempts`; migrations 202612240007 to 0012), and `idx_games_game_end_reason` (159 MB), whose last user, the daily cleanup of cancelled games (`pkg/maintenance/cleanup.go`), has the partial index `idx_games_cancelled` instead (0013 and 0014).
 3. The space comes back only when the table is rewritten: the planned dump and restore onto RDS. On 2026-12-24 the database is 88 GB, about 30 of it live.
 
 Done: `games.stats` and `profiles.stats` were the last large columns (#2512, migration 202612240005). Checked first: ClickHouse has at least as many games as `profiles.stats` counted, in every rating.

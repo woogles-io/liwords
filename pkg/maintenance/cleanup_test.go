@@ -50,6 +50,29 @@ func TestCleanupsRun(t *testing.T) {
 	}
 }
 
+// Cancelled games go after two days; other games stay.
+func TestCancelledGamesCleanup(t *testing.T) {
+	tasks, s := setup(t)
+	ctx := context.Background()
+	if _, err := s.DBPool.Exec(ctx, `INSERT INTO games (uuid, game_end_reason, created_at) VALUES
+		('old-cancelled', 7, NOW() - INTERVAL '3 days'),
+		('new-cancelled', 7, NOW() - INTERVAL '1 day'),
+		('old-resigned', 3, NOW() - INTERVAL '3 days'),
+		('old-live', 0, NOW() - INTERVAL '3 days')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.CancelledGamesCleanup(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := s.DBPool.QueryRow(ctx, `SELECT string_agg(uuid, ' ' ORDER BY uuid) FROM games`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != "new-cancelled old-live old-resigned" {
+		t.Errorf("left %q", left)
+	}
+}
+
 // An unverified account more than 48 hours old goes, with the rows on both
 // sides of its followings and blockings; a verified one stays.
 func TestUnverifiedUsersCleanup(t *testing.T) {

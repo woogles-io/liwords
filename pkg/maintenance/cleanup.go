@@ -18,7 +18,8 @@ func timestamptz(t time.Time) pgtype.Timestamptz {
 
 // CancelledGamesCleanup deletes cancelled games more than 2 days old.
 func (t *Tasks) CancelledGamesCleanup(ctx context.Context) error {
-	// game_end_reason 7 is CANCELLED.
+	// game_end_reason 7 is CANCELLED. A literal, so that idx_games_cancelled
+	// (only those games) is used.
 	res, err := t.stores.DBPool.Exec(ctx, `
 		DELETE FROM games
 		WHERE game_end_reason = 7
