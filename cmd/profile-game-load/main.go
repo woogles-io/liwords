@@ -180,7 +180,7 @@ func main() {
 // path change affects -- finished games come from S3.
 func sampleLiveGames(ctx context.Context, pool *pgxpool.Pool, n int) ([]string, error) {
 	rows, err := pool.Query(ctx,
-		`SELECT uuid FROM games WHERE game_end_reason = 0 ORDER BY updated_at DESC LIMIT $1`, n)
+		`SELECT game_uuid FROM ongoing_games ORDER BY updated_at DESC LIMIT $1`, n)
 	if err != nil {
 		return nil, err
 	}

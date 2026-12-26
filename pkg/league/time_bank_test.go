@@ -239,14 +239,12 @@ func TestAddTimeBankReportsAStuckGame(t *testing.T) {
 	ids, err := allStores.Queries.ListTimeBankGames(ctx, models.ListTimeBankGamesParams{
 		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true}})
 	is.NoErr(err)
-	stuck := ids[len(ids)-1]
+	stuck := ids[0] // the rest come after it
 	lock, err := allStores.GameStore.LockGame(ctx, stuck)
 	is.NoErr(err)
 	defer lock.Unlock(ctx)
 
-	short, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	updated, failed := ls.addTimeBank(short, ids, 0, hourMs)
+	updated, failed := ls.addTimeBank(ctx, ids, 0, hourMs)
 	is.Equal(updated, len(ids)-1)
 	is.Equal(strings.Join(failed, " "), stuck)
 	for id, g := range bankGames(t, ctx, allStores) {
