@@ -77,6 +77,22 @@ func (r *summaryRow) proto() *pb.PoolSummary {
 	}
 }
 
+// resolveWindow is the window to use for a request: what DEFAULT comes to for
+// this player and viewer, or the one asked for, if the viewer may see it.
+func (s *Service) resolveWindow(ctx context.Context, w pb.Window, p *subject) (pb.Window, error) {
+	switch w {
+	case pb.Window_ALL_TIME:
+		return w, s.login(ctx)
+	case pb.Window_DEFAULT:
+		// A bot's all-time stats leave out everything about single plays.
+		if p.user.IsBot || s.login(ctx) != nil {
+			return pb.Window_LAST_500, nil
+		}
+		return pb.Window_ALL_TIME, nil
+	}
+	return w, nil
+}
+
 // lastGames is how many of a pool's latest games a window holds, or 0 for all.
 func lastGames(w pb.Window) int {
 	switch w {
@@ -91,17 +107,16 @@ func lastGames(w pb.Window) int {
 
 func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.PlayerSummaryRequest],
 ) (*connect.Response[pb.PlayerSummaryResponse], error) {
-	if r.Msg.Window == pb.Window_ALL_TIME {
-		if err := s.login(ctx); err != nil {
-			return nil, err
-		}
-	}
 	p, err := s.subject(ctx, r.Msg.Username)
 	if err != nil {
 		return nil, err
 	}
-	last := lastGames(r.Msg.Window)
-	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) { return s.summary(ctx, p, last) }
+	window, err := s.resolveWindow(ctx, r.Msg.Window, p)
+	if err != nil {
+		return nil, err
+	}
+	last := lastGames(window)
+	compute := func(ctx context.Context) (*pb.PlayerSummaryResponse, error) { return s.summary(ctx, p, window) }
 	var resp *pb.PlayerSummaryResponse
 	if p.user.IsBot {
 		// Millions of games, and a few more don't show.
@@ -120,7 +135,8 @@ func (s *Service) GetPlayerSummary(ctx context.Context, r *connect.Request[pb.Pl
 // gives the totals. It is also the whole answer for a pool with no more
 // games than the window, as every pool of most players is. A second, narrower
 // query reads the latest games of the others.
-func (s *Service) summary(ctx context.Context, p *subject, last int) (*pb.PlayerSummaryResponse, error) {
+func (s *Service) summary(ctx context.Context, p *subject, window pb.Window) (*pb.PlayerSummaryResponse, error) {
+	last := lastGames(window)
 	release, err := s.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -145,7 +161,7 @@ func (s *Service) summary(ctx context.Context, p *subject, last int) (*pb.Player
 		return nil, failed(ctx, "summary", err)
 	}
 
-	resp := &pb.PlayerSummaryResponse{Totals: &pb.Totals{}}
+	resp := &pb.PlayerSummaryResponse{Totals: &pb.Totals{}, Window: window}
 	var rows []summaryRow
 	var pools []string
 	var starts []uint32
@@ -218,11 +234,6 @@ func (s *Service) window(ctx context.Context, r interface {
 	GetWindow() pb.Window
 	GetHumansOnly() bool
 }) (games, error) {
-	if r.GetWindow() == pb.Window_ALL_TIME {
-		if err := s.login(ctx); err != nil {
-			return games{}, err
-		}
-	}
 	if r.GetPool() == "" {
 		return games{}, apiserver.InvalidArg("a pool is needed")
 	}
@@ -233,7 +244,11 @@ func (s *Service) window(ctx context.Context, r interface {
 	if err != nil {
 		return games{}, err
 	}
-	return games{p: p, pool: r.GetPool(), humansOnly: r.GetHumansOnly(), last: lastGames(r.GetWindow())}, nil
+	window, err := s.resolveWindow(ctx, r.GetWindow(), p)
+	if err != nil {
+		return games{}, err
+	}
+	return games{p: p, pool: r.GetPool(), humansOnly: r.GetHumansOnly(), last: lastGames(window)}, nil
 }
 
 // tooMany is whether they are too many to go through move by move, or in
