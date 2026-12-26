@@ -110,7 +110,7 @@ digraph RedoGameModel {
 
     // ── Open nodes ────────────────────────────────────────────────────────
     node [shape = box; color = black; fontcolor = black; style = solid; fillcolor = white;];
-    DropEndReasonIndex [label = "Drop idx_games_game_end_reason\n(159 MB; 6 scans from 2026-12-22 to 12-24.\nCheck first what still filters on it)";];
+    DropEndReasonIndex [label = "Drop idx_games_game_end_reason ✅\n(159 MB; the cancelled-games cleanup has a\npartial index, idx_games_cancelled)";];
 
     MakeDBFaster [label = "Make DB faster to back up and query";];
 
