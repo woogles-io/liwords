@@ -13,141 +13,40 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 )
 
-const addTimeBankAllPlayers = `-- name: AddTimeBankAllPlayers :one
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = $1
-      AND o.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
+const addTimeBank = `-- name: AddTimeBank :execrows
+WITH updated AS (
     UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + $2::bigint)),
-        '{tb,1}',
-        to_jsonb((o.timers->'tb'->1)::bigint + $2::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
+    SET timers = jsonb_set(o.timers, '{tb}', jsonb_build_array(
+        (o.timers->'tb'->0)::bigint + CASE WHEN $1::int IN (0, o.player0_id)
+            THEN $2::bigint ELSE 0 END,
+        (o.timers->'tb'->1)::bigint + CASE WHEN $1::int IN (0, o.player1_id)
+            THEN $2::bigint ELSE 0 END))
+    WHERE o.game_uuid = $3
+      AND jsonb_array_length(o.timers->'tb') = 2
     RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
 )
-SELECT COUNT(*)::bigint FROM updated
+UPDATE games g
+SET updated_at = NOW()
+FROM updated
+WHERE g.uuid = updated.game_uuid
 `
 
-type AddTimeBankAllPlayersParams struct {
-	SeasonID     pgtype.UUID
+type AddTimeBankParams struct {
+	OnlyPlayerID int32
 	AdditionalMs int64
+	GameUuid     string
 }
 
-// Add time bank to all in-progress games in a season
-// (see AddTimeBankSinglePlayer).
-func (q *Queries) AddTimeBankAllPlayers(ctx context.Context, arg AddTimeBankAllPlayersParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankAllPlayers, arg.SeasonID, arg.AdditionalMs)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const addTimeBankPlayerAndOpponent = `-- name: AddTimeBankPlayerAndOpponent :one
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = $1
-      AND (o.player0_id = $2 OR o.player1_id = $2)
-      AND o.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
-    UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + $3::bigint)),
-        '{tb,1}',
-        to_jsonb((o.timers->'tb'->1)::bigint + $3::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
-)
-SELECT COUNT(*)::bigint FROM updated
-`
-
-type AddTimeBankPlayerAndOpponentParams struct {
-	SeasonID     pgtype.UUID
-	PlayerID     int32
-	AdditionalMs int64
-}
-
-// Add time bank to both sides of a player's in-progress games
-// (see AddTimeBankSinglePlayer).
-func (q *Queries) AddTimeBankPlayerAndOpponent(ctx context.Context, arg AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankPlayerAndOpponent, arg.SeasonID, arg.PlayerID, arg.AdditionalMs)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
-const addTimeBankSinglePlayer = `-- name: AddTimeBankSinglePlayer :one
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = $1
-      AND (o.player0_id = $2 OR o.player1_id = $2)
-      AND o.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
-    UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        o.timers,
-        -- text[]: jsonb_set takes a path array, and a CASE of bare literals is
-        -- text, which made this query fail every time before the cast.
-        (CASE WHEN o.player0_id = $2 THEN '{tb,0}' ELSE '{tb,1}' END)::text[],
-        to_jsonb((o.timers->'tb'->(CASE WHEN o.player0_id = $2 THEN 0 ELSE 1 END))::bigint + $3::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
-)
-SELECT COUNT(*)::bigint FROM updated
-`
-
-type AddTimeBankSinglePlayerParams struct {
-	SeasonID     pgtype.UUID
-	PlayerID     int32
-	AdditionalMs int64
-}
-
-// Add time bank to only the specified player's side in their in-progress games.
-// The games rows are locked first, as a save does (games, then
-// ongoing_games), so the two can't deadlock.
-// Returns the number of games updated.
-func (q *Queries) AddTimeBankSinglePlayer(ctx context.Context, arg AddTimeBankSinglePlayerParams) (int64, error) {
-	row := q.db.QueryRow(ctx, addTimeBankSinglePlayer, arg.SeasonID, arg.PlayerID, arg.AdditionalMs)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+// Add time to a game's time banks: both players', or one player's if
+// only_player_id isn't 0. No rows if the game has ended.
+// Hold the game's lock (LockGame): a move saves the clocks it loaded, and
+// would undo this if it came in between.
+func (q *Queries) AddTimeBank(ctx context.Context, arg AddTimeBankParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addTimeBank, arg.OnlyPlayerID, arg.AdditionalMs, arg.GameUuid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const claimRegistrationNotice = `-- name: ClaimRegistrationNotice :execrows
@@ -2523,6 +2422,42 @@ ORDER BY g.created_at
 // The games of a division still being played, oldest first.
 func (q *Queries) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
 	rows, err := q.db.Query(ctx, listDivisionLiveGames, divisionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var game_uuid string
+		if err := rows.Scan(&game_uuid); err != nil {
+			return nil, err
+		}
+		items = append(items, game_uuid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTimeBankGames = `-- name: ListTimeBankGames :many
+SELECT o.game_uuid
+FROM ongoing_games o
+WHERE o.season_id = $1
+  AND ($2::int = 0 OR o.player0_id = $2::int OR o.player1_id = $2::int)
+  AND jsonb_array_length(o.timers->'tb') = 2
+ORDER BY o.game_uuid
+`
+
+type ListTimeBankGamesParams struct {
+	SeasonID pgtype.UUID
+	PlayerID int32
+}
+
+// A season's in-progress games with time banks, to add time to: all of them,
+// or one player's if player_id isn't 0.
+func (q *Queries) ListTimeBankGames(ctx context.Context, arg ListTimeBankGamesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listTimeBankGames, arg.SeasonID, arg.PlayerID)
 	if err != nil {
 		return nil, err
 	}

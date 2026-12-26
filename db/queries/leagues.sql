@@ -761,101 +761,36 @@ WHERE o.league_division_id = @division_id
   ) < sqlc.arg(threshold_ms)::bigint
 GROUP BY u.id, u.uuid, u.username;
 
--- name: AddTimeBankSinglePlayer :one
--- Add time bank to only the specified player's side in their in-progress games.
--- The games rows are locked first, as a save does (games, then
--- ongoing_games), so the two can't deadlock.
--- Returns the number of games updated.
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = @season_id
-      AND (o.player0_id = @player_id OR o.player1_id = @player_id)
-      AND o.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
-    UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        o.timers,
-        -- text[]: jsonb_set takes a path array, and a CASE of bare literals is
-        -- text, which made this query fail every time before the cast.
-        (CASE WHEN o.player0_id = @player_id THEN '{tb,0}' ELSE '{tb,1}' END)::text[],
-        to_jsonb((o.timers->'tb'->(CASE WHEN o.player0_id = @player_id THEN 0 ELSE 1 END))::bigint + @additional_ms::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
-)
-SELECT COUNT(*)::bigint FROM updated;
+-- name: ListTimeBankGames :many
+-- A season's in-progress games with time banks, to add time to: all of them,
+-- or one player's if player_id isn't 0.
+SELECT o.game_uuid
+FROM ongoing_games o
+WHERE o.season_id = @season_id
+  AND (@player_id::int = 0 OR o.player0_id = @player_id::int OR o.player1_id = @player_id::int)
+  AND jsonb_array_length(o.timers->'tb') = 2
+ORDER BY o.game_uuid;
 
--- name: AddTimeBankPlayerAndOpponent :one
--- Add time bank to both sides of a player's in-progress games
--- (see AddTimeBankSinglePlayer).
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = @season_id
-      AND (o.player0_id = @player_id OR o.player1_id = @player_id)
-      AND o.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
+-- name: AddTimeBank :execrows
+-- Add time to a game's time banks: both players', or one player's if
+-- only_player_id isn't 0. No rows if the game has ended.
+-- Hold the game's lock (LockGame): a move saves the clocks it loaded, and
+-- would undo this if it came in between.
+WITH updated AS (
     UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + @additional_ms::bigint)),
-        '{tb,1}',
-        to_jsonb((o.timers->'tb'->1)::bigint + @additional_ms::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
-    RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
-)
-SELECT COUNT(*)::bigint FROM updated;
-
--- name: AddTimeBankAllPlayers :one
--- Add time bank to all in-progress games in a season
--- (see AddTimeBankSinglePlayer).
-WITH live AS MATERIALIZED (
-    SELECT g.uuid
-    FROM ongoing_games o
-    JOIN games g ON g.uuid = o.game_uuid
-    WHERE o.season_id = @season_id
-      AND o.timers->'tb' IS NOT NULL
+    SET timers = jsonb_set(o.timers, '{tb}', jsonb_build_array(
+        (o.timers->'tb'->0)::bigint + CASE WHEN @only_player_id::int IN (0, o.player0_id)
+            THEN @additional_ms::bigint ELSE 0 END,
+        (o.timers->'tb'->1)::bigint + CASE WHEN @only_player_id::int IN (0, o.player1_id)
+            THEN @additional_ms::bigint ELSE 0 END))
+    WHERE o.game_uuid = @game_uuid
       AND jsonb_array_length(o.timers->'tb') = 2
-    ORDER BY g.id
-    FOR UPDATE OF g
-), updated AS (
-    UPDATE ongoing_games o
-    SET timers = jsonb_set(
-        jsonb_set(o.timers, '{tb,0}', to_jsonb((o.timers->'tb'->0)::bigint + @additional_ms::bigint)),
-        '{tb,1}',
-        to_jsonb((o.timers->'tb'->1)::bigint + @additional_ms::bigint)
-    )
-    FROM live
-    WHERE o.game_uuid = live.uuid
     RETURNING o.game_uuid
-), touched AS (
-    UPDATE games g
-    SET updated_at = NOW()
-    FROM updated
-    WHERE g.uuid = updated.game_uuid
 )
-SELECT COUNT(*)::bigint FROM updated;
+UPDATE games g
+SET updated_at = NOW()
+FROM updated
+WHERE g.uuid = updated.game_uuid;
 
 -- name: GetPlayerUnfinishedSeasonGames :many
 -- Get all unfinished (ongoing) games for a specific player in a season.
