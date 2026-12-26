@@ -2516,9 +2516,16 @@ func (ls *LeagueService) AddSeasonTimeBank(
 	}), nil
 }
 
-// addTimeBankTimeout leaves time to answer before the server's write timeout
-// (two minutes).
-const addTimeBankTimeout = 100 * time.Second
+const (
+	// addTimeBankTimeout leaves time to answer before CloudFront gives up on
+	// the request (OriginReadTimeout, 30 seconds): a manager who saw no answer
+	// might ask again, and add the time twice.
+	addTimeBankTimeout = 25 * time.Second
+	// A game in use is passed over after the first wait, and tried once more
+	// after the others, for the second.
+	addTimeBankFirstWait  = 500 * time.Millisecond
+	addTimeBankSecondWait = 3 * time.Second
+)
 
 // addTimeBank adds time to both players' time banks in each game, or only to
 // onlyPlayer's if that isn't 0. Each game is locked for it, as for a move: a
@@ -2528,31 +2535,37 @@ const addTimeBankTimeout = 100 * time.Second
 func (ls *LeagueService) addTimeBank(ctx context.Context, gameIDs []string, onlyPlayer int32,
 	additionalMs int64) (int, []string) {
 
-	add := func(gameID string) (int64, error) {
-		lock, err := ls.stores.GameStore.LockGame(ctx, gameID)
-		if err != nil {
-			return 0, err
-		}
-		defer lock.Unlock(ctx)
-		return ls.queries.AddTimeBank(ctx, models.AddTimeBankParams{
-			GameUuid:     gameID,
-			OnlyPlayerID: onlyPlayer,
-			AdditionalMs: additionalMs,
-		})
-	}
-
 	updated := 0
 	var failed []string
-	for _, id := range gameIDs {
-		n, err := add(id)
-		if err != nil {
-			log.Err(err).Str("gameID", id).Msg("add-time-bank-failed")
-			failed = append(failed, id)
-			continue
+	// add adds the time to each game, and returns those that were in use. An
+	// update that fails isn't tried again: it may have been saved.
+	add := func(ids []string, wait time.Duration) (busy []string) {
+		for _, id := range ids {
+			lockCtx, cancel := context.WithTimeout(ctx, wait)
+			lock, err := ls.stores.GameStore.LockGame(lockCtx, id)
+			cancel()
+			if err != nil {
+				log.Warn().Err(err).Str("gameID", id).Msg("add-time-bank-lock-failed")
+				busy = append(busy, id)
+				continue
+			}
+			n, err := ls.queries.AddTimeBank(ctx, models.AddTimeBankParams{
+				GameUuid:     id,
+				OnlyPlayerID: onlyPlayer,
+				AdditionalMs: additionalMs,
+			})
+			lock.Unlock(ctx)
+			if err != nil {
+				log.Err(err).Str("gameID", id).Msg("add-time-bank-failed")
+				failed = append(failed, id)
+				continue
+			}
+			updated += int(n)
 		}
-		updated += int(n)
+		return busy
 	}
-	return updated, failed
+	busy := add(add(gameIDs, addTimeBankFirstWait), addTimeBankSecondWait)
+	return updated, append(failed, busy...)
 }
 
 // CancelPlayerResults penalizes a cheater's games in a season:
