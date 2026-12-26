@@ -2460,82 +2460,99 @@ func (ls *LeagueService) AddSeasonTimeBank(
 	// Convert minutes to milliseconds
 	additionalMs := int64(req.Msg.AdditionalMinutes) * 60 * 1000
 
-	var gamesUpdated int64
+	// Whose games, and whose clocks in them; 0 is everyone's.
+	var gamesOf, onlyPlayer int32
 	scope := req.Msg.Scope
-
 	switch scope {
 	case pb.TimeBankScope_TIMEBANK_SCOPE_ALL_PLAYERS:
-		// Update all in-progress games in the season
-		gamesUpdated, err = ls.store.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{
-			SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-			AdditionalMs: additionalMs,
-		})
-		if err != nil {
-			return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to all players: %w", err))
-		}
-
-		log.Info().
-			Str("seasonID", seasonID.String()).
-			Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-			Int64("gamesUpdated", gamesUpdated).
-			Msg("time-bank-added-all-players")
-
 	case pb.TimeBankScope_TIMEBANK_SCOPE_SINGLE_PLAYER, pb.TimeBankScope_TIMEBANK_SCOPE_PLAYER_AND_OPPONENT:
-		// User ID is required for single player or player+opponent scope
 		if req.Msg.UserId == "" {
 			return nil, apiserver.InvalidArg("user_id is required for SINGLE_PLAYER or PLAYER_AND_OPPONENT scope")
 		}
-
-		// Get user's internal ID from UUID
 		targetUser, err := ls.userStore.GetByUUID(ctx, req.Msg.UserId)
 		if err != nil {
 			return nil, apiserver.InvalidArg(fmt.Sprintf("user not found: %s", req.Msg.UserId))
 		}
-		playerID := int32(targetUser.ID)
-
+		gamesOf = int32(targetUser.ID)
 		if scope == pb.TimeBankScope_TIMEBANK_SCOPE_SINGLE_PLAYER {
-			gamesUpdated, err = ls.store.AddTimeBankSinglePlayer(ctx, models.AddTimeBankSinglePlayerParams{
-				SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-				PlayerID:     playerID,
-				AdditionalMs: additionalMs,
-			})
-			if err != nil {
-				return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to single player: %w", err))
-			}
-
-			log.Info().
-				Str("seasonID", seasonID.String()).
-				Str("userID", req.Msg.UserId).
-				Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-				Int64("gamesUpdated", gamesUpdated).
-				Msg("time-bank-added-single-player")
-		} else {
-			gamesUpdated, err = ls.store.AddTimeBankPlayerAndOpponent(ctx, models.AddTimeBankPlayerAndOpponentParams{
-				SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-				PlayerID:     playerID,
-				AdditionalMs: additionalMs,
-			})
-			if err != nil {
-				return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to player and opponent: %w", err))
-			}
-
-			log.Info().
-				Str("seasonID", seasonID.String()).
-				Str("userID", req.Msg.UserId).
-				Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-				Int64("gamesUpdated", gamesUpdated).
-				Msg("time-bank-added-player-and-opponent")
+			onlyPlayer = gamesOf
 		}
-
 	default:
 		return nil, apiserver.InvalidArg(fmt.Sprintf("unknown scope: %v", scope))
 	}
 
+	gameIDs, err := ls.queries.ListTimeBankGames(ctx, models.ListTimeBankGamesParams{
+		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true},
+		PlayerID: gamesOf,
+	})
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to list games to add time bank to: %w", err))
+	}
+
+	// Asking again would add the time twice, so don't stop halfway because the
+	// caller went away.
+	addCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), addTimeBankTimeout)
+	defer cancel()
+	gamesUpdated, failed := ls.addTimeBank(addCtx, gameIDs, onlyPlayer, additionalMs)
+
+	log.Info().
+		Str("seasonID", seasonID.String()).
+		Str("scope", scope.String()).
+		Str("userID", req.Msg.UserId).
+		Int32("additionalMinutes", req.Msg.AdditionalMinutes).
+		Int("gamesUpdated", gamesUpdated).
+		Strs("failed", failed).
+		Msg("time-bank-added")
+
+	message := fmt.Sprintf("Added %d minutes to time bank for %d games", req.Msg.AdditionalMinutes, gamesUpdated)
+	if len(failed) > 0 {
+		message += fmt.Sprintf("; %d games failed and got no time (asking again would add it twice to the others): %s",
+			len(failed), strings.Join(failed, ", "))
+	}
 	return connect.NewResponse(&pb.AddSeasonTimeBankResponse{
-		Success:      true,
+		Success:      len(failed) == 0,
 		GamesUpdated: int32(gamesUpdated),
-		Message:      fmt.Sprintf("Added %d minutes to time bank for %d games", req.Msg.AdditionalMinutes, gamesUpdated),
+		Message:      message,
 	}), nil
+}
+
+// addTimeBankTimeout leaves time to answer before the server's write timeout
+// (two minutes).
+const addTimeBankTimeout = 100 * time.Second
+
+// addTimeBank adds time to both players' time banks in each game, or only to
+// onlyPlayer's if that isn't 0. Each game is locked for it, as for a move: a
+// move saves the clocks it loaded, and would undo time added in between. It
+// returns how many games got the time, and which failed; a game that ended
+// meanwhile is neither.
+func (ls *LeagueService) addTimeBank(ctx context.Context, gameIDs []string, onlyPlayer int32,
+	additionalMs int64) (int, []string) {
+
+	add := func(gameID string) (int64, error) {
+		lock, err := ls.stores.GameStore.LockGame(ctx, gameID)
+		if err != nil {
+			return 0, err
+		}
+		defer lock.Unlock(ctx)
+		return ls.queries.AddTimeBank(ctx, models.AddTimeBankParams{
+			GameUuid:     gameID,
+			OnlyPlayerID: onlyPlayer,
+			AdditionalMs: additionalMs,
+		})
+	}
+
+	updated := 0
+	var failed []string
+	for _, id := range gameIDs {
+		n, err := add(id)
+		if err != nil {
+			log.Err(err).Str("gameID", id).Msg("add-time-bank-failed")
+			failed = append(failed, id)
+			continue
+		}
+		updated += int(n)
+	}
+	return updated, failed
 }
 
 // CancelPlayerResults penalizes a cheater's games in a season:

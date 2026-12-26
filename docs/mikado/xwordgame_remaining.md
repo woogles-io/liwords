@@ -480,10 +480,9 @@ Evidence-gathering, behind flags, serving nothing:
 - [x] **Correspondence adjudication without reading `games`** -- the
       increment is in the timers (#2235) and the adjudicator pre-filters in
       SQL from `ongoing_games` (rollout step 6).
-- [ ] **Time-bank updates take no game lock.** `AddTimeBank*` (league admin)
-      update the timers in SQL; a move saved at the same moment writes the
-      timers it loaded and drops the added time. Rare and admin-only; route
-      them through the lock (or retry) if it ever matters.
+- [x] **Time-bank updates take the game lock.** Adding time
+      (`AddSeasonTimeBank`, league managers) locks each game in turn, as a
+      move does, so a move saved at the same moment can't undo it.
 - [x] **Delete the `Cache` wrapper** (#2510). `pkg/stores/game/cache.go` is a
       pass-through to `DBStore` now, apart from the per-server `activeGames`
       listing TTL.
