@@ -18,7 +18,7 @@ func TestActiveListIsCachedBriefly(t *testing.T) {
 	defer gstore.Disconnect()
 	defer ustore.(*user.DBStore).Disconnect()
 	ctx := testCtx()
-	giveLiveGamesRows(t, gstore)
+	saveLiveGames(t, gstore)
 
 	first, err := gstore.ListActive(ctx, "", false)
 	is.NoErr(err)

@@ -802,12 +802,12 @@ func TestDivisionCrosstableGames(t *testing.T) {
 	_, err := pool.Exec(ctx, `UPDATE games SET winner_idx = 0 WHERE uuid = $1`, finished)
 	is.NoErr(err)
 	live := insertLeagueGame(t, ctx, pool, leagueID, seasonID, divisionID, now.Add(-time.Hour), 0, 0)
-	_, err = pool.Exec(ctx, `UPDATE games SET game_end_reason = 0, player_on_turn = 1 WHERE uuid = $1`, live)
+	_, err = pool.Exec(ctx, `UPDATE games SET game_end_reason = 0 WHERE uuid = $1`, live)
 	is.NoErr(err)
 	// Its ongoing row, with its progress.
 	_, err = pool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, lexicon, letter_distribution, board_layout, variant,
-		player0_id, player1_id, timers, score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
-		SELECT uuid, 'CSW24', 'english', 'CrosswordGame', 'classic', player0_id, player1_id, '{}', 120, 98, 20, 19, 61
+		player0_id, player1_id, on_turn, timers, score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
+		SELECT uuid, 'CSW24', 'english', 'CrosswordGame', 'classic', player0_id, player1_id, 1, '{}', 120, 98, 20, 19, 61
 		FROM games WHERE uuid = $1`, live)
 	is.NoErr(err)
 	for _, reason := range []ipc.GameEndReason{ipc.GameEndReason_ABORTED, ipc.GameEndReason_CANCELLED} {
@@ -830,7 +830,7 @@ func TestDivisionCrosstableGames(t *testing.T) {
 			is.True(!r.LiveScore0.Valid) // no ongoing row
 		case live:
 			is.Equal(r.GameEndReason.Int32, int32(0))
-			is.Equal(r.PlayerOnTurn.Int32, int32(1))
+			is.Equal(r.PlayerOnTurn.Int16, int16(1))
 			// From the ongoing row, not the bytea.
 			is.Equal([2]int32{r.LiveScore0.Int32, r.LiveScore1.Int32}, [2]int32{120, 98})
 			is.Equal(r.TilesUnplayed.Int16, int16(61))

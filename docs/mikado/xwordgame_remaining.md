@@ -113,7 +113,7 @@ introduced got theirs from the backfill.
    that were live before the flip and have not been saved since -- idle
    correspondence games, and games nobody has moved in -- have no row until
    this runs. It is a one-off command, `cmd/backfill-ongoing-games`, built and
-   run by hand like `upload-game-archive`, with the API's database env vars,
+   run by hand like `upload-game-archive` (since deleted), with the API's database env vars,
    `MACONDO_DATA_PATH` (each game is loaded), and the flag set for it as well:
    it refuses to run without it.
 
@@ -474,24 +474,22 @@ Evidence-gathering, behind flags, serving nothing:
 - [x] **Move the listings onto `ongoing_games`** -- on since 2026-11-13; the
       `games` queries, the unused `ListOngoing*` queries and both flags are
       deleted (rollout step 7).
-- [ ] **Drop `idx_games_game_end_reason`** (153 MB) once nothing uses it.
-      Queries still filtering `games` on `game_end_reason = 0` include
-      `GetLeagueGamesByStatus`, `ListLiveGamesWithoutOngoingRow` and the
-      archival audit. Compare `pg_stat_user_indexes.idx_scan` across a few days
-      after the cleanup deploys to see what still walks it.
-      It had 6 scans from 2026-12-22 to 2026-12-24.
+- [x] **`idx_games_game_end_reason`** (159 MB) is dropped. No query filters
+      `games` on `game_end_reason = 0` any more, and the daily cleanup of
+      cancelled games has a partial index of only those,
+      `idx_games_cancelled` (migrations 202612240013 and 0014).
 - [x] **Correspondence adjudication without reading `games`** -- the
       increment is in the timers (#2235) and the adjudicator pre-filters in
       SQL from `ongoing_games` (rollout step 6).
-- [ ] **Time-bank updates take no game lock.** `AddTimeBank*` (league admin)
-      update the timers in SQL; a move saved at the same moment writes the
-      timers it loaded and drops the added time. Rare and admin-only; route
-      them through the lock (or retry) if it ever matters.
+- [x] **Time-bank updates take the game lock.** Adding time
+      (`AddSeasonTimeBank`, league managers) locks each game in turn, as a
+      move does, so a move saved at the same moment can't undo it.
 - [x] **Delete the `Cache` wrapper** (#2510). `pkg/stores/game/cache.go` is a
       pass-through to `DBStore` now, apart from the per-server `activeGames`
       listing TTL.
 - [ ] **Shrink `games`** -- see above. `history`, `stats` and `quickdata` are
-      dropped; the live-game columns are left.
+      dropped. The live-game columns are read only from `ongoing_games`; next
+      they stop being written, then they are dropped.
 - [ ] **Re-enable the OTel meter provider** (`cmd/liwords-api/otel.go`,
       `TODO(metrics-leak)`) with delta temporality, deny-by-default views and
       OTLP export, then watch `go.runtime.heap_alloc_bytes` for a full release

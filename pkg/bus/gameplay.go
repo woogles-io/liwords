@@ -564,13 +564,13 @@ func (b *Bus) adjudicateGames(ctx context.Context, correspondenceOnly bool) erro
 		if g.Type.Valid && g.Type.Int32 == int32(pb.GameType_ANNOTATED) {
 			continue
 		}
-		started := g.Started.Valid && g.Started.Bool
+		started := g.Started
 
 		if started {
 			if !g.PlayerOnTurn.Valid {
 				continue
 			}
-			onTurn := int(g.PlayerOnTurn.Int32)
+			onTurn := int(g.PlayerOnTurn.Int16)
 			g.Timers.FillIncrement(g.GameRequest.GameRequest)
 			if !g.Timers.RanOut(onTurn, now.UnixMilli()) {
 				continue
@@ -659,7 +659,7 @@ func (b *Bus) adjudicateCorrespondenceGames(ctx context.Context) error {
 			return err
 		}
 		// Skip if not started
-		if !g.Started.Valid || !g.Started.Bool {
+		if !g.Started {
 			continue
 		}
 
@@ -668,7 +668,7 @@ func (b *Bus) adjudicateCorrespondenceGames(ctx context.Context) error {
 			continue
 		}
 
-		playerOnTurn := int(g.PlayerOnTurn.Int32)
+		playerOnTurn := int(g.PlayerOnTurn.Int16)
 
 		// Skip annotated games
 		if g.Type.Valid && g.Type.Int32 == int32(pb.GameType_ANNOTATED) {

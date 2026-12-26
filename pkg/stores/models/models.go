@@ -480,7 +480,7 @@ type OngoingGame struct {
 	ChallengeRule      int16
 	Player0ID          int32
 	Player1ID          int32
-	Timers             []byte
+	Timers             entity.Timers
 	MetaEvents         []byte
 	ReadyFlag          int64
 	Started            bool

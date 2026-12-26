@@ -147,6 +147,16 @@ func addfakeGames(gstore *DBStore) {
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
 	}
+	// Its ongoing row, as every live game has.
+	_, err = gstore.dbPool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, on_turn, lexicon,
+		letter_distribution, board_layout, variant, player0_id, player1_id, timers, started,
+		score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
+		SELECT uuid, 0, 'CSW19', 'english', 'CrosswordGame', 'classic', player0_id, player1_id, timers, true,
+		0, 0, 0, 0, 86
+		FROM games WHERE uuid = $1`, "wJxURccCgSAPivUvj4QdYL")
+	if err != nil {
+		log.Fatal().Err(err).Msg("error")
+	}
 }
 
 func createGame(ustore pkguser.Store, gstore *DBStore, p0, p1 string, initTime int32, is *is.I) *entity.Game {
@@ -283,7 +293,7 @@ func TestListActive(t *testing.T) {
 	// The first game is cesar vs mina. (see TestGet)
 	// The fixture game was inserted directly, so it has no ongoing row yet;
 	// every live game in production has one.
-	giveLiveGamesRows(t, gstore)
+	saveLiveGames(t, gstore)
 	// Its ratings, as game creation keeps them in its ongoing row.
 	_, err := gstore.dbPool.Exec(context.Background(), `UPDATE ongoing_games
 		SET player0_rating = 1600, player0_provisional = true,

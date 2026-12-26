@@ -17,7 +17,7 @@ func TestCrosstableGame(t *testing.T) {
 		GameUuid:      pgtype.Text{String: "f", Valid: true},
 		GameEndReason: pgtype.Int4{Int32: int32(ipc.GameEndReason_STANDARD), Valid: true},
 		WinnerIdx:     pgtype.Int4{Int32: 1, Valid: true},
-		PlayerOnTurn:  pgtype.Int4{Int32: 0, Valid: true},
+		PlayerOnTurn:  pgtype.Int2{Int16: 0, Valid: true},
 		Player0Score:  350,
 		Player1Score:  420,
 	})
@@ -35,7 +35,7 @@ func TestCrosstableGame(t *testing.T) {
 	// A live game: its ongoing row's progress.
 	stored := crosstableGame(models.GetDivisionCrosstableGamesRow{
 		GameEndReason: pgtype.Int4{Int32: 0, Valid: true},
-		PlayerOnTurn:  pgtype.Int4{Int32: 1, Valid: true},
+		PlayerOnTurn:  pgtype.Int2{Int16: 1, Valid: true},
 		LiveScore0:    pgtype.Int4{Int32: 120, Valid: true},
 		LiveScore1:    pgtype.Int4{Int32: 98, Valid: true},
 		TilesUnplayed: pgtype.Int2{Int16: 61, Valid: true},

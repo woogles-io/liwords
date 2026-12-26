@@ -15,6 +15,9 @@ import (
 const createGame = `-- name: CreateGame :exec
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
+    -- The live columns (ready_flag, timers, started, meta_events and
+    -- player_on_turn) are only written, for the previous release's servers:
+    -- ongoing_games is what is read. They are to be dropped.
     ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
     meta_events, tournament_id, tournament_data, game_request, player_on_turn,
     league_id, season_id, league_division_id, last_known_racks
@@ -101,50 +104,6 @@ func (q *Queries) GameExists(ctx context.Context, uuid pgtype.Text) (bool, error
 	return exists, err
 }
 
-const getGame = `-- name: GetGame :one
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id,
-    history_s3_key, last_known_racks
-FROM games
-WHERE uuid = $1
-`
-
-func (q *Queries) GetGame(ctx context.Context, uuid pgtype.Text) (Game, error) {
-	row := q.db.QueryRow(ctx, getGame, uuid)
-	var i Game
-	err := row.Scan(
-		&i.ID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DeletedAt,
-		&i.Uuid,
-		&i.Player0ID,
-		&i.Player1ID,
-		&i.Timers,
-		&i.Started,
-		&i.GameEndReason,
-		&i.WinnerIdx,
-		&i.LoserIdx,
-		&i.TournamentData,
-		&i.TournamentID,
-		&i.ReadyFlag,
-		&i.MetaEvents,
-		&i.Type,
-		&i.GameRequest,
-		&i.PlayerOnTurn,
-		&i.LeagueID,
-		&i.SeasonID,
-		&i.LeagueDivisionID,
-		&i.HistoryS3Key,
-		&i.LastKnownRacks,
-	)
-	return i, err
-}
-
 const getGameDBIDFromUUID = `-- name: GetGameDBIDFromUUID :one
 SELECT id FROM games WHERE uuid = $1
 `
@@ -159,7 +118,10 @@ func (q *Queries) GetGameDBIDFromUUID(ctx context.Context, uuid pgtype.Text) (in
 const getGameMetadata = `-- name: GetGameMetadata :one
 SELECT
     g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-    g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+    -- When the clocks started, in unix milliseconds: a live game's from its
+    -- ongoing row, a finished one's is about created_at.
+    COALESCE((o.timers->>'ts')::bigint, 0)::bigint AS live_started_ms,
+    g.game_end_reason, g.winner_idx, g.loser_idx,
     g.tournament_data, g.tournament_id,
     g.created_at, g.updated_at, g.game_request,
     g.league_id, g.season_id, g.league_division_id,
@@ -187,8 +149,7 @@ type GetGameMetadataRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
+	LiveStartedMs    int64
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -225,8 +186,7 @@ func (q *Queries) GetGameMetadata(ctx context.Context, uuid pgtype.Text) (GetGam
 		&i.Type,
 		&i.Player0ID,
 		&i.Player1ID,
-		&i.Timers,
-		&i.Started,
+		&i.LiveStartedMs,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
@@ -292,17 +252,17 @@ func (q *Queries) GetGamePlayerUpdatedAt(ctx context.Context, arg GetGamePlayerU
 }
 
 const getGameWithTurns = `-- name: GetGameWithTurns :one
-
 SELECT
     g.id, g.created_at, g.updated_at, g.deleted_at, g.uuid,
-    g.player0_id, g.player1_id, g.timers, g.started, g.game_end_reason,
+    g.player0_id, g.player1_id, g.game_end_reason,
     g.winner_idx, g.loser_idx,
-    g.tournament_data, g.tournament_id, g.ready_flag, g.meta_events, g.type,
-    g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id,
+    g.tournament_data, g.tournament_id, g.type,
+    g.game_request, g.league_id, g.season_id, g.league_division_id,
     g.history_s3_key, g.last_known_racks,
-    -- A live game's meta events are kept in its ongoing_games row only. NULL
-    -- for a game with no row (a finished one), which keeps the games copy.
-    og.meta_events AS ongoing_meta_events,
+    -- What only a live game has: its clocks, whether they have started, and
+    -- its meta events. All NULL for a finished game, which has no row there.
+    (og.game_uuid IS NOT NULL)::boolean AS has_ongoing,
+    og.timers AS live_timers, og.started AS live_started, og.meta_events AS live_meta_events,
     -- The players' ratings when the game was made, for a live one.
     COALESCE(og.player0_rating::text || CASE WHEN og.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_start_rating,
     COALESCE(og.player1_rating::text || CASE WHEN og.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_start_rating,
@@ -343,24 +303,22 @@ type GetGameWithTurnsRow struct {
 	Uuid               pgtype.Text
 	Player0ID          pgtype.Int4
 	Player1ID          pgtype.Int4
-	Timers             entity.Timers
-	Started            pgtype.Bool
 	GameEndReason      pgtype.Int4
 	WinnerIdx          pgtype.Int4
 	LoserIdx           pgtype.Int4
 	TournamentData     entity.TournamentData
 	TournamentID       pgtype.Text
-	ReadyFlag          pgtype.Int8
-	MetaEvents         entity.MetaEventData
 	Type               pgtype.Int4
 	GameRequest        entity.GameRequest
-	PlayerOnTurn       pgtype.Int4
 	LeagueID           pgtype.UUID
 	SeasonID           pgtype.UUID
 	LeagueDivisionID   pgtype.UUID
 	HistoryS3Key       pgtype.Text
 	LastKnownRacks     []string
-	OngoingMetaEvents  []byte
+	HasOngoing         bool
+	LiveTimers         entity.Timers
+	LiveStarted        pgtype.Bool
+	LiveMetaEvents     []byte
 	Player0StartRating string
 	Player1StartRating string
 	Player0Username    pgtype.Text
@@ -376,7 +334,6 @@ type GetGameWithTurnsRow struct {
 	TurnEvents         [][]byte
 }
 
-// this is not even a uuid, sigh.
 // Load a game and its event log in a single snapshot.
 //
 // Two separate queries cannot do this. Under READ COMMITTED each statement
@@ -394,7 +351,7 @@ type GetGameWithTurnsRow struct {
 //     as N rows, so the games row and its events arrive together in one row.
 //   - `CASE WHEN @with_turns THEN (...) END` skips the aggregate entirely when
 //     the caller does not want the log. Postgres does not evaluate an untaken
-//     CASE branch, so a plain game load costs what GetGame costs. turn_events
+//     CASE branch, so a load without the log costs only the row. turn_events
 //     is NULL in that case, which is distinguishable from a game with no events
 //     only by the flag the caller passed -- so do not read turn_events unless
 //     with_turns was true.
@@ -409,24 +366,22 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 		&i.Uuid,
 		&i.Player0ID,
 		&i.Player1ID,
-		&i.Timers,
-		&i.Started,
 		&i.GameEndReason,
 		&i.WinnerIdx,
 		&i.LoserIdx,
 		&i.TournamentData,
 		&i.TournamentID,
-		&i.ReadyFlag,
-		&i.MetaEvents,
 		&i.Type,
 		&i.GameRequest,
-		&i.PlayerOnTurn,
 		&i.LeagueID,
 		&i.SeasonID,
 		&i.LeagueDivisionID,
 		&i.HistoryS3Key,
 		&i.LastKnownRacks,
-		&i.OngoingMetaEvents,
+		&i.HasOngoing,
+		&i.LiveTimers,
+		&i.LiveStarted,
+		&i.LiveMetaEvents,
 		&i.Player0StartRating,
 		&i.Player1StartRating,
 		&i.Player0Username,
@@ -526,7 +481,7 @@ WITH recent_game_uuids AS (
   LIMIT $2::integer
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-       g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+       g.game_end_reason, g.winner_idx, g.loser_idx,
        COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
        COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
        COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
@@ -555,8 +510,6 @@ type GetRecentCorrespondenceGamesByUserIdRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -593,8 +546,6 @@ func (q *Queries) GetRecentCorrespondenceGamesByUserId(ctx context.Context, arg 
 			&i.Type,
 			&i.Player0ID,
 			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
@@ -637,7 +588,7 @@ WITH recent_game_uuids AS (
   LIMIT $4::integer
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-       g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+       g.game_end_reason, g.winner_idx, g.loser_idx,
        COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
        COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
        COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
@@ -672,8 +623,6 @@ type GetRecentGamesAfterRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -720,8 +669,6 @@ func (q *Queries) GetRecentGamesAfter(ctx context.Context, arg GetRecentGamesAft
 			&i.Type,
 			&i.Player0ID,
 			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
@@ -769,7 +716,7 @@ WITH recent_game_uuids AS (
   LIMIT $4::integer
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-       g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+       g.game_end_reason, g.winner_idx, g.loser_idx,
        COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
        COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
        COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
@@ -804,8 +751,6 @@ type GetRecentGamesBeforeRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -853,8 +798,6 @@ func (q *Queries) GetRecentGamesBefore(ctx context.Context, arg GetRecentGamesBe
 			&i.Type,
 			&i.Player0ID,
 			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
@@ -899,7 +842,7 @@ WITH recent_game_uuids AS (
   OFFSET $2::integer
 )
 SELECT g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-       g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+       g.game_end_reason, g.winner_idx, g.loser_idx,
        COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
        COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
        COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
@@ -933,8 +876,6 @@ type GetRecentGamesByUserIdRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -974,8 +915,6 @@ func (q *Queries) GetRecentGamesByUserId(ctx context.Context, arg GetRecentGames
 			&i.Type,
 			&i.Player0ID,
 			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
@@ -1012,7 +951,7 @@ func (q *Queries) GetRecentGamesByUserId(ctx context.Context, arg GetRecentGames
 const getRecentTourneyGames = `-- name: GetRecentTourneyGames :many
 SELECT
     g.id, g.uuid, g.type, g.player0_id, g.player1_id,
-    g.timers, g.started, g.game_end_reason, g.winner_idx, g.loser_idx,
+    g.game_end_reason, g.winner_idx, g.loser_idx,
     COALESCE(u0.uuid, '')::text AS player0_uuid, COALESCE(u0.username, '')::text AS player0_username,
     COALESCE(u0.internal_bot, false)::boolean AS player0_bot, gp0.score AS player0_score,
     COALESCE(u1.uuid, '')::text AS player1_uuid, COALESCE(u1.username, '')::text AS player1_username,
@@ -1043,8 +982,6 @@ type GetRecentTourneyGamesRow struct {
 	Type             pgtype.Int4
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
@@ -1080,8 +1017,6 @@ func (q *Queries) GetRecentTourneyGames(ctx context.Context, arg GetRecentTourne
 			&i.Type,
 			&i.Player0ID,
 			&i.Player1ID,
-			&i.Timers,
-			&i.Started,
 			&i.GameEndReason,
 			&i.WinnerIdx,
 			&i.LoserIdx,
@@ -1394,12 +1329,11 @@ func (q *Queries) SetGameHistoryS3Key(ctx context.Context, arg SetGameHistoryS3K
 	return err
 }
 
-const setReady = `-- name: SetReady :one
+const setReady = `-- name: SetReady :exec
 
 UPDATE games
 SET ready_flag = COALESCE(ready_flag, 0) | (1 << $1::integer)
 WHERE uuid = $2
-RETURNING ready_flag
 `
 
 type SetReadyParams struct {
@@ -1419,22 +1353,11 @@ type SetReadyParams struct {
 //	@uuid, @history, @timers, @game_end_reason, @type, @game_request
 //
 // );
-// Returns the flag as it now stands, including when this player's bit was
-// already set. readyForGame starts the game when it reads 3, so a start that
-// failed after both players readied is retried the next time either one opens
-// the game room. It used to update nothing in that case and report 0, and the
-// game could then never start; it was cancelled as never started.
-//
-// That condition was what kept two simultaneous readies from both reading 3.
-// The game lock does that now: readyForGame holds it, reloads the game and
-// stops if it has started, and StartGame refuses a started game.
-//
-// COALESCE because the column is nullable and NULL | bit is NULL.
-func (q *Queries) SetReady(ctx context.Context, arg SetReadyParams) (pgtype.Int8, error) {
-	row := q.db.QueryRow(ctx, setReady, arg.PlayerIdx, arg.Uuid)
-	var ready_flag pgtype.Int8
-	err := row.Scan(&ready_flag)
-	return ready_flag, err
+// The games copy of a player's ready bit, for the previous release's servers
+// only: SetOngoingGameReady is what is read. To be dropped with the column.
+func (q *Queries) SetReady(ctx context.Context, arg SetReadyParams) error {
+	_, err := q.db.Exec(ctx, setReady, arg.PlayerIdx, arg.Uuid)
+	return err
 }
 
 const updateGame = `-- name: UpdateGame :exec
@@ -1449,6 +1372,8 @@ UPDATE games SET
                       THEN games.updated_at ELSE $1 END,
     player0_id = $2,
     player1_id = $3,
+    -- timers, started and player_on_turn are only written, for the previous
+    -- release's servers: ongoing_games is what is read. To be dropped.
     timers = $4,
     started = $5,
     game_end_reason = $6,

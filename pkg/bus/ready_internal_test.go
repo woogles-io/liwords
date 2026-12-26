@@ -77,7 +77,7 @@ func readyFlag(t *testing.T, ctx context.Context, gameID string) int64 {
 	}
 	defer pool.Close()
 	var rf int64
-	if err := pool.QueryRow(ctx, "SELECT ready_flag FROM games WHERE uuid = $1", gameID).Scan(&rf); err != nil {
+	if err := pool.QueryRow(ctx, "SELECT ready_flag FROM ongoing_games WHERE game_uuid = $1", gameID).Scan(&rf); err != nil {
 		t.Fatal(err)
 	}
 	return rf
@@ -148,19 +148,12 @@ func TestReadyRetriesAStartThatFailed(t *testing.T) {
 	is.True(loaded.Started)
 }
 
-// Readying is idempotent and always reports where the flag stands, including
-// on a game whose flag is NULL (the column is nullable; NULL | bit is NULL).
+// Readying is idempotent and always reports where the flag stands.
 func TestSetReadyReportsTheFlag(t *testing.T) {
 	is := is.New(t)
 	ctx, _, st, users := readyTestSetup(t)
 
 	g := readyTestGame(t, ctx, st, users, pb.GameMode_REAL_TIME)
-	pool, err := common.OpenTestingDB(internalTestPkg)
-	is.NoErr(err)
-	defer pool.Close()
-	_, err = pool.Exec(ctx, "UPDATE games SET ready_flag = NULL WHERE uuid = $1", g.GameID())
-	is.NoErr(err)
-
 	for _, want := range []int{1, 1} {
 		rf, err := st.GameStore.SetReady(ctx, g.GameID(), 0)
 		is.NoErr(err)

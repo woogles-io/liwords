@@ -193,13 +193,9 @@ func adjusted(g models.GamesForStatsRow, players [2]gamestats.Player, board []in
 // correspondence days, after it. It is in the tables' sorting keys, so it
 // must not change when a game is exported again: once a native game has
 // ended, a save keeps its updated_at (UpdateGame), and a league penalty
-// leaves it (PenalizePlayerSeasonGames). The last move only for a row
-// without updated_at.
+// leaves it (PenalizePlayerSeasonGames).
 func endedAt(g models.GamesForStatsRow) time.Time {
-	if g.UpdatedAt.Valid {
-		return g.UpdatedAt.Time.UTC()
-	}
-	return time.UnixMilli(g.Timers.TimeOfLastUpdate).UTC()
+	return g.UpdatedAt.Time.UTC()
 }
 
 func (s *Stats) distribution(req *pb.GameRequest) *tilemapping.LetterDistribution {

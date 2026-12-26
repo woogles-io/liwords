@@ -231,8 +231,8 @@ type Game struct {
 	// accessors below fall back to what the history records.
 	Referee *Referee
 
-	// storedOnTurn is the games row's player_on_turn, which PlayerOnTurn
-	// returns when there is no position.
+	// storedOnTurn is what SetPlayerOnTurn set, which PlayerOnTurn returns
+	// when there is no position.
 	storedOnTurn int
 
 	DBID        uint

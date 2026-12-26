@@ -210,7 +210,7 @@ func (ssm *SeasonStartManager) createGamesForDivision(
 		player1Reg := registrations[pairing.Player1Index]
 		player2Reg := registrations[pairing.Player2Index]
 		if g, ok := existingGames[keyOf(player1Reg.UserID, player2Reg.UserID)]; ok {
-			if g.Started.Bool {
+			if g.Started {
 				continue
 			}
 			game, err := ssm.gameCreator.GetGame(ctx, g.Uuid.String)

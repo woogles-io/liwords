@@ -36,7 +36,7 @@ func crosstableGame(row models.GetDivisionCrosstableGamesRow) *pb.CrosstableGame
 			g.TilesUnplayed = &tiles
 		}
 		if row.PlayerOnTurn.Valid {
-			g.PlayerOnTurn = row.PlayerOnTurn.Int32
+			g.PlayerOnTurn = int32(row.PlayerOnTurn.Int16)
 		}
 	} else if row.WinnerIdx.Valid && (row.WinnerIdx.Int32 == 0 || row.WinnerIdx.Int32 == 1) {
 		g.WinnerIndex = row.WinnerIdx.Int32

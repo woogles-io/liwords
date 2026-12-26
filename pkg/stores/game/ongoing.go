@@ -10,19 +10,17 @@ package game
 //
 // Written inside Set's transaction, with the games row, deliberately. A listing
 // that disagrees with the game it names is worse than no listing, and the only
-// way to be sure they agree is to write them together. The cost is that a
-// failure here fails the move, which is why it is behind a flag until it has
-// been watched.
+// way to be sure they agree is to write them together. It is also the only
+// record of a live game's clocks and meta events, so a failure here fails the
+// move.
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -100,12 +98,6 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		gameType = int16(g.Type)
 	}
 
-	timers, err := g.Timers.Value()
-	if err != nil {
-		return p, err
-	}
-	timersJSON, _ := timers.([]byte)
-
 	var metaJSON []byte
 	if g.MetaEvents != nil {
 		if v, err := g.MetaEvents.Value(); err == nil {
@@ -153,10 +145,9 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		Player0ID: int32(g.PlayerDBIDs[0]),
 		Player1ID: int32(g.PlayerDBIDs[1]),
 
-		Timers:     timersJSON,
+		Timers:     g.Timers,
 		MetaEvents: metaJSON,
-		// No ready_flag: the insert copies it from the games row, and after
-		// that SetReady owns it. The upsert never rewrites it.
+		// No ready_flag: SetReady owns it, and the upsert never rewrites it.
 		Started: g.Started,
 
 		Score0:        pr.Scores[0],
@@ -177,72 +168,6 @@ func ongoingParams(g *entity.Game) (models.UpsertOngoingGameParams, error) {
 		SeasonID:         seasonID,
 		LeagueDivisionID: divisionID,
 	}, nil
-}
-
-// setOngoingReady mirrors one player's ready bit into the ongoing row. No row
-// yet is fine: the insert that creates it copies games.ready_flag. Neither is
-// a bit that is already set, which the query reports as no rows.
-func setOngoingReady(ctx context.Context, q *models.Queries, gid string, pidx int) error {
-	_, err := q.SetOngoingGameReady(ctx, models.SetOngoingGameReadyParams{
-		GameUuid:  gid,
-		PlayerIdx: int32(pidx),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	return err
-}
-
-// BackfillOngoingGame writes the ongoing_games row for a live game that does
-// not have one, and reports whether it did.
-//
-// Saves create rows from the moment WRITE_ONGOING_GAMES is on, so this is only
-// for games that were live before then and have not been saved since. Run it
-// after the flag is on in the API, never before: a game that ends in between
-// would keep its row, because the save that ended it did not know to delete
-// it.
-//
-// It takes the game's lock, the same one every move holds, so no move, ready
-// or ending can land between reading the game and writing its row. If the game
-// ended, or a save wrote the row first, there is nothing to do.
-func (s *DBStore) BackfillOngoingGame(ctx context.Context, gid string) (bool, error) {
-	lock, err := s.LockGame(ctx, gid)
-	if err != nil {
-		return false, err
-	}
-	defer lock.Unlock(ctx)
-
-	g, err := s.Get(ctx, gid)
-	if err != nil {
-		return false, err
-	}
-	if g.Playing() == macondopb.PlayState_GAME_OVER || g.GameEndReason != pb.GameEndReason_NONE {
-		return false, nil
-	}
-	params, err := ongoingParams(g)
-	if err != nil {
-		return false, err
-	}
-
-	wrote := false
-	err = withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
-		if _, err := q.GetOngoingGame(ctx, gid); err == nil {
-			return nil // a save got there first; its row is current
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		wrote = true
-		return q.UpsertOngoingGame(ctx, params)
-	})
-	if err != nil {
-		return false, err
-	}
-	return wrote, nil
-}
-
-// ListLiveGamesWithoutOngoingRow lists the games BackfillOngoingGame is for.
-func (s *DBStore) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string, error) {
-	return s.queries.ListLiveGamesWithoutOngoingRow(ctx)
 }
 
 // startRating is the number in a rating as a game shows it ("1650", "1650?",

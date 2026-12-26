@@ -21,12 +21,6 @@ func (g *Game) SetHistory(h *macondopb.GameHistory) {
 	g.history = h
 }
 
-// SetStoredOnTurn records the games row's player_on_turn, for a game loaded
-// without a position.
-func (g *Game) SetStoredOnTurn(p int) {
-	g.storedOnTurn = p
-}
-
 // Uid is the game's ID.
 func (g *Game) Uid() string {
 	return g.history.Uid

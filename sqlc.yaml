@@ -14,6 +14,10 @@ sql:
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"
           type: "Timers"
+      - column: "ongoing_games.timers"
+        go_type:
+          import: "github.com/woogles-io/liwords/pkg/entity"
+          type: "Timers"
       - column: "games.tournament_data"
         go_type:
           import: "github.com/woogles-io/liwords/pkg/entity"

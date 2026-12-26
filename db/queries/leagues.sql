@@ -463,28 +463,12 @@ DO UPDATE SET
 
 -- Game queries for league games
 
--- name: GetLeagueGames :many
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games
-WHERE league_division_id = $1
-ORDER BY created_at;
-
--- name: GetLeagueGamesByStatus :many
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games g
-WHERE g.league_division_id = $1
-  AND (@include_finished::boolean = true
-       OR EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = g.uuid))
+-- name: ListDivisionLiveGames :many
+-- The games of a division still being played, oldest first.
+SELECT o.game_uuid
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
+WHERE o.league_division_id = @division_id::uuid
 ORDER BY g.created_at;
 
 -- name: CountDivisionGamesComplete :one
@@ -557,7 +541,7 @@ ORDER BY d.division_number;
 
 -- name: GetSeasonZeroMoveGames :many
 -- Get all in-progress games in a season that have zero moves
--- Uses timers field: if lu (last update) == ts (time started), no moves have been made
+-- Uses the ongoing row's timers: if lu (last update) == ts (time started), no moves have been made
 -- This helps league managers identify players who haven't started their games
 SELECT
     g.uuid as game_uuid,
@@ -574,7 +558,7 @@ JOIN games g ON g.uuid = o.game_uuid
 INNER JOIN users u_player0 ON g.player0_id = u_player0.id
 INNER JOIN users u_player1 ON g.player1_id = u_player1.id
 WHERE o.season_id = $1
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 ORDER BY g.created_at ASC;
 
 -- name: GetSeasonPlayersWithUnstartedGames :many
@@ -591,7 +575,7 @@ INNER JOIN users u ON (
     (o.on_turn = 1 AND u.id = o.player1_id)
 )
 WHERE o.season_id = $1
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 GROUP BY u.uuid, u.username
 ORDER BY unstarted_game_count DESC, u.username;
 
@@ -624,7 +608,7 @@ SELECT
     u1.uuid AS player1_uuid,
     g.game_end_reason,
     g.winner_idx,
-    g.player_on_turn,
+    o.on_turn AS player_on_turn,
     COALESCE(gp0.score, 0)::INT AS player0_score,
     COALESCE(gp1.score, 0)::INT AS player1_score,
     o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed
@@ -718,10 +702,10 @@ SELECT
     u_player0.username as player0_username,
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
-    g.player_on_turn,
+    o.on_turn AS player_on_turn,
     -- The running scores and tiles, from the ongoing row.
     o.score0, o.score1, o.tiles_played0, o.tiles_played1, o.tiles_unplayed,
-    g.timers,
+    o.timers,
     g.game_request
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -759,109 +743,56 @@ SELECT
     u.username,
     COUNT(*) as low_timebank_game_count
 FROM ongoing_games o
-JOIN games g ON g.uuid = o.game_uuid
 JOIN users u ON (
     (o.on_turn = 0 AND u.id = o.player0_id) OR
     (o.on_turn = 1 AND u.id = o.player1_id)
 )
 WHERE o.league_division_id = @division_id
-  AND g.timers->'tb' IS NOT NULL
-  AND jsonb_array_length(g.timers->'tb') = 2
+  AND o.timers->'tb' IS NOT NULL
+  AND jsonb_array_length(o.timers->'tb') = 2
   AND (
     -- Effective time bank = stored_tb + MIN(effective_tr, 0)
-    (g.timers->'tb'->(g.player_on_turn))::bigint +
+    (o.timers->'tb'->(o.on_turn::int))::bigint +
     LEAST(
-        (g.timers->'tr'->(g.player_on_turn))::bigint -
-        (sqlc.arg(now_ms)::bigint - (g.timers->>'lu')::bigint),
+        (o.timers->'tr'->(o.on_turn::int))::bigint -
+        (sqlc.arg(now_ms)::bigint - (o.timers->>'lu')::bigint),
         0
     )
   ) < sqlc.arg(threshold_ms)::bigint
 GROUP BY u.id, u.uuid, u.username;
 
--- name: AddTimeBankSinglePlayer :one
--- Add time bank to only the specified player's side in their in-progress games
--- The ongoing_games row gets the same timers in the same statement: it must
--- not disagree with games, and the correspondence adjudicator reads its timers.
--- Returns the number of games updated, as :execrows did.
-WITH updated AS (
-    UPDATE games g
-    SET timers = jsonb_set(
-        g.timers,
-        -- text[]: jsonb_set takes a path array, and a CASE of bare literals is
-        -- text, which made this query fail every time before the cast.
-        (CASE WHEN o.player0_id = @player_id THEN '{tb,0}' ELSE '{tb,1}' END)::text[],
-        to_jsonb((g.timers->'tb'->(CASE WHEN o.player0_id = @player_id THEN 0 ELSE 1 END))::bigint + @additional_ms::bigint)
-    ),
-    updated_at = NOW()
-    FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = @season_id
-      AND (o.player0_id = @player_id OR o.player1_id = @player_id)
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
-    UPDATE ongoing_games o
-    SET timers = updated.timers
-    FROM updated
-    WHERE o.game_uuid = updated.uuid
-)
-SELECT COUNT(*)::bigint FROM updated;
+-- name: ListTimeBankGames :many
+-- A season's in-progress games with time banks, to add time to: all of them,
+-- or one player's if player_id isn't 0.
+SELECT o.game_uuid
+FROM ongoing_games o
+WHERE o.season_id = @season_id
+  AND (@player_id::int = 0 OR o.player0_id = @player_id::int OR o.player1_id = @player_id::int)
+  AND jsonb_array_length(o.timers->'tb') = 2
+ORDER BY o.game_uuid;
 
--- name: AddTimeBankPlayerAndOpponent :one
--- Add time bank to both sides of a player's in-progress games
--- The ongoing_games row gets the same timers in the same statement: it must
--- not disagree with games, and the correspondence adjudicator reads its timers.
--- Returns the number of games updated, as :execrows did.
+-- name: AddTimeBank :execrows
+-- Add time to a game's time banks: both players', or one player's if
+-- only_player_id isn't 0. No rows if the game has ended.
+-- Hold the game's lock (LockGame): a move saves the clocks it loaded, and
+-- would undo this if it came in between.
+-- The clocks are the ongoing row's; games.timers is only a copy, for the
+-- previous release's servers.
 WITH updated AS (
-    UPDATE games g
-    SET timers = jsonb_set(
-        jsonb_set(g.timers, '{tb,0}', to_jsonb((g.timers->'tb'->0)::bigint + @additional_ms::bigint)),
-        '{tb,1}',
-        to_jsonb((g.timers->'tb'->1)::bigint + @additional_ms::bigint)
-    ),
-    updated_at = NOW()
-    FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = @season_id
-      AND (o.player0_id = @player_id OR o.player1_id = @player_id)
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
     UPDATE ongoing_games o
-    SET timers = updated.timers
-    FROM updated
-    WHERE o.game_uuid = updated.uuid
+    SET timers = jsonb_set(o.timers, '{tb}', jsonb_build_array(
+        (o.timers->'tb'->0)::bigint + CASE WHEN @only_player_id::int IN (0, o.player0_id)
+            THEN @additional_ms::bigint ELSE 0 END,
+        (o.timers->'tb'->1)::bigint + CASE WHEN @only_player_id::int IN (0, o.player1_id)
+            THEN @additional_ms::bigint ELSE 0 END))
+    WHERE o.game_uuid = @game_uuid
+      AND jsonb_array_length(o.timers->'tb') = 2
+    RETURNING o.game_uuid, o.timers
 )
-SELECT COUNT(*)::bigint FROM updated;
-
--- name: AddTimeBankAllPlayers :one
--- Add time bank to all in-progress games in a season
--- The ongoing_games row gets the same timers in the same statement: it must
--- not disagree with games, and the correspondence adjudicator reads its timers.
--- Returns the number of games updated, as :execrows did.
-WITH updated AS (
-    UPDATE games g
-    SET timers = jsonb_set(
-        jsonb_set(g.timers, '{tb,0}', to_jsonb((g.timers->'tb'->0)::bigint + @additional_ms::bigint)),
-        '{tb,1}',
-        to_jsonb((g.timers->'tb'->1)::bigint + @additional_ms::bigint)
-    ),
-    updated_at = NOW()
-    FROM ongoing_games o
-    WHERE o.game_uuid = g.uuid
-      AND o.season_id = @season_id
-      AND g.timers->'tb' IS NOT NULL
-      AND jsonb_array_length(g.timers->'tb') = 2
-    RETURNING g.uuid, g.timers
-), ongoing AS (
-    UPDATE ongoing_games o
-    SET timers = updated.timers
-    FROM updated
-    WHERE o.game_uuid = updated.uuid
-)
-SELECT COUNT(*)::bigint FROM updated;
+UPDATE games g
+SET timers = updated.timers, updated_at = NOW()
+FROM updated
+WHERE g.uuid = updated.game_uuid;
 
 -- name: GetPlayerUnfinishedSeasonGames :many
 -- Get all unfinished (ongoing) games for a specific player in a season.
@@ -960,6 +891,9 @@ WHERE g.uuid = gtp.game_uuid;
 
 -- name: GetDivisionGamePlayers :many
 -- Every game in a division, with its players and whether it started, for a
--- season start carrying on after being cut off.
-SELECT uuid, player0_id, player1_id, started FROM games
-WHERE league_division_id = $1;
+-- season start carrying on after being cut off. A game with no ongoing row
+-- has ended, so it had started.
+SELECT g.uuid, g.player0_id, g.player1_id, COALESCE(o.started, true)::boolean AS started
+FROM games g
+LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
+WHERE g.league_division_id = $1;

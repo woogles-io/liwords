@@ -279,10 +279,7 @@ func (m *mockLeagueStore) GetPlayerStanding(ctx context.Context, arg models.GetP
 func (m *mockLeagueStore) DeleteDivisionStandings(ctx context.Context, divisionID uuid.UUID) error {
 	return nil
 }
-func (m *mockLeagueStore) GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]models.Game, error) {
-	return nil, nil
-}
-func (m *mockLeagueStore) GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeagueGamesByStatusParams) ([]models.Game, error) {
+func (m *mockLeagueStore) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
 	return nil, nil
 }
 func (m *mockLeagueStore) CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error) {
@@ -359,18 +356,6 @@ func (m *mockLeagueStore) IncrementStandingsAtomic(ctx context.Context, arg mode
 	}
 	m.standings[arg.DivisionID] = divStandings
 	return nil
-}
-
-func (m *mockLeagueStore) AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockLeagueStore) AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockLeagueStore) AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error) {
-	return 0, nil
 }
 
 var _ league.Store = (*mockLeagueStore)(nil) // Compile-time interface check

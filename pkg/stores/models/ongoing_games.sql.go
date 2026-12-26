@@ -144,7 +144,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -165,10 +165,10 @@ type ListActiveCorrespondenceGamesRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	Timers           entity.Timers
 	Type             pgtype.Int4
 	UpdatedAt        pgtype.Timestamptz
@@ -224,7 +224,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
@@ -250,10 +250,10 @@ type ListActiveCorrespondenceGamesForUserRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	Timers           entity.Timers
 	UpdatedAt        pgtype.Timestamptz
 	LeagueID         pgtype.UUID
@@ -312,7 +312,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     o.score0, o.score1
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -342,10 +342,10 @@ type ListActiveCorrespondenceGamesForUserAndLeagueRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	Timers           entity.Timers
 	UpdatedAt        pgtype.Timestamptz
 	LeagueID         pgtype.UUID
@@ -438,7 +438,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 JOIN users u0 ON u0.id = o.player0_id
@@ -457,19 +457,19 @@ type ListActiveGamesRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
 }
 
-// The active-game listings. ongoing_games picks the games; the columns still
-// come from games, joined on its unique uuid index. (They used to filter games
-// by game_end_reason = 0, walking an index over 12M rows full of dead entries
-// for a few thousand live games.)
+// The active-game listings. ongoing_games picks the games and has their clocks
+// and whose turn it is; the rest comes from games, joined on its unique uuid
+// index. (They used to filter games by game_end_reason = 0, walking an index
+// over 12M rows full of dead entries for a few thousand live games.)
 //
 // Filters use the ongoing_games columns: game_mode for
 // game_request->>'game_mode', on_turn for player_on_turn, and tournament_id,
@@ -513,7 +513,7 @@ func (q *Queries) ListActiveGames(ctx context.Context) ([]ListActiveGamesRow, er
 }
 
 const listActiveRealTimeGamesForAdjudication = `-- name: ListActiveRealTimeGamesForAdjudication :many
-SELECT g.uuid, g.started, g.player_on_turn, g.timers, g.game_request, g.type, g.created_at, g.tournament_id,
+SELECT g.uuid, o.started, o.on_turn AS player_on_turn, o.timers, g.game_request, g.type, g.created_at, g.tournament_id,
     u0.uuid AS player0_uuid, u1.uuid AS player1_uuid
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -525,8 +525,8 @@ ORDER BY g.id
 
 type ListActiveRealTimeGamesForAdjudicationRow struct {
 	Uuid         pgtype.Text
-	Started      pgtype.Bool
-	PlayerOnTurn pgtype.Int4
+	Started      bool
+	PlayerOnTurn pgtype.Int2
 	Timers       entity.Timers
 	GameRequest  entity.GameRequest
 	Type         pgtype.Int4
@@ -606,7 +606,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.league_id, g.season_id, g.league_division_id
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, g.league_id, g.season_id, g.league_division_id
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
 JOIN users u0 ON u0.id = o.player0_id
@@ -626,10 +626,10 @@ type ListActiveTournamentGamesRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
@@ -677,7 +677,7 @@ SELECT u0.uuid AS player0_uuid, u0.username AS player0_username, COALESCE(u0.int
     COALESCE(o.player0_rating::text || CASE WHEN o.player0_provisional THEN '?' ELSE '' END, '')::text AS player0_rating,
     u1.uuid AS player1_uuid, u1.username AS player1_username, COALESCE(u1.internal_bot, false)::boolean AS player1_bot,
     COALESCE(o.player1_rating::text || CASE WHEN o.player1_provisional THEN '?' ELSE '' END, '')::text AS player1_rating,
-    g.uuid, g.started, g.tournament_data, g.game_request, g.player_on_turn, g.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
+    g.uuid, o.started, g.tournament_data, g.game_request, o.on_turn AS player_on_turn, o.timers, g.type, g.updated_at, g.league_id, g.season_id, g.league_division_id,
     COALESCE(l.slug, '')::text AS league_slug
 FROM ongoing_games o
 JOIN games g ON g.uuid = o.game_uuid
@@ -708,10 +708,10 @@ type ListCorrespondenceTimeoutCandidatesRow struct {
 	Player1Bot       bool
 	Player1Rating    string
 	Uuid             pgtype.Text
-	Started          pgtype.Bool
+	Started          bool
 	TournamentData   entity.TournamentData
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
+	PlayerOnTurn     pgtype.Int2
 	Timers           entity.Timers
 	Type             pgtype.Int4
 	UpdatedAt        pgtype.Timestamptz
@@ -770,37 +770,6 @@ func (q *Queries) ListCorrespondenceTimeoutCandidates(ctx context.Context, nowMs
 			return nil, err
 		}
 		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listLiveGamesWithoutOngoingRow = `-- name: ListLiveGamesWithoutOngoingRow :many
-SELECT g.uuid::text AS uuid
-FROM games g
-WHERE g.game_end_reason = 0
-    AND g.type IS DISTINCT FROM 1
-    AND NOT EXISTS (SELECT 1 FROM ongoing_games o WHERE o.game_uuid = g.uuid)
-ORDER BY g.id
-`
-
-// For the backfill: games that are still being played and have no row. Not
-// annotated games (type 1), which are never saved through Set.
-func (q *Queries) ListLiveGamesWithoutOngoingRow(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listLiveGamesWithoutOngoingRow)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var uuid string
-		if err := rows.Scan(&uuid); err != nil {
-			return nil, err
-		}
-		items = append(items, uuid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -883,9 +852,12 @@ type SetOngoingGameReadyParams struct {
 	GameUuid  string
 }
 
-// Mirrors games.SetReady: a re-ready is a no-op on the bits, not a miss, so
-// the row stays in step with games.ready_flag. No rows means the game has no
-// ongoing row (yet), which the caller ignores.
+// Returns the flag as it now stands, including when this player's bit was
+// already set. readyForGame starts the game when it reads 3, so a start that
+// failed after both players readied is retried the next time either one opens
+// the game room. Two simultaneous readies can't both start it: readyForGame
+// holds the game's lock, reloads the game and stops if it has started, and
+// StartGame refuses a started game. No rows means the game isn't live.
 func (q *Queries) SetOngoingGameReady(ctx context.Context, arg SetOngoingGameReadyParams) (int64, error) {
 	row := q.db.QueryRow(ctx, setOngoingGameReady, arg.PlayerIdx, arg.GameUuid)
 	var ready_flag int64
@@ -909,11 +881,7 @@ INSERT INTO ongoing_games (
     $4, $5, $6, $7, $8,
     $9, $10,
     $11, $12,
-    -- Readiness is copied from the games row on insert, so a game whose row is
-    -- created after a player has readied (the backfill, or the first save
-    -- after the flag goes on) does not lose that player's bit. From then on
-    -- SetReady writes both.
-    COALESCE((SELECT g.ready_flag FROM games g WHERE g.uuid = $1), 0),
+    0, -- nobody is ready yet; from here on SetOngoingGameReady owns it
     $13,
     $14, $15, $16,
     $17, $18, $19,
@@ -943,9 +911,10 @@ ON CONFLICT (game_uuid) DO UPDATE SET
     -- ready_flag is deliberately NOT updated here. It is owned by
     -- SetOngoingGameReady, which ORs one bit per player into it, and a save
     -- landing between the two players readying would otherwise wipe the first
-    -- one and make them ready up again (the bug games.ready_flag had until
-    -- UpdateGame stopped writing it). The value in the INSERT above therefore
-    -- applies only when the row is first created.
+    -- one and make them ready up again (a bug games.ready_flag once had). The
+    -- rule this is an instance of: a column the database accumulates -- an OR,
+    -- an increment, a counter -- must never appear in a whole-row UPDATE built
+    -- from in-memory state. One owner or the other, never both.
     started = EXCLUDED.started,
     -- Filled in, never rewritten. Create writes the row as soon as the game
     -- exists, and season start tags a game with its league only after that,
@@ -969,7 +938,7 @@ type UpsertOngoingGameParams struct {
 	ChallengeRule      int16
 	Player0ID          int32
 	Player1ID          int32
-	Timers             []byte
+	Timers             entity.Timers
 	MetaEvents         []byte
 	Started            bool
 	GameMode           int16
@@ -993,8 +962,8 @@ type UpsertOngoingGameParams struct {
 //
 // A game gets its row when it is created (Create) and keeps it, updated by
 // every save (Set), until it ends. The games that were already live when the
-// table was introduced got theirs from `cmd/backfill-ongoing-games`, which
-// goes through this same query under the game's lock.
+// table was introduced got theirs from a one-off backfill. It is the only
+// place a live game's clocks, readiness and meta events are read from.
 //
 // The rules and player columns are immutable, so ON CONFLICT deliberately does
 // not rewrite them -- if they ever disagreed with the row that exists, the
@@ -1005,7 +974,7 @@ type UpsertOngoingGameParams struct {
 // Every write to a live game's games row must go through DBStore.Set, which
 // calls this in the same transaction. A query that updates games directly
 // leaves this row behind, and the listings read this row. The one exception,
-// AddTimeBank*, updates both tables in one statement.
+// AddTimeBank, updates both tables in one statement.
 //
 // No position is stored here. play_state and on_turn are denormalized for the
 // listings and are derived from the event log on load, never read back into a

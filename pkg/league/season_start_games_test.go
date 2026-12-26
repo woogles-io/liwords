@@ -156,7 +156,7 @@ func TestSeasonStartCreatesGames(t *testing.T) {
 		}
 		is.True(!pairs[[2]int32{a, b}]) // a pair with two games
 		pairs[[2]int32{a, b}] = true
-		is.True(r.Started.Bool)
+		is.True(r.Started)
 		gameIDs[r.Uuid.String] = true
 	}
 
@@ -233,7 +233,7 @@ func TestSeasonStartStopsDuringPause(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(rows), 4) // created before the first pause
 	for _, r := range rows {
-		is.True(r.Started.Bool)
+		is.True(r.Started)
 	}
 }
 

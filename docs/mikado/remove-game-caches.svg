@@ -954,16 +954,16 @@
 <!-- MigrateStatsToClickhouse -->
 <g id="node63" class="node">
 <title>MigrateStatsToClickhouse</title>
-<polygon fill="none" stroke="gray" stroke-dasharray="5,2" points="4801.88,-1432.12 4497.88,-1432.12 4497.88,-1372.38 4801.88,-1372.38 4801.88,-1432.12"/>
-<text xml:space="preserve" text-anchor="middle" x="4649.88" y="-1414.83" font-family="Times,serif" font-size="14.00" fill="gray">Migrate game stats to ClickHouse ✅</text>
-<text xml:space="preserve" text-anchor="middle" x="4649.88" y="-1397.58" font-family="Times,serif" font-size="14.00" fill="gray">(games.stats and profiles.stats dropped,</text>
-<text xml:space="preserve" text-anchor="middle" x="4649.88" y="-1380.33" font-family="Times,serif" font-size="14.00" fill="gray">#2512, 2026&#45;12&#45;24)</text>
+<polygon fill="none" stroke="gray" stroke-dasharray="5,2" points="4796.88,-1432.12 4492.88,-1432.12 4492.88,-1372.38 4796.88,-1372.38 4796.88,-1432.12"/>
+<text xml:space="preserve" text-anchor="middle" x="4644.88" y="-1414.83" font-family="Times,serif" font-size="14.00" fill="gray">Migrate game stats to ClickHouse ✅</text>
+<text xml:space="preserve" text-anchor="middle" x="4644.88" y="-1397.58" font-family="Times,serif" font-size="14.00" fill="gray">(games.stats and profiles.stats dropped,</text>
+<text xml:space="preserve" text-anchor="middle" x="4644.88" y="-1380.33" font-family="Times,serif" font-size="14.00" fill="gray">#2512, 2026&#45;12&#45;24)</text>
 </g>
 <!-- MigrateStatsToClickhouse&#45;&gt;StatsReadersOnClickhouse -->
 <g id="edge89" class="edge">
 <title>MigrateStatsToClickhouse&#45;&gt;StatsReadersOnClickhouse</title>
-<path fill="none" stroke="black" d="M4726.77,-1371.99C4778.13,-1352.44 4845.8,-1326.69 4899.24,-1306.35"/>
-<polygon fill="black" stroke="black" points="4900.21,-1309.72 4908.32,-1302.9 4897.72,-1303.18 4900.21,-1309.72"/>
+<path fill="none" stroke="black" d="M4722.91,-1371.99C4775.03,-1352.44 4843.7,-1326.69 4897.94,-1306.35"/>
+<polygon fill="black" stroke="black" points="4899.03,-1309.68 4907.17,-1302.89 4896.58,-1303.12 4899.03,-1309.68"/>
 </g>
 <!-- OnlyUseNewStorage -->
 <g id="node64" class="node">
@@ -1181,16 +1181,16 @@
 <!-- DropEndReasonIndex -->
 <g id="node76" class="node">
 <title>DropEndReasonIndex</title>
-<polygon fill="none" stroke="black" points="5317.75,-1432.12 4986,-1432.12 4986,-1372.38 5317.75,-1372.38 5317.75,-1432.12"/>
-<text xml:space="preserve" text-anchor="middle" x="5151.88" y="-1414.83" font-family="Times,serif" font-size="14.00">Drop idx_games_game_end_reason</text>
-<text xml:space="preserve" text-anchor="middle" x="5151.88" y="-1397.58" font-family="Times,serif" font-size="14.00">(159 MB; 6 scans from 2026&#45;12&#45;22 to 12&#45;24.</text>
-<text xml:space="preserve" text-anchor="middle" x="5151.88" y="-1380.33" font-family="Times,serif" font-size="14.00">Check first what still filters on it)</text>
+<polygon fill="none" stroke="black" points="5305.88,-1432.12 4971.88,-1432.12 4971.88,-1372.38 5305.88,-1372.38 5305.88,-1432.12"/>
+<text xml:space="preserve" text-anchor="middle" x="5138.88" y="-1414.83" font-family="Times,serif" font-size="14.00">Drop idx_games_game_end_reason ✅</text>
+<text xml:space="preserve" text-anchor="middle" x="5138.88" y="-1397.58" font-family="Times,serif" font-size="14.00">(159 MB; the cancelled&#45;games cleanup has a</text>
+<text xml:space="preserve" text-anchor="middle" x="5138.88" y="-1380.33" font-family="Times,serif" font-size="14.00">partial index, idx_games_cancelled)</text>
 </g>
 <!-- DropEndReasonIndex&#45;&gt;DeleteGamesListingQueries -->
 <g id="edge83" class="edge">
 <title>DropEndReasonIndex&#45;&gt;DeleteGamesListingQueries</title>
-<path fill="none" stroke="black" d="M5222.15,-1371.99C5268.8,-1352.56 5330.16,-1327.01 5378.86,-1306.73"/>
-<polygon fill="black" stroke="black" points="5380.09,-1310.02 5387.97,-1302.94 5377.39,-1303.55 5380.09,-1310.02"/>
+<path fill="none" stroke="black" d="M5212.12,-1371.99C5260.83,-1352.52 5324.96,-1326.9 5375.76,-1306.61"/>
+<polygon fill="black" stroke="black" points="5377,-1309.88 5384.99,-1302.92 5374.4,-1303.38 5377,-1309.88"/>
 </g>
 <!-- MakeDBFaster&#45;&gt;ListingsOnOngoingGames -->
 <g id="edge65" class="edge">
@@ -1243,24 +1243,24 @@
 <!-- DropLiveColumns -->
 <g id="node80" class="node">
 <title>DropLiveColumns</title>
-<polygon fill="none" stroke="black" points="5673.75,-1458 5336,-1458 5336,-1346.5 5673.75,-1346.5 5673.75,-1458"/>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1440.7" font-family="Times,serif" font-size="14.00">Drop live&#45;game columns from games</text>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1423.45" font-family="Times,serif" font-size="14.00">(timers, player_on_turn, ready_flag, started,</text>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1406.2" font-family="Times,serif" font-size="14.00">meta_events. Readers of finished games, like</text>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1388.95" font-family="Times,serif" font-size="14.00">the end time in timers, need an audit first.</text>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1371.7" font-family="Times,serif" font-size="14.00">last_known_racks stays: a finished game is</text>
-<text xml:space="preserve" text-anchor="middle" x="5504.88" y="-1354.45" font-family="Times,serif" font-size="14.00">read from its rows until it is archived)</text>
+<polygon fill="none" stroke="black" points="5678,-1458 5323.75,-1458 5323.75,-1346.5 5678,-1346.5 5678,-1458"/>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1440.7" font-family="Times,serif" font-size="14.00">Drop live&#45;game columns from games</text>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1423.45" font-family="Times,serif" font-size="14.00">(timers, player_on_turn, ready_flag, started,</text>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1406.2" font-family="Times,serif" font-size="14.00">meta_events. Three deploys: stop reading; stop</text>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1388.95" font-family="Times,serif" font-size="14.00">writing; drop.</text>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1371.7" font-family="Times,serif" font-size="14.00">last_known_racks stays: a finished game is</text>
+<text xml:space="preserve" text-anchor="middle" x="5500.88" y="-1354.45" font-family="Times,serif" font-size="14.00">read from its rows until it is archived)</text>
 </g>
 <!-- DropLiveColumns&#45;&gt;DeleteGamesListingQueries -->
 <g id="edge85" class="edge">
 <title>DropLiveColumns&#45;&gt;DeleteGamesListingQueries</title>
-<path fill="none" stroke="black" d="M5485.53,-1346.12C5481.6,-1334.93 5477.55,-1323.37 5473.85,-1312.84"/>
-<polygon fill="black" stroke="black" points="5477.27,-1312 5470.65,-1303.72 5470.66,-1314.32 5477.27,-1312"/>
+<path fill="none" stroke="black" d="M5483.25,-1346.12C5479.71,-1335.05 5476.06,-1323.61 5472.72,-1313.17"/>
+<polygon fill="black" stroke="black" points="5476.08,-1312.19 5469.7,-1303.73 5469.41,-1314.33 5476.08,-1312.19"/>
 </g>
 <!-- DropLiveColumns&#45;&gt;XwordgameServes -->
 <g id="edge86" class="edge">
 <title>DropLiveColumns&#45;&gt;XwordgameServes</title>
-<path fill="none" stroke="black" d="M5604.02,-1346.07C5617.89,-1335.5 5631.07,-1323.59 5641.88,-1310.5 5697.24,-1243.41 5726.98,-1198.7 5688.88,-1120.5 5677.5,-1097.16 5657.05,-1106.25 5642.88,-1084.5 5554.06,-948.23 5658.71,-853.27 5552.88,-729.75 5543.25,-718.51 5531.81,-708.77 5519.38,-700.34"/>
+<path fill="none" stroke="black" d="M5603.28,-1346.14C5617.43,-1335.6 5630.86,-1323.67 5641.88,-1310.5 5697.68,-1243.77 5726.98,-1198.7 5688.88,-1120.5 5677.5,-1097.16 5657.05,-1106.25 5642.88,-1084.5 5554.06,-948.23 5658.71,-853.27 5552.88,-729.75 5543.25,-718.51 5531.81,-708.77 5519.38,-700.34"/>
 <polygon fill="black" stroke="black" points="5521.29,-697.4 5510.98,-694.96 5517.51,-703.3 5521.29,-697.4"/>
 </g>
 <!-- ClearLargeFields&#45;&gt;DropHistoryBytea -->
@@ -1272,8 +1272,8 @@
 <!-- ClearLargeFields&#45;&gt;MigrateStatsToClickhouse -->
 <g id="edge79" class="edge">
 <title>ClearLargeFields&#45;&gt;MigrateStatsToClickhouse</title>
-<path fill="none" stroke="black" d="M4244.58,-1493.53C4324.23,-1475.79 4425.78,-1453.17 4507.31,-1435.01"/>
-<polygon fill="black" stroke="black" points="4507.69,-1438.51 4516.69,-1432.92 4506.17,-1431.68 4507.69,-1438.51"/>
+<path fill="none" stroke="black" d="M4243.36,-1493.53C4322.26,-1475.79 4422.87,-1453.17 4503.64,-1435.01"/>
+<polygon fill="black" stroke="black" points="4503.93,-1438.53 4512.92,-1432.92 4502.39,-1431.7 4503.93,-1438.53"/>
 </g>
 <!-- ClearLargeFields&#45;&gt;OnlyUseNewStorage -->
 <g id="edge78" class="edge">
@@ -1284,8 +1284,8 @@
 <!-- ClearLargeFields&#45;&gt;DropLiveColumns -->
 <g id="edge80" class="edge">
 <title>ClearLargeFields&#45;&gt;DropLiveColumns</title>
-<path fill="none" stroke="black" d="M4258.14,-1519.57C4529.63,-1512.66 5105.57,-1494.4 5324.43,-1458.28"/>
-<polygon fill="black" stroke="black" points="5324.76,-1461.77 5334.03,-1456.64 5323.58,-1454.87 5324.76,-1461.77"/>
+<path fill="none" stroke="black" d="M4257.99,-1519.26C4527.16,-1511.87 5095.36,-1492.88 5312.09,-1458.33"/>
+<polygon fill="black" stroke="black" points="5312.6,-1461.8 5321.89,-1456.71 5311.45,-1454.89 5312.6,-1461.8"/>
 </g>
 <!-- InfraUpgrade&#45;&gt;ReplaceQuickData -->
 <g id="edge69" class="edge">
