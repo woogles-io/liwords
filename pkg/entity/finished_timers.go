@@ -16,7 +16,8 @@ import (
 //
 // Close, not exact, in two cases it has no record of: time a player or a
 // league manager added during the game, and the time a player spent on turn
-// before resigning, as startedAt is only approximate.
+// before resigning or making a triple challenge, as startedAt is only
+// approximate.
 func FinishedTimers(req *pb.GameRequest, events []*macondopb.GameEvent,
 	reason pb.GameEndReason, loserIdx int, startedAt, endedAt time.Time) Timers {
 
@@ -66,10 +67,16 @@ func FinishedTimers(req *pb.GameRequest, events []*macondopb.GameEvent,
 	switch {
 	case reason == pb.GameEndReason_TIME && (loserIdx == 0 || loserIdx == 1):
 		t.TimeRemaining[loserIdx] = lowest // as setTimedOut has it
-	case reason == pb.GameEndReason_RESIGNED && !correspondence && t.TimeStarted != 0:
-		// The clock of whoever was on turn ran until then.
-		spent := int(t.TimeOfLastUpdate - turnStart)
-		t.TimeRemaining[onTurn] = max(t.TimeRemaining[onTurn]-max(spent, 0), lowest)
+	case (reason == pb.GameEndReason_RESIGNED || reason == pb.GameEndReason_TRIPLE_CHALLENGE) && t.TimeStarted != 0:
+		// The clock of whoever was on turn ran until then, and the server took
+		// it for a move, with its increment (RecordTimeOfMove).
+		spent := max(int(t.TimeOfLastUpdate-turnStart), 0)
+		if correspondence {
+			t.TimeBank[onTurn] = max(0, t.TimeBank[onTurn]-int64(max(spent-increment, 0)))
+			t.TimeRemaining[onTurn] = increment
+		} else {
+			t.TimeRemaining[onTurn] = max(t.TimeRemaining[onTurn]-spent+increment, lowest)
+		}
 	}
 	return t
 }
