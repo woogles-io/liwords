@@ -137,12 +137,11 @@ func addfakeGames(gstore *DBStore) {
 	}`)
 	ctx := context.Background()
 	_, err = gstore.dbPool.Exec(ctx, "INSERT INTO games(created_at, updated_at, uuid, "+
-		"player0_id, player1_id, timers, started, game_end_reason, winner_idx, loser_idx, "+
-		"game_request, last_known_racks) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+		"player0_id, player1_id, game_end_reason, winner_idx, loser_idx, "+
+		"game_request, last_known_racks) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
 		"2020-07-27 04:33:45.938304+00", "2020-07-27 04:33:45.938304+00",
 		"wJxURccCgSAPivUvj4QdYL", 2, 1,
-		`{"lu": 1595824425928, "mo": 0, "tr": [60000, 60000], "ts": 1595824425928}`,
-		true, 0, 0, 0, reqbts, gh.LastKnownRacks)
+		0, 0, 0, reqbts, gh.LastKnownRacks)
 
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
@@ -151,9 +150,10 @@ func addfakeGames(gstore *DBStore) {
 	_, err = gstore.dbPool.Exec(ctx, `INSERT INTO ongoing_games (game_uuid, on_turn, lexicon,
 		letter_distribution, board_layout, variant, player0_id, player1_id, timers, started,
 		score0, score1, tiles_played0, tiles_played1, tiles_unplayed)
-		SELECT uuid, 0, 'CSW19', 'english', 'CrosswordGame', 'classic', player0_id, player1_id, timers, true,
+		SELECT uuid, 0, 'CSW19', 'english', 'CrosswordGame', 'classic', player0_id, player1_id, $2, true,
 		0, 0, 0, 0, 86
-		FROM games WHERE uuid = $1`, "wJxURccCgSAPivUvj4QdYL")
+		FROM games WHERE uuid = $1`, "wJxURccCgSAPivUvj4QdYL",
+		`{"lu": 1595824425928, "mo": 0, "tr": [60000, 60000], "ts": 1595824425928}`)
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
 	}

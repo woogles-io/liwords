@@ -776,8 +776,6 @@ ORDER BY o.game_uuid;
 -- only_player_id isn't 0. No rows if the game has ended.
 -- Hold the game's lock (LockGame): a move saves the clocks it loaded, and
 -- would undo this if it came in between.
--- The clocks are the ongoing row's; games.timers is only a copy, for the
--- previous release's servers.
 WITH updated AS (
     UPDATE ongoing_games o
     SET timers = jsonb_set(o.timers, '{tb}', jsonb_build_array(
@@ -787,10 +785,10 @@ WITH updated AS (
             THEN @additional_ms::bigint ELSE 0 END))
     WHERE o.game_uuid = @game_uuid
       AND jsonb_array_length(o.timers->'tb') = 2
-    RETURNING o.game_uuid, o.timers
+    RETURNING o.game_uuid
 )
 UPDATE games g
-SET timers = updated.timers, updated_at = NOW()
+SET updated_at = NOW()
 FROM updated
 WHERE g.uuid = updated.game_uuid;
 

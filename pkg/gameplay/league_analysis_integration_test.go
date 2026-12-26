@@ -61,18 +61,16 @@ func TestLeagueGameEnqueuedForAnalysis(t *testing.T) {
 	// Game IDs must be 24 chars or less
 	gameID := "leaguegame" + uuid.New().String()[:10]
 	_, err = pool.Exec(ctx, `
-		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              last_known_racks, timers, league_id, league_division_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		INSERT INTO games(uuid, player0_id, player1_id, game_end_reason, type, game_request,
+			              last_known_racks, league_id, league_division_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		gameID,
-		1, // player0_id (cesar4)
-		2, // player1_id (Mina)
-		true,
+		1,                              // player0_id (cesar4)
+		2,                              // player1_id (Mina)
 		int(pb.GameEndReason_STANDARD), // Game ended normally
 		0,                              // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
 		[]string{"", ""}, // last_known_racks
-		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`, // minimal timers - no overtime, 1500s each
 		leagueID,
 		divisionID,
 	)
@@ -114,18 +112,16 @@ func TestNonLeagueGameNotEnqueued(t *testing.T) {
 	// Game IDs must be 24 chars or less
 	gameID := "regulargame" + uuid.New().String()[:10]
 	_, err := pool.Exec(ctx, `
-		INSERT INTO games(uuid, player0_id, player1_id, started, game_end_reason, type, game_request,
-			              last_known_racks, timers)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		INSERT INTO games(uuid, player0_id, player1_id, game_end_reason, type, game_request,
+			              last_known_racks)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		gameID,
 		1, // player0_id
 		2, // player1_id
-		true,
 		int(pb.GameEndReason_STANDARD),
 		0, // type
 		`{"lexicon": "CSW21", "rules": {"boardLayoutName": "CrosswordGame", "letterDistributionName": "english"}, "initialTimeSeconds": 1500, "maxOvertimeMinutes": 0}`,
 		[]string{"", ""}, // last_known_racks
-		`{"mo": 0, "tr": [1500000, 1500000], "ts": 1700000000000}`,
 	)
 	is.NoErr(err)
 

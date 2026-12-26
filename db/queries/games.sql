@@ -292,18 +292,17 @@ LIMIT @num_games::integer
 OFFSET @offset_games::integer;
 
 -- name: CreateGame :exec
+-- What only a live game has (its clocks, readiness, whose turn it is, its meta
+-- events) is in its ongoing_games row, written in the same transaction.
 INSERT INTO games (
     created_at, updated_at, uuid, type, player0_id, player1_id,
-    -- The live columns (ready_flag, timers, started, meta_events and
-    -- player_on_turn) are only written, for the previous release's servers:
-    -- ongoing_games is what is read. They are to be dropped.
-    ready_flag, timers, started, game_end_reason, winner_idx, loser_idx,
-    meta_events, tournament_id, tournament_data, game_request, player_on_turn,
+    game_end_reason, winner_idx, loser_idx,
+    tournament_id, tournament_data, game_request,
     league_id, season_id, league_division_id, last_known_racks
 ) VALUES (
     @created_at, @updated_at, @uuid, @type, @player0_id, @player1_id,
-    @ready_flag, @timers, @started, @game_end_reason, @winner_idx, @loser_idx,
-    @meta_events, @tournament_id, @tournament_data, @game_request, @player_on_turn,
+    @game_end_reason, @winner_idx, @loser_idx,
+    @tournament_id, @tournament_data, @game_request,
     @league_id, @season_id, @league_division_id, @last_known_racks
 );
 
@@ -319,33 +318,12 @@ UPDATE games SET
                       THEN games.updated_at ELSE @updated_at END,
     player0_id = @player0_id,
     player1_id = @player1_id,
-    -- timers, started and player_on_turn are only written, for the previous
-    -- release's servers: ongoing_games is what is read. To be dropped.
-    timers = @timers,
-    started = @started,
     game_end_reason = @game_end_reason,
     winner_idx = @winner_idx,
     loser_idx = @loser_idx,
-    -- history (the bytea) is no longer written: a game's history is its turn
-    -- rows until it is archived to S3. A live game saved before keeps its
-    -- stale bytea, unread, until the column is dropped.
-    -- meta_events is not written: a live game's are in its ongoing_games row,
-    -- and nothing reads them after the game ends (see GetGameWithTurns).
     tournament_data = @tournament_data,
     tournament_id = @tournament_id,
-    -- ready_flag is deliberately absent. It is owned by SetReady, which ORs one
-    -- bit per player into it inside a single statement, and this UPDATE is
-    -- built from the in-memory game -- which has no ready_flag field, so it had
-    -- nothing to write and wrote a literal 0. Any save landing between the two
-    -- players readying therefore wiped the first bit, and the second player
-    -- readying returned 2 rather than 3, so the game never started and the
-    -- first player had to ready up again.
-    --
-    -- The rule this is an instance of: a column the database accumulates -- an
-    -- OR, an increment, a counter -- must never appear in a whole-row UPDATE
-    -- built from in-memory state. One owner or the other, never both.
     game_request = @game_request,
-    player_on_turn = @player_on_turn,
     league_id = @league_id,
     season_id = @season_id,
     league_division_id = @league_division_id,
@@ -356,17 +334,10 @@ WHERE uuid = @uuid;
 -- they would be stored only in games.history, which is no longer written.
 -- (was) name: CreateRawGame :exec
 -- INSERT INTO games (
---     uuid, history, timers, game_end_reason, type, game_request
+--     uuid, history, game_end_reason, type, game_request
 -- ) VALUES (
---     @uuid, @history, @timers, @game_end_reason, @type, @game_request
+--     @uuid, @history, @game_end_reason, @type, @game_request
 -- );
-
--- name: SetReady :exec
--- The games copy of a player's ready bit, for the previous release's servers
--- only: SetOngoingGameReady is what is read. To be dropped with the column.
-UPDATE games
-SET ready_flag = COALESCE(ready_flag, 0) | (1 << @player_idx::integer)
-WHERE uuid = @uuid;
 
 -- name: ListAllIDs :many
 SELECT uuid FROM games
