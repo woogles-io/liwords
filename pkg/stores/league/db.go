@@ -94,11 +94,6 @@ type Store interface {
 	// Batched season snapshot for GetAllDivisionStandings, read in a single
 	// repeatable-read transaction so the rank-bounds inputs stay consistent.
 	GetSeasonStandingsSnapshot(ctx context.Context, seasonID uuid.UUID) (*SeasonStandingsSnapshot, error)
-
-	// Time bank operations
-	AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error)
-	AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error)
-	AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error)
 }
 
 // DBStore is a postgres-backed store for leagues.
@@ -454,18 +449,4 @@ func (s *DBStore) GetPlayerSeasonOpponents(ctx context.Context, seasonID uuid.UU
 		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true},
 		UserUuid: userUUID,
 	})
-}
-
-// Time bank operations
-
-func (s *DBStore) AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error) {
-	return s.queries.AddTimeBankSinglePlayer(ctx, arg)
-}
-
-func (s *DBStore) AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	return s.queries.AddTimeBankPlayerAndOpponent(ctx, arg)
-}
-
-func (s *DBStore) AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error) {
-	return s.queries.AddTimeBankAllPlayers(ctx, arg)
 }

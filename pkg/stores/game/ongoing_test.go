@@ -340,39 +340,38 @@ func TestAddTimeBankKeepsOngoingTimers(t *testing.T) {
 		return a, b
 	}
 
-	n, err := gstore.queries.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{AdditionalMs: 5, SeasonID: sid})
+	ids, err := gstore.queries.ListTimeBankGames(ctx, models.ListTimeBankGamesParams{SeasonID: sid})
+	is.NoErr(err)
+	is.Equal(ids, []string{ongoingGID})
+
+	n, err := gstore.queries.AddTimeBank(ctx, models.AddTimeBankParams{GameUuid: ongoingGID, AdditionalMs: 5})
 	is.NoErr(err)
 	is.Equal(n, int64(1))
 	a, b := tbs()
 	is.Equal(a, "[1005, 2005]")
 	is.Equal(b, a)
 
-	n, err = gstore.queries.AddTimeBankSinglePlayer(ctx, models.AddTimeBankSinglePlayerParams{
-		PlayerID: p0, AdditionalMs: 10, SeasonID: sid})
+	n, err = gstore.queries.AddTimeBank(ctx, models.AddTimeBankParams{
+		GameUuid: ongoingGID, OnlyPlayerID: p0, AdditionalMs: 10})
 	is.NoErr(err)
 	is.Equal(n, int64(1))
 	a, b = tbs()
 	is.Equal(a, "[1015, 2005]")
 	is.Equal(b, a)
 
-	n, err = gstore.queries.AddTimeBankPlayerAndOpponent(ctx, models.AddTimeBankPlayerAndOpponentParams{
-		PlayerID: p0, AdditionalMs: 1, SeasonID: sid})
-	is.NoErr(err)
-	is.Equal(n, int64(1))
-	a, b = tbs()
-	is.Equal(a, "[1016, 2006]")
-	is.Equal(b, a)
-
-	// The games to update are picked from ongoing_games: a game with no row is
-	// not in progress, whatever its games row says, and is left alone.
+	// A game with no ongoing row is not in progress, whatever its games row
+	// says, and is left alone.
 	_, err = gstore.dbPool.Exec(ctx, `DELETE FROM ongoing_games`)
 	is.NoErr(err)
-	n, err = gstore.queries.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{AdditionalMs: 1, SeasonID: sid})
+	ids, err = gstore.queries.ListTimeBankGames(ctx, models.ListTimeBankGamesParams{SeasonID: sid})
+	is.NoErr(err)
+	is.Equal(len(ids), 0)
+	n, err = gstore.queries.AddTimeBank(ctx, models.AddTimeBankParams{GameUuid: ongoingGID, AdditionalMs: 1})
 	is.NoErr(err)
 	is.Equal(n, int64(0))
 	var tb string
 	is.NoErr(gstore.dbPool.QueryRow(ctx, `SELECT timers->>'tb' FROM games WHERE uuid = $1`, ongoingGID).Scan(&tb))
-	is.Equal(tb, "[1016, 2006]")
+	is.Equal(tb, "[1015, 2005]")
 }
 
 // Create writes the ongoing row before season start tags the game with its
