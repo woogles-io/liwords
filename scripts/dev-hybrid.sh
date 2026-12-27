@@ -97,14 +97,18 @@ compose() {
 }
 
 BIN="$(mktemp -d)"
+TTY_SETTINGS=""
 
 # Runs however the script ends: Ctrl-C, a closed terminal, or a failed first build.
 cleanup() {
   trap - EXIT
   # A second Ctrl-C must not leave this half done.
   trap '' INT TERM HUP
+  if [[ -n "$TTY_SETTINGS" ]]; then
+    stty "$TTY_SETTINGS" || true
+  fi
   echo
-  echo "==> Stopping the api, socket and frontend..."
+  echo "==> Stopping the api, socket and frontend (this can take 10 seconds)..."
   # Our whole process group: those, the bot, and the sed labelers.
   kill 0
   # The api finishes what it is doing first, which needs the docker services.
@@ -235,9 +239,13 @@ fi
 
 echo "==> Keys: $KEYS. Ctrl-C stops everything."
 REPORTED=""
+# Have the terminal give each key as it is pressed, or nothing after 2 seconds.
+# (Not `read -t`: in macOS's bash 3, a Ctrl-C during one leaves its alarm set,
+# and if that goes off before the cleanup is done, bash hangs.)
+TTY_SETTINGS="$(stty -g)"
+stty -icanon -echo min 0 time 20
 while true; do
-  key=""
-  read -rsn1 -t 2 key || true
+  key="$(dd bs=1 count=1 2>/dev/null || true)"
   case "$key" in
     r) restart api ;;
     s) restart socket ;;
