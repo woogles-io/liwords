@@ -108,4 +108,48 @@ describe("SyncEntrants", () => {
       divisionNames: { "nwl#1": "NWL 1a" },
     });
   });
+
+  it("syncs from a CSV file, whose format it shows", async () => {
+    const csv = "name,rating,division\nAnn,1500,1\n";
+    client.syncEntrants
+      .mockResolvedValueOnce(
+        response({
+          source: "csv",
+          lastSynced: { seconds: BigInt(1_800_000_000) },
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          source: "csv",
+          fingerprint: "f1",
+          divisions: [{ key: "csv#1", label: "Entrants 1", name: "Open" }],
+          playersAdded: [{ name: "Ann", rating: 1500, division: "Open" }],
+        }),
+      )
+      .mockResolvedValueOnce(response({ source: "csv", applied: true }));
+    const { container } = render(<SyncEntrants tournamentID="t1" />);
+    expect(
+      await screen.findByText(/Last synced from a CSV file on/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^name,rating,division/)).toBeInTheDocument();
+
+    const file = new File([csv], "entrants.csv", { type: "text/csv" });
+    file.text = async () => csv; // jsdom has none
+    await userEvent.upload(
+      container.querySelector<HTMLInputElement>("input[type=file]")!,
+      file,
+    );
+    expect(await screen.findByText("Ann (1500) → Open")).toBeInTheDocument();
+    expect(client.syncEntrants).toHaveBeenLastCalledWith({ id: "t1", csv });
+
+    await userEvent.click(screen.getByText("Apply these changes"));
+    expect(client.syncEntrants).toHaveBeenLastCalledWith({
+      id: "t1",
+      csv,
+      fingerprint: "f1",
+    });
+    expect(
+      await screen.findByText(/Synced from\s+a CSV file/),
+    ).toBeInTheDocument();
+  });
 });

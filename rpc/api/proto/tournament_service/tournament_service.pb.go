@@ -1182,7 +1182,7 @@ func (*EditPlayerResponse) Descriptor() ([]byte, []int) {
 }
 
 // SyncEntrants makes an IRL tournament's players and divisions match its
-// entrants lists on another site. It has two steps: a request without a
+// entrants lists on another site, or a CSV file. It has two steps: a request without a
 // fingerprint changes nothing and says what a sync would do; the same request
 // with the answer's fingerprint does it.
 type SyncEntrantsRequest struct {
@@ -1199,7 +1199,13 @@ type SyncEntrantsRequest struct {
 	// Those left out get a name.
 	DivisionNames map[string]string `protobuf:"bytes,4,rep,name=division_names,json=divisionNames,proto3" json:"division_names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Apply the changes, if they are still the ones this is the fingerprint of.
-	Fingerprint   string `protobuf:"bytes,5,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Fingerprint string `protobuf:"bytes,5,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	// A CSV file's contents, to sync from it instead of source. Its first row
+	// names the columns: name (or first name and last name), and optionally
+	// rating and division. The server doesn't keep it, so send it again to apply
+	// the changes. If the last sync was from one, a request with neither this nor
+	// source is answered with just source ("csv") and last_synced.
+	Csv           string `protobuf:"bytes,6,opt,name=csv,proto3" json:"csv,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1265,6 +1271,13 @@ func (x *SyncEntrantsRequest) GetDivisionNames() map[string]string {
 func (x *SyncEntrantsRequest) GetFingerprint() string {
 	if x != nil {
 		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *SyncEntrantsRequest) GetCsv() string {
+	if x != nil {
+		return x.Csv
 	}
 	return ""
 }
@@ -4914,13 +4927,14 @@ const file_proto_tournament_service_tournament_service_proto_rawDesc = "" +
 	"\a_ratingB\v\n" +
 	"\t_new_nameB\a\n" +
 	"\x05_team\"\x14\n" +
-	"\x12EditPlayerResponse\"\xa1\x02\n" +
+	"\x12EditPlayerResponse\"\xb3\x02\n" +
 	"\x13SyncEntrantsRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x1b\n" +
 	"\tlist_urls\x18\x03 \x03(\tR\blistUrls\x12a\n" +
 	"\x0edivision_names\x18\x04 \x03(\v2:.tournament_service.SyncEntrantsRequest.DivisionNamesEntryR\rdivisionNames\x12 \n" +
-	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\x1a@\n" +
+	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\x12\x10\n" +
+	"\x03csv\x18\x06 \x01(\tR\x03csv\x1a@\n" +
 	"\x12DivisionNamesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"n\n" +

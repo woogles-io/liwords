@@ -169,7 +169,7 @@ message EditPlayerRequest {
 message EditPlayerResponse {}
 
 // SyncEntrants makes an IRL tournament's players and divisions match its
-// entrants lists on another site. It has two steps: a request without a
+// entrants lists on another site, or a CSV file. It has two steps: a request without a
 // fingerprint changes nothing and says what a sync would do; the same request
 // with the answer's fingerprint does it.
 message SyncEntrantsRequest {
@@ -186,6 +186,12 @@ message SyncEntrantsRequest {
   map<string, string> division_names = 4;
   // Apply the changes, if they are still the ones this is the fingerprint of.
   string fingerprint = 5;
+  // A CSV file's contents, to sync from it instead of source. Its first row
+  // names the columns: name (or first name and last name), and optionally
+  // rating and division. The server doesn't keep it, so send it again to apply
+  // the changes. If the last sync was from one, a request with neither this nor
+  // source is answered with just source ("csv") and last_synced.
+  string csv = 6;
 }
 
 // An event often has several lists: one per lexicon, and ones for its early

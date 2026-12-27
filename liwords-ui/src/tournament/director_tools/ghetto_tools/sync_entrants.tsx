@@ -1,10 +1,20 @@
 // Sync an IRL tournament's players and divisions from an entrants list on
-// another site. The server plans the changes; this shows them, and sends back
+// another site or in a CSV file. The server plans the changes; this shows them, and sends back
 // their fingerprint to apply them.
 
+import { UploadOutlined } from "@ant-design/icons";
 import { create, MessageInitShape } from "@bufbuild/protobuf";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { Alert, Button, Checkbox, Form, Input, message, Spin } from "antd";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Form,
+  Input,
+  message,
+  Spin,
+  Upload,
+} from "antd";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   SyncedPlayer,
@@ -17,6 +27,45 @@ import { flashError, useClient } from "../../../utils/hooks/connect";
 
 // The server's MaxDivisionNameLength.
 const maxDivisionName = 24;
+
+// The source of a tournament synced from a file (the server's CSVSource).
+const csvSource = "csv";
+
+// The server's MaxCSV.
+const maxCSVBytes = 256 * 1024;
+
+const csvExample = `name,rating,division
+Ann Ash,1650,1
+Bo Day,1420,1
+Cy Ng,,2`;
+
+const CSVFormat = () => (
+  <div style={{ marginBottom: 16 }}>
+    <p style={{ marginBottom: 4 }}>
+      The first line names the columns, and each line after it is a player:
+    </p>
+    <pre
+      style={{
+        border: "1px solid rgba(128, 128, 128, 0.5)",
+        borderRadius: 4,
+        marginBottom: 8,
+        padding: "8px 12px",
+      }}
+    >
+      {csvExample}
+    </pre>
+    <ul style={{ listStyle: "disc", paddingLeft: 24, margin: 0 }}>
+      <li>
+        Only <code>name</code> is required. <code>first name</code> and{" "}
+        <code>last name</code> columns work too.
+      </li>
+      <li>Leave the rating blank for an unrated player.</li>
+      <li>Without a division column, everyone goes in one division.</li>
+      <li>The columns can be in any order, and others are ignored.</li>
+      <li>In Excel, save as “CSV UTF-8”. In Google Sheets, download as CSV.</li>
+    </ul>
+  </div>
+);
 
 type SyncRequest = MessageInitShape<typeof SyncEntrantsRequestSchema>;
 
@@ -112,6 +161,8 @@ export const SyncEntrants = (props: { tournamentID: string }) => {
   const tClient = useClient(TournamentService);
   const [loading, setLoading] = useState(true);
   const [source, setSource] = useState("");
+  // When it was last synced, if that was from a file.
+  const [lastFile, setLastFile] = useState<Date>();
   // Choosing what to sync, rather than syncing as last time.
   const [settingUp, setSettingUp] = useState(false);
   // The changes shown, and the request that they are the answer to.
@@ -158,7 +209,12 @@ export const SyncEntrants = (props: { tournamentID: string }) => {
         if (!current) {
           return;
         }
-        if (resp.source) {
+        if (resp.source === csvSource) {
+          // The server doesn't keep the file, so there is nothing to show
+          // without a new one.
+          setSettingUp(true);
+          setLastFile(resp.lastSynced && timestampDate(resp.lastSynced));
+        } else if (resp.source) {
           show(resp, {});
           setSource(resp.source);
         } else {
@@ -181,18 +237,33 @@ export const SyncEntrants = (props: { tournamentID: string }) => {
     };
   }, [props.tournamentID, show, tClient]);
 
-  const lookUp = async () => {
+  const lookUp = async (req: SyncRequest) => {
     setPlan(undefined);
     setRenamed({});
-    const resp = await preview({ source });
+    const resp = await preview(req);
     if (resp) {
       setLists(resp.lists);
     }
   };
 
+  const upload = async (file: File) => {
+    if (file.size > maxCSVBytes) {
+      message.error({
+        content: "That file is too big to be a list of entrants.",
+      });
+      return;
+    }
+    const csv = await file.text();
+    if (!csv.trim()) {
+      message.error({ content: "That file is empty." });
+      return;
+    }
+    await lookUp({ csv });
+  };
+
   const updatePreview = () =>
     preview({
-      source: request.source,
+      ...request,
       listUrls: selected,
       divisionNames: renamed,
     });
@@ -238,7 +309,13 @@ export const SyncEntrants = (props: { tournamentID: string }) => {
   return (
     <Spin spinning={loading}>
       {settingUp ? (
-        <Form onFinish={lookUp} layout="vertical">
+        <Form onFinish={() => lookUp({ source })} layout="vertical">
+          {lastFile && (
+            <p style={{ marginBottom: 16 }}>
+              Last synced from a CSV file on {lastFile.toLocaleString()}. To
+              sync again, upload a newer one.
+            </p>
+          )}
           <Form.Item label="Address of the entrants list">
             <Input
               value={source}
@@ -255,14 +332,35 @@ export const SyncEntrants = (props: { tournamentID: string }) => {
               Look up
             </Button>
           </Form.Item>
+          <Form.Item label="Or upload a CSV file">
+            <Upload
+              accept=".csv,text/csv"
+              showUploadList={false}
+              disabled={loading}
+              beforeUpload={(file) => {
+                upload(file);
+                // Don't send it anywhere: this has read it.
+                return false;
+              }}
+            >
+              <Button icon={<UploadOutlined />} disabled={loading}>
+                Upload a CSV
+              </Button>
+            </Upload>
+          </Form.Item>
+          {!plan && <CSVFormat />}
         </Form>
       ) : (
         plan && (
           <p>
             Synced from{" "}
-            <a href={plan.source} target="_blank" rel="noreferrer">
-              {plan.source}
-            </a>
+            {plan.source === csvSource ? (
+              "a CSV file"
+            ) : (
+              <a href={plan.source} target="_blank" rel="noreferrer">
+                {plan.source}
+              </a>
+            )}
             {plan.lastSynced &&
               `, last on ${timestampDate(plan.lastSynced).toLocaleString()}`}
             .{" "}
