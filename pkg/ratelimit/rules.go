@@ -44,7 +44,8 @@ var (
 	}
 	// cross-tables through Woogles (pkg/crosstables): each call that isn't
 	// already kept reads cross-tables, a small site that is not ours. A
-	// person opening games stays below this.
+	// person opening games stays below this. Also other sites' entrants lists
+	// (pkg/entrants).
 	crossTablesBucket = bucket{
 		Name:      "crosstables",
 		Anon:      Limit{Rate: 10, Per: time.Minute, Burst: 10},
@@ -118,6 +119,7 @@ var procedureBuckets = map[string][]bucket{
 	"/stats_service.StatsService/SearchWord":                     {wordSearchBucket},
 	"/tournament_service.TournamentService/GetTournament":        {heavyBucket},
 	"/tournament_service.TournamentService/RecentGames":          {heavyBucket},
+	"/tournament_service.TournamentService/SyncEntrants":         {crossTablesBucket},
 	"/league_service.LeagueService/GetDivisionStandings":         {heavyBucket},
 	"/league_service.LeagueService/GetAllDivisionStandings":      {heavyBucket},
 	"/league_service.LeagueService/GetLeagueRoster":              {heavyBucket},

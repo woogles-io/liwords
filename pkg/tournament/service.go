@@ -25,6 +25,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/entrants"
 	"github.com/woogles-io/liwords/pkg/notify"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -46,11 +47,12 @@ type TournamentService struct {
 	cfg             *config.Config
 	lambdaClient    *lambda.Client
 	queries         *models.Queries
+	entrants        *entrants.Client
 }
 
 // NewTournamentService creates a TournamentService
 func NewTournamentService(ts TournamentStore, us user.Store, cfg *config.Config, lc *lambda.Client, q *models.Queries) *TournamentService {
-	return &TournamentService{ts, us, nil, cfg, lc, q}
+	return &TournamentService{ts, us, nil, cfg, lc, q, entrants.NewClient(entrants.DefaultSites)}
 }
 
 func (ts *TournamentService) SetEventChannel(c chan *entity.EventWrapper) {
@@ -487,6 +489,28 @@ func (ts *TournamentService) AddPlayers(ctx context.Context, req *connect.Reques
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 	return connect.NewResponse(&pb.TournamentResponse{}), nil
+}
+
+// SyncEntrants syncs an IRL tournament's players from another site, or says
+// what that would do.
+func (ts *TournamentService) SyncEntrants(ctx context.Context, req *connect.Request[pb.SyncEntrantsRequest],
+) (*connect.Response[pb.SyncEntrantsResponse], error) {
+	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := SyncEntrants(ctx, ts.tournamentStore, ts.entrants, req.Msg)
+	var siteErr *entrantsSiteError
+	switch {
+	case errors.Is(err, entrants.ErrNotFound):
+		return nil, apiserver.NotFound(err.Error())
+	case errors.As(err, &siteErr):
+		log.Ctx(ctx).Err(err).Str("source", req.Msg.Source).Msg("sync-entrants")
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	case err != nil:
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return connect.NewResponse(resp), nil
 }
 
 func (ts *TournamentService) RemovePlayers(ctx context.Context, req *connect.Request[ipc.TournamentPersons]) (*connect.Response[pb.TournamentResponse], error) {

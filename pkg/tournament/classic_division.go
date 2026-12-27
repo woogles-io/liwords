@@ -1700,20 +1700,29 @@ func (t *ClassicDivision) reseed() (*pb.DivisionPairingsResponse, error) {
 // this re-seeds the division; afterwards the seeds stay fixed, since past
 // pairings and standings tiebreaks refer to them.
 func (t *ClassicDivision) SetPlayerRating(playerID string, rating int32) error {
-	if rating < 0 {
-		return fmt.Errorf("rating must not be negative: %d", rating)
+	return t.SetPlayerRatings(map[string]int32{playerID: rating})
+}
+
+// SetPlayerRatings is SetPlayerRating for several players, by ID, re-seeding
+// once.
+func (t *ClassicDivision) SetPlayerRatings(ratings map[string]int32) error {
+	for playerID, rating := range ratings {
+		if rating < 0 {
+			return fmt.Errorf("rating must not be negative: %d", rating)
+		}
+		if _, ok := t.PlayerIndexMap[playerID]; !ok {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PLAYER, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound)+1), playerID, "SetPlayerRating")
+		}
 	}
-	idx, ok := t.PlayerIndexMap[playerID]
-	if !ok {
-		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PLAYER, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound)+1), playerID, "SetPlayerRating")
+	changed := false
+	for playerID, rating := range ratings {
+		p := t.Players.Persons[t.PlayerIndexMap[playerID]]
+		changed = changed || p.Rating != rating
+		p.Rating = rating
 	}
-	if t.Players.Persons[idx].Rating == rating {
-		// Re-seeding isn't a stable sort, so don't shuffle tied players
-		// for nothing.
-		return nil
-	}
-	t.Players.Persons[idx].Rating = rating
-	if t.CurrentRound < 0 {
+	// Re-seeding isn't a stable sort, so don't shuffle tied players for
+	// nothing.
+	if changed && t.CurrentRound < 0 {
 		_, err := t.reseed()
 		return err
 	}

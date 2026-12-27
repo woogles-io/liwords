@@ -168,6 +168,82 @@ message EditPlayerRequest {
 
 message EditPlayerResponse {}
 
+// SyncEntrants makes an IRL tournament's players and divisions match its
+// entrants lists on another site. It has two steps: a request without a
+// fingerprint changes nothing and says what a sync would do; the same request
+// with the answer's fingerprint does it.
+message SyncEntrantsRequest {
+  string id = 1;
+  // The address of one of the event's entrants lists. If empty, sync as last
+  // time: list_urls and division_names are then ignored. If it was never
+  // synced, the answer is then empty.
+  string source = 2;
+  // The lists to sync, by EntrantsList.url. If empty, every list of the event
+  // is read, and the suggested ones are selected.
+  repeated string list_urls = 3;
+  // The divisions to put the lists' divisions in, by SyncedDivision.key.
+  // Those left out get a name.
+  map<string, string> division_names = 4;
+  // Apply the changes, if they are still the ones this is the fingerprint of.
+  string fingerprint = 5;
+}
+
+// An event often has several lists: one per lexicon, and ones for its early
+// and late birds.
+message EntrantsList {
+  string url = 1;
+  // Such as "Main Event NWL".
+  string label = 2;
+  bool selected = 3;
+  int32 entrants = 4;
+}
+
+// A division of a selected list.
+message SyncedDivision {
+  string key = 1;
+  // Its list and name there, such as "Main Event NWL 1 (1400+)".
+  string label = 2;
+  // The division here that it goes into.
+  string name = 3;
+  int32 entrants = 4;
+}
+
+message SyncedPlayer {
+  string name = 1;
+  string division = 2;
+  int32 rating = 3;
+  // These differ from the above if the sync moves the player or changes
+  // their rating.
+  string old_division = 4;
+  int32 old_rating = 5;
+}
+
+message SyncEntrantsResponse {
+  // Whether the changes were made. If a fingerprint was sent and this is
+  // false, the changes are no longer the ones it was for.
+  bool applied = 1;
+  string fingerprint = 2;
+  string source = 3;
+  string event_name = 4;
+  repeated EntrantsList lists = 5;
+  repeated SyncedDivision divisions = 6;
+
+  repeated string divisions_created = 7;
+  repeated string divisions_deleted = 8;
+  repeated SyncedPlayer players_added = 9;
+  repeated SyncedPlayer players_moved = 10;
+  repeated SyncedPlayer players_removed = 11;
+  repeated SyncedPlayer ratings_changed = 12;
+  // Divisions with pairings already, which will be paired again.
+  repeated string divisions_repaired = 13;
+  // Players added by hand, whom a sync leaves alone.
+  repeated SyncedPlayer players_kept = 14;
+  // Anything else the director should know, in words.
+  repeated string notes = 15;
+  // Unset if it was never synced.
+  google.protobuf.Timestamp last_synced = 16;
+}
+
 message TournamentPairingsRequest {
   string id = 1;
   string division = 2;
@@ -491,6 +567,7 @@ service TournamentService {
   rpc MovePlayer(MovePlayerRequest) returns (TournamentResponse);
   // EditPlayer changes an existing player's rating, or (in IRL mode) name.
   rpc EditPlayer(EditPlayerRequest) returns (EditPlayerResponse);
+  rpc SyncEntrants(SyncEntrantsRequest) returns (SyncEntrantsResponse);
   rpc SetPairing(TournamentPairingsRequest) returns (TournamentResponse);
   rpc SetResult(TournamentResultOverrideRequest) returns (TournamentResponse);
   rpc StartRoundCountdown(TournamentStartRoundCountdownRequest)

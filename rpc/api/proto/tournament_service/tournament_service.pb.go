@@ -1181,6 +1181,484 @@ func (*EditPlayerResponse) Descriptor() ([]byte, []int) {
 	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{12}
 }
 
+// SyncEntrants makes an IRL tournament's players and divisions match its
+// entrants lists on another site. It has two steps: a request without a
+// fingerprint changes nothing and says what a sync would do; the same request
+// with the answer's fingerprint does it.
+type SyncEntrantsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// The address of one of the event's entrants lists. If empty, sync as last
+	// time: list_urls and division_names are then ignored. If it was never
+	// synced, the answer is then empty.
+	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	// The lists to sync, by EntrantsList.url. If empty, every list of the event
+	// is read, and the suggested ones are selected.
+	ListUrls []string `protobuf:"bytes,3,rep,name=list_urls,json=listUrls,proto3" json:"list_urls,omitempty"`
+	// The divisions to put the lists' divisions in, by SyncedDivision.key.
+	// Those left out get a name.
+	DivisionNames map[string]string `protobuf:"bytes,4,rep,name=division_names,json=divisionNames,proto3" json:"division_names,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Apply the changes, if they are still the ones this is the fingerprint of.
+	Fingerprint   string `protobuf:"bytes,5,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncEntrantsRequest) Reset() {
+	*x = SyncEntrantsRequest{}
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncEntrantsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncEntrantsRequest) ProtoMessage() {}
+
+func (x *SyncEntrantsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncEntrantsRequest.ProtoReflect.Descriptor instead.
+func (*SyncEntrantsRequest) Descriptor() ([]byte, []int) {
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SyncEntrantsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SyncEntrantsRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SyncEntrantsRequest) GetListUrls() []string {
+	if x != nil {
+		return x.ListUrls
+	}
+	return nil
+}
+
+func (x *SyncEntrantsRequest) GetDivisionNames() map[string]string {
+	if x != nil {
+		return x.DivisionNames
+	}
+	return nil
+}
+
+func (x *SyncEntrantsRequest) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+// An event often has several lists: one per lexicon, and ones for its early
+// and late birds.
+type EntrantsList struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	// Such as "Main Event NWL".
+	Label         string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Selected      bool   `protobuf:"varint,3,opt,name=selected,proto3" json:"selected,omitempty"`
+	Entrants      int32  `protobuf:"varint,4,opt,name=entrants,proto3" json:"entrants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EntrantsList) Reset() {
+	*x = EntrantsList{}
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EntrantsList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EntrantsList) ProtoMessage() {}
+
+func (x *EntrantsList) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EntrantsList.ProtoReflect.Descriptor instead.
+func (*EntrantsList) Descriptor() ([]byte, []int) {
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *EntrantsList) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *EntrantsList) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *EntrantsList) GetSelected() bool {
+	if x != nil {
+		return x.Selected
+	}
+	return false
+}
+
+func (x *EntrantsList) GetEntrants() int32 {
+	if x != nil {
+		return x.Entrants
+	}
+	return 0
+}
+
+// A division of a selected list.
+type SyncedDivision struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// Its list and name there, such as "Main Event NWL 1 (1400+)".
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// The division here that it goes into.
+	Name          string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Entrants      int32  `protobuf:"varint,4,opt,name=entrants,proto3" json:"entrants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncedDivision) Reset() {
+	*x = SyncedDivision{}
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncedDivision) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncedDivision) ProtoMessage() {}
+
+func (x *SyncedDivision) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncedDivision.ProtoReflect.Descriptor instead.
+func (*SyncedDivision) Descriptor() ([]byte, []int) {
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SyncedDivision) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *SyncedDivision) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *SyncedDivision) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SyncedDivision) GetEntrants() int32 {
+	if x != nil {
+		return x.Entrants
+	}
+	return 0
+}
+
+type SyncedPlayer struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Name     string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Division string                 `protobuf:"bytes,2,opt,name=division,proto3" json:"division,omitempty"`
+	Rating   int32                  `protobuf:"varint,3,opt,name=rating,proto3" json:"rating,omitempty"`
+	// These differ from the above if the sync moves the player or changes
+	// their rating.
+	OldDivision   string `protobuf:"bytes,4,opt,name=old_division,json=oldDivision,proto3" json:"old_division,omitempty"`
+	OldRating     int32  `protobuf:"varint,5,opt,name=old_rating,json=oldRating,proto3" json:"old_rating,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncedPlayer) Reset() {
+	*x = SyncedPlayer{}
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncedPlayer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncedPlayer) ProtoMessage() {}
+
+func (x *SyncedPlayer) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncedPlayer.ProtoReflect.Descriptor instead.
+func (*SyncedPlayer) Descriptor() ([]byte, []int) {
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SyncedPlayer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SyncedPlayer) GetDivision() string {
+	if x != nil {
+		return x.Division
+	}
+	return ""
+}
+
+func (x *SyncedPlayer) GetRating() int32 {
+	if x != nil {
+		return x.Rating
+	}
+	return 0
+}
+
+func (x *SyncedPlayer) GetOldDivision() string {
+	if x != nil {
+		return x.OldDivision
+	}
+	return ""
+}
+
+func (x *SyncedPlayer) GetOldRating() int32 {
+	if x != nil {
+		return x.OldRating
+	}
+	return 0
+}
+
+type SyncEntrantsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether the changes were made. If a fingerprint was sent and this is
+	// false, the changes are no longer the ones it was for.
+	Applied          bool              `protobuf:"varint,1,opt,name=applied,proto3" json:"applied,omitempty"`
+	Fingerprint      string            `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
+	Source           string            `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	EventName        string            `protobuf:"bytes,4,opt,name=event_name,json=eventName,proto3" json:"event_name,omitempty"`
+	Lists            []*EntrantsList   `protobuf:"bytes,5,rep,name=lists,proto3" json:"lists,omitempty"`
+	Divisions        []*SyncedDivision `protobuf:"bytes,6,rep,name=divisions,proto3" json:"divisions,omitempty"`
+	DivisionsCreated []string          `protobuf:"bytes,7,rep,name=divisions_created,json=divisionsCreated,proto3" json:"divisions_created,omitempty"`
+	DivisionsDeleted []string          `protobuf:"bytes,8,rep,name=divisions_deleted,json=divisionsDeleted,proto3" json:"divisions_deleted,omitempty"`
+	PlayersAdded     []*SyncedPlayer   `protobuf:"bytes,9,rep,name=players_added,json=playersAdded,proto3" json:"players_added,omitempty"`
+	PlayersMoved     []*SyncedPlayer   `protobuf:"bytes,10,rep,name=players_moved,json=playersMoved,proto3" json:"players_moved,omitempty"`
+	PlayersRemoved   []*SyncedPlayer   `protobuf:"bytes,11,rep,name=players_removed,json=playersRemoved,proto3" json:"players_removed,omitempty"`
+	RatingsChanged   []*SyncedPlayer   `protobuf:"bytes,12,rep,name=ratings_changed,json=ratingsChanged,proto3" json:"ratings_changed,omitempty"`
+	// Divisions with pairings already, which will be paired again.
+	DivisionsRepaired []string `protobuf:"bytes,13,rep,name=divisions_repaired,json=divisionsRepaired,proto3" json:"divisions_repaired,omitempty"`
+	// Players added by hand, whom a sync leaves alone.
+	PlayersKept []*SyncedPlayer `protobuf:"bytes,14,rep,name=players_kept,json=playersKept,proto3" json:"players_kept,omitempty"`
+	// Anything else the director should know, in words.
+	Notes []string `protobuf:"bytes,15,rep,name=notes,proto3" json:"notes,omitempty"`
+	// Unset if it was never synced.
+	LastSynced    *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=last_synced,json=lastSynced,proto3" json:"last_synced,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncEntrantsResponse) Reset() {
+	*x = SyncEntrantsResponse{}
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncEntrantsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncEntrantsResponse) ProtoMessage() {}
+
+func (x *SyncEntrantsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncEntrantsResponse.ProtoReflect.Descriptor instead.
+func (*SyncEntrantsResponse) Descriptor() ([]byte, []int) {
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *SyncEntrantsResponse) GetApplied() bool {
+	if x != nil {
+		return x.Applied
+	}
+	return false
+}
+
+func (x *SyncEntrantsResponse) GetFingerprint() string {
+	if x != nil {
+		return x.Fingerprint
+	}
+	return ""
+}
+
+func (x *SyncEntrantsResponse) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SyncEntrantsResponse) GetEventName() string {
+	if x != nil {
+		return x.EventName
+	}
+	return ""
+}
+
+func (x *SyncEntrantsResponse) GetLists() []*EntrantsList {
+	if x != nil {
+		return x.Lists
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetDivisions() []*SyncedDivision {
+	if x != nil {
+		return x.Divisions
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetDivisionsCreated() []string {
+	if x != nil {
+		return x.DivisionsCreated
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetDivisionsDeleted() []string {
+	if x != nil {
+		return x.DivisionsDeleted
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetPlayersAdded() []*SyncedPlayer {
+	if x != nil {
+		return x.PlayersAdded
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetPlayersMoved() []*SyncedPlayer {
+	if x != nil {
+		return x.PlayersMoved
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetPlayersRemoved() []*SyncedPlayer {
+	if x != nil {
+		return x.PlayersRemoved
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetRatingsChanged() []*SyncedPlayer {
+	if x != nil {
+		return x.RatingsChanged
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetDivisionsRepaired() []string {
+	if x != nil {
+		return x.DivisionsRepaired
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetPlayersKept() []*SyncedPlayer {
+	if x != nil {
+		return x.PlayersKept
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetNotes() []string {
+	if x != nil {
+		return x.Notes
+	}
+	return nil
+}
+
+func (x *SyncEntrantsResponse) GetLastSynced() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastSynced
+	}
+	return nil
+}
+
 type TournamentPairingsRequest struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	Id            string                      `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1192,7 +1670,7 @@ type TournamentPairingsRequest struct {
 
 func (x *TournamentPairingsRequest) Reset() {
 	*x = TournamentPairingsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[13]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1204,7 +1682,7 @@ func (x *TournamentPairingsRequest) String() string {
 func (*TournamentPairingsRequest) ProtoMessage() {}
 
 func (x *TournamentPairingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[13]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1217,7 +1695,7 @@ func (x *TournamentPairingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentPairingsRequest.ProtoReflect.Descriptor instead.
 func (*TournamentPairingsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{13}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TournamentPairingsRequest) GetId() string {
@@ -1265,7 +1743,7 @@ type TournamentResultOverrideRequest struct {
 
 func (x *TournamentResultOverrideRequest) Reset() {
 	*x = TournamentResultOverrideRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[14]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1277,7 +1755,7 @@ func (x *TournamentResultOverrideRequest) String() string {
 func (*TournamentResultOverrideRequest) ProtoMessage() {}
 
 func (x *TournamentResultOverrideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[14]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1290,7 +1768,7 @@ func (x *TournamentResultOverrideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentResultOverrideRequest.ProtoReflect.Descriptor instead.
 func (*TournamentResultOverrideRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{14}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TournamentResultOverrideRequest) GetId() string {
@@ -1389,7 +1867,7 @@ type TournamentStartRoundCountdownRequest struct {
 
 func (x *TournamentStartRoundCountdownRequest) Reset() {
 	*x = TournamentStartRoundCountdownRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[15]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1401,7 +1879,7 @@ func (x *TournamentStartRoundCountdownRequest) String() string {
 func (*TournamentStartRoundCountdownRequest) ProtoMessage() {}
 
 func (x *TournamentStartRoundCountdownRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[15]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1414,7 +1892,7 @@ func (x *TournamentStartRoundCountdownRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use TournamentStartRoundCountdownRequest.ProtoReflect.Descriptor instead.
 func (*TournamentStartRoundCountdownRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{15}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TournamentStartRoundCountdownRequest) GetId() string {
@@ -1457,7 +1935,7 @@ type TournamentResponse struct {
 
 func (x *TournamentResponse) Reset() {
 	*x = TournamentResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[16]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1469,7 +1947,7 @@ func (x *TournamentResponse) String() string {
 func (*TournamentResponse) ProtoMessage() {}
 
 func (x *TournamentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[16]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1482,7 +1960,7 @@ func (x *TournamentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentResponse.ProtoReflect.Descriptor instead.
 func (*TournamentResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{16}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *TournamentResponse) GetWarnings() []string {
@@ -1505,7 +1983,7 @@ type SingleRoundControlsResponse struct {
 
 func (x *SingleRoundControlsResponse) Reset() {
 	*x = SingleRoundControlsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[17]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1517,7 +1995,7 @@ func (x *SingleRoundControlsResponse) String() string {
 func (*SingleRoundControlsResponse) ProtoMessage() {}
 
 func (x *SingleRoundControlsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[17]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1530,7 +2008,7 @@ func (x *SingleRoundControlsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SingleRoundControlsResponse.ProtoReflect.Descriptor instead.
 func (*SingleRoundControlsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{17}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SingleRoundControlsResponse) GetPaired() bool {
@@ -1557,7 +2035,7 @@ type NewTournamentResponse struct {
 
 func (x *NewTournamentResponse) Reset() {
 	*x = NewTournamentResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[18]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1569,7 +2047,7 @@ func (x *NewTournamentResponse) String() string {
 func (*NewTournamentResponse) ProtoMessage() {}
 
 func (x *NewTournamentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[18]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1582,7 +2060,7 @@ func (x *NewTournamentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewTournamentResponse.ProtoReflect.Descriptor instead.
 func (*NewTournamentResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{18}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *NewTournamentResponse) GetId() string {
@@ -1610,7 +2088,7 @@ type GetTournamentMetadataRequest struct {
 
 func (x *GetTournamentMetadataRequest) Reset() {
 	*x = GetTournamentMetadataRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[19]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +2100,7 @@ func (x *GetTournamentMetadataRequest) String() string {
 func (*GetTournamentMetadataRequest) ProtoMessage() {}
 
 func (x *GetTournamentMetadataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[19]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +2113,7 @@ func (x *GetTournamentMetadataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTournamentMetadataRequest.ProtoReflect.Descriptor instead.
 func (*GetTournamentMetadataRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{19}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetTournamentMetadataRequest) GetId() string {
@@ -1661,7 +2139,7 @@ type GetTournamentRequest struct {
 
 func (x *GetTournamentRequest) Reset() {
 	*x = GetTournamentRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[20]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1673,7 +2151,7 @@ func (x *GetTournamentRequest) String() string {
 func (*GetTournamentRequest) ProtoMessage() {}
 
 func (x *GetTournamentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[20]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1686,7 +2164,7 @@ func (x *GetTournamentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTournamentRequest.ProtoReflect.Descriptor instead.
 func (*GetTournamentRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{20}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetTournamentRequest) GetId() string {
@@ -1705,7 +2183,7 @@ type FinishTournamentRequest struct {
 
 func (x *FinishTournamentRequest) Reset() {
 	*x = FinishTournamentRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[21]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1717,7 +2195,7 @@ func (x *FinishTournamentRequest) String() string {
 func (*FinishTournamentRequest) ProtoMessage() {}
 
 func (x *FinishTournamentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[21]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1730,7 +2208,7 @@ func (x *FinishTournamentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishTournamentRequest.ProtoReflect.Descriptor instead.
 func (*FinishTournamentRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{21}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *FinishTournamentRequest) GetId() string {
@@ -1749,7 +2227,7 @@ type UnfinishTournamentRequest struct {
 
 func (x *UnfinishTournamentRequest) Reset() {
 	*x = UnfinishTournamentRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[22]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1761,7 +2239,7 @@ func (x *UnfinishTournamentRequest) String() string {
 func (*UnfinishTournamentRequest) ProtoMessage() {}
 
 func (x *UnfinishTournamentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[22]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1774,7 +2252,7 @@ func (x *UnfinishTournamentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnfinishTournamentRequest.ProtoReflect.Descriptor instead.
 func (*UnfinishTournamentRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{22}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *UnfinishTournamentRequest) GetId() string {
@@ -1796,7 +2274,7 @@ type TournamentMetadataResponse struct {
 
 func (x *TournamentMetadataResponse) Reset() {
 	*x = TournamentMetadataResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[23]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1808,7 +2286,7 @@ func (x *TournamentMetadataResponse) String() string {
 func (*TournamentMetadataResponse) ProtoMessage() {}
 
 func (x *TournamentMetadataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[23]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1821,7 +2299,7 @@ func (x *TournamentMetadataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentMetadataResponse.ProtoReflect.Descriptor instead.
 func (*TournamentMetadataResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{23}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *TournamentMetadataResponse) GetMetadata() *TournamentMetadata {
@@ -1850,7 +2328,7 @@ type RecentGamesRequest struct {
 
 func (x *RecentGamesRequest) Reset() {
 	*x = RecentGamesRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[24]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1862,7 +2340,7 @@ func (x *RecentGamesRequest) String() string {
 func (*RecentGamesRequest) ProtoMessage() {}
 
 func (x *RecentGamesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[24]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1875,7 +2353,7 @@ func (x *RecentGamesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentGamesRequest.ProtoReflect.Descriptor instead.
 func (*RecentGamesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{24}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RecentGamesRequest) GetId() string {
@@ -1908,7 +2386,7 @@ type RecentGamesResponse struct {
 
 func (x *RecentGamesResponse) Reset() {
 	*x = RecentGamesResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[25]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1920,7 +2398,7 @@ func (x *RecentGamesResponse) String() string {
 func (*RecentGamesResponse) ProtoMessage() {}
 
 func (x *RecentGamesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[25]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1933,7 +2411,7 @@ func (x *RecentGamesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentGamesResponse.ProtoReflect.Descriptor instead.
 func (*RecentGamesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{25}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *RecentGamesResponse) GetGames() []*ipc.TournamentGameEndedEvent {
@@ -1952,7 +2430,7 @@ type UnstartTournamentRequest struct {
 
 func (x *UnstartTournamentRequest) Reset() {
 	*x = UnstartTournamentRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[26]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1964,7 +2442,7 @@ func (x *UnstartTournamentRequest) String() string {
 func (*UnstartTournamentRequest) ProtoMessage() {}
 
 func (x *UnstartTournamentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[26]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1977,7 +2455,7 @@ func (x *UnstartTournamentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnstartTournamentRequest.ProtoReflect.Descriptor instead.
 func (*UnstartTournamentRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{26}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *UnstartTournamentRequest) GetId() string {
@@ -1996,7 +2474,7 @@ type UncheckAllInRequest struct {
 
 func (x *UncheckAllInRequest) Reset() {
 	*x = UncheckAllInRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[27]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2008,7 +2486,7 @@ func (x *UncheckAllInRequest) String() string {
 func (*UncheckAllInRequest) ProtoMessage() {}
 
 func (x *UncheckAllInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[27]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2021,7 +2499,7 @@ func (x *UncheckAllInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UncheckAllInRequest.ProtoReflect.Descriptor instead.
 func (*UncheckAllInRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{27}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UncheckAllInRequest) GetId() string {
@@ -2040,7 +2518,7 @@ type RemoveAllPlayersNotCheckedInRequest struct {
 
 func (x *RemoveAllPlayersNotCheckedInRequest) Reset() {
 	*x = RemoveAllPlayersNotCheckedInRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[28]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2052,7 +2530,7 @@ func (x *RemoveAllPlayersNotCheckedInRequest) String() string {
 func (*RemoveAllPlayersNotCheckedInRequest) ProtoMessage() {}
 
 func (x *RemoveAllPlayersNotCheckedInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[28]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2065,7 +2543,7 @@ func (x *RemoveAllPlayersNotCheckedInRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use RemoveAllPlayersNotCheckedInRequest.ProtoReflect.Descriptor instead.
 func (*RemoveAllPlayersNotCheckedInRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{28}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RemoveAllPlayersNotCheckedInRequest) GetId() string {
@@ -2085,7 +2563,7 @@ type CheckinRequest struct {
 
 func (x *CheckinRequest) Reset() {
 	*x = CheckinRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[29]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2097,7 +2575,7 @@ func (x *CheckinRequest) String() string {
 func (*CheckinRequest) ProtoMessage() {}
 
 func (x *CheckinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[29]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2110,7 +2588,7 @@ func (x *CheckinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckinRequest.ProtoReflect.Descriptor instead.
 func (*CheckinRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{29}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *CheckinRequest) GetId() string {
@@ -2138,7 +2616,7 @@ type RegisterRequest struct {
 
 func (x *RegisterRequest) Reset() {
 	*x = RegisterRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[30]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2150,7 +2628,7 @@ func (x *RegisterRequest) String() string {
 func (*RegisterRequest) ProtoMessage() {}
 
 func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[30]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2163,7 +2641,7 @@ func (x *RegisterRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRequest.ProtoReflect.Descriptor instead.
 func (*RegisterRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{30}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RegisterRequest) GetId() string {
@@ -2196,7 +2674,7 @@ type OpenRegistrationRequest struct {
 
 func (x *OpenRegistrationRequest) Reset() {
 	*x = OpenRegistrationRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[31]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2208,7 +2686,7 @@ func (x *OpenRegistrationRequest) String() string {
 func (*OpenRegistrationRequest) ProtoMessage() {}
 
 func (x *OpenRegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[31]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2221,7 +2699,7 @@ func (x *OpenRegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenRegistrationRequest.ProtoReflect.Descriptor instead.
 func (*OpenRegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{31}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *OpenRegistrationRequest) GetId() string {
@@ -2240,7 +2718,7 @@ type CloseRegistrationRequest struct {
 
 func (x *CloseRegistrationRequest) Reset() {
 	*x = CloseRegistrationRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[32]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2252,7 +2730,7 @@ func (x *CloseRegistrationRequest) String() string {
 func (*CloseRegistrationRequest) ProtoMessage() {}
 
 func (x *CloseRegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[32]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2265,7 +2743,7 @@ func (x *CloseRegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseRegistrationRequest.ProtoReflect.Descriptor instead.
 func (*CloseRegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{32}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CloseRegistrationRequest) GetId() string {
@@ -2284,7 +2762,7 @@ type OpenCheckinsRequest struct {
 
 func (x *OpenCheckinsRequest) Reset() {
 	*x = OpenCheckinsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[33]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2296,7 +2774,7 @@ func (x *OpenCheckinsRequest) String() string {
 func (*OpenCheckinsRequest) ProtoMessage() {}
 
 func (x *OpenCheckinsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[33]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2309,7 +2787,7 @@ func (x *OpenCheckinsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenCheckinsRequest.ProtoReflect.Descriptor instead.
 func (*OpenCheckinsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{33}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *OpenCheckinsRequest) GetId() string {
@@ -2329,7 +2807,7 @@ type CloseCheckinsRequest struct {
 
 func (x *CloseCheckinsRequest) Reset() {
 	*x = CloseCheckinsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[34]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2341,7 +2819,7 @@ func (x *CloseCheckinsRequest) String() string {
 func (*CloseCheckinsRequest) ProtoMessage() {}
 
 func (x *CloseCheckinsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[34]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2354,7 +2832,7 @@ func (x *CloseCheckinsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseCheckinsRequest.ProtoReflect.Descriptor instead.
 func (*CloseCheckinsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{34}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CloseCheckinsRequest) GetId() string {
@@ -2383,7 +2861,7 @@ type TournamentScorecardRequest struct {
 
 func (x *TournamentScorecardRequest) Reset() {
 	*x = TournamentScorecardRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[35]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2395,7 +2873,7 @@ func (x *TournamentScorecardRequest) String() string {
 func (*TournamentScorecardRequest) ProtoMessage() {}
 
 func (x *TournamentScorecardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[35]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2408,7 +2886,7 @@ func (x *TournamentScorecardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentScorecardRequest.ProtoReflect.Descriptor instead.
 func (*TournamentScorecardRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{35}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TournamentScorecardRequest) GetId() string {
@@ -2448,7 +2926,7 @@ type TournamentScorecardResponse struct {
 
 func (x *TournamentScorecardResponse) Reset() {
 	*x = TournamentScorecardResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[36]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2460,7 +2938,7 @@ func (x *TournamentScorecardResponse) String() string {
 func (*TournamentScorecardResponse) ProtoMessage() {}
 
 func (x *TournamentScorecardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[36]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2473,7 +2951,7 @@ func (x *TournamentScorecardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TournamentScorecardResponse.ProtoReflect.Descriptor instead.
 func (*TournamentScorecardResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{36}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *TournamentScorecardResponse) GetPdfZip() []byte {
@@ -2491,7 +2969,7 @@ type GetRecentAndUpcomingTournamentsRequest struct {
 
 func (x *GetRecentAndUpcomingTournamentsRequest) Reset() {
 	*x = GetRecentAndUpcomingTournamentsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[37]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2503,7 +2981,7 @@ func (x *GetRecentAndUpcomingTournamentsRequest) String() string {
 func (*GetRecentAndUpcomingTournamentsRequest) ProtoMessage() {}
 
 func (x *GetRecentAndUpcomingTournamentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[37]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2516,7 +2994,7 @@ func (x *GetRecentAndUpcomingTournamentsRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use GetRecentAndUpcomingTournamentsRequest.ProtoReflect.Descriptor instead.
 func (*GetRecentAndUpcomingTournamentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{37}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{42}
 }
 
 type GetRecentAndUpcomingTournamentsResponse struct {
@@ -2528,7 +3006,7 @@ type GetRecentAndUpcomingTournamentsResponse struct {
 
 func (x *GetRecentAndUpcomingTournamentsResponse) Reset() {
 	*x = GetRecentAndUpcomingTournamentsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[38]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2540,7 +3018,7 @@ func (x *GetRecentAndUpcomingTournamentsResponse) String() string {
 func (*GetRecentAndUpcomingTournamentsResponse) ProtoMessage() {}
 
 func (x *GetRecentAndUpcomingTournamentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[38]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2553,7 +3031,7 @@ func (x *GetRecentAndUpcomingTournamentsResponse) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use GetRecentAndUpcomingTournamentsResponse.ProtoReflect.Descriptor instead.
 func (*GetRecentAndUpcomingTournamentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{38}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetRecentAndUpcomingTournamentsResponse) GetTournaments() []*TournamentMetadata {
@@ -2573,7 +3051,7 @@ type GetPastTournamentsRequest struct {
 
 func (x *GetPastTournamentsRequest) Reset() {
 	*x = GetPastTournamentsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[39]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2585,7 +3063,7 @@ func (x *GetPastTournamentsRequest) String() string {
 func (*GetPastTournamentsRequest) ProtoMessage() {}
 
 func (x *GetPastTournamentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[39]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2598,7 +3076,7 @@ func (x *GetPastTournamentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPastTournamentsRequest.ProtoReflect.Descriptor instead.
 func (*GetPastTournamentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{39}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetPastTournamentsRequest) GetLimit() int32 {
@@ -2617,7 +3095,7 @@ type GetPastTournamentsResponse struct {
 
 func (x *GetPastTournamentsResponse) Reset() {
 	*x = GetPastTournamentsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[40]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2629,7 +3107,7 @@ func (x *GetPastTournamentsResponse) String() string {
 func (*GetPastTournamentsResponse) ProtoMessage() {}
 
 func (x *GetPastTournamentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[40]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2642,7 +3120,7 @@ func (x *GetPastTournamentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPastTournamentsResponse.ProtoReflect.Descriptor instead.
 func (*GetPastTournamentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{40}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetPastTournamentsResponse) GetTournaments() []*TournamentMetadata {
@@ -2664,7 +3142,7 @@ type GetMyTournamentsRequest struct {
 
 func (x *GetMyTournamentsRequest) Reset() {
 	*x = GetMyTournamentsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[41]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2676,7 +3154,7 @@ func (x *GetMyTournamentsRequest) String() string {
 func (*GetMyTournamentsRequest) ProtoMessage() {}
 
 func (x *GetMyTournamentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[41]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2689,7 +3167,7 @@ func (x *GetMyTournamentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyTournamentsRequest.ProtoReflect.Descriptor instead.
 func (*GetMyTournamentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{41}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GetMyTournamentsRequest) GetUsername() string {
@@ -2708,7 +3186,7 @@ type GetMyTournamentsResponse struct {
 
 func (x *GetMyTournamentsResponse) Reset() {
 	*x = GetMyTournamentsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[42]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2720,7 +3198,7 @@ func (x *GetMyTournamentsResponse) String() string {
 func (*GetMyTournamentsResponse) ProtoMessage() {}
 
 func (x *GetMyTournamentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[42]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2733,7 +3211,7 @@ func (x *GetMyTournamentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMyTournamentsResponse.ProtoReflect.Descriptor instead.
 func (*GetMyTournamentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{42}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *GetMyTournamentsResponse) GetTournaments() []*TournamentMetadata {
@@ -2755,7 +3233,7 @@ type GetEnteredTournamentsRequest struct {
 
 func (x *GetEnteredTournamentsRequest) Reset() {
 	*x = GetEnteredTournamentsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[43]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2767,7 +3245,7 @@ func (x *GetEnteredTournamentsRequest) String() string {
 func (*GetEnteredTournamentsRequest) ProtoMessage() {}
 
 func (x *GetEnteredTournamentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[43]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2780,7 +3258,7 @@ func (x *GetEnteredTournamentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnteredTournamentsRequest.ProtoReflect.Descriptor instead.
 func (*GetEnteredTournamentsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{43}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *GetEnteredTournamentsRequest) GetUsername() string {
@@ -2811,7 +3289,7 @@ type EnteredTournament struct {
 
 func (x *EnteredTournament) Reset() {
 	*x = EnteredTournament{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[44]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2823,7 +3301,7 @@ func (x *EnteredTournament) String() string {
 func (*EnteredTournament) ProtoMessage() {}
 
 func (x *EnteredTournament) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[44]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2836,7 +3314,7 @@ func (x *EnteredTournament) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnteredTournament.ProtoReflect.Descriptor instead.
 func (*EnteredTournament) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{44}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *EnteredTournament) GetId() string {
@@ -2904,7 +3382,7 @@ type GetEnteredTournamentsResponse struct {
 
 func (x *GetEnteredTournamentsResponse) Reset() {
 	*x = GetEnteredTournamentsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[45]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2916,7 +3394,7 @@ func (x *GetEnteredTournamentsResponse) String() string {
 func (*GetEnteredTournamentsResponse) ProtoMessage() {}
 
 func (x *GetEnteredTournamentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[45]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2929,7 +3407,7 @@ func (x *GetEnteredTournamentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEnteredTournamentsResponse.ProtoReflect.Descriptor instead.
 func (*GetEnteredTournamentsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{45}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetEnteredTournamentsResponse) GetTournaments() []*EnteredTournament {
@@ -2958,7 +3436,7 @@ type PreviewPairingsRequest struct {
 
 func (x *PreviewPairingsRequest) Reset() {
 	*x = PreviewPairingsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[46]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2970,7 +3448,7 @@ func (x *PreviewPairingsRequest) String() string {
 func (*PreviewPairingsRequest) ProtoMessage() {}
 
 func (x *PreviewPairingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[46]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2983,7 +3461,7 @@ func (x *PreviewPairingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewPairingsRequest.ProtoReflect.Descriptor instead.
 func (*PreviewPairingsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{46}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *PreviewPairingsRequest) GetId() string {
@@ -3040,7 +3518,7 @@ type PreviewPlayer struct {
 
 func (x *PreviewPlayer) Reset() {
 	*x = PreviewPlayer{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[47]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3052,7 +3530,7 @@ func (x *PreviewPlayer) String() string {
 func (*PreviewPlayer) ProtoMessage() {}
 
 func (x *PreviewPlayer) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[47]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3065,7 +3543,7 @@ func (x *PreviewPlayer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewPlayer.ProtoReflect.Descriptor instead.
 func (*PreviewPlayer) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{47}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *PreviewPlayer) GetName() string {
@@ -3107,7 +3585,7 @@ type PreviewGame struct {
 
 func (x *PreviewGame) Reset() {
 	*x = PreviewGame{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[48]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3119,7 +3597,7 @@ func (x *PreviewGame) String() string {
 func (*PreviewGame) ProtoMessage() {}
 
 func (x *PreviewGame) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[48]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3132,7 +3610,7 @@ func (x *PreviewGame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewGame.ProtoReflect.Descriptor instead.
 func (*PreviewGame) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{48}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *PreviewGame) GetFirst() int32 {
@@ -3159,7 +3637,7 @@ type PreviewRound struct {
 
 func (x *PreviewRound) Reset() {
 	*x = PreviewRound{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[49]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3171,7 +3649,7 @@ func (x *PreviewRound) String() string {
 func (*PreviewRound) ProtoMessage() {}
 
 func (x *PreviewRound) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[49]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3184,7 +3662,7 @@ func (x *PreviewRound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRound.ProtoReflect.Descriptor instead.
 func (*PreviewRound) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{49}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *PreviewRound) GetGames() []*PreviewGame {
@@ -3220,7 +3698,7 @@ type PreviewPlayerStats struct {
 
 func (x *PreviewPlayerStats) Reset() {
 	*x = PreviewPlayerStats{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[50]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3232,7 +3710,7 @@ func (x *PreviewPlayerStats) String() string {
 func (*PreviewPlayerStats) ProtoMessage() {}
 
 func (x *PreviewPlayerStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[50]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3245,7 +3723,7 @@ func (x *PreviewPlayerStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewPlayerStats.ProtoReflect.Descriptor instead.
 func (*PreviewPlayerStats) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{50}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *PreviewPlayerStats) GetFirsts() int32 {
@@ -3341,7 +3819,7 @@ type SchemePreview struct {
 
 func (x *SchemePreview) Reset() {
 	*x = SchemePreview{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[51]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3353,7 +3831,7 @@ func (x *SchemePreview) String() string {
 func (*SchemePreview) ProtoMessage() {}
 
 func (x *SchemePreview) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[51]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3366,7 +3844,7 @@ func (x *SchemePreview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SchemePreview.ProtoReflect.Descriptor instead.
 func (*SchemePreview) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{51}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SchemePreview) GetPairingMethod() ipc.PairingMethod {
@@ -3515,7 +3993,7 @@ type RoundsAlternative struct {
 
 func (x *RoundsAlternative) Reset() {
 	*x = RoundsAlternative{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[52]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3527,7 +4005,7 @@ func (x *RoundsAlternative) String() string {
 func (*RoundsAlternative) ProtoMessage() {}
 
 func (x *RoundsAlternative) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[52]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3540,7 +4018,7 @@ func (x *RoundsAlternative) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoundsAlternative.ProtoReflect.Descriptor instead.
 func (*RoundsAlternative) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{52}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *RoundsAlternative) GetRounds() int32 {
@@ -3584,7 +4062,7 @@ type PreviewPairingsResponse struct {
 
 func (x *PreviewPairingsResponse) Reset() {
 	*x = PreviewPairingsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[53]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3596,7 +4074,7 @@ func (x *PreviewPairingsResponse) String() string {
 func (*PreviewPairingsResponse) ProtoMessage() {}
 
 func (x *PreviewPairingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[53]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3609,7 +4087,7 @@ func (x *PreviewPairingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewPairingsResponse.ProtoReflect.Descriptor instead.
 func (*PreviewPairingsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{53}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *PreviewPairingsResponse) GetPlayers() []*PreviewPlayer {
@@ -3661,7 +4139,7 @@ type RunCopRequest struct {
 
 func (x *RunCopRequest) Reset() {
 	*x = RunCopRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[54]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3673,7 +4151,7 @@ func (x *RunCopRequest) String() string {
 func (*RunCopRequest) ProtoMessage() {}
 
 func (x *RunCopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[54]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3686,7 +4164,7 @@ func (x *RunCopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunCopRequest.ProtoReflect.Descriptor instead.
 func (*RunCopRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{54}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *RunCopRequest) GetId() string {
@@ -3791,7 +4269,7 @@ type ExportTournamentRequest struct {
 
 func (x *ExportTournamentRequest) Reset() {
 	*x = ExportTournamentRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[55]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3803,7 +4281,7 @@ func (x *ExportTournamentRequest) String() string {
 func (*ExportTournamentRequest) ProtoMessage() {}
 
 func (x *ExportTournamentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[55]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3816,7 +4294,7 @@ func (x *ExportTournamentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportTournamentRequest.ProtoReflect.Descriptor instead.
 func (*ExportTournamentRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{55}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ExportTournamentRequest) GetId() string {
@@ -3849,7 +4327,7 @@ type ExportTournamentResponse struct {
 
 func (x *ExportTournamentResponse) Reset() {
 	*x = ExportTournamentResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[56]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3861,7 +4339,7 @@ func (x *ExportTournamentResponse) String() string {
 func (*ExportTournamentResponse) ProtoMessage() {}
 
 func (x *ExportTournamentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[56]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3874,7 +4352,7 @@ func (x *ExportTournamentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportTournamentResponse.ProtoReflect.Descriptor instead.
 func (*ExportTournamentResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{56}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ExportTournamentResponse) GetExported() string {
@@ -3897,7 +4375,7 @@ type NewClubSessionRequest struct {
 
 func (x *NewClubSessionRequest) Reset() {
 	*x = NewClubSessionRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[57]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3909,7 +4387,7 @@ func (x *NewClubSessionRequest) String() string {
 func (*NewClubSessionRequest) ProtoMessage() {}
 
 func (x *NewClubSessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[57]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3922,7 +4400,7 @@ func (x *NewClubSessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NewClubSessionRequest.ProtoReflect.Descriptor instead.
 func (*NewClubSessionRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{57}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *NewClubSessionRequest) GetDate() *timestamppb.Timestamp {
@@ -3953,7 +4431,7 @@ type ClubSessionResponse struct {
 
 func (x *ClubSessionResponse) Reset() {
 	*x = ClubSessionResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[58]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3965,7 +4443,7 @@ func (x *ClubSessionResponse) String() string {
 func (*ClubSessionResponse) ProtoMessage() {}
 
 func (x *ClubSessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[58]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3978,7 +4456,7 @@ func (x *ClubSessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClubSessionResponse.ProtoReflect.Descriptor instead.
 func (*ClubSessionResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{58}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ClubSessionResponse) GetTournamentId() string {
@@ -4007,7 +4485,7 @@ type RecentClubSessionsRequest struct {
 
 func (x *RecentClubSessionsRequest) Reset() {
 	*x = RecentClubSessionsRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[59]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4019,7 +4497,7 @@ func (x *RecentClubSessionsRequest) String() string {
 func (*RecentClubSessionsRequest) ProtoMessage() {}
 
 func (x *RecentClubSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[59]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4032,7 +4510,7 @@ func (x *RecentClubSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecentClubSessionsRequest.ProtoReflect.Descriptor instead.
 func (*RecentClubSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{59}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *RecentClubSessionsRequest) GetId() string {
@@ -4065,7 +4543,7 @@ type ClubSessionsResponse struct {
 
 func (x *ClubSessionsResponse) Reset() {
 	*x = ClubSessionsResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[60]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4077,7 +4555,7 @@ func (x *ClubSessionsResponse) String() string {
 func (*ClubSessionsResponse) ProtoMessage() {}
 
 func (x *ClubSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[60]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4090,7 +4568,7 @@ func (x *ClubSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClubSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ClubSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{60}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ClubSessionsResponse) GetSessions() []*ClubSessionResponse {
@@ -4109,7 +4587,7 @@ type InitializeMonitoringKeysRequest struct {
 
 func (x *InitializeMonitoringKeysRequest) Reset() {
 	*x = InitializeMonitoringKeysRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[61]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4121,7 +4599,7 @@ func (x *InitializeMonitoringKeysRequest) String() string {
 func (*InitializeMonitoringKeysRequest) ProtoMessage() {}
 
 func (x *InitializeMonitoringKeysRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[61]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4134,7 +4612,7 @@ func (x *InitializeMonitoringKeysRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InitializeMonitoringKeysRequest.ProtoReflect.Descriptor instead.
 func (*InitializeMonitoringKeysRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{61}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *InitializeMonitoringKeysRequest) GetTournamentId() string {
@@ -4154,7 +4632,7 @@ type RequestMonitoringStreamRequest struct {
 
 func (x *RequestMonitoringStreamRequest) Reset() {
 	*x = RequestMonitoringStreamRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[62]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4166,7 +4644,7 @@ func (x *RequestMonitoringStreamRequest) String() string {
 func (*RequestMonitoringStreamRequest) ProtoMessage() {}
 
 func (x *RequestMonitoringStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[62]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4179,7 +4657,7 @@ func (x *RequestMonitoringStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestMonitoringStreamRequest.ProtoReflect.Descriptor instead.
 func (*RequestMonitoringStreamRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{62}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *RequestMonitoringStreamRequest) GetTournamentId() string {
@@ -4207,7 +4685,7 @@ type ResetMonitoringStreamRequest struct {
 
 func (x *ResetMonitoringStreamRequest) Reset() {
 	*x = ResetMonitoringStreamRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[63]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4219,7 +4697,7 @@ func (x *ResetMonitoringStreamRequest) String() string {
 func (*ResetMonitoringStreamRequest) ProtoMessage() {}
 
 func (x *ResetMonitoringStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[63]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4232,7 +4710,7 @@ func (x *ResetMonitoringStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResetMonitoringStreamRequest.ProtoReflect.Descriptor instead.
 func (*ResetMonitoringStreamRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{63}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ResetMonitoringStreamRequest) GetTournamentId() string {
@@ -4265,7 +4743,7 @@ type GetTournamentMonitoringRequest struct {
 
 func (x *GetTournamentMonitoringRequest) Reset() {
 	*x = GetTournamentMonitoringRequest{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[64]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4277,7 +4755,7 @@ func (x *GetTournamentMonitoringRequest) String() string {
 func (*GetTournamentMonitoringRequest) ProtoMessage() {}
 
 func (x *GetTournamentMonitoringRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[64]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4290,7 +4768,7 @@ func (x *GetTournamentMonitoringRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTournamentMonitoringRequest.ProtoReflect.Descriptor instead.
 func (*GetTournamentMonitoringRequest) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{64}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GetTournamentMonitoringRequest) GetTournamentId() string {
@@ -4309,7 +4787,7 @@ type GetTournamentMonitoringResponse struct {
 
 func (x *GetTournamentMonitoringResponse) Reset() {
 	*x = GetTournamentMonitoringResponse{}
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[65]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4321,7 +4799,7 @@ func (x *GetTournamentMonitoringResponse) String() string {
 func (*GetTournamentMonitoringResponse) ProtoMessage() {}
 
 func (x *GetTournamentMonitoringResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[65]
+	mi := &file_proto_tournament_service_tournament_service_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4334,7 +4812,7 @@ func (x *GetTournamentMonitoringResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTournamentMonitoringResponse.ProtoReflect.Descriptor instead.
 func (*GetTournamentMonitoringResponse) Descriptor() ([]byte, []int) {
-	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{65}
+	return file_proto_tournament_service_tournament_service_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *GetTournamentMonitoringResponse) GetParticipants() []*ipc.MonitoringData {
@@ -4436,7 +4914,53 @@ const file_proto_tournament_service_tournament_service_proto_rawDesc = "" +
 	"\a_ratingB\v\n" +
 	"\t_new_nameB\a\n" +
 	"\x05_team\"\x14\n" +
-	"\x12EditPlayerResponse\"\x91\x01\n" +
+	"\x12EditPlayerResponse\"\xa1\x02\n" +
+	"\x13SyncEntrantsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12\x1b\n" +
+	"\tlist_urls\x18\x03 \x03(\tR\blistUrls\x12a\n" +
+	"\x0edivision_names\x18\x04 \x03(\v2:.tournament_service.SyncEntrantsRequest.DivisionNamesEntryR\rdivisionNames\x12 \n" +
+	"\vfingerprint\x18\x05 \x01(\tR\vfingerprint\x1a@\n" +
+	"\x12DivisionNamesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"n\n" +
+	"\fEntrantsList\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1a\n" +
+	"\bselected\x18\x03 \x01(\bR\bselected\x12\x1a\n" +
+	"\bentrants\x18\x04 \x01(\x05R\bentrants\"h\n" +
+	"\x0eSyncedDivision\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x1a\n" +
+	"\bentrants\x18\x04 \x01(\x05R\bentrants\"\x98\x01\n" +
+	"\fSyncedPlayer\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
+	"\bdivision\x18\x02 \x01(\tR\bdivision\x12\x16\n" +
+	"\x06rating\x18\x03 \x01(\x05R\x06rating\x12!\n" +
+	"\fold_division\x18\x04 \x01(\tR\voldDivision\x12\x1d\n" +
+	"\n" +
+	"old_rating\x18\x05 \x01(\x05R\toldRating\"\xc8\x06\n" +
+	"\x14SyncEntrantsResponse\x12\x18\n" +
+	"\aapplied\x18\x01 \x01(\bR\aapplied\x12 \n" +
+	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\x12\x1d\n" +
+	"\n" +
+	"event_name\x18\x04 \x01(\tR\teventName\x126\n" +
+	"\x05lists\x18\x05 \x03(\v2 .tournament_service.EntrantsListR\x05lists\x12@\n" +
+	"\tdivisions\x18\x06 \x03(\v2\".tournament_service.SyncedDivisionR\tdivisions\x12+\n" +
+	"\x11divisions_created\x18\a \x03(\tR\x10divisionsCreated\x12+\n" +
+	"\x11divisions_deleted\x18\b \x03(\tR\x10divisionsDeleted\x12E\n" +
+	"\rplayers_added\x18\t \x03(\v2 .tournament_service.SyncedPlayerR\fplayersAdded\x12E\n" +
+	"\rplayers_moved\x18\n" +
+	" \x03(\v2 .tournament_service.SyncedPlayerR\fplayersMoved\x12I\n" +
+	"\x0fplayers_removed\x18\v \x03(\v2 .tournament_service.SyncedPlayerR\x0eplayersRemoved\x12I\n" +
+	"\x0fratings_changed\x18\f \x03(\v2 .tournament_service.SyncedPlayerR\x0eratingsChanged\x12-\n" +
+	"\x12divisions_repaired\x18\r \x03(\tR\x11divisionsRepaired\x12C\n" +
+	"\fplayers_kept\x18\x0e \x03(\v2 .tournament_service.SyncedPlayerR\vplayersKept\x12\x14\n" +
+	"\x05notes\x18\x0f \x03(\tR\x05notes\x12;\n" +
+	"\vlast_synced\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastSynced\"\x91\x01\n" +
 	"\x19TournamentPairingsRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bdivision\x18\x02 \x01(\tR\bdivision\x12H\n" +
@@ -4662,7 +5186,7 @@ const file_proto_tournament_service_tournament_service_proto_rawDesc = "" +
 	"\rPlannerIntent\x12\x16\n" +
 	"\x12PLANNER_FAIR_START\x10\x00\x12\x17\n" +
 	"\x13PLANNER_WHOLE_EVENT\x10\x01\x12\x15\n" +
-	"\x11PLANNER_TWO_TEAMS\x10\x022\x98&\n" +
+	"\x11PLANNER_TWO_TEAMS\x10\x022\xfb&\n" +
 	"\x11TournamentService\x12d\n" +
 	"\rNewTournament\x12(.tournament_service.NewTournamentRequest\x1a).tournament_service.NewTournamentResponse\x12~\n" +
 	"\x15GetTournamentMetadata\x120.tournament_service.GetTournamentMetadataRequest\x1a..tournament_service.TournamentMetadataResponse\"\x03\x90\x02\x01\x12\\\n" +
@@ -4685,7 +5209,8 @@ const file_proto_tournament_service_tournament_service_proto_rawDesc = "" +
 	"\n" +
 	"MovePlayer\x12%.tournament_service.MovePlayerRequest\x1a&.tournament_service.TournamentResponse\x12[\n" +
 	"\n" +
-	"EditPlayer\x12%.tournament_service.EditPlayerRequest\x1a&.tournament_service.EditPlayerResponse\x12c\n" +
+	"EditPlayer\x12%.tournament_service.EditPlayerRequest\x1a&.tournament_service.EditPlayerResponse\x12a\n" +
+	"\fSyncEntrants\x12'.tournament_service.SyncEntrantsRequest\x1a(.tournament_service.SyncEntrantsResponse\x12c\n" +
 	"\n" +
 	"SetPairing\x12-.tournament_service.TournamentPairingsRequest\x1a&.tournament_service.TournamentResponse\x12h\n" +
 	"\tSetResult\x123.tournament_service.TournamentResultOverrideRequest\x1a&.tournament_service.TournamentResponse\x12w\n" +
@@ -4729,7 +5254,7 @@ func file_proto_tournament_service_tournament_service_proto_rawDescGZIP() []byte
 }
 
 var file_proto_tournament_service_tournament_service_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_proto_tournament_service_tournament_service_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_proto_tournament_service_tournament_service_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
 var file_proto_tournament_service_tournament_service_proto_goTypes = []any{
 	(TType)(0),                                      // 0: tournament_service.TType
 	(PlannerIntent)(0),                              // 1: tournament_service.PlannerIntent
@@ -4746,209 +5271,226 @@ var file_proto_tournament_service_tournament_service_proto_goTypes = []any{
 	(*MovePlayerRequest)(nil),                       // 12: tournament_service.MovePlayerRequest
 	(*EditPlayerRequest)(nil),                       // 13: tournament_service.EditPlayerRequest
 	(*EditPlayerResponse)(nil),                      // 14: tournament_service.EditPlayerResponse
-	(*TournamentPairingsRequest)(nil),               // 15: tournament_service.TournamentPairingsRequest
-	(*TournamentResultOverrideRequest)(nil),         // 16: tournament_service.TournamentResultOverrideRequest
-	(*TournamentStartRoundCountdownRequest)(nil),    // 17: tournament_service.TournamentStartRoundCountdownRequest
-	(*TournamentResponse)(nil),                      // 18: tournament_service.TournamentResponse
-	(*SingleRoundControlsResponse)(nil),             // 19: tournament_service.SingleRoundControlsResponse
-	(*NewTournamentResponse)(nil),                   // 20: tournament_service.NewTournamentResponse
-	(*GetTournamentMetadataRequest)(nil),            // 21: tournament_service.GetTournamentMetadataRequest
-	(*GetTournamentRequest)(nil),                    // 22: tournament_service.GetTournamentRequest
-	(*FinishTournamentRequest)(nil),                 // 23: tournament_service.FinishTournamentRequest
-	(*UnfinishTournamentRequest)(nil),               // 24: tournament_service.UnfinishTournamentRequest
-	(*TournamentMetadataResponse)(nil),              // 25: tournament_service.TournamentMetadataResponse
-	(*RecentGamesRequest)(nil),                      // 26: tournament_service.RecentGamesRequest
-	(*RecentGamesResponse)(nil),                     // 27: tournament_service.RecentGamesResponse
-	(*UnstartTournamentRequest)(nil),                // 28: tournament_service.UnstartTournamentRequest
-	(*UncheckAllInRequest)(nil),                     // 29: tournament_service.UncheckAllInRequest
-	(*RemoveAllPlayersNotCheckedInRequest)(nil),     // 30: tournament_service.RemoveAllPlayersNotCheckedInRequest
-	(*CheckinRequest)(nil),                          // 31: tournament_service.CheckinRequest
-	(*RegisterRequest)(nil),                         // 32: tournament_service.RegisterRequest
-	(*OpenRegistrationRequest)(nil),                 // 33: tournament_service.OpenRegistrationRequest
-	(*CloseRegistrationRequest)(nil),                // 34: tournament_service.CloseRegistrationRequest
-	(*OpenCheckinsRequest)(nil),                     // 35: tournament_service.OpenCheckinsRequest
-	(*CloseCheckinsRequest)(nil),                    // 36: tournament_service.CloseCheckinsRequest
-	(*TournamentScorecardRequest)(nil),              // 37: tournament_service.TournamentScorecardRequest
-	(*TournamentScorecardResponse)(nil),             // 38: tournament_service.TournamentScorecardResponse
-	(*GetRecentAndUpcomingTournamentsRequest)(nil),  // 39: tournament_service.GetRecentAndUpcomingTournamentsRequest
-	(*GetRecentAndUpcomingTournamentsResponse)(nil), // 40: tournament_service.GetRecentAndUpcomingTournamentsResponse
-	(*GetPastTournamentsRequest)(nil),               // 41: tournament_service.GetPastTournamentsRequest
-	(*GetPastTournamentsResponse)(nil),              // 42: tournament_service.GetPastTournamentsResponse
-	(*GetMyTournamentsRequest)(nil),                 // 43: tournament_service.GetMyTournamentsRequest
-	(*GetMyTournamentsResponse)(nil),                // 44: tournament_service.GetMyTournamentsResponse
-	(*GetEnteredTournamentsRequest)(nil),            // 45: tournament_service.GetEnteredTournamentsRequest
-	(*EnteredTournament)(nil),                       // 46: tournament_service.EnteredTournament
-	(*GetEnteredTournamentsResponse)(nil),           // 47: tournament_service.GetEnteredTournamentsResponse
-	(*PreviewPairingsRequest)(nil),                  // 48: tournament_service.PreviewPairingsRequest
-	(*PreviewPlayer)(nil),                           // 49: tournament_service.PreviewPlayer
-	(*PreviewGame)(nil),                             // 50: tournament_service.PreviewGame
-	(*PreviewRound)(nil),                            // 51: tournament_service.PreviewRound
-	(*PreviewPlayerStats)(nil),                      // 52: tournament_service.PreviewPlayerStats
-	(*SchemePreview)(nil),                           // 53: tournament_service.SchemePreview
-	(*RoundsAlternative)(nil),                       // 54: tournament_service.RoundsAlternative
-	(*PreviewPairingsResponse)(nil),                 // 55: tournament_service.PreviewPairingsResponse
-	(*RunCopRequest)(nil),                           // 56: tournament_service.RunCopRequest
-	(*ExportTournamentRequest)(nil),                 // 57: tournament_service.ExportTournamentRequest
-	(*ExportTournamentResponse)(nil),                // 58: tournament_service.ExportTournamentResponse
-	(*NewClubSessionRequest)(nil),                   // 59: tournament_service.NewClubSessionRequest
-	(*ClubSessionResponse)(nil),                     // 60: tournament_service.ClubSessionResponse
-	(*RecentClubSessionsRequest)(nil),               // 61: tournament_service.RecentClubSessionsRequest
-	(*ClubSessionsResponse)(nil),                    // 62: tournament_service.ClubSessionsResponse
-	(*InitializeMonitoringKeysRequest)(nil),         // 63: tournament_service.InitializeMonitoringKeysRequest
-	(*RequestMonitoringStreamRequest)(nil),          // 64: tournament_service.RequestMonitoringStreamRequest
-	(*ResetMonitoringStreamRequest)(nil),            // 65: tournament_service.ResetMonitoringStreamRequest
-	(*GetTournamentMonitoringRequest)(nil),          // 66: tournament_service.GetTournamentMonitoringRequest
-	(*GetTournamentMonitoringResponse)(nil),         // 67: tournament_service.GetTournamentMonitoringResponse
-	(*timestamppb.Timestamp)(nil),                   // 68: google.protobuf.Timestamp
-	(*ipc.GameRequest)(nil),                         // 69: ipc.GameRequest
-	(*ipc.RoundControl)(nil),                        // 70: ipc.RoundControl
-	(*ipc.DivisionControls)(nil),                    // 71: ipc.DivisionControls
-	(ipc.TournamentGameResult)(0),                   // 72: ipc.TournamentGameResult
-	(ipc.GameEndReason)(0),                          // 73: ipc.GameEndReason
-	(*ipc.TournamentGameEndedEvent)(nil),            // 74: ipc.TournamentGameEndedEvent
-	(ipc.PairingMethod)(0),                          // 75: ipc.PairingMethod
-	(*ipc.MonitoringData)(nil),                      // 76: ipc.MonitoringData
-	(*ipc.DivisionRoundControls)(nil),               // 77: ipc.DivisionRoundControls
-	(*ipc.TournamentPersons)(nil),                   // 78: ipc.TournamentPersons
-	(*ipc.FullTournamentDivisions)(nil),             // 79: ipc.FullTournamentDivisions
-	(*ipc.PairResponse)(nil),                        // 80: ipc.PairResponse
+	(*SyncEntrantsRequest)(nil),                     // 15: tournament_service.SyncEntrantsRequest
+	(*EntrantsList)(nil),                            // 16: tournament_service.EntrantsList
+	(*SyncedDivision)(nil),                          // 17: tournament_service.SyncedDivision
+	(*SyncedPlayer)(nil),                            // 18: tournament_service.SyncedPlayer
+	(*SyncEntrantsResponse)(nil),                    // 19: tournament_service.SyncEntrantsResponse
+	(*TournamentPairingsRequest)(nil),               // 20: tournament_service.TournamentPairingsRequest
+	(*TournamentResultOverrideRequest)(nil),         // 21: tournament_service.TournamentResultOverrideRequest
+	(*TournamentStartRoundCountdownRequest)(nil),    // 22: tournament_service.TournamentStartRoundCountdownRequest
+	(*TournamentResponse)(nil),                      // 23: tournament_service.TournamentResponse
+	(*SingleRoundControlsResponse)(nil),             // 24: tournament_service.SingleRoundControlsResponse
+	(*NewTournamentResponse)(nil),                   // 25: tournament_service.NewTournamentResponse
+	(*GetTournamentMetadataRequest)(nil),            // 26: tournament_service.GetTournamentMetadataRequest
+	(*GetTournamentRequest)(nil),                    // 27: tournament_service.GetTournamentRequest
+	(*FinishTournamentRequest)(nil),                 // 28: tournament_service.FinishTournamentRequest
+	(*UnfinishTournamentRequest)(nil),               // 29: tournament_service.UnfinishTournamentRequest
+	(*TournamentMetadataResponse)(nil),              // 30: tournament_service.TournamentMetadataResponse
+	(*RecentGamesRequest)(nil),                      // 31: tournament_service.RecentGamesRequest
+	(*RecentGamesResponse)(nil),                     // 32: tournament_service.RecentGamesResponse
+	(*UnstartTournamentRequest)(nil),                // 33: tournament_service.UnstartTournamentRequest
+	(*UncheckAllInRequest)(nil),                     // 34: tournament_service.UncheckAllInRequest
+	(*RemoveAllPlayersNotCheckedInRequest)(nil),     // 35: tournament_service.RemoveAllPlayersNotCheckedInRequest
+	(*CheckinRequest)(nil),                          // 36: tournament_service.CheckinRequest
+	(*RegisterRequest)(nil),                         // 37: tournament_service.RegisterRequest
+	(*OpenRegistrationRequest)(nil),                 // 38: tournament_service.OpenRegistrationRequest
+	(*CloseRegistrationRequest)(nil),                // 39: tournament_service.CloseRegistrationRequest
+	(*OpenCheckinsRequest)(nil),                     // 40: tournament_service.OpenCheckinsRequest
+	(*CloseCheckinsRequest)(nil),                    // 41: tournament_service.CloseCheckinsRequest
+	(*TournamentScorecardRequest)(nil),              // 42: tournament_service.TournamentScorecardRequest
+	(*TournamentScorecardResponse)(nil),             // 43: tournament_service.TournamentScorecardResponse
+	(*GetRecentAndUpcomingTournamentsRequest)(nil),  // 44: tournament_service.GetRecentAndUpcomingTournamentsRequest
+	(*GetRecentAndUpcomingTournamentsResponse)(nil), // 45: tournament_service.GetRecentAndUpcomingTournamentsResponse
+	(*GetPastTournamentsRequest)(nil),               // 46: tournament_service.GetPastTournamentsRequest
+	(*GetPastTournamentsResponse)(nil),              // 47: tournament_service.GetPastTournamentsResponse
+	(*GetMyTournamentsRequest)(nil),                 // 48: tournament_service.GetMyTournamentsRequest
+	(*GetMyTournamentsResponse)(nil),                // 49: tournament_service.GetMyTournamentsResponse
+	(*GetEnteredTournamentsRequest)(nil),            // 50: tournament_service.GetEnteredTournamentsRequest
+	(*EnteredTournament)(nil),                       // 51: tournament_service.EnteredTournament
+	(*GetEnteredTournamentsResponse)(nil),           // 52: tournament_service.GetEnteredTournamentsResponse
+	(*PreviewPairingsRequest)(nil),                  // 53: tournament_service.PreviewPairingsRequest
+	(*PreviewPlayer)(nil),                           // 54: tournament_service.PreviewPlayer
+	(*PreviewGame)(nil),                             // 55: tournament_service.PreviewGame
+	(*PreviewRound)(nil),                            // 56: tournament_service.PreviewRound
+	(*PreviewPlayerStats)(nil),                      // 57: tournament_service.PreviewPlayerStats
+	(*SchemePreview)(nil),                           // 58: tournament_service.SchemePreview
+	(*RoundsAlternative)(nil),                       // 59: tournament_service.RoundsAlternative
+	(*PreviewPairingsResponse)(nil),                 // 60: tournament_service.PreviewPairingsResponse
+	(*RunCopRequest)(nil),                           // 61: tournament_service.RunCopRequest
+	(*ExportTournamentRequest)(nil),                 // 62: tournament_service.ExportTournamentRequest
+	(*ExportTournamentResponse)(nil),                // 63: tournament_service.ExportTournamentResponse
+	(*NewClubSessionRequest)(nil),                   // 64: tournament_service.NewClubSessionRequest
+	(*ClubSessionResponse)(nil),                     // 65: tournament_service.ClubSessionResponse
+	(*RecentClubSessionsRequest)(nil),               // 66: tournament_service.RecentClubSessionsRequest
+	(*ClubSessionsResponse)(nil),                    // 67: tournament_service.ClubSessionsResponse
+	(*InitializeMonitoringKeysRequest)(nil),         // 68: tournament_service.InitializeMonitoringKeysRequest
+	(*RequestMonitoringStreamRequest)(nil),          // 69: tournament_service.RequestMonitoringStreamRequest
+	(*ResetMonitoringStreamRequest)(nil),            // 70: tournament_service.ResetMonitoringStreamRequest
+	(*GetTournamentMonitoringRequest)(nil),          // 71: tournament_service.GetTournamentMonitoringRequest
+	(*GetTournamentMonitoringResponse)(nil),         // 72: tournament_service.GetTournamentMonitoringResponse
+	nil,                                             // 73: tournament_service.SyncEntrantsRequest.DivisionNamesEntry
+	(*timestamppb.Timestamp)(nil),                   // 74: google.protobuf.Timestamp
+	(*ipc.GameRequest)(nil),                         // 75: ipc.GameRequest
+	(*ipc.RoundControl)(nil),                        // 76: ipc.RoundControl
+	(*ipc.DivisionControls)(nil),                    // 77: ipc.DivisionControls
+	(ipc.TournamentGameResult)(0),                   // 78: ipc.TournamentGameResult
+	(ipc.GameEndReason)(0),                          // 79: ipc.GameEndReason
+	(*ipc.TournamentGameEndedEvent)(nil),            // 80: ipc.TournamentGameEndedEvent
+	(ipc.PairingMethod)(0),                          // 81: ipc.PairingMethod
+	(*ipc.MonitoringData)(nil),                      // 82: ipc.MonitoringData
+	(*ipc.DivisionRoundControls)(nil),               // 83: ipc.DivisionRoundControls
+	(*ipc.TournamentPersons)(nil),                   // 84: ipc.TournamentPersons
+	(*ipc.FullTournamentDivisions)(nil),             // 85: ipc.FullTournamentDivisions
+	(*ipc.PairResponse)(nil),                        // 86: ipc.PairResponse
 }
 var file_proto_tournament_service_tournament_service_proto_depIdxs = []int32{
 	0,  // 0: tournament_service.NewTournamentRequest.type:type_name -> tournament_service.TType
-	68, // 1: tournament_service.NewTournamentRequest.scheduled_start_time:type_name -> google.protobuf.Timestamp
-	68, // 2: tournament_service.NewTournamentRequest.scheduled_end_time:type_name -> google.protobuf.Timestamp
+	74, // 1: tournament_service.NewTournamentRequest.scheduled_start_time:type_name -> google.protobuf.Timestamp
+	74, // 2: tournament_service.NewTournamentRequest.scheduled_end_time:type_name -> google.protobuf.Timestamp
 	0,  // 3: tournament_service.TournamentMetadata.type:type_name -> tournament_service.TType
-	69, // 4: tournament_service.TournamentMetadata.default_club_settings:type_name -> ipc.GameRequest
-	68, // 5: tournament_service.TournamentMetadata.scheduled_start_time:type_name -> google.protobuf.Timestamp
-	68, // 6: tournament_service.TournamentMetadata.scheduled_end_time:type_name -> google.protobuf.Timestamp
+	75, // 4: tournament_service.TournamentMetadata.default_club_settings:type_name -> ipc.GameRequest
+	74, // 5: tournament_service.TournamentMetadata.scheduled_start_time:type_name -> google.protobuf.Timestamp
+	74, // 6: tournament_service.TournamentMetadata.scheduled_end_time:type_name -> google.protobuf.Timestamp
 	5,  // 7: tournament_service.TournamentMetadata.divisions:type_name -> tournament_service.TournamentDivisionSummary
-	69, // 8: tournament_service.TournamentDivisionSummary.game_request:type_name -> ipc.GameRequest
-	70, // 9: tournament_service.TournamentDivisionSummary.round_controls:type_name -> ipc.RoundControl
-	71, // 10: tournament_service.TournamentDivisionSummary.division_controls:type_name -> ipc.DivisionControls
+	75, // 8: tournament_service.TournamentDivisionSummary.game_request:type_name -> ipc.GameRequest
+	76, // 9: tournament_service.TournamentDivisionSummary.round_controls:type_name -> ipc.RoundControl
+	77, // 10: tournament_service.TournamentDivisionSummary.division_controls:type_name -> ipc.DivisionControls
 	4,  // 11: tournament_service.SetTournamentMetadataRequest.metadata:type_name -> tournament_service.TournamentMetadata
-	70, // 12: tournament_service.SingleRoundControlsRequest.round_controls:type_name -> ipc.RoundControl
-	72, // 13: tournament_service.TournamentPairingRequest.self_play_result:type_name -> ipc.TournamentGameResult
-	10, // 14: tournament_service.TournamentPairingsRequest.pairings:type_name -> tournament_service.TournamentPairingRequest
-	72, // 15: tournament_service.TournamentResultOverrideRequest.player_one_result:type_name -> ipc.TournamentGameResult
-	72, // 16: tournament_service.TournamentResultOverrideRequest.player_two_result:type_name -> ipc.TournamentGameResult
-	73, // 17: tournament_service.TournamentResultOverrideRequest.game_end_reason:type_name -> ipc.GameEndReason
-	4,  // 18: tournament_service.TournamentMetadataResponse.metadata:type_name -> tournament_service.TournamentMetadata
-	74, // 19: tournament_service.RecentGamesResponse.games:type_name -> ipc.TournamentGameEndedEvent
-	4,  // 20: tournament_service.GetRecentAndUpcomingTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
-	4,  // 21: tournament_service.GetPastTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
-	4,  // 22: tournament_service.GetMyTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
-	0,  // 23: tournament_service.EnteredTournament.type:type_name -> tournament_service.TType
-	68, // 24: tournament_service.EnteredTournament.last_played:type_name -> google.protobuf.Timestamp
-	46, // 25: tournament_service.GetEnteredTournamentsResponse.tournaments:type_name -> tournament_service.EnteredTournament
-	1,  // 26: tournament_service.PreviewPairingsRequest.intent:type_name -> tournament_service.PlannerIntent
-	50, // 27: tournament_service.PreviewRound.games:type_name -> tournament_service.PreviewGame
-	75, // 28: tournament_service.SchemePreview.pairing_method:type_name -> ipc.PairingMethod
-	51, // 29: tournament_service.SchemePreview.rounds:type_name -> tournament_service.PreviewRound
-	52, // 30: tournament_service.SchemePreview.player_stats:type_name -> tournament_service.PreviewPlayerStats
-	75, // 31: tournament_service.RoundsAlternative.pairing_method:type_name -> ipc.PairingMethod
-	49, // 32: tournament_service.PreviewPairingsResponse.players:type_name -> tournament_service.PreviewPlayer
-	53, // 33: tournament_service.PreviewPairingsResponse.schemes:type_name -> tournament_service.SchemePreview
-	54, // 34: tournament_service.PreviewPairingsResponse.alternatives:type_name -> tournament_service.RoundsAlternative
-	68, // 35: tournament_service.NewClubSessionRequest.date:type_name -> google.protobuf.Timestamp
-	60, // 36: tournament_service.ClubSessionsResponse.sessions:type_name -> tournament_service.ClubSessionResponse
-	76, // 37: tournament_service.GetTournamentMonitoringResponse.participants:type_name -> ipc.MonitoringData
-	3,  // 38: tournament_service.TournamentService.NewTournament:input_type -> tournament_service.NewTournamentRequest
-	21, // 39: tournament_service.TournamentService.GetTournamentMetadata:input_type -> tournament_service.GetTournamentMetadataRequest
-	22, // 40: tournament_service.TournamentService.GetTournament:input_type -> tournament_service.GetTournamentRequest
-	24, // 41: tournament_service.TournamentService.UnfinishTournament:input_type -> tournament_service.UnfinishTournamentRequest
-	23, // 42: tournament_service.TournamentService.FinishTournament:input_type -> tournament_service.FinishTournamentRequest
-	6,  // 43: tournament_service.TournamentService.SetTournamentMetadata:input_type -> tournament_service.SetTournamentMetadataRequest
-	8,  // 44: tournament_service.TournamentService.PairRound:input_type -> tournament_service.PairRoundRequest
-	7,  // 45: tournament_service.TournamentService.SetSingleRoundControls:input_type -> tournament_service.SingleRoundControlsRequest
-	77, // 46: tournament_service.TournamentService.SetRoundControls:input_type -> ipc.DivisionRoundControls
-	71, // 47: tournament_service.TournamentService.SetDivisionControls:input_type -> ipc.DivisionControls
-	78, // 48: tournament_service.TournamentService.AddDirectors:input_type -> ipc.TournamentPersons
-	78, // 49: tournament_service.TournamentService.RemoveDirectors:input_type -> ipc.TournamentPersons
-	9,  // 50: tournament_service.TournamentService.AddDivision:input_type -> tournament_service.TournamentDivisionRequest
-	11, // 51: tournament_service.TournamentService.RenameDivision:input_type -> tournament_service.DivisionRenameRequest
-	9,  // 52: tournament_service.TournamentService.RemoveDivision:input_type -> tournament_service.TournamentDivisionRequest
-	78, // 53: tournament_service.TournamentService.AddPlayers:input_type -> ipc.TournamentPersons
-	78, // 54: tournament_service.TournamentService.RemovePlayers:input_type -> ipc.TournamentPersons
-	12, // 55: tournament_service.TournamentService.MovePlayer:input_type -> tournament_service.MovePlayerRequest
-	13, // 56: tournament_service.TournamentService.EditPlayer:input_type -> tournament_service.EditPlayerRequest
-	15, // 57: tournament_service.TournamentService.SetPairing:input_type -> tournament_service.TournamentPairingsRequest
-	16, // 58: tournament_service.TournamentService.SetResult:input_type -> tournament_service.TournamentResultOverrideRequest
-	17, // 59: tournament_service.TournamentService.StartRoundCountdown:input_type -> tournament_service.TournamentStartRoundCountdownRequest
-	26, // 60: tournament_service.TournamentService.RecentGames:input_type -> tournament_service.RecentGamesRequest
-	59, // 61: tournament_service.TournamentService.CreateClubSession:input_type -> tournament_service.NewClubSessionRequest
-	61, // 62: tournament_service.TournamentService.GetRecentClubSessions:input_type -> tournament_service.RecentClubSessionsRequest
-	28, // 63: tournament_service.TournamentService.UnstartTournament:input_type -> tournament_service.UnstartTournamentRequest
-	33, // 64: tournament_service.TournamentService.OpenRegistration:input_type -> tournament_service.OpenRegistrationRequest
-	34, // 65: tournament_service.TournamentService.CloseRegistration:input_type -> tournament_service.CloseRegistrationRequest
-	35, // 66: tournament_service.TournamentService.OpenCheckins:input_type -> tournament_service.OpenCheckinsRequest
-	36, // 67: tournament_service.TournamentService.CloseCheckins:input_type -> tournament_service.CloseCheckinsRequest
-	29, // 68: tournament_service.TournamentService.UncheckAllIn:input_type -> tournament_service.UncheckAllInRequest
-	30, // 69: tournament_service.TournamentService.RemoveAllPlayersNotCheckedIn:input_type -> tournament_service.RemoveAllPlayersNotCheckedInRequest
-	31, // 70: tournament_service.TournamentService.CheckIn:input_type -> tournament_service.CheckinRequest
-	32, // 71: tournament_service.TournamentService.Register:input_type -> tournament_service.RegisterRequest
-	57, // 72: tournament_service.TournamentService.ExportTournament:input_type -> tournament_service.ExportTournamentRequest
-	37, // 73: tournament_service.TournamentService.GetTournamentScorecards:input_type -> tournament_service.TournamentScorecardRequest
-	39, // 74: tournament_service.TournamentService.GetRecentAndUpcomingTournaments:input_type -> tournament_service.GetRecentAndUpcomingTournamentsRequest
-	41, // 75: tournament_service.TournamentService.GetPastTournaments:input_type -> tournament_service.GetPastTournamentsRequest
-	43, // 76: tournament_service.TournamentService.GetMyTournaments:input_type -> tournament_service.GetMyTournamentsRequest
-	45, // 77: tournament_service.TournamentService.GetEnteredTournaments:input_type -> tournament_service.GetEnteredTournamentsRequest
-	56, // 78: tournament_service.TournamentService.RunCOP:input_type -> tournament_service.RunCopRequest
-	48, // 79: tournament_service.TournamentService.PreviewPairings:input_type -> tournament_service.PreviewPairingsRequest
-	63, // 80: tournament_service.TournamentService.InitializeMonitoringKeys:input_type -> tournament_service.InitializeMonitoringKeysRequest
-	64, // 81: tournament_service.TournamentService.RequestMonitoringStream:input_type -> tournament_service.RequestMonitoringStreamRequest
-	65, // 82: tournament_service.TournamentService.ResetMonitoringStream:input_type -> tournament_service.ResetMonitoringStreamRequest
-	66, // 83: tournament_service.TournamentService.GetTournamentMonitoring:input_type -> tournament_service.GetTournamentMonitoringRequest
-	20, // 84: tournament_service.TournamentService.NewTournament:output_type -> tournament_service.NewTournamentResponse
-	25, // 85: tournament_service.TournamentService.GetTournamentMetadata:output_type -> tournament_service.TournamentMetadataResponse
-	79, // 86: tournament_service.TournamentService.GetTournament:output_type -> ipc.FullTournamentDivisions
-	18, // 87: tournament_service.TournamentService.UnfinishTournament:output_type -> tournament_service.TournamentResponse
-	18, // 88: tournament_service.TournamentService.FinishTournament:output_type -> tournament_service.TournamentResponse
-	18, // 89: tournament_service.TournamentService.SetTournamentMetadata:output_type -> tournament_service.TournamentResponse
-	18, // 90: tournament_service.TournamentService.PairRound:output_type -> tournament_service.TournamentResponse
-	19, // 91: tournament_service.TournamentService.SetSingleRoundControls:output_type -> tournament_service.SingleRoundControlsResponse
-	18, // 92: tournament_service.TournamentService.SetRoundControls:output_type -> tournament_service.TournamentResponse
-	18, // 93: tournament_service.TournamentService.SetDivisionControls:output_type -> tournament_service.TournamentResponse
-	18, // 94: tournament_service.TournamentService.AddDirectors:output_type -> tournament_service.TournamentResponse
-	18, // 95: tournament_service.TournamentService.RemoveDirectors:output_type -> tournament_service.TournamentResponse
-	18, // 96: tournament_service.TournamentService.AddDivision:output_type -> tournament_service.TournamentResponse
-	18, // 97: tournament_service.TournamentService.RenameDivision:output_type -> tournament_service.TournamentResponse
-	18, // 98: tournament_service.TournamentService.RemoveDivision:output_type -> tournament_service.TournamentResponse
-	18, // 99: tournament_service.TournamentService.AddPlayers:output_type -> tournament_service.TournamentResponse
-	18, // 100: tournament_service.TournamentService.RemovePlayers:output_type -> tournament_service.TournamentResponse
-	18, // 101: tournament_service.TournamentService.MovePlayer:output_type -> tournament_service.TournamentResponse
-	14, // 102: tournament_service.TournamentService.EditPlayer:output_type -> tournament_service.EditPlayerResponse
-	18, // 103: tournament_service.TournamentService.SetPairing:output_type -> tournament_service.TournamentResponse
-	18, // 104: tournament_service.TournamentService.SetResult:output_type -> tournament_service.TournamentResponse
-	18, // 105: tournament_service.TournamentService.StartRoundCountdown:output_type -> tournament_service.TournamentResponse
-	27, // 106: tournament_service.TournamentService.RecentGames:output_type -> tournament_service.RecentGamesResponse
-	60, // 107: tournament_service.TournamentService.CreateClubSession:output_type -> tournament_service.ClubSessionResponse
-	62, // 108: tournament_service.TournamentService.GetRecentClubSessions:output_type -> tournament_service.ClubSessionsResponse
-	18, // 109: tournament_service.TournamentService.UnstartTournament:output_type -> tournament_service.TournamentResponse
-	18, // 110: tournament_service.TournamentService.OpenRegistration:output_type -> tournament_service.TournamentResponse
-	18, // 111: tournament_service.TournamentService.CloseRegistration:output_type -> tournament_service.TournamentResponse
-	18, // 112: tournament_service.TournamentService.OpenCheckins:output_type -> tournament_service.TournamentResponse
-	18, // 113: tournament_service.TournamentService.CloseCheckins:output_type -> tournament_service.TournamentResponse
-	18, // 114: tournament_service.TournamentService.UncheckAllIn:output_type -> tournament_service.TournamentResponse
-	18, // 115: tournament_service.TournamentService.RemoveAllPlayersNotCheckedIn:output_type -> tournament_service.TournamentResponse
-	18, // 116: tournament_service.TournamentService.CheckIn:output_type -> tournament_service.TournamentResponse
-	18, // 117: tournament_service.TournamentService.Register:output_type -> tournament_service.TournamentResponse
-	58, // 118: tournament_service.TournamentService.ExportTournament:output_type -> tournament_service.ExportTournamentResponse
-	38, // 119: tournament_service.TournamentService.GetTournamentScorecards:output_type -> tournament_service.TournamentScorecardResponse
-	40, // 120: tournament_service.TournamentService.GetRecentAndUpcomingTournaments:output_type -> tournament_service.GetRecentAndUpcomingTournamentsResponse
-	42, // 121: tournament_service.TournamentService.GetPastTournaments:output_type -> tournament_service.GetPastTournamentsResponse
-	44, // 122: tournament_service.TournamentService.GetMyTournaments:output_type -> tournament_service.GetMyTournamentsResponse
-	47, // 123: tournament_service.TournamentService.GetEnteredTournaments:output_type -> tournament_service.GetEnteredTournamentsResponse
-	80, // 124: tournament_service.TournamentService.RunCOP:output_type -> ipc.PairResponse
-	55, // 125: tournament_service.TournamentService.PreviewPairings:output_type -> tournament_service.PreviewPairingsResponse
-	18, // 126: tournament_service.TournamentService.InitializeMonitoringKeys:output_type -> tournament_service.TournamentResponse
-	18, // 127: tournament_service.TournamentService.RequestMonitoringStream:output_type -> tournament_service.TournamentResponse
-	18, // 128: tournament_service.TournamentService.ResetMonitoringStream:output_type -> tournament_service.TournamentResponse
-	67, // 129: tournament_service.TournamentService.GetTournamentMonitoring:output_type -> tournament_service.GetTournamentMonitoringResponse
-	84, // [84:130] is the sub-list for method output_type
-	38, // [38:84] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	76, // 12: tournament_service.SingleRoundControlsRequest.round_controls:type_name -> ipc.RoundControl
+	78, // 13: tournament_service.TournamentPairingRequest.self_play_result:type_name -> ipc.TournamentGameResult
+	73, // 14: tournament_service.SyncEntrantsRequest.division_names:type_name -> tournament_service.SyncEntrantsRequest.DivisionNamesEntry
+	16, // 15: tournament_service.SyncEntrantsResponse.lists:type_name -> tournament_service.EntrantsList
+	17, // 16: tournament_service.SyncEntrantsResponse.divisions:type_name -> tournament_service.SyncedDivision
+	18, // 17: tournament_service.SyncEntrantsResponse.players_added:type_name -> tournament_service.SyncedPlayer
+	18, // 18: tournament_service.SyncEntrantsResponse.players_moved:type_name -> tournament_service.SyncedPlayer
+	18, // 19: tournament_service.SyncEntrantsResponse.players_removed:type_name -> tournament_service.SyncedPlayer
+	18, // 20: tournament_service.SyncEntrantsResponse.ratings_changed:type_name -> tournament_service.SyncedPlayer
+	18, // 21: tournament_service.SyncEntrantsResponse.players_kept:type_name -> tournament_service.SyncedPlayer
+	74, // 22: tournament_service.SyncEntrantsResponse.last_synced:type_name -> google.protobuf.Timestamp
+	10, // 23: tournament_service.TournamentPairingsRequest.pairings:type_name -> tournament_service.TournamentPairingRequest
+	78, // 24: tournament_service.TournamentResultOverrideRequest.player_one_result:type_name -> ipc.TournamentGameResult
+	78, // 25: tournament_service.TournamentResultOverrideRequest.player_two_result:type_name -> ipc.TournamentGameResult
+	79, // 26: tournament_service.TournamentResultOverrideRequest.game_end_reason:type_name -> ipc.GameEndReason
+	4,  // 27: tournament_service.TournamentMetadataResponse.metadata:type_name -> tournament_service.TournamentMetadata
+	80, // 28: tournament_service.RecentGamesResponse.games:type_name -> ipc.TournamentGameEndedEvent
+	4,  // 29: tournament_service.GetRecentAndUpcomingTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
+	4,  // 30: tournament_service.GetPastTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
+	4,  // 31: tournament_service.GetMyTournamentsResponse.tournaments:type_name -> tournament_service.TournamentMetadata
+	0,  // 32: tournament_service.EnteredTournament.type:type_name -> tournament_service.TType
+	74, // 33: tournament_service.EnteredTournament.last_played:type_name -> google.protobuf.Timestamp
+	51, // 34: tournament_service.GetEnteredTournamentsResponse.tournaments:type_name -> tournament_service.EnteredTournament
+	1,  // 35: tournament_service.PreviewPairingsRequest.intent:type_name -> tournament_service.PlannerIntent
+	55, // 36: tournament_service.PreviewRound.games:type_name -> tournament_service.PreviewGame
+	81, // 37: tournament_service.SchemePreview.pairing_method:type_name -> ipc.PairingMethod
+	56, // 38: tournament_service.SchemePreview.rounds:type_name -> tournament_service.PreviewRound
+	57, // 39: tournament_service.SchemePreview.player_stats:type_name -> tournament_service.PreviewPlayerStats
+	81, // 40: tournament_service.RoundsAlternative.pairing_method:type_name -> ipc.PairingMethod
+	54, // 41: tournament_service.PreviewPairingsResponse.players:type_name -> tournament_service.PreviewPlayer
+	58, // 42: tournament_service.PreviewPairingsResponse.schemes:type_name -> tournament_service.SchemePreview
+	59, // 43: tournament_service.PreviewPairingsResponse.alternatives:type_name -> tournament_service.RoundsAlternative
+	74, // 44: tournament_service.NewClubSessionRequest.date:type_name -> google.protobuf.Timestamp
+	65, // 45: tournament_service.ClubSessionsResponse.sessions:type_name -> tournament_service.ClubSessionResponse
+	82, // 46: tournament_service.GetTournamentMonitoringResponse.participants:type_name -> ipc.MonitoringData
+	3,  // 47: tournament_service.TournamentService.NewTournament:input_type -> tournament_service.NewTournamentRequest
+	26, // 48: tournament_service.TournamentService.GetTournamentMetadata:input_type -> tournament_service.GetTournamentMetadataRequest
+	27, // 49: tournament_service.TournamentService.GetTournament:input_type -> tournament_service.GetTournamentRequest
+	29, // 50: tournament_service.TournamentService.UnfinishTournament:input_type -> tournament_service.UnfinishTournamentRequest
+	28, // 51: tournament_service.TournamentService.FinishTournament:input_type -> tournament_service.FinishTournamentRequest
+	6,  // 52: tournament_service.TournamentService.SetTournamentMetadata:input_type -> tournament_service.SetTournamentMetadataRequest
+	8,  // 53: tournament_service.TournamentService.PairRound:input_type -> tournament_service.PairRoundRequest
+	7,  // 54: tournament_service.TournamentService.SetSingleRoundControls:input_type -> tournament_service.SingleRoundControlsRequest
+	83, // 55: tournament_service.TournamentService.SetRoundControls:input_type -> ipc.DivisionRoundControls
+	77, // 56: tournament_service.TournamentService.SetDivisionControls:input_type -> ipc.DivisionControls
+	84, // 57: tournament_service.TournamentService.AddDirectors:input_type -> ipc.TournamentPersons
+	84, // 58: tournament_service.TournamentService.RemoveDirectors:input_type -> ipc.TournamentPersons
+	9,  // 59: tournament_service.TournamentService.AddDivision:input_type -> tournament_service.TournamentDivisionRequest
+	11, // 60: tournament_service.TournamentService.RenameDivision:input_type -> tournament_service.DivisionRenameRequest
+	9,  // 61: tournament_service.TournamentService.RemoveDivision:input_type -> tournament_service.TournamentDivisionRequest
+	84, // 62: tournament_service.TournamentService.AddPlayers:input_type -> ipc.TournamentPersons
+	84, // 63: tournament_service.TournamentService.RemovePlayers:input_type -> ipc.TournamentPersons
+	12, // 64: tournament_service.TournamentService.MovePlayer:input_type -> tournament_service.MovePlayerRequest
+	13, // 65: tournament_service.TournamentService.EditPlayer:input_type -> tournament_service.EditPlayerRequest
+	15, // 66: tournament_service.TournamentService.SyncEntrants:input_type -> tournament_service.SyncEntrantsRequest
+	20, // 67: tournament_service.TournamentService.SetPairing:input_type -> tournament_service.TournamentPairingsRequest
+	21, // 68: tournament_service.TournamentService.SetResult:input_type -> tournament_service.TournamentResultOverrideRequest
+	22, // 69: tournament_service.TournamentService.StartRoundCountdown:input_type -> tournament_service.TournamentStartRoundCountdownRequest
+	31, // 70: tournament_service.TournamentService.RecentGames:input_type -> tournament_service.RecentGamesRequest
+	64, // 71: tournament_service.TournamentService.CreateClubSession:input_type -> tournament_service.NewClubSessionRequest
+	66, // 72: tournament_service.TournamentService.GetRecentClubSessions:input_type -> tournament_service.RecentClubSessionsRequest
+	33, // 73: tournament_service.TournamentService.UnstartTournament:input_type -> tournament_service.UnstartTournamentRequest
+	38, // 74: tournament_service.TournamentService.OpenRegistration:input_type -> tournament_service.OpenRegistrationRequest
+	39, // 75: tournament_service.TournamentService.CloseRegistration:input_type -> tournament_service.CloseRegistrationRequest
+	40, // 76: tournament_service.TournamentService.OpenCheckins:input_type -> tournament_service.OpenCheckinsRequest
+	41, // 77: tournament_service.TournamentService.CloseCheckins:input_type -> tournament_service.CloseCheckinsRequest
+	34, // 78: tournament_service.TournamentService.UncheckAllIn:input_type -> tournament_service.UncheckAllInRequest
+	35, // 79: tournament_service.TournamentService.RemoveAllPlayersNotCheckedIn:input_type -> tournament_service.RemoveAllPlayersNotCheckedInRequest
+	36, // 80: tournament_service.TournamentService.CheckIn:input_type -> tournament_service.CheckinRequest
+	37, // 81: tournament_service.TournamentService.Register:input_type -> tournament_service.RegisterRequest
+	62, // 82: tournament_service.TournamentService.ExportTournament:input_type -> tournament_service.ExportTournamentRequest
+	42, // 83: tournament_service.TournamentService.GetTournamentScorecards:input_type -> tournament_service.TournamentScorecardRequest
+	44, // 84: tournament_service.TournamentService.GetRecentAndUpcomingTournaments:input_type -> tournament_service.GetRecentAndUpcomingTournamentsRequest
+	46, // 85: tournament_service.TournamentService.GetPastTournaments:input_type -> tournament_service.GetPastTournamentsRequest
+	48, // 86: tournament_service.TournamentService.GetMyTournaments:input_type -> tournament_service.GetMyTournamentsRequest
+	50, // 87: tournament_service.TournamentService.GetEnteredTournaments:input_type -> tournament_service.GetEnteredTournamentsRequest
+	61, // 88: tournament_service.TournamentService.RunCOP:input_type -> tournament_service.RunCopRequest
+	53, // 89: tournament_service.TournamentService.PreviewPairings:input_type -> tournament_service.PreviewPairingsRequest
+	68, // 90: tournament_service.TournamentService.InitializeMonitoringKeys:input_type -> tournament_service.InitializeMonitoringKeysRequest
+	69, // 91: tournament_service.TournamentService.RequestMonitoringStream:input_type -> tournament_service.RequestMonitoringStreamRequest
+	70, // 92: tournament_service.TournamentService.ResetMonitoringStream:input_type -> tournament_service.ResetMonitoringStreamRequest
+	71, // 93: tournament_service.TournamentService.GetTournamentMonitoring:input_type -> tournament_service.GetTournamentMonitoringRequest
+	25, // 94: tournament_service.TournamentService.NewTournament:output_type -> tournament_service.NewTournamentResponse
+	30, // 95: tournament_service.TournamentService.GetTournamentMetadata:output_type -> tournament_service.TournamentMetadataResponse
+	85, // 96: tournament_service.TournamentService.GetTournament:output_type -> ipc.FullTournamentDivisions
+	23, // 97: tournament_service.TournamentService.UnfinishTournament:output_type -> tournament_service.TournamentResponse
+	23, // 98: tournament_service.TournamentService.FinishTournament:output_type -> tournament_service.TournamentResponse
+	23, // 99: tournament_service.TournamentService.SetTournamentMetadata:output_type -> tournament_service.TournamentResponse
+	23, // 100: tournament_service.TournamentService.PairRound:output_type -> tournament_service.TournamentResponse
+	24, // 101: tournament_service.TournamentService.SetSingleRoundControls:output_type -> tournament_service.SingleRoundControlsResponse
+	23, // 102: tournament_service.TournamentService.SetRoundControls:output_type -> tournament_service.TournamentResponse
+	23, // 103: tournament_service.TournamentService.SetDivisionControls:output_type -> tournament_service.TournamentResponse
+	23, // 104: tournament_service.TournamentService.AddDirectors:output_type -> tournament_service.TournamentResponse
+	23, // 105: tournament_service.TournamentService.RemoveDirectors:output_type -> tournament_service.TournamentResponse
+	23, // 106: tournament_service.TournamentService.AddDivision:output_type -> tournament_service.TournamentResponse
+	23, // 107: tournament_service.TournamentService.RenameDivision:output_type -> tournament_service.TournamentResponse
+	23, // 108: tournament_service.TournamentService.RemoveDivision:output_type -> tournament_service.TournamentResponse
+	23, // 109: tournament_service.TournamentService.AddPlayers:output_type -> tournament_service.TournamentResponse
+	23, // 110: tournament_service.TournamentService.RemovePlayers:output_type -> tournament_service.TournamentResponse
+	23, // 111: tournament_service.TournamentService.MovePlayer:output_type -> tournament_service.TournamentResponse
+	14, // 112: tournament_service.TournamentService.EditPlayer:output_type -> tournament_service.EditPlayerResponse
+	19, // 113: tournament_service.TournamentService.SyncEntrants:output_type -> tournament_service.SyncEntrantsResponse
+	23, // 114: tournament_service.TournamentService.SetPairing:output_type -> tournament_service.TournamentResponse
+	23, // 115: tournament_service.TournamentService.SetResult:output_type -> tournament_service.TournamentResponse
+	23, // 116: tournament_service.TournamentService.StartRoundCountdown:output_type -> tournament_service.TournamentResponse
+	32, // 117: tournament_service.TournamentService.RecentGames:output_type -> tournament_service.RecentGamesResponse
+	65, // 118: tournament_service.TournamentService.CreateClubSession:output_type -> tournament_service.ClubSessionResponse
+	67, // 119: tournament_service.TournamentService.GetRecentClubSessions:output_type -> tournament_service.ClubSessionsResponse
+	23, // 120: tournament_service.TournamentService.UnstartTournament:output_type -> tournament_service.TournamentResponse
+	23, // 121: tournament_service.TournamentService.OpenRegistration:output_type -> tournament_service.TournamentResponse
+	23, // 122: tournament_service.TournamentService.CloseRegistration:output_type -> tournament_service.TournamentResponse
+	23, // 123: tournament_service.TournamentService.OpenCheckins:output_type -> tournament_service.TournamentResponse
+	23, // 124: tournament_service.TournamentService.CloseCheckins:output_type -> tournament_service.TournamentResponse
+	23, // 125: tournament_service.TournamentService.UncheckAllIn:output_type -> tournament_service.TournamentResponse
+	23, // 126: tournament_service.TournamentService.RemoveAllPlayersNotCheckedIn:output_type -> tournament_service.TournamentResponse
+	23, // 127: tournament_service.TournamentService.CheckIn:output_type -> tournament_service.TournamentResponse
+	23, // 128: tournament_service.TournamentService.Register:output_type -> tournament_service.TournamentResponse
+	63, // 129: tournament_service.TournamentService.ExportTournament:output_type -> tournament_service.ExportTournamentResponse
+	43, // 130: tournament_service.TournamentService.GetTournamentScorecards:output_type -> tournament_service.TournamentScorecardResponse
+	45, // 131: tournament_service.TournamentService.GetRecentAndUpcomingTournaments:output_type -> tournament_service.GetRecentAndUpcomingTournamentsResponse
+	47, // 132: tournament_service.TournamentService.GetPastTournaments:output_type -> tournament_service.GetPastTournamentsResponse
+	49, // 133: tournament_service.TournamentService.GetMyTournaments:output_type -> tournament_service.GetMyTournamentsResponse
+	52, // 134: tournament_service.TournamentService.GetEnteredTournaments:output_type -> tournament_service.GetEnteredTournamentsResponse
+	86, // 135: tournament_service.TournamentService.RunCOP:output_type -> ipc.PairResponse
+	60, // 136: tournament_service.TournamentService.PreviewPairings:output_type -> tournament_service.PreviewPairingsResponse
+	23, // 137: tournament_service.TournamentService.InitializeMonitoringKeys:output_type -> tournament_service.TournamentResponse
+	23, // 138: tournament_service.TournamentService.RequestMonitoringStream:output_type -> tournament_service.TournamentResponse
+	23, // 139: tournament_service.TournamentService.ResetMonitoringStream:output_type -> tournament_service.TournamentResponse
+	72, // 140: tournament_service.TournamentService.GetTournamentMonitoring:output_type -> tournament_service.GetTournamentMonitoringResponse
+	94, // [94:141] is the sub-list for method output_type
+	47, // [47:94] is the sub-list for method input_type
+	47, // [47:47] is the sub-list for extension type_name
+	47, // [47:47] is the sub-list for extension extendee
+	0,  // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_proto_tournament_service_tournament_service_proto_init() }
@@ -4963,7 +5505,7 @@ func file_proto_tournament_service_tournament_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_tournament_service_tournament_service_proto_rawDesc), len(file_proto_tournament_service_tournament_service_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   66,
+			NumMessages:   72,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
