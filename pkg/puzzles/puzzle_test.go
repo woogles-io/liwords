@@ -1071,8 +1071,8 @@ func RecreateDB() (*DBController, int, int) {
 		if err != nil {
 			panic(err)
 		}
-		if _, err := pool.Exec(ctx, `INSERT INTO games (uuid, type, game_request, timers, game_end_reason,
-			history_s3_key) VALUES ($1, $2, $3, '{}', $4, $5)`, gameHistory.Uid, int(ipc.GameType_NATIVE),
+		if _, err := pool.Exec(ctx, `INSERT INTO games (uuid, type, game_request, game_end_reason,
+			history_s3_key) VALUES ($1, $2, $3, $4, $5)`, gameHistory.Uid, int(ipc.GameType_NATIVE),
 			reqJSON, int(ipc.GameEndReason_STANDARD), key); err != nil {
 			panic(err)
 		}

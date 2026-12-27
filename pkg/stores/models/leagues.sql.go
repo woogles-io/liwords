@@ -23,10 +23,10 @@ WITH updated AS (
             THEN $2::bigint ELSE 0 END))
     WHERE o.game_uuid = $3
       AND jsonb_array_length(o.timers->'tb') = 2
-    RETURNING o.game_uuid, o.timers
+    RETURNING o.game_uuid
 )
 UPDATE games g
-SET timers = updated.timers, updated_at = NOW()
+SET updated_at = NOW()
 FROM updated
 WHERE g.uuid = updated.game_uuid
 `
@@ -41,8 +41,6 @@ type AddTimeBankParams struct {
 // only_player_id isn't 0. No rows if the game has ended.
 // Hold the game's lock (LockGame): a move saves the clocks it loaded, and
 // would undo this if it came in between.
-// The clocks are the ongoing row's; games.timers is only a copy, for the
-// previous release's servers.
 func (q *Queries) AddTimeBank(ctx context.Context, arg AddTimeBankParams) (int64, error) {
 	result, err := q.db.Exec(ctx, addTimeBank, arg.OnlyPlayerID, arg.AdditionalMs, arg.GameUuid)
 	if err != nil {

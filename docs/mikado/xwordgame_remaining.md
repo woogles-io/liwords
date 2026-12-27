@@ -56,8 +56,9 @@ for each step.
    because the rebuild reads it. `stats` after step 4. **`history` last**,
    after phase 3 and the stats backfill.
 6. **Planned infrastructure downtime:** dump the slimmed database and restore
-   it onto RDS, whose backups hold no long transaction (today's `pg_dump`
-   runs ~4 hours a day and blocks vacuum on every table while it does);
+   it onto RDS, whose backups hold no long transaction (`pg_dump` blocks
+   vacuum on every table while it runs: ~4 hours a day until the big columns
+   were dropped, ~7 minutes since);
    upgrade NATS, Redis and the servers. `DROP COLUMN` frees no space until
    the table is rewritten, and this restore is that rewrite, so the slimming
    only shows on disk after it. Logical replication into RDS with a short
@@ -488,8 +489,8 @@ Evidence-gathering, behind flags, serving nothing:
       pass-through to `DBStore` now, apart from the per-server `activeGames`
       listing TTL.
 - [ ] **Shrink `games`** -- see above. `history`, `stats` and `quickdata` are
-      dropped. The live-game columns are read only from `ongoing_games`; next
-      they stop being written, then they are dropped.
+      dropped. The live-game columns are neither read nor written; next they
+      are dropped.
 - [ ] **Re-enable the OTel meter provider** (`cmd/liwords-api/otel.go`,
       `TODO(metrics-leak)`) with delta temporality, deny-by-default views and
       OTLP export, then watch `go.runtime.heap_alloc_bytes` for a full release
