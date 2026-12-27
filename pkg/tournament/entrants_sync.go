@@ -36,11 +36,11 @@ func (e *entrantsSiteError) Error() string {
 func (e *entrantsSiteError) Unwrap() error { return e.err }
 
 // SyncEntrants makes an IRL tournament's players and divisions match its
-// entrants lists on another site, or without a fingerprint, says what that
-// would do.
+// entrants lists on another site or in a CSV file, or without a fingerprint,
+// says what that would do.
 //
-// The other site wins for the players that came from it. Players added by
-// hand, and divisions a sync didn't make, are never removed.
+// The lists win for the players that came from them. Players added by hand are
+// never removed.
 func SyncEntrants(ctx context.Context, ts TournamentStore, f EntrantsFetcher, req *pb.SyncEntrantsRequest,
 ) (*pb.SyncEntrantsResponse, error) {
 	h, err := ts.GetHeader(ctx, req.Id)
@@ -53,23 +53,33 @@ func SyncEntrants(ctx context.Context, ts TournamentStore, f EntrantsFetcher, re
 	}
 
 	want := syncRequest{source: strings.TrimSpace(req.Source), lists: req.ListUrls, names: req.DivisionNames}
-	if want.source == "" {
+	if req.Csv == "" && want.source == "" {
 		link := h.ExtraMeta.EntrantsSync
 		if link == nil {
 			return &pb.SyncEntrantsResponse{}, nil
+		}
+		if link.Source == entrants.CSVSource {
+			return &pb.SyncEntrantsResponse{Source: link.Source, LastSynced: timestamppb.New(link.LastSynced)}, nil
 		}
 		want = syncRequest{source: link.Source, names: link.Divisions}
 		for _, l := range link.Lists {
 			want.lists = append(want.lists, l.URL)
 		}
 	}
-	// Read the other site before taking the lock: it can be slow.
-	ev, err := f.Fetch(ctx, want.source, want.lists)
-	if errors.Is(err, entrants.ErrUnrecognized) {
-		return nil, err
-	}
-	if err != nil {
-		return nil, &entrantsSiteError{err}
+	var ev *entrants.Event
+	if req.Csv != "" {
+		if ev, err = entrants.ParseCSV(req.Csv); err != nil {
+			return nil, err
+		}
+	} else {
+		// Read the other site before taking the lock: it can be slow.
+		ev, err = f.Fetch(ctx, want.source, want.lists)
+		if errors.Is(err, entrants.ErrUnrecognized) {
+			return nil, err
+		}
+		if err != nil {
+			return nil, &entrantsSiteError{err}
+		}
 	}
 
 	if req.Fingerprint == "" {

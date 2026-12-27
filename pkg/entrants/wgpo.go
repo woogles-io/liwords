@@ -1,9 +1,7 @@
 package entrants
 
 import (
-	"bytes"
 	"context"
-	"encoding/csv"
 	"fmt"
 	"net/url"
 	"strings"
@@ -81,42 +79,14 @@ func (c *Client) wgpoDivisions(ctx context.Context, id string) ([]Division, erro
 	if err != nil {
 		return nil, err
 	}
-	r := csv.NewReader(bytes.NewReader(b))
-	r.FieldsPerRecord = -1
-	rows, err := r.ReadAll()
+	f, err := readCSV(b)
 	if err != nil {
 		return nil, fmt.Errorf("WGPO's entrants list %s: %w", id, err)
 	}
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("WGPO's entrants list %s is empty", id)
-	}
-	col := map[string]int{}
-	for i, h := range rows[0] {
-		col[strings.ToLower(strings.TrimSpace(h))] = i
-	}
-	for _, h := range []string{"division", "first name", "last name", "rating"} {
-		if _, ok := col[h]; !ok {
-			return nil, fmt.Errorf("WGPO's entrants list %s has no %q column", id, h)
+	for _, c := range []string{"division", "first", "last", "rating"} {
+		if !f.has[c] {
+			return nil, fmt.Errorf("WGPO's entrants list %s has no %s column", id, c)
 		}
 	}
-	divs := []Division{}
-	index := map[string]int{}
-	for _, row := range rows[1:] {
-		if len(row) < len(rows[0]) {
-			continue
-		}
-		name := cleanName(row[col["first name"]] + " " + row[col["last name"]])
-		if name == "" {
-			continue
-		}
-		d := strings.TrimSpace(row[col["division"]])
-		i, ok := index[d]
-		if !ok {
-			i = len(divs)
-			index[d] = i
-			divs = append(divs, Division{Name: d})
-		}
-		divs[i].Players = append(divs[i].Players, Player{Name: name, Rating: parseRating(row[col["rating"]]), Key: nameKey(name)})
-	}
-	return divs, nil
+	return f.divisions(), nil
 }

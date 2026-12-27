@@ -203,6 +203,47 @@ func TestSyncEntrants(t *testing.T) {
 	is.Equal(s.roster(), want)
 }
 
+// A file is synced as a site's list is, but only when it is sent.
+func TestSyncEntrantsCSV(t *testing.T) {
+	is := is.New(t)
+	ctx := context.Background()
+	stores, _ := recreateDB()
+	defer stores.Disconnect()
+	tstore, us := stores.TournamentStore, stores.UserStore
+	ty, err := tournament.NewTournament(ctx, tstore, tournamentName, "desc",
+		makeTournamentPersons(map[string]int32{"Kieran:Kieran": 0}),
+		entity.TypeStandard, "", "/tournament/csv", nil, nil, 0, true)
+	is.NoErr(err)
+	is.NoErr(tournament.AddDivision(ctx, tstore, ty.UUID, "Division 1"))
+	s := &syncTester{is, ctx, tstore, ty.UUID, &fakeEntrants{err: errors.New("no site is asked")}}
+
+	s.apply(&pb.SyncEntrantsRequest{Csv: "name,rating,division\nAnn Ash,2000,1\nBo Day,,2\n",
+		DivisionNames: map[string]string{"csv#2": "Beginners"}})
+	is.Equal(s.roster(), map[string]map[string]int32{"Division 1": {"Ann Ash": 2000}, "Beginners": {"Bo Day": 0}})
+	is.NoErr(tournament.AddPlayers(ctx, tstore, us, ty.UUID, "Division 1",
+		&ipc.TournamentPersons{Persons: []*ipc.TournamentPerson{{Id: "Walk In", Rating: 1}}}))
+
+	// It says when it was synced, and changes nothing.
+	resp := s.preview(&pb.SyncEntrantsRequest{})
+	is.Equal(resp.Source, entrants.CSVSource)
+	is.True(resp.LastSynced != nil && resp.Fingerprint == "")
+
+	// A newer file: Ann withdrew, Bo moved up and Cy entered. The division
+	// keeps the name it was given.
+	s.apply(&pb.SyncEntrantsRequest{Csv: "name,division\nBo Day,1\nCy Ng,2\n"})
+	want := map[string]map[string]int32{"Division 1": {"Walk In": 1, "Bo Day": 0}, "Beginners": {"Cy Ng": 0}}
+	is.Equal(s.roster(), want)
+
+	// The fingerprint is of what is in the file.
+	stale := s.preview(&pb.SyncEntrantsRequest{Csv: "name\nDi Ox\n"}).Fingerprint
+	resp, err = tournament.SyncEntrants(ctx, tstore, s.site, &pb.SyncEntrantsRequest{Id: ty.UUID, Csv: "name\nEd Fu\n", Fingerprint: stale})
+	is.NoErr(err)
+	is.True(!resp.Applied)
+	_, err = tournament.SyncEntrants(ctx, tstore, s.site, &pb.SyncEntrantsRequest{Id: ty.UUID, Csv: "nonsense"})
+	is.True(err != nil)
+	is.Equal(s.roster(), want)
+}
+
 // Two people of one name can't both be in an IRL tournament, and someone in
 // two lists goes in the first.
 func TestSyncEntrantsSameNames(t *testing.T) {

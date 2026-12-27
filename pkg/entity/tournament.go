@@ -101,6 +101,7 @@ type TournamentMeta struct {
 // EntrantsSync is an IRL tournament's link to its entrants lists on another
 // site (pkg/entrants), and what the last sync from them left here.
 type EntrantsSync struct {
+	// Source is entrants.CSVSource if it was a file.
 	Source string             `json:"source"`
 	Event  string             `json:"event"`
 	Lists  []EntrantsSyncList `json:"lists"`

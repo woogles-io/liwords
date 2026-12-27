@@ -1,7 +1,7 @@
 // Package entrants reads who has signed up for an over-the-board tournament
 // from the site that lists it, so that a director can import them:
 // cross-tables.com (NASPA's tournaments), wordgameplayers.org (WGPO's) and
-// cocoscrabble.org (CoCo's).
+// cocoscrabble.org (CoCo's). It also reads a CSV file they made (ParseCSV).
 //
 // These are small sites that are not ours: it says who it is, asks one thing
 // at a time, and caps what it reads. The addresses it asks are built here from
@@ -28,6 +28,7 @@ const (
 	// The most lists read for one event, and divisions for one list.
 	maxLists     = 8
 	maxDivisions = 12
+	maxRating    = 10000
 )
 
 var (
@@ -191,7 +192,7 @@ func cleanName(s string) string {
 
 func parseRating(s string) int {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || n < 0 || n > 10000 {
+	if err != nil || n < 0 || n > maxRating {
 		return 0
 	}
 	return n
