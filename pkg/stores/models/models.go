@@ -260,18 +260,13 @@ type Game struct {
 	Uuid             pgtype.Text
 	Player0ID        pgtype.Int4
 	Player1ID        pgtype.Int4
-	Timers           entity.Timers
-	Started          pgtype.Bool
 	GameEndReason    pgtype.Int4
 	WinnerIdx        pgtype.Int4
 	LoserIdx         pgtype.Int4
 	TournamentData   entity.TournamentData
 	TournamentID     pgtype.Text
-	ReadyFlag        pgtype.Int8
-	MetaEvents       entity.MetaEventData
 	Type             pgtype.Int4
 	GameRequest      entity.GameRequest
-	PlayerOnTurn     pgtype.Int4
 	LeagueID         pgtype.UUID
 	SeasonID         pgtype.UUID
 	LeagueDivisionID pgtype.UUID
