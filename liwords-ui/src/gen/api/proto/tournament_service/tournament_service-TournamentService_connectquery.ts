@@ -112,6 +112,11 @@ export const movePlayer = TournamentService.method.movePlayer;
 export const editPlayer = TournamentService.method.editPlayer;
 
 /**
+ * @generated from rpc tournament_service.TournamentService.SyncEntrants
+ */
+export const syncEntrants = TournamentService.method.syncEntrants;
+
+/**
  * @generated from rpc tournament_service.TournamentService.SetPairing
  */
 export const setPairing = TournamentService.method.setPairing;

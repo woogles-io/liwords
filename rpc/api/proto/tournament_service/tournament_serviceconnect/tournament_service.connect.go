@@ -91,6 +91,9 @@ const (
 	// TournamentServiceEditPlayerProcedure is the fully-qualified name of the TournamentService's
 	// EditPlayer RPC.
 	TournamentServiceEditPlayerProcedure = "/tournament_service.TournamentService/EditPlayer"
+	// TournamentServiceSyncEntrantsProcedure is the fully-qualified name of the TournamentService's
+	// SyncEntrants RPC.
+	TournamentServiceSyncEntrantsProcedure = "/tournament_service.TournamentService/SyncEntrants"
 	// TournamentServiceSetPairingProcedure is the fully-qualified name of the TournamentService's
 	// SetPairing RPC.
 	TournamentServiceSetPairingProcedure = "/tournament_service.TournamentService/SetPairing"
@@ -201,6 +204,7 @@ type TournamentServiceClient interface {
 	MovePlayer(context.Context, *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// EditPlayer changes an existing player's rating, or (in IRL mode) name.
 	EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error)
+	SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error)
 	SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetResult(context.Context, *connect.Request[tournament_service.TournamentResultOverrideRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	StartRoundCountdown(context.Context, *connect.Request[tournament_service.TournamentStartRoundCountdownRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -363,6 +367,12 @@ func NewTournamentServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			httpClient,
 			baseURL+TournamentServiceEditPlayerProcedure,
 			connect.WithSchema(tournamentServiceMethods.ByName("EditPlayer")),
+			connect.WithClientOptions(opts...),
+		),
+		syncEntrants: connect.NewClient[tournament_service.SyncEntrantsRequest, tournament_service.SyncEntrantsResponse](
+			httpClient,
+			baseURL+TournamentServiceSyncEntrantsProcedure,
+			connect.WithSchema(tournamentServiceMethods.ByName("SyncEntrants")),
 			connect.WithClientOptions(opts...),
 		),
 		setPairing: connect.NewClient[tournament_service.TournamentPairingsRequest, tournament_service.TournamentResponse](
@@ -560,6 +570,7 @@ type tournamentServiceClient struct {
 	removePlayers                   *connect.Client[ipc.TournamentPersons, tournament_service.TournamentResponse]
 	movePlayer                      *connect.Client[tournament_service.MovePlayerRequest, tournament_service.TournamentResponse]
 	editPlayer                      *connect.Client[tournament_service.EditPlayerRequest, tournament_service.EditPlayerResponse]
+	syncEntrants                    *connect.Client[tournament_service.SyncEntrantsRequest, tournament_service.SyncEntrantsResponse]
 	setPairing                      *connect.Client[tournament_service.TournamentPairingsRequest, tournament_service.TournamentResponse]
 	setResult                       *connect.Client[tournament_service.TournamentResultOverrideRequest, tournament_service.TournamentResponse]
 	startRoundCountdown             *connect.Client[tournament_service.TournamentStartRoundCountdownRequest, tournament_service.TournamentResponse]
@@ -682,6 +693,11 @@ func (c *tournamentServiceClient) MovePlayer(ctx context.Context, req *connect.R
 // EditPlayer calls tournament_service.TournamentService.EditPlayer.
 func (c *tournamentServiceClient) EditPlayer(ctx context.Context, req *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error) {
 	return c.editPlayer.CallUnary(ctx, req)
+}
+
+// SyncEntrants calls tournament_service.TournamentService.SyncEntrants.
+func (c *tournamentServiceClient) SyncEntrants(ctx context.Context, req *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error) {
+	return c.syncEntrants.CallUnary(ctx, req)
 }
 
 // SetPairing calls tournament_service.TournamentService.SetPairing.
@@ -849,6 +865,7 @@ type TournamentServiceHandler interface {
 	MovePlayer(context.Context, *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// EditPlayer changes an existing player's rating, or (in IRL mode) name.
 	EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error)
+	SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error)
 	SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetResult(context.Context, *connect.Request[tournament_service.TournamentResultOverrideRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	StartRoundCountdown(context.Context, *connect.Request[tournament_service.TournamentStartRoundCountdownRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -1007,6 +1024,12 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 		TournamentServiceEditPlayerProcedure,
 		svc.EditPlayer,
 		connect.WithSchema(tournamentServiceMethods.ByName("EditPlayer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	tournamentServiceSyncEntrantsHandler := connect.NewUnaryHandler(
+		TournamentServiceSyncEntrantsProcedure,
+		svc.SyncEntrants,
+		connect.WithSchema(tournamentServiceMethods.ByName("SyncEntrants")),
 		connect.WithHandlerOptions(opts...),
 	)
 	tournamentServiceSetPairingHandler := connect.NewUnaryHandler(
@@ -1220,6 +1243,8 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 			tournamentServiceMovePlayerHandler.ServeHTTP(w, r)
 		case TournamentServiceEditPlayerProcedure:
 			tournamentServiceEditPlayerHandler.ServeHTTP(w, r)
+		case TournamentServiceSyncEntrantsProcedure:
+			tournamentServiceSyncEntrantsHandler.ServeHTTP(w, r)
 		case TournamentServiceSetPairingProcedure:
 			tournamentServiceSetPairingHandler.ServeHTTP(w, r)
 		case TournamentServiceSetResultProcedure:
@@ -1357,6 +1382,10 @@ func (UnimplementedTournamentServiceHandler) MovePlayer(context.Context, *connec
 
 func (UnimplementedTournamentServiceHandler) EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.EditPlayer is not implemented"))
+}
+
+func (UnimplementedTournamentServiceHandler) SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.SyncEntrants is not implemented"))
 }
 
 func (UnimplementedTournamentServiceHandler) SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {

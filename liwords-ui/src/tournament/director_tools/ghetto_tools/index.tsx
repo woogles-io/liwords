@@ -16,6 +16,7 @@ import {
   SetResult,
   UnpairRound,
 } from "./pairings";
+import { SyncEntrants } from "./sync_entrants";
 import {
   SetDivisionRoundControls,
   SetSingleRoundControls,
@@ -49,6 +50,7 @@ const FormModal = (props: ModalProps) => {
     "rename-division": <RenameDivision tournamentID={props.tournamentID} />,
     "remove-division": <RemoveDivision tournamentID={props.tournamentID} />,
     "add-players": <AddPlayers tournamentID={props.tournamentID} />,
+    "sync-entrants": <SyncEntrants tournamentID={props.tournamentID} />,
     "remove-player": <RemovePlayer tournamentID={props.tournamentID} />,
     "edit-player": <EditPlayer tournamentID={props.tournamentID} />,
     "move-player-to-division": <MovePlayer tournamentID={props.tournamentID} />,
@@ -217,6 +219,8 @@ export const GhettoTools = (props: Props) => {
           <h4>Players</h4>
           {makeButtonGroup([
             "Add players",
+            // Online, players are Woogles users, whom other sites don't name.
+            ...(tournamentContext.metadata.irlMode ? ["Sync entrants"] : []),
             "Remove player",
             "Edit player",
             "Move player to division",

@@ -6,6 +6,7 @@ require (
 	connectrpc.com/connect v1.20.0
 	connectrpc.com/otelconnect v0.9.0
 	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
+	github.com/PuerkitoBio/goquery v1.12.0
 	github.com/SherClockHolmes/webpush-go v1.4.0
 	github.com/TwiN/go-away v1.8.1
 	github.com/aws/aws-lambda-go v1.54.0
@@ -66,7 +67,6 @@ require (
 
 require (
 	github.com/ClickHouse/ch-go v0.76.0 // indirect
-	github.com/PuerkitoBio/goquery v1.12.0 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/andybalholm/cascadia v1.3.4 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.16 // indirect

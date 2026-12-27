@@ -249,7 +249,13 @@ func SetTournamentMetadata(ctx context.Context, ts TournamentStore, meta *pb.Tou
 	t.Slug = ternary(merge && meta.Slug == "", t.Slug, meta.Slug)
 	t.Type = ternary(merge && meta.Type == pb.TType_STANDARD, t.Type, ttype)
 
+	// The link to other sites' entrants lists isn't part of these settings.
+	var sync *entity.EntrantsSync
+	if t.ExtraMeta != nil {
+		sync = t.ExtraMeta.EntrantsSync
+	}
 	t.ExtraMeta = &entity.TournamentMeta{
+		EntrantsSync: sync,
 		Disclaimer: ternary(merge && meta.Disclaimer == "" && t.ExtraMeta != nil,
 			t.ExtraMeta.Disclaimer, meta.Disclaimer),
 		TileStyle: ternary(merge && meta.TileStyle == "" && t.ExtraMeta != nil,
@@ -540,6 +546,7 @@ func RenameDivision(ctx context.Context, ts TournamentStore, id string, division
 	div.DivisionManager.ChangeName(newName)
 	t.Divisions[newName] = div
 	delete(t.Divisions, division)
+	renameSyncedDivision(t, division, newName)
 
 	err = lk.Save(ctx)
 	if err != nil {
@@ -590,6 +597,7 @@ func RemoveDivision(ctx context.Context, ts TournamentStore, id string, division
 	}
 
 	delete(t.Divisions, division)
+	forgetSyncedDivision(t, division)
 	err = lk.Save(ctx)
 	if err != nil {
 		return err
