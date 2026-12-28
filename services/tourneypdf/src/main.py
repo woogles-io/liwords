@@ -11,6 +11,7 @@ os.environ["FONTCONFIG_CACHE"] = "/tmp/fontconfig"
 
 from generator import ScorecardCreator
 from fetch_tourney import get_tournament
+from roster import RosterCreator
 
 
 def message_handler(msg):
@@ -36,6 +37,15 @@ def message_handler(msg):
             creator.gen_scorecards()
         except Exception as e:
             print("Failed to generate scorecards", e)
+            traceback.print_exc()
+            raise
+
+        roster_creator = RosterCreator(t)
+        roster_creator.set_output_path(temp_dir)
+        try:
+            roster_creator.gen_roster()
+        except Exception as e:
+            print("Failed to generate roster", e)
             traceback.print_exc()
             raise
 

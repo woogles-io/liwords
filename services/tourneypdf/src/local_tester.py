@@ -3,6 +3,7 @@ import tempfile
 
 from generator import ScorecardCreator
 from fetch_tourney import get_tournament
+from roster import RosterCreator
 
 if __name__ == "__main__":
     # invoke like
@@ -20,4 +21,8 @@ if __name__ == "__main__":
             print("Failed to generate scorecards", e)
             raise
 
-    print("Successfully generated scorecards")
+        roster_creator = RosterCreator(t)
+        roster_creator.set_output_path(temp_dir)
+        roster_creator.gen_roster()
+
+    print("Successfully generated scorecards and roster")

@@ -1,6 +1,6 @@
 Previously located at https://github.com/domino14/tourneypdf
 
-A Python service to create PDF scoresheets for Woogles tourneys, with optional QR codes.
+A Python service to create PDF scoresheets for Woogles tourneys, with optional QR codes, and a roster of the players in each division to check off.
 
 This should be implemented as a serverless/lambda function on production.
 
