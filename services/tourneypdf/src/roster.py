@@ -6,7 +6,9 @@ import cairo
 PAGE_WIDTH, PAGE_HEIGHT = 612, 792  # 8.5 x 11 inches in points
 MARGIN = 50
 BOTTOM = PAGE_HEIGHT - 60
-ROW_HEIGHT = 22
+TITLE_Y = 55
+# Rows may be this much closer together if that saves a page.
+ROW_HEIGHT, MIN_ROW_HEIGHT = 22, 18
 HEADING_HEIGHT = 34
 CHECKBOX_SIZE = 12
 NUMBER_RIGHT = 100
@@ -21,6 +23,40 @@ def natural_key(name):
         for part in re.split(r"(\d+)", name)
         if part
     ]
+
+
+def paginate(divisions, row_height):
+    """Splits (name, players) divisions into pages, each a list of
+    (name, players on this page, all of the division's players, continued)."""
+    pages = [[]]
+    y = TITLE_Y
+    for name, players in divisions:
+        # Keep a heading with its first few players.
+        if y + HEADING_HEIGHT + min(len(players), 3) * row_height > BOTTOM:
+            pages.append([])
+            y = TITLE_Y
+        rest, continued = players, False
+        while True:
+            y += HEADING_HEIGHT
+            fit = int((BOTTOM - y) / row_height)
+            pages[-1].append((name, rest[:fit], players, continued))
+            y += len(rest[:fit]) * row_height
+            rest, continued = rest[fit:], True
+            if not rest:
+                break
+            pages.append([])
+            y = TITLE_Y
+    return pages
+
+
+def choose_row_height(divisions):
+    """The normal height, or the largest one that saves as many pages as the
+    smallest does."""
+    fewest = len(paginate(divisions, MIN_ROW_HEIGHT))
+    height = ROW_HEIGHT
+    while height > MIN_ROW_HEIGHT and len(paginate(divisions, height)) > fewest:
+        height -= 0.25
+    return height
 
 
 class RosterCreator:
@@ -58,7 +94,7 @@ class RosterCreator:
         self.font(9)
         self.y = PAGE_HEIGHT - 30
         self.text_right(RATING_RIGHT, f"Page {self.page}")
-        self.y = 55
+        self.y = TITLE_Y
         self.font(16, bold=True)
         self.text(
             MARGIN, self.tourney["meta"]["metadata"]["name"], PAGE_WIDTH - 2 * MARGIN
@@ -77,7 +113,7 @@ class RosterCreator:
         self.ctx.stroke()
 
     def draw_player(self, number, player):
-        self.y += ROW_HEIGHT
+        self.y += self.row_height
         self.ctx.set_line_width(0.8)
         self.ctx.rectangle(
             MARGIN + 1, self.y - CHECKBOX_SIZE + 2, CHECKBOX_SIZE, CHECKBOX_SIZE
@@ -95,24 +131,19 @@ class RosterCreator:
         )
         self.ctx = cairo.Context(self.surface)
         self.page = 0
-        self.start_page()
-        divisions = self.tourney["t"]["divisions"]
-        for division in sorted(divisions, key=natural_key):
-            persons = divisions[division]["players"]["persons"]
+        divisions = []
+        for name, div in self.tourney["t"]["divisions"].items():
             # Numbers are the seeds that the scoresheets show, so removed
             # players keep theirs.
-            players = [
-                (i + 1, p) for i, p in enumerate(persons) if not p.get("suspended")
-            ]
-            # Keep a heading with its first few players.
-            needed = HEADING_HEIGHT + min(len(players), 3) * ROW_HEIGHT
-            if self.y + needed > BOTTOM:
-                self.start_page()
-            self.draw_heading(division, len(players))
-            for number, player in players:
-                if self.y + ROW_HEIGHT > BOTTOM:
-                    self.start_page()
-                    self.draw_heading(division, len(players), continued=True)
-                self.draw_player(number, player)
+            persons = enumerate(div["players"]["persons"], start=1)
+            divisions.append((name, [(i, p) for i, p in persons if not p.get("suspended")]))
+        divisions.sort(key=lambda d: natural_key(d[0]))
+        self.row_height = choose_row_height(divisions)
+        for page in paginate(divisions, self.row_height):
+            self.start_page()
+            for name, players, all_players, continued in page:
+                self.draw_heading(name, len(all_players), continued)
+                for number, player in players:
+                    self.draw_player(number, player)
         self.surface.show_page()
         self.surface.finish()
