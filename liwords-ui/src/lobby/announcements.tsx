@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Button, Card, Tabs, Tooltip } from "antd";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router";
@@ -758,6 +758,9 @@ export const LeaguesContent = () => {
   );
 };
 
+const WIDGET_TAB_STORAGE_KEY = "lastAnnouncementsWidgetTab";
+const DEFAULT_WIDGET_TAB = "tournaments-leagues";
+
 export const AnnouncementsWidget = () => {
   const items = [
     {
@@ -777,9 +780,24 @@ export const AnnouncementsWidget = () => {
     },
   ];
 
+  // Open on the tab last picked in this browser, if it still exists.
+  const [activeTab, setActiveTab] = useState(() => {
+    const saved = localStorage.getItem(WIDGET_TAB_STORAGE_KEY);
+    return items.find((item) => item.key === saved)?.key ?? DEFAULT_WIDGET_TAB;
+  });
+  const onTabChange = useCallback((tab: string) => {
+    setActiveTab(tab);
+    localStorage.setItem(WIDGET_TAB_STORAGE_KEY, tab);
+  }, []);
+
   return (
     <Card className="announcements-card">
-      <Tabs defaultActiveKey="announcements" items={items} centered />
+      <Tabs
+        activeKey={activeTab}
+        onChange={onTabChange}
+        items={items}
+        centered
+      />
     </Card>
   );
 };
