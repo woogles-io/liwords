@@ -244,8 +244,11 @@ export const Pairings = React.memo((props: Props) => {
         const playerFullIDs = pairing.players.map((v) => v.id);
         const playerNames = playerFullIDs.map(usernameFromPlayerEntry);
         const isBye = pairing.outcomes[0] === TournamentGameResult.BYE;
-        const isForfeit =
-          pairing.outcomes[0] === TournamentGameResult.FORFEIT_LOSS;
+        const isForfeit = pairing.outcomes.includes(
+          TournamentGameResult.FORFEIT_LOSS,
+        );
+        const isForfeitWin =
+          pairing.outcomes[0] === TournamentGameResult.FORFEIT_WIN;
         const isVoid = pairing.outcomes[0] === TournamentGameResult.VOID;
         const isMyGame = props.username && playerNames.includes(props.username);
         // sortPriorty -- The higher the number, the higher up the list,
@@ -255,7 +258,7 @@ export const Pairings = React.memo((props: Props) => {
         // followed by games in order of combined wl percentage, followed by
         // byes (ranked in order of their participants w/l percentage.
         let sortPriority =
-          isBye || isForfeit
+          isBye || isForfeit || isForfeitWin
             ? -2
             : getPerformance(playerNames[0], round, division).sortKey +
               getPerformance(playerNames[1], round, division).sortKey;
@@ -306,6 +309,9 @@ export const Pairings = React.memo((props: Props) => {
                   <Tag className="ant-tag-repeat">{repeatCount}</Tag>
                 )}
                 {isForfeit && <Tag className="ant-tag-forfeit">Forfeit</Tag>}
+                {isForfeitWin && (
+                  <Tag className="ant-tag-forfeit">Forfeit win</Tag>
+                )}
                 {isVoid && <Tag className="ant-tag-bye">Not playing</Tag>}
                 {isRemoved(playerFullIDs[0]) && (
                   <Tag className="ant-tag-removed">Removed</Tag>
@@ -328,6 +334,10 @@ export const Pairings = React.memo((props: Props) => {
                     // />
                   }
                   {idx === 0 && props.showFirst && <Tag color="green">1st</Tag>}
+                  {pairing.outcomes[idx] ===
+                    TournamentGameResult.FORFEIT_LOSS && (
+                    <Tag className="ant-tag-forfeit">Forfeit</Tag>
+                  )}
                   {isRemoved(playerID) && (
                     <Tag className="ant-tag-removed">Removed</Tag>
                   )}

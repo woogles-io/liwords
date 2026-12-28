@@ -120,79 +120,44 @@ export const ScoreEditPopover: React.FC<Props> = (props) => {
     }
   };
 
-  const handleQuickAction = async (action: string) => {
-    // For bye, forfeit_loss, and void, use setPairing API (player has no opponent)
-    const selfPlayActions = [
-      "bye_p1",
-      "bye_p2",
-      "forfeit_loss_p1",
-      "forfeit_loss_p2",
-      "void_p1",
-      "void_p2",
-    ];
-
-    if (selfPlayActions.includes(action)) {
-      const isPlayer1 = action.endsWith("_p1");
-      const playerId = isPlayer1 ? props.players[0].id : props.players[1].id;
-      let selfPlayResult: TournamentGameResult;
-
-      if (action.startsWith("bye_")) {
-        selfPlayResult = TournamentGameResult.BYE;
-      } else if (action.startsWith("forfeit_loss_")) {
-        selfPlayResult = TournamentGameResult.FORFEIT_LOSS;
-      } else {
-        selfPlayResult = TournamentGameResult.VOID;
-      }
-
-      try {
-        const resp = await tClient.setPairing({
-          id: props.tournamentID,
-          division: props.division,
-          pairings: [
-            {
-              playerOneId: playerId,
-              playerTwoId: playerId,
-              round: props.round,
-              selfPlayResult: selfPlayResult,
-            },
-          ],
-        });
-        message.success("Pairing set successfully");
-        flashWarnings(resp.warnings);
-        setOpen(false);
-        setShowAdvanced(false);
-        if (props.onSuccess) {
-          props.onSuccess();
-        }
-      } catch (e) {
-        flashError(e);
-      }
-    } else {
-      // For regular forfeits (with opponent), use setResult API
-      switch (action) {
-        case "forfeit_p1":
-          form.setFieldsValue({
-            p1score: 0,
-            p2score: 0,
-            p1result: "FORFEIT_LOSS",
-            p2result: "FORFEIT_WIN",
-            gameEndReason: "FORCE_FORFEIT",
-          });
-          break;
-        case "forfeit_p2":
-          form.setFieldsValue({
-            p1score: 0,
-            p2score: 0,
-            p1result: "FORFEIT_WIN",
-            p2result: "FORFEIT_LOSS",
-            gameEndReason: "FORCE_FORFEIT",
-          });
-          break;
-      }
-      // Auto-submit after setting forfeit values
-      await handleSubmit();
+  // Take players' games away this round, and give each a result without one.
+  const setUnpaired = async (
+    done: string,
+    ...results: [TournamentPerson, TournamentGameResult][]
+  ) => {
+    try {
+      const resp = await tClient.setPairing({
+        id: props.tournamentID,
+        division: props.division,
+        pairings: results.map(([player, selfPlayResult]) => ({
+          playerOneId: player.id,
+          playerTwoId: player.id,
+          round: props.round,
+          selfPlayResult,
+        })),
+      });
+      message.success(done);
+      flashWarnings(resp.warnings);
+      setOpen(false);
+      setShowAdvanced(false);
+      props.onSuccess?.();
+    } catch (e) {
+      flashError(e);
     }
   };
+
+  const setOne = (player: TournamentPerson, result: TournamentGameResult) =>
+    setUnpaired("Pairing set successfully", [player, result]);
+
+  // One player forfeits to the other. As in tsh, neither has an opponent then:
+  // the game doesn't count as one they played, or for ratings, and the win
+  // counts as a bye when later byes are given out.
+  const forfeit = (loser: TournamentPerson, winner: TournamentPerson) =>
+    setUnpaired(
+      "Forfeit recorded for both players",
+      [loser, TournamentGameResult.FORFEIT_LOSS],
+      [winner, TournamentGameResult.FORFEIT_WIN],
+    );
 
   const content = props.isUnpaired ? (
     // Simplified UI for unpaired players
@@ -206,13 +171,15 @@ export const ScoreEditPopover: React.FC<Props> = (props) => {
         <Space direction="vertical" style={{ width: "100%", marginBottom: 16 }}>
           <Button
             style={{ width: "100%" }}
-            onClick={() => handleQuickAction("bye_p1")}
+            onClick={() => setOne(props.players[0], TournamentGameResult.BYE)}
           >
             Bye (+50)
           </Button>
           <Button
             style={{ width: "100%" }}
-            onClick={() => handleQuickAction("forfeit_loss_p1")}
+            onClick={() =>
+              setOne(props.players[0], TournamentGameResult.FORFEIT_LOSS)
+            }
           >
             Forfeit Loss (-50)
           </Button>
@@ -277,31 +244,56 @@ export const ScoreEditPopover: React.FC<Props> = (props) => {
               <strong>Quick actions:</strong>
             </div>
             <Space wrap style={{ marginBottom: 16 }}>
-              <Button size="small" onClick={() => handleQuickAction("bye_p1")}>
+              <Button
+                size="small"
+                onClick={() =>
+                  setOne(props.players[0], TournamentGameResult.BYE)
+                }
+              >
                 Bye {player1Username}
               </Button>
-              <Button size="small" onClick={() => handleQuickAction("bye_p2")}>
+              <Button
+                size="small"
+                onClick={() =>
+                  setOne(props.players[1], TournamentGameResult.BYE)
+                }
+              >
                 Bye {player2Username}
               </Button>
               <Button
                 size="small"
-                onClick={() => handleQuickAction("forfeit_loss_p1")}
+                onClick={() => forfeit(props.players[0], props.players[1])}
               >
-                Forfeit Loss {player1Username}
+                {player1Username} forfeits
               </Button>
               <Button
                 size="small"
-                onClick={() => handleQuickAction("forfeit_loss_p2")}
+                onClick={() => forfeit(props.players[1], props.players[0])}
               >
-                Forfeit Loss {player2Username}
+                {player2Username} forfeits
               </Button>
-              <Button size="small" onClick={() => handleQuickAction("void_p1")}>
+              <Button
+                size="small"
+                onClick={() =>
+                  setOne(props.players[0], TournamentGameResult.VOID)
+                }
+              >
                 Void Result {player1Username}
               </Button>
-              <Button size="small" onClick={() => handleQuickAction("void_p2")}>
+              <Button
+                size="small"
+                onClick={() =>
+                  setOne(props.players[1], TournamentGameResult.VOID)
+                }
+              >
                 Void Result {player2Username}
               </Button>
             </Space>
+            <p style={{ marginBottom: 16 }}>
+              A forfeit is +50 for the opponent and -50 for the player. If they
+              have dropped out, also use “Remove player” in the director tools,
+              so they aren’t paired again.
+            </p>
           </>
         ) : null}
 
