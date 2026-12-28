@@ -83,18 +83,32 @@ type copAnswer struct {
 
 func NewClassicDivision(tournamentName string, divisionName string) *ClassicDivision {
 	return &ClassicDivision{TournamentName: tournamentName,
-		DivisionName:     divisionName,
-		Matrix:           [][]string{},
-		PairingMap:       make(map[string]*pb.Pairing),
-		Players:          &pb.TournamentPersons{},
-		PlayerIndexMap:   make(map[string]int32),
-		Standings:        make(map[int32]*pb.RoundStandings),
-		RoundControls:    []*pb.RoundControl{},
-		DivisionControls: &pb.DivisionControls{},
+		DivisionName:   divisionName,
+		Matrix:         [][]string{},
+		PairingMap:     make(map[string]*pb.Pairing),
+		Players:        &pb.TournamentPersons{},
+		PlayerIndexMap: make(map[string]int32),
+		Standings:      make(map[int32]*pb.RoundStandings),
+		RoundControls:  []*pb.RoundControl{},
+		DivisionControls: &pb.DivisionControls{
+			SuspendedResult: pb.TournamentGameResult_FORFEIT_LOSS,
+			SuspendedSpread: int32(entity.ForfeitScore),
+		},
 		CurrentRound:     -1,
 		PairingKeyInt:    0,
 		Seed:             uint64(time.Now().UnixNano()),
 		COPGibsonization: make(map[int32][]bool)}
+}
+
+// suspendedResult is what a player gets for a round they aren't in, having been
+// removed or joined late, and its spread. Divisions that no one has set the
+// controls of may have been saved without one, and NO_RESULT would leave their
+// rounds unfinished.
+func (t *ClassicDivision) suspendedResult() (pb.TournamentGameResult, int32) {
+	if t.DivisionControls.SuspendedResult == pb.TournamentGameResult_NO_RESULT {
+		return pb.TournamentGameResult_FORFEIT_LOSS, int32(entity.ForfeitScore)
+	}
+	return t.DivisionControls.SuspendedResult, t.DivisionControls.SuspendedSpread
 }
 
 func (t *ClassicDivision) GetDivisionControls() *pb.DivisionControls {
@@ -470,14 +484,15 @@ func (t *ClassicDivision) SetPairing(playerOne string, playerTwo string, round i
 		var p2score int
 		var p1tgr pb.TournamentGameResult
 		var p2tgr pb.TournamentGameResult
+		suspendedResult, suspendedSpread := t.suspendedResult()
 
 		if playerOne == playerTwo {
 			if t.Players.Persons[playerOneIndex].Suspended {
-				p1score = int(t.DivisionControls.SuspendedSpread)
+				p1score = int(suspendedSpread)
 				p2score = 0
 				if selfPlayResult == pb.TournamentGameResult_NO_RESULT {
-					p1tgr = t.DivisionControls.SuspendedResult
-					p2tgr = t.DivisionControls.SuspendedResult
+					p1tgr = suspendedResult
+					p2tgr = suspendedResult
 				} else {
 					// user overrode
 					p1tgr = selfPlayResult
@@ -501,12 +516,12 @@ func (t *ClassicDivision) SetPairing(playerOne string, playerTwo string, round i
 			p1tgr = pb.TournamentGameResult_FORFEIT_WIN
 			p2tgr = pb.TournamentGameResult_FORFEIT_WIN
 			if t.Players.Persons[playerOneIndex].Suspended {
-				p1score = int(t.DivisionControls.SuspendedSpread)
-				p1tgr = t.DivisionControls.SuspendedResult
+				p1score = int(suspendedSpread)
+				p1tgr = suspendedResult
 			}
 			if t.Players.Persons[playerTwoIndex].Suspended {
-				p2score = int(t.DivisionControls.SuspendedSpread)
-				p2tgr = t.DivisionControls.SuspendedResult
+				p2score = int(suspendedSpread)
+				p2tgr = suspendedResult
 			}
 		}
 
@@ -2087,7 +2102,7 @@ func getRecords(t *ClassicDivision, round int) ([]*pb.PlayerStanding, error) {
 						// a subtraction for both players, so we do it here manually
 						if pairing.Outcomes[0] == pb.TournamentGameResult_FORFEIT_LOSS &&
 							pairing.Outcomes[1] == pb.TournamentGameResult_FORFEIT_LOSS {
-							incSpread = t.DivisionControls.SuspendedSpread
+							_, incSpread = t.suspendedResult()
 						}
 						spreadCap := int32(t.DivisionControls.SpreadCap)
 						if t.RoundControls[round].SpreadCapOverride != nil {
