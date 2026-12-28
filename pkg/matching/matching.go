@@ -761,7 +761,7 @@ func (wm *MaxWeightMatching) expandBlossom(b int, endStage bool, d int) error {
 			}
 			// If the subblossom contains a reachable vertex, assign
 			// label T to the subblossom.
-			if reachableVertex > 0 {
+			if reachableVertex >= 0 {
 				if !(wm.label[reachableVertex] == 2 && wm.inblossoms[reachableVertex] == bv) {
 					return errors.New("ERROR 41")
 				}
