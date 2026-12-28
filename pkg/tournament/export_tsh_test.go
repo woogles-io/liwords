@@ -9,6 +9,7 @@ import (
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/pair"
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -73,4 +74,58 @@ func TestExportTSHForfeits(t *testing.T) {
 		"Dave 1000 0 0; -50 -50",
 		"",
 	}, "\n"))
+}
+
+// What the director's forfeit button does: the players are unpaired, and one
+// is given a forfeit loss and the other a forfeit win.
+func TestForfeitUnpaired(t *testing.T) {
+	is := is.New(t)
+
+	alice, bob, carol, dave := irlID("Alice"), irlID("Bob"), irlID("Carol"), irlID("Dave")
+	players := makeTournamentPersons(map[string]int32{alice: 4000, bob: 3000, carol: 2000, dave: 1000})
+	roundControls := defaultRoundControls(2)
+	for _, rc := range roundControls {
+		rc.PairingMethod = pb.PairingMethod_MANUAL
+	}
+	tc, err := compactNewClassicDivision(players, roundControls, false)
+	is.NoErr(err)
+	_, err = tc.SetPairing(alice, bob, 0, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	_, err = tc.SetPairing(carol, dave, 0, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	is.NoErr(tc.StartRound(true))
+	_, err = tc.SubmitResult(0, alice, bob, 400, 300, pb.TournamentGameResult_WIN, pb.TournamentGameResult_LOSS,
+		pb.GameEndReason_STANDARD, false, 0, "")
+	is.NoErr(err)
+
+	_, err = tc.SetPairing(dave, dave, 0, pb.TournamentGameResult_FORFEIT_LOSS)
+	is.NoErr(err)
+	_, err = tc.SetPairing(carol, carol, 0, pb.TournamentGameResult_FORFEIT_WIN)
+	is.NoErr(err)
+
+	complete, err := tc.IsRoundComplete(0)
+	is.NoErr(err)
+	is.True(complete)
+	standings, _, err := tc.GetStandings(0)
+	is.NoErr(err)
+	records := map[string][3]int32{}
+	for _, s := range standings.Standings {
+		records[s.PlayerId] = [3]int32{s.Wins, s.Losses, s.Spread}
+	}
+	is.Equal(records[carol], [3]int32{1, 0, 50})
+	is.Equal(records[dave], [3]int32{0, 1, -50})
+
+	// They haven't met, and Carol has had a bye.
+	repeats, err := getRepeats(tc, 0)
+	is.NoErr(err)
+	is.Equal(repeats[pair.GetRepeatKey(carol, dave)], 0)
+	is.Equal(repeats[pair.GetRepeatKey(carol, carol)], 1)
+
+	out, err := exportToTSH(context.Background(), &entity.Tournament{
+		Divisions: map[string]*entity.TournamentDivision{
+			"A": {ManagerType: entity.ClassicTournamentType, DivisionManager: tc},
+		},
+	}, irlUserStore{})
+	is.NoErr(err)
+	is.True(strings.Contains(out, "\nAlice 4000 2; 400\nBob 3000 1; 300\nCarol 2000 0; 50\nDave 1000 0; -50\n"))
 }
