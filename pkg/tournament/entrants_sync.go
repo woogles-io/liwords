@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -215,7 +214,7 @@ func planSync(t *entity.Tournament, ev *entrants.Event, want syncRequest) (*sync
 		}
 	}
 
-	divs, err := p.planDivisions(old, selected, want.names)
+	divs, err := p.planDivisions(t, old, selected, want.names)
 	if err != nil {
 		return nil, err
 	}
@@ -237,14 +236,16 @@ type targetDivision struct {
 	name string
 }
 
-func (p *syncPlan) planDivisions(old *entity.EntrantsSync, lists []entrants.List, names map[string]string,
+func (p *syncPlan) planDivisions(t *entity.Tournament, old *entity.EntrantsSync, lists []entrants.List, names map[string]string,
 ) ([]targetDivision, error) {
 	divs := []targetDivision{}
+	// The names taken, in lower case: names that differ only in capitals are
+	// one division's.
 	used := map[string]bool{}
 	for _, l := range lists {
 		for _, d := range l.Divisions {
 			if n := strings.TrimSpace(names[l.URL+"#"+d.Name]); n != "" {
-				used[n] = true
+				used[strings.ToLower(n)] = true
 			}
 		}
 	}
@@ -254,7 +255,7 @@ func (p *syncPlan) planDivisions(old *entity.EntrantsSync, lists []entrants.List
 			name, given := names[key]
 			if !given {
 				name, given = old.Divisions[key]
-				if used[name] {
+				if used[strings.ToLower(name)] {
 					given = false
 				}
 			}
@@ -268,12 +269,13 @@ func (p *syncPlan) planDivisions(old *entity.EntrantsSync, lists []entrants.List
 			if !given {
 				base := defaultDivisionName(l, i, lists)
 				name = base
-				for n := 2; used[name]; n++ {
+				for n := 2; used[strings.ToLower(name)]; n++ {
 					suffix := fmt.Sprintf(" (%d)", n)
 					name = truncate(base, MaxDivisionNameLength-len(suffix)) + suffix
 				}
 			}
-			used[name] = true
+			name = existingDivisionName(t, name)
+			used[strings.ToLower(name)] = true
 			p.link.Divisions[key] = name
 			divs = append(divs, targetDivision{d, name})
 
@@ -496,21 +498,33 @@ func listLabel(l entrants.List) string {
 	return "Entrants"
 }
 
-var allDigits = regexp.MustCompile(`^\d+$`)
+// existingDivisionName is the name of the division here that name is for, which
+// may have other capitals, or name itself if there is none.
+func existingDivisionName(t *entity.Tournament, name string) string {
+	if _, ok := t.Divisions[name]; ok {
+		return name
+	}
+	for _, d := range slices.Sorted(maps.Keys(t.Divisions)) {
+		if strings.EqualFold(d, name) {
+			return d
+		}
+	}
+	return name
+}
 
-// defaultDivisionName names a list's division. A single list's go by
-// "Division 1", as those the tournament wizard makes do. Several lists' would
-// clash, so they go by their list: "NWL 1", or just "CSW" if it has one.
+// defaultDivisionName names a list's division. A single list's keep the names
+// they have there. Several lists' would clash, so they go by their list:
+// "NWL 1", or just "CSW" if it has one.
 func defaultDivisionName(l entrants.List, i int, selected []entrants.List) string {
 	name := strings.TrimSpace(l.Divisions[i].Name)
-	if name == "" {
-		name = fmt.Sprint(i + 1)
-	}
 	if len(selected) <= 1 {
-		if allDigits.MatchString(name) {
-			name = "Division " + name
+		if name == "" {
+			name = fmt.Sprintf("Division %d", i+1)
 		}
 		return truncate(name, MaxDivisionNameLength)
+	}
+	if name == "" {
+		name = fmt.Sprint(i + 1)
 	}
 	prefix := l.Lexicon
 	for _, o := range selected {

@@ -214,24 +214,34 @@ func TestSyncEntrantsCSV(t *testing.T) {
 		makeTournamentPersons(map[string]int32{"Kieran:Kieran": 0}),
 		entity.TypeStandard, "", "/tournament/csv", nil, nil, 0, true)
 	is.NoErr(err)
-	is.NoErr(tournament.AddDivision(ctx, tstore, ty.UUID, "Division 1"))
+	is.NoErr(tournament.AddDivision(ctx, tstore, ty.UUID, "Open"))
 	s := &syncTester{is, ctx, tstore, ty.UUID, &fakeEntrants{err: errors.New("no site is asked")}}
+
+	// A division goes by its name in the file, or that of the one here that
+	// differs only in capitals.
+	resp := s.preview(&pb.SyncEntrantsRequest{Csv: "name,division\nAnn Ash,open\nBo Day,1\n"})
+	is.Equal(syncedNames(resp.PlayersAdded), "Ann Ash>Open,Bo Day>1")
+	is.Equal(resp.DivisionsCreated, []string{"1"})
+	is.Equal(len(resp.DivisionsDeleted), 0)
+	// Without divisions, there is no name to go by.
+	resp = s.preview(&pb.SyncEntrantsRequest{Csv: "name\nAnn Ash\n"})
+	is.Equal(syncedNames(resp.PlayersAdded), "Ann Ash>Division 1")
 
 	s.apply(&pb.SyncEntrantsRequest{Csv: "name,rating,division\nAnn Ash,2000,1\nBo Day,,2\n",
 		DivisionNames: map[string]string{"csv#2": "Beginners"}})
-	is.Equal(s.roster(), map[string]map[string]int32{"Division 1": {"Ann Ash": 2000}, "Beginners": {"Bo Day": 0}})
-	is.NoErr(tournament.AddPlayers(ctx, tstore, us, ty.UUID, "Division 1",
+	is.Equal(s.roster(), map[string]map[string]int32{"1": {"Ann Ash": 2000}, "Beginners": {"Bo Day": 0}})
+	is.NoErr(tournament.AddPlayers(ctx, tstore, us, ty.UUID, "1",
 		&ipc.TournamentPersons{Persons: []*ipc.TournamentPerson{{Id: "Walk In", Rating: 1}}}))
 
 	// It says when it was synced, and changes nothing.
-	resp := s.preview(&pb.SyncEntrantsRequest{})
+	resp = s.preview(&pb.SyncEntrantsRequest{})
 	is.Equal(resp.Source, entrants.CSVSource)
 	is.True(resp.LastSynced != nil && resp.Fingerprint == "")
 
 	// A newer file: Ann withdrew, Bo moved up and Cy entered. The division
 	// keeps the name it was given.
 	s.apply(&pb.SyncEntrantsRequest{Csv: "name,division\nBo Day,1\nCy Ng,2\n"})
-	want := map[string]map[string]int32{"Division 1": {"Walk In": 1, "Bo Day": 0}, "Beginners": {"Cy Ng": 0}}
+	want := map[string]map[string]int32{"1": {"Walk In": 1, "Bo Day": 0}, "Beginners": {"Cy Ng": 0}}
 	is.Equal(s.roster(), want)
 
 	// The fingerprint is of what is in the file.
