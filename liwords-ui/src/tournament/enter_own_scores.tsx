@@ -11,7 +11,11 @@ import { TournamentService } from "../gen/api/proto/tournament_service/tournamen
 import { TournamentGameResult } from "../gen/api/proto/ipc/tournament_pb";
 import { GameEndReason } from "../gen/api/proto/ipc/omgwords_pb";
 import { ActionsPanel } from "./actions_panel";
-import { playerActiveRound } from "../store/selectors/round_selectors";
+import {
+  nextRoundToOpen,
+  playerActiveRound,
+  roundWaitingToOpen,
+} from "../store/selectors/round_selectors";
 
 type Props = {
   truncatedID: string;
@@ -66,6 +70,22 @@ const ShowResults = (props: ShowResultsProps) => {
         />
       </div>
     </>
+  );
+};
+
+// Shown to a player who is done with the current round, since this page can't
+// take a score for the next one until a director opens it.
+const NextRoundNote = ({ division }: { division: Division }) => {
+  const next = nextRoundToOpen(division);
+  if (next === undefined) {
+    return null;
+  }
+  return (
+    <h4 className="readable-text-color">
+      {roundWaitingToOpen(division) !== undefined
+        ? `Round ${next + 1} has not been opened yet. Please ask a director to open it so that you can enter your score.`
+        : `You can enter your round ${next + 1} score here once a director opens that round.`}
+    </h4>
   );
 };
 
@@ -295,7 +315,10 @@ export const OwnScoreEnterer = (props: Props) => {
     // game is ongoing
     if (pairing.players[0].id === pairing.players[1].id) {
       display = (
-        <SelfPairingDisplay outcome={pairing.outcomes[0]} round={round} />
+        <>
+          <SelfPairingDisplay outcome={pairing.outcomes[0]} round={round} />
+          <NextRoundNote division={division} />
+        </>
       );
     } else {
       display = (
@@ -350,6 +373,8 @@ export const OwnScoreEnterer = (props: Props) => {
       <h4 className="readable-text-color">
         If this is not right, please contact a director.
       </h4>
+
+      <NextRoundNote division={division} />
 
       <Divider />
       <ShowResults
