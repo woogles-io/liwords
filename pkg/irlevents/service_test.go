@@ -196,7 +196,7 @@ func (e *testEnv) match(who string, ev *pb.IRLEvent, key string) (*pb.IRLEvent, 
 func TestSyncedEventCannotBeEdited(t *testing.T) {
 	e := setup(t)
 	ev := e.pick("ann", "xt_tourney:1")
-	e.is.Equal(ev.Slug, "lake-george-ny-2026")
+	e.is.Equal(ev.Slug, "lake-george-ny-2026-10")
 	e.is.Equal(ev.PrimarySource, "xt_tourney")
 	e.is.Equal(ev.CreatorUsername, "") // it's cross-tables', not ann's
 	for _, who := range []string{"ann", "mod"} {
@@ -461,4 +461,27 @@ func TestLinkCollection(t *testing.T) {
 	e.is.Equal(len(e.get(ev.Slug).Collections), 1)
 	e.is.NoErr(link("ann", ""))
 	e.is.Equal(len(e.get(ev.Slug).Collections), 0)
+}
+
+func TestSlugFor(t *testing.T) {
+	for name, want := range map[string]string{
+		"Lake George NY (CSW)":   "lake-george-ny-csw-2026-10",
+		"Québec Open":            "quebec-open-2026-10",
+		"Łódź Straße":            "lodz-strasse-2026-10",
+		"Lotus's Countdown 2026": "lotuss-countdown-2026-10",
+		"Causeway 2026 Premier":  "causeway-2026-premier-2026-10",
+		"การแข่งขัน":             "event-2026-10",
+	} {
+		if got := slugFor(name, "2026-10-16"); got != want {
+			t.Errorf("%q: got %s, want %s", name, got, want)
+		}
+	}
+}
+
+func TestSameNameInOneMonthGetsANumber(t *testing.T) {
+	e := setup(t)
+	e.sites.finished = append(e.sites.finished, xt("3", "Lake George NY", "2026-10-30", "NWL"), xt("4", "Lake George NY", "2026-11-06", "NWL"))
+	e.is.Equal(e.pick("ann", "xt_tourney:1").Slug, "lake-george-ny-2026-10")
+	e.is.Equal(e.pick("ann", "xt_tourney:3").Slug, "lake-george-ny-2026-10-2")
+	e.is.Equal(e.pick("ann", "xt_tourney:4").Slug, "lake-george-ny-2026-11")
 }

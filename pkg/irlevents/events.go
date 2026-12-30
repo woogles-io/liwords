@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/woogles-io/liwords/pkg/irlevents/sources"
 	"github.com/woogles-io/liwords/pkg/stores/models"
@@ -91,23 +92,29 @@ func normalName(s string) string {
 }
 
 var (
-	notSlug     = regexp.MustCompile(`[^a-z0-9]+`)
-	apostrophes = strings.NewReplacer("'", "", "’", "")
+	notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+	// What is dropped from a slug, or has no accent to take off.
+	plainLetters = strings.NewReplacer("'", "", "’", "", "ß", "ss", "æ", "ae", "œ", "oe", "ø", "o", "ł", "l", "đ", "d", "ı", "i")
 )
 
-// slugFor is a slug for an event, with its year unless the name has it.
+// slugFor is a slug for an event: its name in plain letters, and the year and
+// month it began (YYYY-MM-DD), as many events are named just for their city.
 func slugFor(name, start string) string {
-	s := strings.Trim(notSlug.ReplaceAllString(apostrophes.Replace(strings.ToLower(name)), "-"), "-")
+	s := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(plainLetters.Replace(strings.ToLower(name))))
+	s = strings.Trim(notSlug.ReplaceAllString(s, "-"), "-")
 	if len(s) > 80 {
 		s = strings.Trim(s[:80], "-")
 	}
 	if s == "" {
 		s = "event"
 	}
-	if year, _, _ := strings.Cut(start, "-"); !strings.Contains(s, year) {
-		s += "-" + year
-	}
-	return s
+	yearMonth := start[:len("2006-01")]
+	return strings.TrimSuffix(s, "-"+yearMonth[:4]) + "-" + yearMonth
 }
 
 // inTx runs f in a transaction.
