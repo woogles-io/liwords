@@ -3983,9 +3983,11 @@ type GetSubmissionOptionsResponse struct {
 	// Unset if it isn't waiting, and wasn't declined.
 	Submission *BroadcastSubmission `protobuf:"bytes,4,opt,name=submission,proto3" json:"submission,omitempty"`
 	// The broadcasts of its event, if none shows it.
-	Broadcasts    []*SubmissionBroadcast `protobuf:"bytes,5,rep,name=broadcasts,proto3" json:"broadcasts,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Broadcasts []*SubmissionBroadcast `protobuf:"bytes,5,rep,name=broadcasts,proto3" json:"broadcasts,omitempty"`
+	// How the score of a shown submission differs from the feed's, if it does.
+	ScoreDifference string `protobuf:"bytes,6,opt,name=score_difference,json=scoreDifference,proto3" json:"score_difference,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetSubmissionOptionsResponse) Reset() {
@@ -4051,6 +4053,13 @@ func (x *GetSubmissionOptionsResponse) GetBroadcasts() []*SubmissionBroadcast {
 		return x.Broadcasts
 	}
 	return nil
+}
+
+func (x *GetSubmissionOptionsResponse) GetScoreDifference() string {
+	if x != nil {
+		return x.ScoreDifference
+	}
+	return ""
 }
 
 type SubmissionBroadcast struct {
@@ -4684,7 +4693,7 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"\rplayer2_score\x18\v \x01(\x05R\fplayer2Score\x12;\n" +
 	"\x05table\x18\f \x01(\v2%.broadcast_service.BroadcastRoundGameR\x05table\":\n" +
 	"\x1bGetSubmissionOptionsRequest\x12\x1b\n" +
-	"\tgame_uuid\x18\x01 \x01(\tR\bgameUuid\"\xc9\x02\n" +
+	"\tgame_uuid\x18\x01 \x01(\tR\bgameUuid\"\xf4\x02\n" +
 	"\x1cGetSubmissionOptionsResponse\x12\x1a\n" +
 	"\bfinished\x18\x01 \x01(\bR\bfinished\x12M\n" +
 	"\bshown_in\x18\x02 \x01(\v22.broadcast_service.GetBroadcastGameContextResponseR\ashownIn\x12.\n" +
@@ -4694,7 +4703,8 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"submission\x12F\n" +
 	"\n" +
 	"broadcasts\x18\x05 \x03(\v2&.broadcast_service.SubmissionBroadcastR\n" +
-	"broadcasts\"\x9c\x01\n" +
+	"broadcasts\x12)\n" +
+	"\x10score_difference\x18\x06 \x01(\tR\x0fscoreDifference\"\x9c\x01\n" +
 	"\x13SubmissionBroadcast\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1c\n" +

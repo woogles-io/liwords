@@ -211,6 +211,12 @@ export const SubmitToBroadcast: React.FC<{
           </Link>
           , {tablePlace(shownIn)}.
         </div>
+        {data.scoreDifference && (
+          <div>
+            {data.scoreDifference} If that&apos;s a mistake in the annotation,
+            you can still correct it.
+          </div>
+        )}
         <Popconfirm
           title="Take this game off the broadcast?"
           description="The game itself stays yours."

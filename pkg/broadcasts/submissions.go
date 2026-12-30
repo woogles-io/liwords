@@ -1,6 +1,7 @@
 package broadcasts
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +32,17 @@ const (
 	reasonTaken    = "This table already has an annotation."
 )
 
+// scoreMargin is how far each score of an annotation can be from the feed's
+// without a director having to look: a miscounted play, a wrong rack deduction
+// or an overtime penalty makes them differ.
+const scoreMargin = 20
+
+// closeResult tells if two results have the same winner and about the same scores.
+func closeResult(a1, a2, b1, b2 int) bool {
+	return cmp.Compare(a1, a2) == cmp.Compare(b1, b2) &&
+		max(a1-b1, b1-a1) <= scoreMargin && max(a2-b2, b2-a2) <= scoreMargin
+}
+
 // playerKey tells if two names are of the same player: "Nwali, Enoch" is
 // "Enoch Nwali", with or without accents.
 func playerKey(name string) string {
@@ -49,9 +61,12 @@ func playerKey(name string) string {
 type fit struct {
 	// The feed's names, the player who goes first in the annotation first.
 	player1, player2 string
-	// Whether the players are the same, and "" or what differs.
-	samePlayers bool
-	reason      string
+	samePlayers      bool
+	// Why a director has to look at it, or "".
+	reason string
+	// How its score differs from the feed's, or "". A small difference isn't a
+	// reason by itself.
+	scoreDiff string
 }
 
 // compareGame compares an annotation with a table of the feed. The feed may
@@ -89,7 +104,10 @@ func compareGame(doc *ipc.GameDocument, p RoundPairing) fit {
 	case !p.Finalized:
 		r.reason = reasonNoResult
 	case s1 != want1 || s2 != want2:
-		r.reason = fmt.Sprintf("The feed has the result as %d–%d, but the annotation ends %d–%d.", want1, want2, s1, s2)
+		r.scoreDiff = fmt.Sprintf("The feed has the result as %d–%d, but the annotation ends %d–%d.", want1, want2, s1, s2)
+		if !closeResult(s1, s2, want1, want2) {
+			r.reason = r.scoreDiff
+		}
 	}
 	return r
 }
@@ -174,6 +192,9 @@ func (bs *BroadcastService) SubmitGame(ctx context.Context, req *connect.Request
 
 	f := compareGame(doc, pairing)
 	reason := f.reason
+	if reason == "" && f.scoreDiff != "" && tablesFitting(doc, feed) > 1 {
+		reason = f.scoreDiff + " These players had a similar result at another table."
+	}
 	if reason == "" {
 		n, err := bs.queries.AcceptSubmittedGame(ctx, models.AcceptSubmittedGameParams{
 			BroadcastID: broadcast.ID, GameUuid: m.GameUuid,
@@ -237,6 +258,11 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 			AnnotationDone: finished,
 		}
 		resp.ShownBySubmission = in.Origin == originSubmitted
+		if feed := bs.feed(ctx, in.BroadcastSlug); feed != nil && resp.ShownBySubmission {
+			if p, err := pairingAt(feed, in.Division, in.Round, in.TableNumber); err == nil {
+				resp.ScoreDifference = compareGame(doc, p).scoreDiff
+			}
+		}
 		return connect.NewResponse(resp), nil
 	}
 
@@ -270,10 +296,25 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 	return connect.NewResponse(resp), nil
 }
 
-// tablesOf finds where the two players of an annotation met, those with its
-// result first.
+// tablesFitting counts the tables an annotation could be of without a director
+// having to look.
+func tablesFitting(doc *ipc.GameDocument, feed *parsedFeed) (n int) {
+	for _, fd := range feed.divisions {
+		for round := 1; round <= fd.TotalRounds; round++ {
+			for _, p := range GetRoundPairings(fd, round) {
+				if compareGame(doc, p).reason == "" {
+					n++
+				}
+			}
+		}
+	}
+	return n
+}
+
+// tablesOf finds where the two players of an annotation met: those with its
+// result first, then those with about its result.
 func tablesOf(doc *ipc.GameDocument, feed *parsedFeed, divisions []string) []*pb.BroadcastRoundGame {
-	var same, others []*pb.BroadcastRoundGame
+	var same, near, others []*pb.BroadcastRoundGame
 	for _, name := range divisions {
 		fd := feed.divisions[name]
 		for round := 1; round <= fd.TotalRounds; round++ {
@@ -282,15 +323,18 @@ func tablesOf(doc *ipc.GameDocument, feed *parsedFeed, divisions []string) []*pb
 				if !f.samePlayers {
 					continue
 				}
-				if f.reason == "" {
-					same = append(same, feedTable(name, p))
-				} else {
-					others = append(others, feedTable(name, p))
+				switch t := feedTable(name, p); {
+				case f.reason != "":
+					others = append(others, t)
+				case f.scoreDiff != "":
+					near = append(near, t)
+				default:
+					same = append(same, t)
 				}
 			}
 		}
 	}
-	return append(same, others...)
+	return slices.Concat(same, near, others)
 }
 
 func feedTable(division string, p RoundPairing) *pb.BroadcastRoundGame {

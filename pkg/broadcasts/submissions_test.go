@@ -33,7 +33,9 @@ type submitEnv struct {
 	b    testBroadcast
 }
 
-func setupSubmissions(t *testing.T) *submitEnv {
+func setupSubmissions(t *testing.T) *submitEnv { return setupSubmissionsTo(t, submissionsFeed) }
+
+func setupSubmissionsTo(t *testing.T, feed string) *submitEnv {
 	pool, q := setupFeedDB(t)
 	us, err := user.NewDBStore(pool)
 	if err != nil {
@@ -48,7 +50,7 @@ func setupSubmissions(t *testing.T) *submitEnv {
 		t.Fatal(err)
 	}
 	e := &submitEnv{T: t, is: is.New(t), pool: pool, svc: NewBroadcastService(us, q, nil, docs, meta)}
-	e.b = createTestBroadcast(t, pool, q, "main", newFeedServer(t, submissionsFeed).URL)
+	e.b = createTestBroadcast(t, pool, q, "main", newFeedServer(t, feed).URL)
 	for _, name := range []string{"ann", "bo", "dir"} {
 		if err := us.New(context.Background(), &entity.User{Username: name, Email: name + "@example.com", UUID: name}); err != nil {
 			t.Fatal(err)
@@ -183,8 +185,8 @@ func TestSubmitMatchingGame(t *testing.T) {
 
 func TestSubmissionsThatWait(t *testing.T) {
 	e := setupSubmissions(t)
-	e.game("score", "ann", "Alice Ash", "Bob Bell", 401, 380)
-	e.waits("ann", "score", 1, 2, "400–380, but the annotation ends 401–380")
+	e.game("score", "ann", "Alice Ash", "Bob Bell", 421, 380)
+	e.waits("ann", "score", 1, 2, "400–380, but the annotation ends 421–380")
 	e.game("names", "ann", "Alice Ash", "Robert Bell", 400, 380)
 	e.waits("ann", "names", 1, 2, reasonPlayers)
 	e.game("early", "ann", "Bob Bell", "Carol Cole", 1, 2)
@@ -208,7 +210,7 @@ func TestSubmissionsThatWait(t *testing.T) {
 	r, err := list("dir")
 	e.is.NoErr(err)
 	e.is.Equal(len(r.Msg.Submissions), 3)
-	e.is.Equal(r.Msg.Submissions[0].Player1Score, int32(401))
+	e.is.Equal(r.Msg.Submissions[0].Player1Score, int32(421))
 	e.is.Equal(r.Msg.Submissions[0].Table.Player1Score, int32(400))
 
 	// Declined, it can be sent again; withdrawn, it is gone.
@@ -216,7 +218,7 @@ func TestSubmissionsThatWait(t *testing.T) {
 	e.is.NoErr(e.review("dir", "score", false, ""))
 	e.is.True(e.review("dir", "score", true, "") != nil)
 	e.is.True(e.options("ann", "score").Submission.Declined)
-	e.waits("ann", "score", 1, 2, "401–380")
+	e.waits("ann", "score", 1, 2, "421–380")
 	e.is.True(!e.options("ann", "score").Submission.Declined)
 	_, err = e.svc.WithdrawSubmission(asUser("bo"), connect.NewRequest(&pb.WithdrawSubmissionRequest{GameUuid: "score"}))
 	e.is.Equal(connect.CodeOf(err), connect.CodeNotFound)
@@ -228,6 +230,47 @@ func TestSubmissionsThatWait(t *testing.T) {
 	e.is.NoErr(e.review("dir", "names", true, ""))
 	e.is.Equal(e.stat("names").Player2Name, "Bell, Bob")
 	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_submissions WHERE game_uuid = 'names'`), 0)
+}
+
+func TestCloseResult(t *testing.T) {
+	is := is.New(t)
+	is.True(closeResult(400, 301, 400, 300))
+	is.True(closeResult(420, 280, 400, 300))
+	is.True(!closeResult(421, 300, 400, 300))
+	is.True(!closeResult(400, 279, 400, 300))
+	is.True(!closeResult(400, 401, 401, 400)) // another winner
+	is.True(!closeResult(400, 400, 400, 399)) // a tie isn't a win
+	is.True(closeResult(400, 400, 390, 390))
+}
+
+// A small difference in score doesn't need a director, unless the players had
+// about the same result at another table.
+func TestSubmitCloseScore(t *testing.T) {
+	e := setupSubmissions(t)
+	e.game("g", "ann", "Bob Bell", "Alice Ash", 380, 401)
+	r, err := e.submit("ann", "g", 1, 2)
+	e.is.NoErr(err)
+	e.is.True(r.Shown)
+	e.is.True(strings.Contains(e.options("ann", "g").ScoreDifference, "380–400, but the annotation ends 380–401"))
+}
+
+func TestSubmitCloseScoreOfRematch(t *testing.T) {
+	// Alice beats Bob 400-380 at table 2 of round 1, and 390-385 at table 1 of round 2.
+	e := setupSubmissionsTo(t, `newt={"config":{"max_rounds":2},"divisions":[{"players":[null,`+
+		`{"id":1,"name":"Ash, Alice","rating":1500,"scores":[400,390],"pairings":[2,2],"etc":{"board":[2,1],"p12":[1,1]}},`+
+		`{"id":2,"name":"Bell, Bob","rating":1400,"scores":[380,385],"pairings":[1,1],"etc":{"board":[2,1],"p12":[2,2]}}`+
+		`]}]};`)
+	e.game("near", "ann", "Alice Ash", "Bob Bell", 391, 385)
+	e.waits("ann", "near", 2, 1, "similar result at another table")
+	e.game("exact", "ann", "Alice Ash", "Bob Bell", 390, 385)
+	e.exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'exact', id FROM irl_events`)
+	m := e.options("ann", "exact").Broadcasts[0].Matches
+	e.is.Equal(len(m), 2)
+	e.is.Equal(m[0].Round, int32(2)) // its own result first
+	r, err := e.submit("ann", "exact", 2, 1)
+	e.is.NoErr(err)
+	e.is.True(r.Shown)
+	e.is.Equal(e.options("ann", "exact").ScoreDifference, "")
 }
 
 // A director can put a submitted game in place of the one a table shows, which

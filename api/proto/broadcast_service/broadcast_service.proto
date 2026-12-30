@@ -438,6 +438,8 @@ message GetSubmissionOptionsResponse {
   BroadcastSubmission submission = 4;
   // The broadcasts of its event, if none shows it.
   repeated SubmissionBroadcast broadcasts = 5;
+  // How the score of a shown submission differs from the feed's, if it does.
+  string score_difference = 6;
 }
 message SubmissionBroadcast {
   string slug = 1;
