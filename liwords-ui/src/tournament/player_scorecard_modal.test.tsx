@@ -20,6 +20,8 @@ import {
   TournamentReducer,
 } from "../store/reducers/tournament_reducer";
 import { ftData } from "../store/reducers/testdata/tourney_1_divisions";
+import { MemoryRouter } from "react-router";
+import { EventGameSchema } from "../gen/api/proto/irl_event_service/irl_event_service_pb";
 import { PlayerScorecardModal } from "./player_scorecard_modal";
 
 // The real one is a dropdown needing the login, match and pet contexts. Its
@@ -342,6 +344,37 @@ describe("the player scorecard", () => {
     // goes through fireEvent.
     pressEscape();
     expect(closed).toEqual([CAROL]);
+  });
+
+  it("links the rounds that have an annotated game", () => {
+    const game = (gameUuid: string, player2Name: string, round: number) =>
+      create(EventGameSchema, {
+        gameUuid,
+        player1Name: "Alice",
+        player2Name,
+        round,
+      });
+    render(
+      <MemoryRouter>
+        <PlayerScorecardModal
+          division={madeUpDivision()}
+          playerId={ALICE}
+          throughRound={1}
+          irlMode
+          annotatedGames={[
+            game("with-carol", "Carol", 2),
+            // They meet again in round 4, so this could be of either.
+            game("with-bob", "Bob", 0),
+          ]}
+          onClose={() => {}}
+          onSelectPlayer={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    const links = screen.getAllByRole("link", { name: /Annotated game/ });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "/anno/with-carol",
+    ]);
   });
 
   it("hides the first-move tag outside in-real-life events", () => {

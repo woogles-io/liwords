@@ -162,9 +162,23 @@ func TestBroadcastTournament(t *testing.T) {
 	again, err := broadcast("dir")
 	is.NoErr(err)
 	is.Equal(again, slug)
-	of, err := svc.GetTournamentBroadcast(ctx, connect.NewRequest(&pb.GetTournamentBroadcastRequest{TournamentId: "tid"}))
-	is.NoErr(err)
-	is.Equal(of.Msg.Slug, slug)
+	links := func() *pb.GetTournamentLinksResponse {
+		t.Helper()
+		r, err := svc.GetTournamentLinks(ctx, connect.NewRequest(&pb.GetTournamentLinksRequest{TournamentId: "tid"}))
+		is.NoErr(err)
+		return r.Msg
+	}
+	is.Equal(links().BroadcastSlug, slug)
+	is.Equal(links().EventSlug, "")
+	// Its broadcast's event, unless it is an event's source itself.
+	exec(`INSERT INTO irl_events (slug, name, start_date, end_date) VALUES
+		('ev', 'Ev', '2026-10-16', '2026-10-16'), ('own', 'Own', '2026-10-16', '2026-10-16')`)
+	exec(`UPDATE broadcasts SET event_id = (SELECT id FROM irl_events WHERE slug = 'ev') WHERE slug = $1`, slug)
+	is.Equal(links().EventSlug, "ev")
+	exec(`INSERT INTO irl_event_sources (event_id, source, external_id) SELECT id, 'woogles_tournament', 'tid' FROM irl_events WHERE slug = 'own'`)
+	exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'g', id FROM irl_events WHERE slug = 'own'`)
+	is.Equal(links().EventSlug, "own")
+	is.Equal(links().EventGames, int32(1))
 
 	get := func() *pb.GetBroadcastResponse {
 		t.Helper()
@@ -236,4 +250,21 @@ func TestBroadcastTournament(t *testing.T) {
 	is.Equal(get().Broadcast.Name, "New name")
 	is.Equal(get().Broadcast.BroadcastUrl, "tid")
 	is.Equal(get().Broadcast.BroadcastUrlFormat, formatWooglesTournament)
+
+	// It ends with its tournament, when its time is up, or by hand.
+	ended := func(want bool) {
+		t.Helper()
+		is.Equal(get().Ended, want)
+		is.Equal(links().BroadcastEnded, want)
+	}
+	ended(false)
+	exec(`UPDATE tournaments SET is_finished = true`)
+	ended(true)
+	exec(`UPDATE tournaments SET is_finished = false`)
+	exec(`UPDATE broadcasts SET poll_end_time = NOW() - INTERVAL '1 minute'`)
+	ended(true)
+	exec(`UPDATE broadcasts SET poll_end_time = NOW() + INTERVAL '1 hour'`)
+	ended(false)
+	exec(`UPDATE broadcasts SET active = false`)
+	ended(true)
 }

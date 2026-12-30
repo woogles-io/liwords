@@ -10,7 +10,7 @@ import { isClubType } from "../store/constants";
 import { EnvironmentOutlined, CameraOutlined } from "@ant-design/icons";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
 import { useSearchParams } from "react-router";
-import { TournamentBroadcast } from "./tournament_broadcast";
+import { TournamentLinks } from "./tournament_links";
 
 type TournamentInfoProps = {
   setSelectedGameTab: (tab: string) => void;
@@ -112,7 +112,7 @@ export const TournamentInfo = (props: TournamentInfoProps) => {
         )}
         <h4>Directed by: {directors}</h4>
         {tournamentContext.metadata.irlMode && (
-          <TournamentBroadcast tournamentID={tournamentContext.metadata.id} />
+          <TournamentLinks tournamentID={tournamentContext.metadata.id} />
         )}
         {tournamentContext.metadata.monitored && loginState.loggedIn && (
           <>

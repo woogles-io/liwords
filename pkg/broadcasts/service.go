@@ -273,6 +273,9 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 		TotalRounds:        totalRounds,
 		Divisions:          divisionNames,
 	}
+	if resp.Ended, err = bs.queries.BroadcastEnded(ctx, row.ID); err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
 	if st, err := bs.queries.GetBroadcastFeedStatus(ctx, row.ID); err == nil {
 		if st.FetchedAt.Valid {
 			resp.FeedFetchedAt = timestamppb.New(st.FetchedAt.Time)

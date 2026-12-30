@@ -90,6 +90,8 @@ message GetBroadcastResponse {
   google.protobuf.Timestamp feed_fetched_at = 7;
   string feed_error = 8;
   google.protobuf.Timestamp feed_error_at = 9;
+  // It was switched off, its time is up, or its tournament here has finished.
+  bool ended = 10;
 }
 
 message GetBroadcastGamesRequest {
@@ -419,11 +421,15 @@ message BroadcastTournamentRequest {
 }
 message BroadcastTournamentResponse { string slug = 1; }
 
-message GetTournamentBroadcastRequest { string tournament_id = 1; }
-message GetTournamentBroadcastResponse {
-  // Empty if it has none.
-  string slug = 1;
-  string name = 2;
+message GetTournamentLinksRequest { string tournament_id = 1; }
+// Where else an in-person tournament's games are. Slugs are empty if there is
+// no such page.
+message GetTournamentLinksResponse {
+  string broadcast_slug = 1;
+  bool broadcast_ended = 2;
+  string event_slug = 3;
+  // How many annotated games the event has.
+  int32 event_games = 4;
 }
 
 message BroadcastSubmission {
@@ -493,7 +499,7 @@ service BroadcastService {
   rpc WithdrawSubmission(WithdrawSubmissionRequest) returns (WithdrawSubmissionResponse);
   rpc CreateBroadcast(CreateBroadcastRequest) returns (CreateBroadcastResponse);
   rpc BroadcastTournament(BroadcastTournamentRequest) returns (BroadcastTournamentResponse);
-  rpc GetTournamentBroadcast(GetTournamentBroadcastRequest) returns (GetTournamentBroadcastResponse);
+  rpc GetTournamentLinks(GetTournamentLinksRequest) returns (GetTournamentLinksResponse);
   rpc GetBroadcast(GetBroadcastRequest) returns (GetBroadcastResponse);
   rpc GetBroadcastGames(GetBroadcastGamesRequest) returns (GetBroadcastGamesResponse);
   rpc UpdateBroadcast(UpdateBroadcastRequest) returns (UpdateBroadcastResponse);

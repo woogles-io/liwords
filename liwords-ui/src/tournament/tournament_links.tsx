@@ -4,9 +4,10 @@ import { Link, useNavigate } from "react-router";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import {
   broadcastTournament,
-  getTournamentBroadcast,
+  getTournamentLinks,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import {
+  getEvent,
   linkBroadcast,
   pickEvent,
 } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
@@ -21,17 +22,33 @@ import {
 } from "../store/store";
 import { flashError } from "../utils/hooks/connect";
 
+// The annotated games of an in-person tournament's event.
+export const useAnnotatedGames = (tournamentId: string, irlMode: boolean) => {
+  const { data: links } = useQuery(
+    getTournamentLinks,
+    { tournamentId },
+    { enabled: irlMode && !!tournamentId },
+  );
+  const { data } = useQuery(
+    getEvent,
+    { slug: links?.eventSlug },
+    { enabled: irlMode && !!links?.eventGames },
+  );
+  return data?.games;
+};
+
 type BroadcastSettings = { lexicon: string; challengerule: ChallengeRule };
 
-// The broadcast of an in-person tournament: a link to it, or for a director
-// who may make one, a button that does. Shows nothing otherwise.
-export const TournamentBroadcast = (props: { tournamentID: string }) => {
+// Links from an in-person tournament to its event and, while it is live, its
+// broadcast. If it has no broadcast, a director who may make one gets a button
+// that does.
+export const TournamentLinks = (props: { tournamentID: string }) => {
   const { tournamentID } = props;
   const { loginState } = useLoginStateStoreContext();
   const { tournamentContext } = useTournamentStoreContext();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const { data } = useQuery(getTournamentBroadcast, {
+  const { data } = useQuery(getTournamentLinks, {
     tournamentId: tournamentID,
   });
   const make = useMutation(broadcastTournament);
@@ -39,24 +56,34 @@ export const TournamentBroadcast = (props: { tournamentID: string }) => {
   const link = useMutation(linkBroadcast);
 
   if (!data) return null;
-  if (data.slug) {
-    return (
-      <p>
-        <Link to={`/broadcasts/${data.slug}`}>
-          Broadcast and annotated games
+  const { broadcastSlug, broadcastEnded, eventSlug, eventGames } = data;
+  // Once it is over, its games are looked for at the event, if it has one.
+  const showBroadcast = broadcastSlug && !(broadcastEnded && eventSlug);
+  const links = (eventSlug || showBroadcast) && (
+    <p>
+      {eventSlug && (
+        <Link to={`/events/${eventSlug}`}>
+          {eventGames ? `Annotated games (${eventGames})` : "Event page"}
         </Link>
-      </p>
-    );
-  }
+      )}
+      {eventSlug && showBroadcast && " · "}
+      {showBroadcast && (
+        <Link to={`/broadcasts/${broadcastSlug}`}>
+          {broadcastEnded ? "Broadcast" : "Live broadcast"}
+        </Link>
+      )}
+    </p>
+  );
   // A read-only director is listed as "name:readonly", so isn't found.
   const directs =
     tournamentContext.directors.includes(loginState.username) ||
     hasPermission(loginState.permissions, Perm.CanManageTournaments);
   if (
+    broadcastSlug ||
     !directs ||
     !hasPermission(loginState.permissions, Perm.CanCreateBroadcasts)
   ) {
-    return null;
+    return links || null;
   }
 
   const onFinish = async (vals: BroadcastSettings) => {
@@ -86,6 +113,7 @@ export const TournamentBroadcast = (props: { tournamentID: string }) => {
 
   return (
     <>
+      {links}
       <Button onClick={() => setOpen(true)} block>
         Broadcast this tournament
       </Button>

@@ -5,6 +5,9 @@ import { Division, SinglePairing } from "../store/reducers/tournament_reducer";
 import { TournamentGameResult } from "../gen/api/proto/ipc/tournament_pb";
 import { GameEndReason } from "../gen/api/proto/ipc/omgwords_pb";
 import { scorePair } from "../utils/score_pair";
+import { Link } from "react-router";
+import type { EventGame } from "../gen/api/proto/irl_event_service/irl_event_service_pb";
+import { findAnnotation } from "../events/events";
 import { signed } from "./format";
 import { competitionRanks, rankLabel } from "./ranks";
 
@@ -18,6 +21,8 @@ type Props = {
   // matches the standings row this was opened from.
   throughRound: number;
   irlMode: boolean;
+  // Annotated games to link rounds to.
+  annotatedGames?: Array<EventGame>;
   onClose: () => void;
   // Swaps the modal over to another player's scorecard, so an opponent can be
   // followed without going back to the standings.
@@ -221,6 +226,28 @@ export const PlayerScorecardModal = (props: Props) => {
     };
   }, [rows]);
 
+  const annotations = useMemo(() => {
+    const found = new Map<number, EventGame>();
+    // Counting every round, also those after the ones shown.
+    const timesMet = (opponentId?: string) =>
+      division.pairings.filter((r) =>
+        r?.roundPairings?.[division.playerIndexMap[playerId]]?.players?.some(
+          (p) => p.id === opponentId,
+        ),
+      ).length;
+    rows.forEach((row) => {
+      if (!row.opponentName) return;
+      const game = findAnnotation(
+        props.annotatedGames ?? [],
+        [username, row.opponentName],
+        row.round + 1,
+        timesMet(row.opponentId) === 1,
+      );
+      if (game) found.set(row.round, game);
+    });
+    return found;
+  }, [rows, division, playerId, username, props.annotatedGames]);
+
   const columns = [
     {
       title: "Round",
@@ -325,6 +352,25 @@ export const PlayerScorecardModal = (props: Props) => {
       align: "right" as const,
       render: (_: unknown, row: ScorecardRow) => row.rank ?? null,
     },
+    ...(annotations.size
+      ? [
+          {
+            title: "Game",
+            key: "game",
+            render: (_: unknown, row: ScorecardRow) => {
+              const game = annotations.get(row.round);
+              return game ? (
+                <Link
+                  to={`/anno/${game.gameUuid}`}
+                  aria-label={`Annotated game of round ${row.round + 1}`}
+                >
+                  View
+                </Link>
+              ) : null;
+            },
+          },
+        ]
+      : []),
   ];
 
   return (

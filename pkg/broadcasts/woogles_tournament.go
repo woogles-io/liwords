@@ -310,25 +310,35 @@ func fullDirectors(t *entity.Tournament) (ids []string) {
 	return ids
 }
 
-func (bs *BroadcastService) broadcastOfTournament(ctx context.Context, id string) (*pb.GetTournamentBroadcastResponse, error) {
+// broadcastOfTournament gives a tournament's broadcast, with an empty slug if
+// it has none.
+func (bs *BroadcastService) broadcastOfTournament(ctx context.Context, id string) (models.GetBroadcastOfTournamentRow, error) {
 	row, err := bs.queries.GetBroadcastOfTournament(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return &pb.GetTournamentBroadcastResponse{}, nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return row, apiserver.InternalErr(err)
 	}
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	return &pb.GetTournamentBroadcastResponse{Slug: row.Slug, Name: row.Name}, nil
+	return row, nil
 }
 
-func (bs *BroadcastService) GetTournamentBroadcast(ctx context.Context, req *connect.Request[pb.GetTournamentBroadcastRequest]) (
-	*connect.Response[pb.GetTournamentBroadcastResponse], error) {
+func (bs *BroadcastService) GetTournamentLinks(ctx context.Context, req *connect.Request[pb.GetTournamentLinksRequest]) (
+	*connect.Response[pb.GetTournamentLinksResponse], error) {
 
 	b, err := bs.broadcastOfTournament(ctx, req.Msg.TournamentId)
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(b), nil
+	resp := &pb.GetTournamentLinksResponse{BroadcastSlug: b.Slug}
+	if b.Slug != "" {
+		if resp.BroadcastEnded, err = bs.queries.BroadcastEnded(ctx, b.ID); err != nil {
+			return nil, apiserver.InternalErr(err)
+		}
+	}
+	e, err := bs.queries.GetEventOfTournament(ctx, req.Msg.TournamentId)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, apiserver.InternalErr(err)
+	}
+	resp.EventSlug, resp.EventGames = e.Slug, e.Games
+	return connect.NewResponse(resp), nil
 }
 
 func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connect.Request[pb.BroadcastTournamentRequest]) (

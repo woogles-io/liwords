@@ -98,9 +98,30 @@ RETURNING id, uuid, slug, broadcast_url, broadcast_url_format;
 
 -- name: GetBroadcastOfTournament :one
 -- The broadcast fed by a tournament here.
-SELECT slug, name FROM broadcasts
+SELECT id, slug FROM broadcasts
 WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = @tournament_id
 ORDER BY id LIMIT 1;
+
+-- name: GetEventOfTournament :one
+-- The event of a tournament here, or else the one its broadcast is in.
+SELECT e.slug, (SELECT COUNT(*) FROM irl_event_games g WHERE g.event_id = e.id)::int AS games
+FROM irl_events e
+WHERE e.id = COALESCE(
+    (SELECT s.event_id FROM irl_event_sources s
+     WHERE s.source = 'woogles_tournament' AND s.external_id = @tournament_id),
+    (SELECT b.event_id FROM broadcasts b
+     WHERE b.broadcast_url_format = 'woogles_tournament' AND b.broadcast_url = @tournament_id
+       AND b.event_id IS NOT NULL
+     ORDER BY b.id LIMIT 1));
+
+-- name: BroadcastEnded :one
+-- Whether it was switched off, its time is up, or its tournament here finished.
+SELECT (NOT b.active OR COALESCE(b.poll_end_time < NOW(), FALSE)
+        OR EXISTS (SELECT 1 FROM tournaments t
+                   WHERE b.broadcast_url_format = 'woogles_tournament'
+                     AND t.uuid = b.broadcast_url AND t.is_finished))::boolean AS ended
+FROM broadcasts b
+WHERE b.id = @id;
 
 -- name: PollBroadcastsOfTournament :exec
 -- Makes those fed by a tournament here due, now that it has changed.

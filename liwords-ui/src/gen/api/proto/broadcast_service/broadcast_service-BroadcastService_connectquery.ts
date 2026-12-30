@@ -40,9 +40,9 @@ export const createBroadcast = BroadcastService.method.createBroadcast;
 export const broadcastTournament = BroadcastService.method.broadcastTournament;
 
 /**
- * @generated from rpc broadcast_service.BroadcastService.GetTournamentBroadcast
+ * @generated from rpc broadcast_service.BroadcastService.GetTournamentLinks
  */
-export const getTournamentBroadcast = BroadcastService.method.getTournamentBroadcast;
+export const getTournamentLinks = BroadcastService.method.getTournamentLinks;
 
 /**
  * @generated from rpc broadcast_service.BroadcastService.GetBroadcast
