@@ -169,8 +169,8 @@ func (s *Service) addTwin(ctx context.Context, l sources.Listing) error {
 	})
 }
 
-// pickedTwin is addTwin for somebody waiting: whatever goes wrong, they have
-// their event. It returns the one the listing is in afterwards.
+// pickedTwin is addTwin for somebody who picked or matched an event, and is
+// waiting: whatever goes wrong, they have it. It returns the one the listing is in afterwards.
 func (s *Service) pickedTwin(ctx context.Context, id int64, l sources.Listing) int64 {
 	wait, cancel := context.WithTimeout(ctx, twinWait)
 	defer cancel()

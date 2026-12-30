@@ -124,3 +124,27 @@ func TestFewPlayersMustMatchExactly(t *testing.T) {
 		t.Error("games aren't known")
 	}
 }
+
+func TestMatchingLinksBothSites(t *testing.T) {
+	e := setup(t)
+	boardwalk(e, "2026-01-31", "2026-02-01")
+	dismissed := []string{"xt_tourney:10", "xt_tourney:11", "wespa:20", "wespa:21"}
+	first := e.handmade("ann", "Boardwalk Division 1", "2026-01-31", dismissed...)
+	second := e.handmade("bo", "Boardwalk Division 2", "2026-01-31", append(dismissed, "event:"+first.Uuid)...)
+	e.game("g1", "ann")
+	e.game("g2", "bo")
+	e.is.NoErr(e.attach("ann", first, "g1", 1))
+	e.is.NoErr(e.attach("bo", second, "g2", 1))
+
+	got, err := e.match("ann", first, "xt_tourney:10")
+	e.is.NoErr(err)
+	e.is.Equal(got.Uuid, first.Uuid)
+	e.is.Equal(got.Name, "Atlantic City, NJ (CSW)")
+	e.is.Equal(len(e.get(first.Slug).Sources), 2)
+
+	// Another broadcast's event, matched to the other site's listing, joins it.
+	got, err = e.match("bo", second, "wespa:20")
+	e.is.NoErr(err)
+	e.is.Equal(got.Uuid, first.Uuid)
+	e.is.Equal(len(e.get(second.Slug).Games), 2)
+}
