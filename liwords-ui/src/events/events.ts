@@ -18,6 +18,28 @@ const sourceNames: { [source: string]: string } = {
   woogles_tournament: "Woogles tournament",
 };
 
+// Which source of an event owns its details: the highest. As sourceRank in
+// pkg/irlevents.
+const sourceRanks: { [source: string]: number } = {
+  woogles_tournament: 1,
+  xt_upcoming: 2,
+  wespa: 3,
+  xt_tourney: 3,
+};
+
+// What matching an event to a listing does, to say before it is done.
+export const matchEffect = (
+  primarySource: string,
+  listing: { source: string; eventSlug: string },
+) => {
+  if (listing.eventSlug)
+    return "That listing has an event on Woogles already, so this one will be merged into it. This can't be undone.";
+  const rank = (s: string) => sourceRanks[s] ?? 0;
+  return rank(listing.source) > rank(primarySource)
+    ? "Its name, dates and location will come from that listing, and can't be edited here afterwards."
+    : `This only adds a link to it. The name and location still come from ${sourceName(primarySource)}. This can't be undone.`;
+};
+
 export const sourceName = (source: string) =>
   source ? (sourceNames[source] ?? source) : "Added by hand";
 

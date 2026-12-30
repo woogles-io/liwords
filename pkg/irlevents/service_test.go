@@ -522,3 +522,48 @@ func TestListByNameAndDate(t *testing.T) {
 	_, err := e.svc.ListEvents(context.Background(), connect.NewRequest(&pb.ListEventsRequest{FromDate: "October"}))
 	e.is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
 }
+
+func TestWooglesSlug(t *testing.T) {
+	for link, want := range map[string]string{
+		"https://woogles.io/tournament/bethel":      "/tournament/bethel",
+		" www.woogles.io/tournament/bethel/?x=1#y ": "/tournament/bethel",
+		"https://woogles.io/club/lg":                "/club/lg",
+		"https://woogles.io/events/bethel":          "",
+		"https://woogles.io/tournament/":            "",
+		"https://example.com/tournament/bethel":     "",
+	} {
+		if got := wooglesSlug(link); got != want {
+			t.Errorf("%q: got %q", link, got)
+		}
+	}
+}
+
+func TestFindWooglesTournamentByLink(t *testing.T) {
+	e := setup(t)
+	e.exec(`INSERT INTO tournaments (uuid, name, slug, created_at, extra_meta) VALUES
+		('irl', 'Bethel', '/tournament/Bethel', '2026-10-16', '{"irlMode": true}'),
+		('online', 'Online', '/tournament/online', '2026-10-16', '{"irlMode": false}')`)
+	find := func(slug string) (*pb.Candidate, error) {
+		r, err := e.svc.FindEventByLink(as("ann"), connect.NewRequest(&pb.FindEventByLinkRequest{Link: "https://woogles.io/tournament/" + slug}))
+		if err != nil {
+			return nil, err
+		}
+		return r.Msg.Candidate, nil
+	}
+	c, err := find("bethel")
+	e.is.NoErr(err)
+	e.is.Equal(c.Key, "woogles_tournament:irl")
+	_, err = find("online")
+	e.is.Equal(connect.CodeOf(err), connect.CodeNotFound)
+
+	// Matched to an event of cross-tables', it only adds its link.
+	ev := e.pick("ann", "xt_tourney:1")
+	got, err := e.match("mod", ev, c.Key)
+	e.is.NoErr(err)
+	e.is.Equal(got.Name, "Lake George NY")
+	e.is.Equal(len(e.get(ev.Slug).Sources), 2)
+	c, err = find("bethel")
+	e.is.NoErr(err)
+	e.is.Equal(c.Key, "event:"+ev.Uuid) // it has an event now
+	e.is.Equal(c.EventSlug, ev.Slug)
+}

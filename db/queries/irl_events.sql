@@ -70,6 +70,11 @@ SELECT uuid, name, slug,
 FROM tournaments
 WHERE uuid = @uuid AND COALESCE((extra_meta->>'irlMode')::boolean, false);
 
+-- name: GetIRLTournamentUUIDBySlug :one
+SELECT uuid FROM tournaments
+WHERE lower(slug) = lower(@slug) AND uuid IS NOT NULL
+  AND COALESCE((extra_meta->>'irlMode')::boolean, false);
+
 -- name: InsertIRLEventSource :execrows
 -- Returns 0 rows if the source already has an event.
 INSERT INTO irl_event_sources (event_id, source, external_id, url, is_primary, data)

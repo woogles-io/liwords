@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -46,6 +47,8 @@ const (
 var (
 	errNoEvent = errors.New("event not found")
 	errSynced  = errors.New("this event's details come from another site, so they can't be edited here")
+	// Those played online aren't real-life events.
+	errNotInPerson = errors.New("there is no in-person tournament on Woogles at that link")
 )
 
 // Sites reads other sites' tournaments (sources.Client).
@@ -155,6 +158,56 @@ func (s *Service) fetch(ctx context.Context, source, id string) (*sources.Listin
 	}
 	l := wooglesListing(t.Uuid, t.Name, t.Slug, t.Starts, t.Ends)
 	return &l, nil
+}
+
+// wooglesSlug is the slug of the tournament here that a link leads to, or ""
+// if it doesn't lead to one.
+func wooglesSlug(link string) string {
+	link = strings.TrimSpace(link)
+	if !strings.Contains(link, "://") {
+		link = "https://" + link
+	}
+	u, err := url.Parse(link)
+	if err != nil || strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") != "woogles.io" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || (parts[0] != "tournament" && parts[0] != "club") {
+		return ""
+	}
+	return "/" + parts[0] + "/" + parts[1]
+}
+
+// byLink is what a link leads to: a tournament here or of another site, or
+// the event it has already.
+func (s *Service) byLink(ctx context.Context, link string) (c candidate, err error) {
+	var l *sources.Listing
+	if slug := wooglesSlug(link); slug != "" {
+		id, err := s.queries.GetIRLTournamentUUIDBySlug(ctx, slug)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return c, errNotInPerson
+		}
+		if err != nil {
+			return c, err
+		}
+		l, err = s.fetch(ctx, sources.WooglesTournament, id.String)
+		if err != nil {
+			return c, err
+		}
+	} else if l, err = s.sites.ByLink(ctx, link); err != nil {
+		return c, err
+	}
+	c = candidate{key: l.Key(), Listing: *l}
+	id, err := s.queries.GetIRLEventIDBySource(ctx, models.GetIRLEventIDBySourceParams{Source: l.Source, ExternalID: l.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	e, err := s.queries.GetIRLEvent(ctx, id)
+	c.key, c.eventSlug = eventKey+e.Uuid.String(), e.Slug
+	return c, err
 }
 
 // importListing makes the event of a listing, or finds the one it has.

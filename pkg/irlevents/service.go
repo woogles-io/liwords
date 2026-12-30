@@ -62,7 +62,7 @@ func connectErr(err error) error {
 		return err
 	case errors.Is(err, errNoEvent), errors.Is(err, pgx.ErrNoRows):
 		return apiserver.NotFound(errNoEvent.Error())
-	case errors.Is(err, sources.ErrNotFound):
+	case errors.Is(err, sources.ErrNotFound), errors.Is(err, errNotInPerson):
 		return apiserver.NotFound(err.Error())
 	case errors.Is(err, sources.ErrUnrecognized):
 		return apiserver.InvalidArg(err.Error())
@@ -176,11 +176,11 @@ func (s *Service) FindEventByLink(ctx context.Context, req *connect.Request[pb.F
 	if _, err := apiserver.AuthUser(ctx, s.userStore); err != nil {
 		return nil, err
 	}
-	l, err := s.sites.ByLink(ctx, req.Msg.Link)
+	c, err := s.byLink(ctx, req.Msg.Link)
 	if err != nil {
 		return nil, siteErr(err)
 	}
-	return connect.NewResponse(&pb.FindEventByLinkResponse{Candidate: candidate{key: l.Key(), Listing: *l}.proto()}), nil
+	return connect.NewResponse(&pb.FindEventByLinkResponse{Candidate: c.proto()}), nil
 }
 
 func (s *Service) PickEvent(ctx context.Context, req *connect.Request[pb.PickEventRequest]) (*connect.Response[pb.PickEventResponse], error) {

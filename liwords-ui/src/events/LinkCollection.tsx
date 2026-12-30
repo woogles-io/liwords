@@ -20,7 +20,9 @@ import {
   linkCollection,
 } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
 import type { OwnCollectionGame } from "../gen/api/proto/irl_event_service/irl_event_service_pb";
-import { flashError } from "../utils/hooks/connect";
+import { CollectionsService } from "../gen/api/proto/collections_service/collections_service_pb";
+import type { Collection } from "../gen/api/proto/collections_service/collections_service_pb";
+import { flashError, useClient } from "../utils/hooks/connect";
 import { EventPicker } from "./EventPicker";
 import { PickedEvent } from "./events";
 
@@ -36,6 +38,9 @@ const LinkForm = (props: {
   onDone: () => void;
 }) => {
   const { data, error } = useQuery(getOwnCollectionGames, {
+    collectionUuid: props.collectionUuid,
+  });
+  const { data: now } = useQuery(getEventOf, {
     collectionUuid: props.collectionUuid,
   });
   const attach = useMutation(attachGames);
@@ -86,6 +91,13 @@ const LinkForm = (props: {
 
   return (
     <Space direction="vertical" style={{ width: "100%" }}>
+      {now?.slug && now.eventUuid !== props.event.uuid && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`This collection is linked to ${now.name}. A collection has one event, so this moves it.`}
+        />
+      )}
       <p>
         Your own annotated games below will be listed on the event's page. Games
         that others annotated stay only in the collection.
@@ -174,6 +186,107 @@ const LinkForm = (props: {
         Link to {props.event.name}
       </Button>
     </Space>
+  );
+};
+
+// The most collections one request lists.
+const collectionPage = 50;
+
+// Links one of the user's collections to an event, from the event's page.
+export const LinkYourCollection = (props: {
+  event: PickedEvent;
+  onDone: () => void;
+}) => {
+  const client = useClient(CollectionsService);
+  const [open, setOpen] = useState(false);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [chosen, setChosen] = useState<Collection>();
+
+  const load = async (have: Collection[]) => {
+    setLoading(true);
+    try {
+      const r = await client.getUserCollections({
+        limit: collectionPage,
+        offset: have.length,
+      });
+      setCollections([...have, ...r.collections]);
+      setMore(r.collections.length === collectionPage);
+    } catch (e) {
+      flashError(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const close = () => {
+    setOpen(false);
+    setChosen(undefined);
+  };
+
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setOpen(true);
+          setCollections([]);
+          load([]);
+        }}
+      >
+        Link your collection
+      </Button>
+      <Modal
+        open={open}
+        title={chosen ? `Link ${chosen.title}` : "Which collection?"}
+        onCancel={close}
+        footer={null}
+        destroyOnHidden
+      >
+        {chosen ? (
+          <LinkForm
+            collectionUuid={chosen.uuid}
+            event={props.event}
+            onDone={() => {
+              close();
+              props.onDone();
+            }}
+          />
+        ) : (
+          <div className="event-picker">
+            {!loading && collections.length === 0 && (
+              <p>You have no collections yet.</p>
+            )}
+            <ul className="event-rows">
+              {collections.map((c) => (
+                <li className="event-row" key={c.uuid}>
+                  <div>
+                    <strong>{c.title}</strong>
+                    <div className="event-facts">
+                      {c.gameCount} game{c.gameCount === 1 ? "" : "s"}
+                      {!c.public &&
+                        " · private, so the event's page won't list it"}
+                    </div>
+                  </div>
+                  <Button
+                    size="small"
+                    type="primary"
+                    onClick={() => setChosen(c)}
+                    aria-label={`Pick ${c.title}`}
+                  >
+                    Pick
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {loading && <Spin />}
+            {more && !loading && (
+              <Button onClick={() => load(collections)}>Show more</Button>
+            )}
+          </div>
+        )}
+      </Modal>
+    </>
   );
 };
 

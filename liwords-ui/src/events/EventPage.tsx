@@ -22,7 +22,15 @@ import {
   eventKinds,
 } from "./EventDetailsFields";
 import { EventPicker } from "./EventPicker";
-import { eventDates, groupVersions, sourceHref, sourceName } from "./events";
+import {
+  eventDates,
+  groupVersions,
+  matchEffect,
+  sourceHref,
+  sourceName,
+} from "./events";
+import { LinkYourCollection } from "./LinkCollection";
+import { useLoginStateStoreContext } from "../store/store";
 import "./events.scss";
 
 const EditModal = (props: {
@@ -139,6 +147,7 @@ export const EventPage = () => {
   const { slug = "" } = useParams();
   const navigate = useNavigate();
   const { modal } = App.useApp();
+  const { loginState } = useLoginStateStoreContext();
   const { data, error, refetch } = useQuery(getEvent, { slug });
   const [dialog, setDialog] = useState<"edit" | "match" | "merge">();
 
@@ -266,6 +275,9 @@ export const EventPage = () => {
             </ul>
           </section>
         )}
+        {loginState.loggedIn && (
+          <LinkYourCollection event={event} onDone={() => refetch()} />
+        )}
       </div>
 
       <EditModal
@@ -279,13 +291,13 @@ export const EventPage = () => {
         title="Which listed tournament is it?"
         onClose={() => setDialog(undefined)}
         notUuid={event.uuid}
-        onKey={(key, name) =>
+        onKey={(listing) =>
           modal.confirm({
-            title: `Match to ${name}?`,
-            content:
-              "Its name, dates and location will come from that listing, and can't be edited here afterwards.",
+            title: `Match to ${listing.name}?`,
+            content: matchEffect(event.primarySource, listing),
             okText: "Match",
-            onOk: () => match.mutateAsync({ eventUuid: event.uuid, key }),
+            onOk: () =>
+              match.mutateAsync({ eventUuid: event.uuid, key: listing.key }),
           })
         }
       />

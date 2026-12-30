@@ -559,6 +559,19 @@ func (q *Queries) GetIRLTournamentListing(ctx context.Context, argUuid pgtype.Te
 	return i, err
 }
 
+const getIRLTournamentUUIDBySlug = `-- name: GetIRLTournamentUUIDBySlug :one
+SELECT uuid FROM tournaments
+WHERE lower(slug) = lower($1) AND uuid IS NOT NULL
+  AND COALESCE((extra_meta->>'irlMode')::boolean, false)
+`
+
+func (q *Queries) GetIRLTournamentUUIDBySlug(ctx context.Context, slug string) (pgtype.Text, error) {
+	row := q.db.QueryRow(ctx, getIRLTournamentUUIDBySlug, slug)
+	var uuid pgtype.Text
+	err := row.Scan(&uuid)
+	return uuid, err
+}
+
 const getOwnCollectionGames = `-- name: GetOwnCollectionGames :many
 SELECT cg.game_id, cg.chapter_number, COALESCE(cg.chapter_title, '')::text AS chapter_title,
        COALESCE(gd.document->'players'->0->>'realName', gd.document->'players'->0->>'nickname', '')::text AS player1_name,
