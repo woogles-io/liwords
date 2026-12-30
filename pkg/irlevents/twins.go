@@ -66,7 +66,7 @@ func (s *Service) findTwin(ctx context.Context, l sources.Listing) (*sources.Lis
 		return nil, nil
 	}
 	northAmerican := func(w sources.Listing) bool {
-		return strings.HasSuffix(w.Location, "USA") || strings.HasSuffix(w.Location, "CAN")
+		return w.Country == "USA" || w.Country == "CAN"
 	}
 	var near []sources.Listing
 	switch l.Source {

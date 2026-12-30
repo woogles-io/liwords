@@ -81,7 +81,7 @@ func TestWESPAFinished(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(ls), 9)
 	is.Equal(ls[2], Listing{Source: WESPA, ID: "1247", Name: "Niagara Falls International Open 2024", Start: "2024-05-22",
-		End: "2024-05-22", Location: "CAN", Lexicon: "CSW", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
+		End: "2024-05-22", Location: "Canada", Country: "CAN", Lexicon: "CSW", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
 }
 
 func TestByLink(t *testing.T) {
@@ -118,7 +118,7 @@ func TestFetchWESPAHasDivisionsAndCountry(t *testing.T) {
 	is := is.New(t)
 	l, err := testClient(t).Fetch(context.Background(), WESPA, "1247")
 	is.NoErr(err)
-	is.Equal(l.Location, "CAN")
+	is.Equal(l.Location, "Canada")
 	is.Equal(l.Divisions, 2)
 	is.Equal(l.Players, 40)
 }
@@ -152,5 +152,13 @@ func TestResults(t *testing.T) {
 		r, err := c.Results(context.Background(), source, "7")
 		is.NoErr(err)
 		is.Equal(*r, Results{Players: []string{"Ann Ash", "Bo Birch"}, Games: 5})
+	}
+}
+
+func TestCountryName(t *testing.T) {
+	is := is.New(t)
+	for code, want := range map[string]string{"THA": "Thailand", "USA": "United States", "ENG": "England", "LKA": "Sri Lanka",
+		"XQZ": "XQZ", "": ""} {
+		is.Equal(countryName(code), want)
 	}
 }

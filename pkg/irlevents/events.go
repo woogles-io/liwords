@@ -4,7 +4,7 @@
 //
 // An event with a primary source is synced: that source, another site's
 // listing or a Woogles tournament, owns its name, dates, location and
-// lexicon, and only a sync writes them (applyListing). One without is
+// lexicon, and only a sync writes them (applyPrimary). One without is
 // handmade, and whoever made it can edit it, until it is matched to a source.
 package irlevents
 
@@ -186,10 +186,59 @@ func (s *Service) importListing(ctx context.Context, l sources.Listing, by uint)
 	return id, err
 }
 
-// applyListing writes a primary source's details to its event.
-func applyListing(ctx context.Context, q *models.Queries, id int64, l sources.Listing) error {
+// applyPrimary writes the details of a locked event's primary source to it, if
+// it has one.
+func applyPrimary(ctx context.Context, q *models.Queries, id int64) error {
+	ss, err := q.GetIRLEventSources(ctx, id)
+	if err != nil || len(ss) == 0 || !ss[0].IsPrimary { // the primary one comes first
+		return err
+	}
+	ls := make([]sources.Listing, len(ss))
+	for i, src := range ss {
+		if err := json.Unmarshal(src.Data, &ls[i]); err != nil {
+			return err
+		}
+	}
+	e, err := q.GetIRLEvent(ctx, id)
+	if err != nil {
+		return err
+	}
+	l := ls[0]
+	start, end := eventDays(l, ls[1:], dateStr(e.StartDate), dateStr(e.EndDate))
 	return q.SetIRLEventDetails(ctx, models.SetIRLEventDetailsParams{ID: id, Name: l.Name, Kind: kindTournament,
-		StartDate: pgDate(l.Start), EndDate: pgDate(l.End), Location: l.Location, Lexicon: l.Lexicon})
+		StartDate: pgDate(start), EndDate: pgDate(end), Location: l.Location, Lexicon: l.Lexicon})
+}
+
+// eventDays are the first and last days of an event with this primary source.
+// cross-tables gives only the first day of a finished tournament, and WESPA
+// only the last. The other comes from the event's other sources, or if it has
+// none, from the days it had, if they can be right.
+func eventDays(l sources.Listing, others []sources.Listing, hadStart, hadEnd string) (start, end string) {
+	start, end = l.Start, l.End
+	day, err := time.Parse(sources.DateLayout, l.Start)
+	if err != nil || start != end {
+		return start, end
+	}
+	if len(others) == 0 {
+		others = []sources.Listing{{Start: hadStart, End: hadEnd}}
+	}
+	switch l.Source {
+	case sources.XTTourney:
+		latest := day.AddDate(0, 0, twinDays).Format(sources.DateLayout)
+		for _, o := range others {
+			if o.End > end && o.End <= latest {
+				end = o.End
+			}
+		}
+	case sources.WESPA:
+		earliest := day.AddDate(0, 0, -twinDays).Format(sources.DateLayout)
+		for _, o := range others {
+			if o.Start < start && o.Start >= earliest {
+				start = o.Start
+			}
+		}
+	}
+	return start, end
 }
 
 // primarySource is an event's primary source, or nil if it is handmade.
@@ -202,7 +251,8 @@ func primarySource(ctx context.Context, q *models.Queries, id int64) (*models.Ir
 }
 
 // addSource adds a listing to a locked event. It becomes the primary source,
-// and its details the event's, if it outranks the one there is.
+// and its details the event's, if it outranks the one there is. If not, it can
+// still tell on which days the event was.
 //
 // If the listing has an event of its own, that one is returned instead, and
 // nothing is changed: the caller merges the two.
@@ -228,7 +278,7 @@ func addSource(ctx context.Context, q *models.Queries, id int64, l sources.Listi
 		return 0, err
 	}
 	if old != nil && sourceRank[old.Source] >= sourceRank[l.Source] {
-		return 0, nil
+		return 0, applyPrimary(ctx, q, id)
 	}
 	if err := q.ClearIRLEventPrimarySource(ctx, id); err != nil {
 		return 0, err
@@ -237,7 +287,7 @@ func addSource(ctx context.Context, q *models.Queries, id int64, l sources.Listi
 		EventID: id, Source: l.Source, ExternalID: l.ID}); err != nil {
 		return 0, err
 	}
-	return 0, applyListing(ctx, q, id, l)
+	return 0, applyPrimary(ctx, q, id)
 }
 
 // merge moves everything of one event into another, whose slug its own then
@@ -265,18 +315,14 @@ func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	}
 	keep := fp != nil && (ip == nil || sourceRank[fp.Source] > sourceRank[ip.Source])
 	if keep {
-		var l sources.Listing
-		if err := json.Unmarshal(fp.Data, &l); err != nil {
-			return err
-		}
 		if err := q.ClearIRLEventPrimarySource(ctx, into); err != nil {
-			return err
-		}
-		if err := applyListing(ctx, q, into, l); err != nil {
 			return err
 		}
 	}
 	if err := q.MoveIRLEventSources(ctx, models.MoveIRLEventSourcesParams{FromID: from, ToID: into, KeepPrimary: keep}); err != nil {
+		return err
+	}
+	if err := applyPrimary(ctx, q, into); err != nil {
 		return err
 	}
 	if err := q.MoveIRLEventGames(ctx, models.MoveIRLEventGamesParams{FromID: from, ToID: into}); err != nil {

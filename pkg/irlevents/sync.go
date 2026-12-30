@@ -98,7 +98,7 @@ func (s *Service) saveListing(ctx context.Context, src models.IrlEventSource, l 
 		if err != nil || p == nil || p.ID != src.ID {
 			return err
 		}
-		return applyListing(ctx, q, id, l)
+		return applyPrimary(ctx, q, id)
 	})
 }
 
