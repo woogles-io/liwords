@@ -704,6 +704,9 @@ func (s *Service) MatchEvent(ctx context.Context, req *connect.Request[pb.MatchE
 	if err != nil {
 		return nil, connectErr(err)
 	}
+	if l != nil { // the daily sync looks for the twins of recent events only
+		result = s.pickedTwin(ctx, result, *l)
+	}
 	e, err := s.eventProtoByID(ctx, result)
 	if err != nil {
 		return nil, err
