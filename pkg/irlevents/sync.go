@@ -23,7 +23,7 @@ const (
 
 // SyncRecent brings recent and coming synced events up to date with their
 // sources, and finds the results of those that were in cross-tables'
-// calendar. A job; its schedule is in cmd/liwords-api/jobs.go.
+// calendar, and the same tournaments on the other rating site. A job; its schedule is in cmd/liwords-api/jobs.go.
 func (s *Service) SyncRecent(ctx context.Context) error {
 	due, err := s.queries.IRLEventSourcesToSync(ctx, maxSyncs)
 	if err != nil {
@@ -71,7 +71,7 @@ func (s *Service) syncSource(ctx context.Context, src models.IrlEventSource) err
 	if src.Source == sources.XTUpcoming && last.Start <= s.now().UTC().Format(sources.DateLayout) {
 		return s.findResults(ctx, src.EventID, last)
 	}
-	return nil
+	return s.addTwin(ctx, last)
 }
 
 // saveListing stores what was read, and gives it to the event if the source is

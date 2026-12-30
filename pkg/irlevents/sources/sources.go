@@ -102,6 +102,51 @@ func (c *Client) Fetch(ctx context.Context, source, id string) (*Listing, error)
 	return nil, ErrUnrecognized
 }
 
+// Players are the names of a finished tournament's players. Sources without
+// results have none.
+func (c *Client) Players(ctx context.Context, source, id string) ([]string, error) {
+	if !digits.MatchString(id) {
+		return nil, ErrNotFound
+	}
+	names := []string{}
+	switch source {
+	case XTTourney:
+		var r struct {
+			Tourney *struct {
+				Results []struct {
+					Name string `json:"playername"`
+				} `json:"results"`
+			} `json:"tourney"`
+		}
+		if err := c.getJSON(ctx, c.sites.CrossTablesAPI+"/tourney.php?results=1&tourney="+id, &r); err != nil {
+			return nil, err
+		}
+		if r.Tourney == nil {
+			return nil, ErrNotFound
+		}
+		for _, p := range r.Tourney.Results {
+			names = append(names, p.Name)
+		}
+	case WESPA:
+		var r struct {
+			Divisions []struct {
+				Standings []struct {
+					Name string `json:"name"`
+				} `json:"standings"`
+			} `json:"divisions"`
+		}
+		if err := c.getJSON(ctx, c.sites.WESPA+"/api/v2/tournament/"+id, &r); err != nil {
+			return nil, err
+		}
+		for _, d := range r.Divisions {
+			for _, p := range d.Standings {
+				names = append(names, p.Name)
+			}
+		}
+	}
+	return names, nil
+}
+
 // ByLink reads the tournament a link leads to.
 func (c *Client) ByLink(ctx context.Context, link string) (*Listing, error) {
 	link = strings.TrimSpace(link)

@@ -10,6 +10,9 @@ import (
 // tournament one date, which for a longer one can be its last.
 const wespaDateSlack = 4
 
+// wespaLexicon is that of every tournament WESPA rates.
+const wespaLexicon = "CSW"
+
 func (c *Client) wespaTournament(ctx context.Context, id string) (*Listing, error) {
 	if !digits.MatchString(id) {
 		return nil, ErrNotFound
@@ -34,7 +37,8 @@ func (c *Client) wespaTournament(ctx context.Context, id string) (*Listing, erro
 	if err != nil {
 		return nil, err
 	}
-	l := Listing{Source: WESPA, ID: id, Name: cleanName(t.Name), Start: t.Date, End: t.Date, URL: wespaURL(id)}
+	l := Listing{Source: WESPA, ID: id, Name: cleanName(t.Name), Start: t.Date, End: t.Date,
+		Lexicon: wespaLexicon, URL: wespaURL(id)}
 	for _, found := range ls {
 		if found.ID == id {
 			l = found
@@ -71,7 +75,7 @@ func (c *Client) wespaSearch(ctx context.Context, from, until time.Time) ([]List
 			continue
 		}
 		l := Listing{Source: WESPA, ID: string(t.ID), Name: cleanName(t.Name), Start: start, End: max(start, end),
-			Location: t.Country, URL: wespaURL(string(t.ID))}
+			Location: t.Country, Lexicon: wespaLexicon, URL: wespaURL(string(t.ID))}
 		if t.Location != nil && *t.Location != "" {
 			l.Location = cleanName(*t.Location + ", " + t.Country)
 		}

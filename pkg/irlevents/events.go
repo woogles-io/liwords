@@ -55,6 +55,7 @@ type Sites interface {
 	XTFinished(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
 	XTComing(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
 	WESPAFinished(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
+	Players(ctx context.Context, source, id string) ([]string, error)
 }
 
 // sourceRank decides which of an event's sources owns it: results over a
@@ -392,5 +393,9 @@ func (s *Service) pick(ctx context.Context, key string, by uint) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	return s.importListing(ctx, *l, by)
+	made, err := s.importListing(ctx, *l, by)
+	if err != nil {
+		return 0, err
+	}
+	return s.pickedTwin(ctx, made, *l), nil
 }

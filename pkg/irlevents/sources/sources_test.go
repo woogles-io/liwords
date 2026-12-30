@@ -81,7 +81,7 @@ func TestWESPAFinished(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(ls), 9)
 	is.Equal(ls[2], Listing{Source: WESPA, ID: "1247", Name: "Niagara Falls International Open 2024", Start: "2024-05-22",
-		End: "2024-05-22", Location: "CAN", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
+		End: "2024-05-22", Location: "CAN", Lexicon: "CSW", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
 }
 
 func TestByLink(t *testing.T) {
@@ -135,4 +135,22 @@ func TestFetchXTNamesThePart(t *testing.T) {
 	l, err := testClient(t).Fetch(context.Background(), XTTourney, "13376")
 	is.NoErr(err)
 	is.Equal(l.Name, "Lake George NY Early Bird")
+}
+
+func TestPlayers(t *testing.T) {
+	is := is.New(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tourney.php" && r.URL.Query().Get("results") == "1" {
+			w.Write([]byte(`{"tourney": {"tourneyid": "7", "results": [{"playername": "Ann Ash"}, {"playername": "Bo Birch"}]}}`))
+			return
+		}
+		w.Write([]byte(`{"divisions": [{"standings": [{"name": "Ann Ash"}]}, {"standings": [{"name": "Bo Birch"}]}]}`))
+	}))
+	defer srv.Close()
+	c := NewClient(Sites{CrossTablesAPI: srv.URL, WESPA: srv.URL})
+	for _, source := range []string{XTTourney, WESPA} {
+		ps, err := c.Players(context.Background(), source, "7")
+		is.NoErr(err)
+		is.Equal(ps, []string{"Ann Ash", "Bo Birch"})
+	}
 }
