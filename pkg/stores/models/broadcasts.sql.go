@@ -1066,6 +1066,25 @@ func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcas
 	return items, nil
 }
 
+const getBroadcastOfTournament = `-- name: GetBroadcastOfTournament :one
+SELECT slug, name FROM broadcasts
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
+ORDER BY id LIMIT 1
+`
+
+type GetBroadcastOfTournamentRow struct {
+	Slug string
+	Name string
+}
+
+// The broadcast fed by a tournament here.
+func (q *Queries) GetBroadcastOfTournament(ctx context.Context, tournamentID string) (GetBroadcastOfTournamentRow, error) {
+	row := q.db.QueryRow(ctx, getBroadcastOfTournament, tournamentID)
+	var i GetBroadcastOfTournamentRow
+	err := row.Scan(&i.Slug, &i.Name)
+	return i, err
+}
+
 const getBroadcastSlotGame = `-- name: GetBroadcastSlotGame :one
 SELECT
     bs.division,
@@ -1775,6 +1794,18 @@ func (q *Queries) MarkBroadcastFeedUnchanged(ctx context.Context, arg MarkBroadc
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pollBroadcastsOfTournament = `-- name: PollBroadcastsOfTournament :exec
+UPDATE broadcasts SET next_poll_at = NULL
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
+  AND next_poll_at IS NOT NULL
+`
+
+// Makes those fed by a tournament here due, now that it has changed.
+func (q *Queries) PollBroadcastsOfTournament(ctx context.Context, tournamentID string) error {
+	_, err := q.db.Exec(ctx, pollBroadcastsOfTournament, tournamentID)
+	return err
 }
 
 const recordBroadcastFeedError = `-- name: RecordBroadcastFeedError :exec

@@ -57,6 +57,7 @@ type BroadcastService struct {
 
 	// Short-TTL response caches: absorb viewer fan-out on polled read endpoints.
 	cacheSF       singleflight.Group
+	tournaments   TournamentGetter
 	statsCache    *expirable.LRU[rpcCacheKey, *pb.GetBroadcastGameStatsResponse]
 	allGamesCache *expirable.LRU[rpcCacheKey, *pb.GetBroadcastAllGamesResponse]
 	gamesCache    *expirable.LRU[rpcCacheKey, *pb.GetBroadcastGamesResponse]
@@ -1301,12 +1302,20 @@ func (bs *BroadcastService) UpdateBroadcast(ctx context.Context, req *connect.Re
 		return nil, err
 	}
 
+	feedURL, format := req.Msg.BroadcastUrl, req.Msg.BroadcastUrlFormat
+	if broadcast.BroadcastUrlFormat == formatWooglesTournament {
+		// It stays its tournament's.
+		feedURL, format = broadcast.BroadcastUrl, broadcast.BroadcastUrlFormat
+	} else if _, err := NewFeedParser(format); err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+
 	if err := bs.queries.UpdateBroadcast(ctx, models.UpdateBroadcastParams{
 		Slug:                broadcast.Slug, // as stored; the request's may differ in case
 		Name:                req.Msg.Name,
 		Description:         pgtype.Text{String: req.Msg.Description, Valid: req.Msg.Description != ""},
-		BroadcastUrl:        req.Msg.BroadcastUrl,
-		BroadcastUrlFormat:  req.Msg.BroadcastUrlFormat,
+		BroadcastUrl:        feedURL,
+		BroadcastUrlFormat:  format,
 		PollIntervalSeconds: req.Msg.PollIntervalSeconds,
 		PollStartTime:       pgTimestamptz(req.Msg.PollStartTime),
 		PollEndTime:         pgTimestamptz(req.Msg.PollEndTime),
@@ -1604,6 +1613,9 @@ type playerStats struct {
 }
 
 func computePlayerStats(p FeedPlayer, allPlayers []FeedPlayer) playerStats {
+	if r := p.Record; r != nil {
+		return playerStats{wins: r.Wins, losses: r.Losses, spread: r.Spread, gamesPlayed: r.Played}
+	}
 	var s playerStats
 	for r := 0; r < len(p.Scores); r++ {
 		if r >= len(p.Pairings) {

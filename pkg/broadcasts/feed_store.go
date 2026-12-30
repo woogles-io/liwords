@@ -25,6 +25,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -182,6 +183,11 @@ func newParsedFeed(hash string, divs map[string]*FeedData) *parsedFeed {
 
 // parseFeed parses every division of a raw feed.
 func parseFeed(raw []byte, format string) (map[string]*FeedData, error) {
+	if format == formatWooglesTournament {
+		var divs map[string]*FeedData
+		err := json.Unmarshal(raw, &divs)
+		return divs, err
+	}
 	p, err := NewFeedParser(format)
 	if err != nil {
 		return nil, err

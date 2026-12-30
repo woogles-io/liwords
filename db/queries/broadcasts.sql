@@ -96,6 +96,18 @@ WHERE id = (
 )
 RETURNING id, uuid, slug, broadcast_url, broadcast_url_format;
 
+-- name: GetBroadcastOfTournament :one
+-- The broadcast fed by a tournament here.
+SELECT slug, name FROM broadcasts
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = @tournament_id
+ORDER BY id LIMIT 1;
+
+-- name: PollBroadcastsOfTournament :exec
+-- Makes those fed by a tournament here due, now that it has changed.
+UPDATE broadcasts SET next_poll_at = NULL
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = @tournament_id
+  AND next_poll_at IS NOT NULL;
+
 -- name: GetBroadcastVersion :one
 -- What a broadcast's cached responses depend on: the stored feed, and the
 -- claims, slots and annotations (games_version).

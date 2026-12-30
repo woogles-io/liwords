@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import {
@@ -23,8 +25,8 @@ const entered = (id: string, result: TournamentGameResult): SinglePairing => ({
 const SEEDS = ["a", "b", "c", "d", "e"];
 const division = (
   standings: Record<number, Array<string>>,
-  lags: Array<number> = [0, 0, 0],
-  complete = Object.keys(standings).length - 1,
+  lags: Array<number>,
+  complete: number,
 ): Division => ({
   tournamentID: "t",
   divisionID: "d",
@@ -68,79 +70,45 @@ const pair = (p: string, q: string): SinglePairing => ({
   games: [],
 });
 
-// Each pairing as "p-q", by its table, then those with none.
+// Each pairing that has a table as "table:p-q", or null if none is numbered.
 const seating = (
   d: Division,
   round: number,
   pairings: Array<SinglePairing>,
 ) => {
-  const tables = tableNumbers(d, round, pairings)!;
-  const name = (p: SinglePairing) => p.players.map((x) => x.id).join("-");
-  return pairings
-    .filter((p) => tables.has(p))
-    .sort((p, q) => tables.get(p)! - tables.get(q)!)
-    .map((p) => `${tables.get(p)}:${name(p)}`)
-    .concat(pairings.filter((p) => !tables.has(p)).map(name));
+  const tables = tableNumbers(d, round, pairings);
+  return tables
+    ? [...tables]
+        .sort((a, b) => a[1] - b[1])
+        .map(([p, n]) => `${n}:${p.players.map((x) => x.id).join("-")}`)
+    : null;
 };
 
+// The cases are also those of the server, which numbers the tables of a
+// broadcast (pkg/broadcasts/woogles_tournament.go).
+const cases = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../../pkg/broadcasts/testdata/table_numbers.json"),
+    "utf8",
+  ),
+) as Array<{
+  name: string;
+  standings: Array<string>;
+  lags: Array<number>;
+  complete: number;
+  round: number;
+  pairings: Array<string>;
+  want: Array<string> | null;
+}>;
+
 describe("table numbers", () => {
-  it("seats the first round by seed", () => {
-    expect(
-      seating(division({}), 0, [
-        pair("b", "d"),
-        pair("e", "e"),
-        pair("c", "a"),
-      ]),
-    ).toEqual(["1:c-a", "2:b-d", "e-e"]);
-  });
-
-  it("seats a later round by the standings it was paired from", () => {
-    // After round 1: d, e, a, c, b. Table 1 is the leader's game; e, second,
-    // sits there with d, so table 2 is the game of a, third.
-    const d = division({ 0: ["d", "e", "a", "c", "b"] });
-    expect(
-      seating(d, 1, [pair("c", "a"), pair("e", "d"), pair("b", "b")]),
-    ).toEqual(["1:e-d", "2:c-a", "b-b"]);
-  });
-
-  it("keeps the round's own results out of it", () => {
-    // Round 2's standings, half entered, put b on top: the tables stay.
-    const d = division({
-      0: ["d", "e", "a", "c", "b"],
-      1: ["b", "c", "a", "d", "e"],
-    });
-    expect(
-      seating(d, 1, [pair("c", "a"), pair("e", "d"), pair("b", "b")]),
-    ).toEqual(["1:e-d", "2:c-a", "b-b"]);
-  });
-
-  it("seats a lagged round by the standings two rounds back", () => {
+  it.each(cases)("$name", (c) => {
     const d = division(
-      { 0: ["d", "a", "e", "c", "b"], 1: ["b", "c", "a", "d", "e"] },
-      [0, 0, 1],
+      Object.fromEntries(c.standings.map((s, round) => [round, s.split("")])),
+      c.lags,
+      c.complete,
     );
-    expect(
-      seating(d, 2, [pair("b", "a"), pair("c", "d"), pair("e", "e")]),
-    ).toEqual(["1:c-d", "2:b-a", "e-e"]);
-  });
-
-  it("places anyone the standings leave out after everyone in them", () => {
-    // e joined after round 1.
-    const d = division({ 0: ["d", "c", "b", "a"] });
-    expect(
-      seating(d, 1, [pair("e", "a"), pair("b", "c"), pair("d", "d")]),
-    ).toEqual(["1:b-c", "2:e-a", "d-d"]);
-  });
-
-  it("numbers nothing until the standings it was paired from are final", () => {
-    // Round 1 still has results to enter; round 2 is already paired.
-    const d = division({ 0: ["d", "e", "a", "c", "b"] }, [0, 0, 0], -1);
-    expect(
-      tableNumbers(d, 1, [pair("c", "a"), pair("e", "d"), pair("b", "b")]),
-    ).toBeUndefined();
-    // The first round goes by seed, which is final from the start.
-    expect(
-      seating(d, 0, [pair("b", "d"), pair("e", "e"), pair("c", "a")]),
-    ).toEqual(["1:c-a", "2:b-d", "e-e"]);
+    const pairings = c.pairings.map((p) => pair(p[0], p[2]));
+    expect(seating(d, c.round, pairings)).toEqual(c.want);
   });
 });
