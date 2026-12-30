@@ -244,7 +244,7 @@ func addSource(ctx context.Context, q *models.Queries, id int64, l sources.Listi
 // leads to. The better primary source of the two owns the result.
 func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if from == into {
-		return errors.New("an event can't be merged into itself")
+		return errors.New("that is this same event: pick another one")
 	}
 	for _, id := range []int64{min(from, into), max(from, into)} { // one order, so two merges can't deadlock
 		e, err := q.LockIRLEvent(ctx, id)

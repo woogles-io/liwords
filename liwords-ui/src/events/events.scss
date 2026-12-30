@@ -4,6 +4,15 @@
   padding: 0 16px;
 }
 
+.event-links {
+  margin: 24px 0;
+}
+
+// Tags are dark gray everywhere, which can't be read on a dark page.
+.App .events-page .ant-tag {
+  color: inherit;
+}
+
 .events-heading {
   display: flex;
   flex-wrap: wrap;

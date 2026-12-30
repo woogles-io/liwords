@@ -31,7 +31,9 @@ type Props = {
   // Given what was picked. It isn't made into an event here if onKey is set:
   // that is for saying what another event is.
   onPick?: (event: PickedEvent) => void;
-  onKey?: (key: string) => void;
+  onKey?: (key: string, name: string) => void;
+  // The event this is about, which isn't one to pick.
+  notUuid?: string;
 };
 
 const CandidateRow = (props: {
@@ -62,6 +64,7 @@ const CandidateRow = (props: {
           ) : (
             sourceName(c.source)
           )}
+          {c.eventSlug && " · already on Woogles"}
         </div>
       </div>
       <Button
@@ -133,9 +136,9 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
       if (r.candidate) show([r.candidate]);
     });
 
-  const pick = (key: string) => {
+  const pick = ({ key, name }: Candidate) => {
     if (props.onKey) {
-      props.onKey(key);
+      props.onKey(key, name);
       return;
     }
     run(async () => {
@@ -161,7 +164,13 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
     });
 
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const matching = candidates?.filter((c) =>
+  // Another event is only what this one is if a site lists it.
+  const eligible = candidates?.filter(
+    (c) =>
+      !(props.notUuid && c.key === `event:${props.notUuid}`) &&
+      !(props.onKey && !c.source),
+  );
+  const matching = eligible?.filter((c) =>
     words.every((w) => c.name.toLowerCase().includes(w)),
   );
 
@@ -228,13 +237,13 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
                   key={c.key}
                   candidate={c}
                   disabled={busy}
-                  onPick={() => pick(c.key)}
+                  onPick={() => pick(c)}
                 />
               ))}
             </ul>
           ) : (
             <p>
-              {candidates?.length
+              {eligible?.length
                 ? "None of the events found have that in their name."
                 : "No events found around that date."}
             </p>
