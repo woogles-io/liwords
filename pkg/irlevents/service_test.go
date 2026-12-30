@@ -29,6 +29,7 @@ type fakeSites struct {
 	finished, coming, wespa []sources.Listing
 	down                    bool
 	players                 map[string][]string // by key
+	games                   map[string]int
 }
 
 func (f *fakeSites) in(ls []sources.Listing, from, until time.Time) ([]sources.Listing, error) {
@@ -52,11 +53,12 @@ func (f *fakeSites) XTComing(_ context.Context, a, b time.Time) ([]sources.Listi
 func (f *fakeSites) WESPAFinished(_ context.Context, a, b time.Time) ([]sources.Listing, error) {
 	return f.in(f.wespa, a, b)
 }
-func (f *fakeSites) Players(_ context.Context, source, id string) ([]string, error) {
+func (f *fakeSites) Results(_ context.Context, source, id string) (*sources.Results, error) {
 	if f.down {
 		return nil, errors.New("down")
 	}
-	return f.players[source+":"+id], nil
+	key := source + ":" + id
+	return &sources.Results{Players: f.players[key], Games: f.games[key]}, nil
 }
 func (f *fakeSites) ByLink(context.Context, string) (*sources.Listing, error) {
 	return nil, sources.ErrUnrecognized

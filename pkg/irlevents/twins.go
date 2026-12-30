@@ -20,18 +20,21 @@ const (
 	// twinDays is how long after its first day, which cross-tables gives, a
 	// tournament's last can be, which WESPA gives.
 	twinDays = 6
-	// minTwinPlayers is the fewest players that tell a tournament apart: the
+	// fewPlayers is how many don't tell a tournament apart by themselves: the
 	// same two can play several matches in a weekend.
-	minTwinPlayers = 4
+	fewPlayers = 3
 	// twinWait caps how long somebody who picks an event waits for this. The
 	// daily sync looks again.
 	twinWait = 10 * time.Second
 )
 
-// samePlayers tells if two tournaments had the same players, but for a few
-// whom the sites name differently.
-func samePlayers(a, b []string) bool {
-	if len(a) != len(b) || len(a) < minTwinPlayers {
+// sameResults tells if two tournaments had the same players, but for a few
+// whom the sites name differently. If they are very few, all must be the same,
+// and so must the number of games. That isn't asked of others, as the sites can
+// count games differently.
+func sameResults(x, y *sources.Results) bool {
+	a, b := x.Players, y.Players
+	if len(a) != len(b) || len(a) < 2 {
 		return false
 	}
 	key := func(name string) string { // "Nwali, Enoch" is "Enoch Nwali"
@@ -49,6 +52,9 @@ func samePlayers(a, b []string) bool {
 			left[k]--
 			same++
 		}
+	}
+	if len(a) <= fewPlayers {
+		return same == len(a) && x.Games > 0 && x.Games == y.Games
 	}
 	return same*5 >= len(a)*4
 }
@@ -100,17 +106,17 @@ func (s *Service) findTwin(ctx context.Context, l sources.Listing) (*sources.Lis
 	if len(near) == 0 {
 		return nil, nil
 	}
-	players, err := s.sites.Players(ctx, l.Source, l.ID)
-	if err != nil || len(players) < minTwinPlayers {
+	ours, err := s.sites.Results(ctx, l.Source, l.ID)
+	if err != nil {
 		return nil, err
 	}
 	var twin *sources.Listing
 	for _, n := range near {
-		theirs, err := s.sites.Players(ctx, n.Source, n.ID)
+		theirs, err := s.sites.Results(ctx, n.Source, n.ID)
 		if err != nil {
 			return nil, err
 		}
-		if !samePlayers(players, theirs) {
+		if !sameResults(ours, theirs) {
 			continue
 		}
 		if twin != nil {

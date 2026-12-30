@@ -137,20 +137,20 @@ func TestFetchXTNamesThePart(t *testing.T) {
 	is.Equal(l.Name, "Lake George NY Early Bird")
 }
 
-func TestPlayers(t *testing.T) {
+func TestResults(t *testing.T) {
 	is := is.New(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/tourney.php" && r.URL.Query().Get("results") == "1" {
-			w.Write([]byte(`{"tourney": {"tourneyid": "7", "results": [{"playername": "Ann Ash"}, {"playername": "Bo Birch"}]}}`))
+			w.Write([]byte(`{"tourney": {"tourneyid": "7", "numgames": "5", "results": [{"playername": "Ann Ash"}, {"playername": "Bo Birch"}]}}`))
 			return
 		}
-		w.Write([]byte(`{"divisions": [{"standings": [{"name": "Ann Ash"}]}, {"standings": [{"name": "Bo Birch"}]}]}`))
+		w.Write([]byte(`{"divisions": [{"standings": [{"name": "Ann Ash", "wins": 2.5, "losses": 2.5}]}, {"standings": [{"name": "Bo Birch"}]}]}`))
 	}))
 	defer srv.Close()
 	c := NewClient(Sites{CrossTablesAPI: srv.URL, WESPA: srv.URL})
 	for _, source := range []string{XTTourney, WESPA} {
-		ps, err := c.Players(context.Background(), source, "7")
+		r, err := c.Results(context.Background(), source, "7")
 		is.NoErr(err)
-		is.Equal(ps, []string{"Ann Ash", "Bo Birch"})
+		is.Equal(*r, Results{Players: []string{"Ann Ash", "Bo Birch"}, Games: 5})
 	}
 }

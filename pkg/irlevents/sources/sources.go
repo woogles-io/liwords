@@ -102,17 +102,23 @@ func (c *Client) Fetch(ctx context.Context, source, id string) (*Listing, error)
 	return nil, ErrUnrecognized
 }
 
-// Players are the names of a finished tournament's players. Sources without
-// results have none.
-func (c *Client) Players(ctx context.Context, source, id string) ([]string, error) {
+// Results are who played a finished tournament.
+type Results struct {
+	Players []string
+	Games   int // the most that anybody played
+}
+
+// Results reads a finished tournament's. Sources without results have none.
+func (c *Client) Results(ctx context.Context, source, id string) (*Results, error) {
 	if !digits.MatchString(id) {
 		return nil, ErrNotFound
 	}
-	names := []string{}
+	res := &Results{}
 	switch source {
 	case XTTourney:
 		var r struct {
 			Tourney *struct {
+				Games   text `json:"numgames"`
 				Results []struct {
 					Name string `json:"playername"`
 				} `json:"results"`
@@ -124,14 +130,17 @@ func (c *Client) Players(ctx context.Context, source, id string) ([]string, erro
 		if r.Tourney == nil {
 			return nil, ErrNotFound
 		}
+		res.Games = r.Tourney.Games.int()
 		for _, p := range r.Tourney.Results {
-			names = append(names, p.Name)
+			res.Players = append(res.Players, p.Name)
 		}
 	case WESPA:
 		var r struct {
 			Divisions []struct {
 				Standings []struct {
-					Name string `json:"name"`
+					Name   string  `json:"name"`
+					Wins   float64 `json:"wins"` // a tie is half of each
+					Losses float64 `json:"losses"`
 				} `json:"standings"`
 			} `json:"divisions"`
 		}
@@ -140,11 +149,12 @@ func (c *Client) Players(ctx context.Context, source, id string) ([]string, erro
 		}
 		for _, d := range r.Divisions {
 			for _, p := range d.Standings {
-				names = append(names, p.Name)
+				res.Players = append(res.Players, p.Name)
+				res.Games = max(res.Games, int(p.Wins+p.Losses))
 			}
 		}
 	}
-	return names, nil
+	return res, nil
 }
 
 // ByLink reads the tournament a link leads to.

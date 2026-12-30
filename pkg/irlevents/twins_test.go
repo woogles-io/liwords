@@ -101,3 +101,26 @@ func TestSeveralThatFitAreLeftAlone(t *testing.T) {
 	e.sites.players["xt_tourney:11"] = e.sites.players["xt_tourney:10"]
 	e.is.Equal(len(e.get(e.pick("ann", "wespa:20").Slug).Sources), 1)
 }
+
+func TestFewPlayersMustMatchExactly(t *testing.T) {
+	r := func(games int, players ...string) *sources.Results {
+		return &sources.Results{Players: players, Games: games}
+	}
+	final := r(5, "Ann Ash", "Bo Birch")
+	for _, c := range []struct {
+		name string
+		with *sources.Results
+		want bool
+	}{
+		{"the same", r(5, "Birch, Bo", "Ann Ash"), true},
+		{"another match of theirs", r(7, "Ann Ash", "Bo Birch"), false},
+		{"another player", r(5, "Ann Ash", "Cy Oak"), false},
+	} {
+		if got := sameResults(final, c.with); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+	if sameResults(r(0, "Ann Ash", "Bo Birch"), r(0, "Ann Ash", "Bo Birch")) {
+		t.Error("games aren't known")
+	}
+}

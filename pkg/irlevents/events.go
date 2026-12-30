@@ -55,7 +55,7 @@ type Sites interface {
 	XTFinished(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
 	XTComing(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
 	WESPAFinished(ctx context.Context, from, until time.Time) ([]sources.Listing, error)
-	Players(ctx context.Context, source, id string) ([]string, error)
+	Results(ctx context.Context, source, id string) (*sources.Results, error)
 }
 
 // sourceRank decides which of an event's sources owns it: results over a
