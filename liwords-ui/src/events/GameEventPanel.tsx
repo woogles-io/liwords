@@ -7,6 +7,7 @@ import {
   getEventOf,
 } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
 import { flashError } from "../utils/hooks/connect";
+import { SubmitToBroadcast } from "../broadcasts/SubmitToBroadcast";
 import { GamePlace } from "./events";
 import { PlaceFields } from "./PlaceFields";
 import { useAttachGame } from "./useAttachGame";
@@ -39,16 +40,19 @@ export const GameEventPanel = (props: {
 
   if (props.isBroadcastGame) {
     return (
-      <Typography.Text type="secondary">
-        {data?.slug ? (
-          <>
-            In <Link to={`/events/${data.slug}`}>{data.name}</Link>, set by its
-            broadcast.
-          </>
-        ) : (
-          "This game's event is set by its broadcast, which has none yet."
-        )}
-      </Typography.Text>
+      <Space direction="vertical" style={{ width: "100%" }}>
+        <Typography.Text type="secondary">
+          {data?.slug ? (
+            <>
+              In <Link to={`/events/${data.slug}`}>{data.name}</Link>, set by
+              its broadcast.
+            </>
+          ) : (
+            "This game's event is set by its broadcast, which has none yet."
+          )}
+        </Typography.Text>
+        <SubmitToBroadcast gameUuid={props.gameID} />
+      </Space>
     );
   }
 
@@ -83,6 +87,10 @@ export const GameEventPanel = (props: {
         </Button>
         {data?.slug && <Link to={`/events/${data.slug}`}>Event page</Link>}
       </Space>
+      {/* Which broadcasts there are depends on the event saved. */}
+      {data?.eventUuid && !changed && (
+        <SubmitToBroadcast key={data.eventUuid} gameUuid={props.gameID} />
+      )}
     </Space>
   );
 };

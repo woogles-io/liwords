@@ -74,7 +74,7 @@ func playerStandingFields(fd *FeedData, name string) (record, place, spread, rat
 	}
 	stats := computePlayerStats(*p, fd.Players)
 	placeStr := obsPlaceholder
-	if n := placeInDivision(fd, name); n > 0 {
+	if n := placeInDivision(fd, p.Name); n > 0 {
 		placeStr = ordinal(n)
 	}
 	// Rating and spread are each their own standalone OBS field (unlike
@@ -90,6 +90,13 @@ func findFeedPlayerByName(fd *FeedData, name string) *FeedPlayer {
 	}
 	for i := range fd.Players {
 		if fd.Players[i].Name == name {
+			return &fd.Players[i]
+		}
+	}
+	// A game its annotator submitted can spell a name its own way.
+	key := playerKey(name)
+	for i := range fd.Players {
+		if key != "" && playerKey(fd.Players[i].Name) == key {
 			return &fd.Players[i]
 		}
 	}

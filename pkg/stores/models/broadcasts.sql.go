@@ -12,6 +12,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptSubmittedGame = `-- name: AcceptSubmittedGame :one
+WITH shown AS (
+    INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number,
+        annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
+    VALUES ($1, $2, $3, $4, $5,
+        $6::int, NOW(), 'submitted', $7, $8)
+    ON CONFLICT DO NOTHING
+    RETURNING game_uuid
+), gone AS (
+    DELETE FROM broadcast_submissions s USING shown WHERE s.game_uuid = shown.game_uuid
+)
+SELECT COUNT(*) FROM shown
+`
+
+type AcceptSubmittedGameParams struct {
+	BroadcastID int32
+	GameUuid    string
+	Division    string
+	Round       int32
+	TableNumber int32
+	SubmittedBy int32
+	FeedPlayer1 string
+	FeedPlayer2 string
+}
+
+// Shows a game at a table that has none. Returns 0 if the table has one.
+func (q *Queries) AcceptSubmittedGame(ctx context.Context, arg AcceptSubmittedGameParams) (int64, error) {
+	row := q.db.QueryRow(ctx, acceptSubmittedGame,
+		arg.BroadcastID,
+		arg.GameUuid,
+		arg.Division,
+		arg.Round,
+		arg.TableNumber,
+		arg.SubmittedBy,
+		arg.FeedPlayer1,
+		arg.FeedPlayer2,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const addBroadcastAnnotator = `-- name: AddBroadcastAnnotator :exec
 INSERT INTO broadcast_annotators (broadcast_id, user_id)
 VALUES ($1, $2)
@@ -42,6 +84,57 @@ type AddBroadcastDirectorParams struct {
 func (q *Queries) AddBroadcastDirector(ctx context.Context, arg AddBroadcastDirectorParams) error {
 	_, err := q.db.Exec(ctx, addBroadcastDirector, arg.BroadcastID, arg.UserID)
 	return err
+}
+
+const approveBroadcastSubmission = `-- name: ApproveBroadcastSubmission :execrows
+WITH shown AS (
+    INSERT INTO broadcast_games AS bg (broadcast_id, game_uuid, division, round, table_number,
+        annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
+    SELECT s.broadcast_id, s.game_uuid, s.division, s.round, s.table_number,
+        s.submitted_by, NOW(), 'submitted', $1::text, $2::text
+    FROM broadcast_submissions s
+    WHERE s.game_uuid = $3 AND s.broadcast_id = $4 AND s.division = $5
+      AND s.round = $6 AND s.table_number = $7 AND NOT s.declined
+    ON CONFLICT (broadcast_id, division, round, table_number) DO UPDATE
+    SET game_uuid = EXCLUDED.game_uuid, annotator_user_id = EXCLUDED.annotator_user_id,
+        claimed_at = NOW(), origin = EXCLUDED.origin,
+        feed_player1 = EXCLUDED.feed_player1, feed_player2 = EXCLUDED.feed_player2,
+        stats = NULL, stats_computed_at = NULL, completed_at = NULL
+    WHERE bg.game_uuid = $8::text
+    RETURNING bg.game_uuid
+)
+DELETE FROM broadcast_submissions d USING shown WHERE d.game_uuid = shown.game_uuid
+`
+
+type ApproveBroadcastSubmissionParams struct {
+	FeedPlayer1 string
+	FeedPlayer2 string
+	GameUuid    string
+	BroadcastID int32
+	Division    string
+	Round       int32
+	TableNumber int32
+	Replaces    string
+}
+
+// Shows a waiting game at its table, in place of the one the director saw
+// there (” for none). Changes nothing if that is no longer so. The game that
+// was shown stays its annotator's.
+func (q *Queries) ApproveBroadcastSubmission(ctx context.Context, arg ApproveBroadcastSubmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, approveBroadcastSubmission,
+		arg.FeedPlayer1,
+		arg.FeedPlayer2,
+		arg.GameUuid,
+		arg.BroadcastID,
+		arg.Division,
+		arg.Round,
+		arg.TableNumber,
+		arg.Replaces,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const bumpBroadcastGamesVersion = `-- name: BumpBroadcastGamesVersion :exec
@@ -226,6 +319,24 @@ type CreateUserObsSlotParams struct {
 // Returns 0 rows when the user already has a slot by that name.
 func (q *Queries) CreateUserObsSlot(ctx context.Context, arg CreateUserObsSlotParams) (int64, error) {
 	result, err := q.db.Exec(ctx, createUserObsSlot, arg.UserID, arg.SlotName)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const declineBroadcastSubmission = `-- name: DeclineBroadcastSubmission :execrows
+UPDATE broadcast_submissions SET declined = TRUE
+WHERE game_uuid = $1 AND broadcast_id = $2 AND NOT declined
+`
+
+type DeclineBroadcastSubmissionParams struct {
+	GameUuid    string
+	BroadcastID int32
+}
+
+func (q *Queries) DeclineBroadcastSubmission(ctx context.Context, arg DeclineBroadcastSubmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, declineBroadcastSubmission, arg.GameUuid, arg.BroadcastID)
 	if err != nil {
 		return 0, err
 	}
@@ -660,7 +771,7 @@ func (q *Queries) GetBroadcastFeedStatus(ctx context.Context, broadcastID int32)
 }
 
 const getBroadcastGameAnnotatorInfo = `-- name: GetBroadcastGameAnnotatorInfo :one
-SELECT annotator_user_id, game_uuid
+SELECT annotator_user_id, game_uuid, origin
 FROM broadcast_games
 WHERE broadcast_id = $1 AND division = $2 AND round = $3 AND table_number = $4
 `
@@ -675,6 +786,7 @@ type GetBroadcastGameAnnotatorInfoParams struct {
 type GetBroadcastGameAnnotatorInfoRow struct {
 	AnnotatorUserID pgtype.Int4
 	GameUuid        string
+	Origin          string
 }
 
 func (q *Queries) GetBroadcastGameAnnotatorInfo(ctx context.Context, arg GetBroadcastGameAnnotatorInfoParams) (GetBroadcastGameAnnotatorInfoRow, error) {
@@ -685,7 +797,7 @@ func (q *Queries) GetBroadcastGameAnnotatorInfo(ctx context.Context, arg GetBroa
 		arg.TableNumber,
 	)
 	var i GetBroadcastGameAnnotatorInfoRow
-	err := row.Scan(&i.AnnotatorUserID, &i.GameUuid)
+	err := row.Scan(&i.AnnotatorUserID, &i.GameUuid, &i.Origin)
 	return i, err
 }
 
@@ -753,7 +865,8 @@ SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_num
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        b.uuid as broadcast_uuid, b.slug as broadcast_slug, b.name as broadcast_name,
-       b.broadcast_url, b.broadcast_url_format
+       b.broadcast_url, b.broadcast_url_format,
+       bg.origin, bg.feed_player1, bg.feed_player2
 FROM broadcast_games bg
 JOIN broadcasts b ON bg.broadcast_id = b.id
 WHERE bg.game_uuid = $1
@@ -777,6 +890,9 @@ type GetBroadcastGameByUUIDRow struct {
 	BroadcastName      string
 	BroadcastUrl       string
 	BroadcastUrlFormat string
+	Origin             string
+	FeedPlayer1        string
+	FeedPlayer2        string
 }
 
 func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (GetBroadcastGameByUUIDRow, error) {
@@ -800,6 +916,9 @@ func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (
 		&i.BroadcastName,
 		&i.BroadcastUrl,
 		&i.BroadcastUrlFormat,
+		&i.Origin,
+		&i.FeedPlayer1,
+		&i.FeedPlayer2,
 	)
 	return i, err
 }
@@ -808,8 +927,8 @@ const getBroadcastGameStatsBySlug = `-- name: GetBroadcastGameStatsBySlug :many
 SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
 JOIN broadcasts b ON bg.broadcast_id = b.id
@@ -830,8 +949,8 @@ type GetBroadcastGameStatsBySlugRow struct {
 	Stats           []byte
 	StatsComputedAt pgtype.Timestamptz
 	CompletedAt     pgtype.Timestamptz
-	Player1Name     interface{}
-	Player2Name     interface{}
+	Player1Name     string
+	Player2Name     string
 }
 
 // Returns all broadcast_games for a slug, ordered by completed_at desc (NULLs last = in-progress first).
@@ -875,9 +994,9 @@ const getBroadcastGamesForRound = `-- name: GetBroadcastGamesForRound :many
 SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
-       u.username AS annotator_username,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       u.username AS annotator_username, bg.origin,
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
@@ -905,8 +1024,9 @@ type GetBroadcastGamesForRoundRow struct {
 	StatsComputedAt   pgtype.Timestamptz
 	CompletedAt       pgtype.Timestamptz
 	AnnotatorUsername pgtype.Text
-	Player1Name       interface{}
-	Player2Name       interface{}
+	Origin            string
+	Player1Name       string
+	Player2Name       string
 }
 
 func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcastGamesForRoundParams) ([]GetBroadcastGamesForRoundRow, error) {
@@ -932,6 +1052,7 @@ func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcas
 			&i.StatsComputedAt,
 			&i.CompletedAt,
 			&i.AnnotatorUsername,
+			&i.Origin,
 			&i.Player1Name,
 			&i.Player2Name,
 		); err != nil {
@@ -992,6 +1113,45 @@ func (q *Queries) GetBroadcastSlotGame(ctx context.Context, arg GetBroadcastSlot
 	return i, err
 }
 
+const getBroadcastSubmission = `-- name: GetBroadcastSubmission :one
+SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, b.slug AS broadcast_slug, b.name AS broadcast_name
+FROM broadcast_submissions s JOIN broadcasts b ON b.id = s.broadcast_id
+WHERE s.game_uuid = $1
+`
+
+type GetBroadcastSubmissionRow struct {
+	GameUuid      string
+	BroadcastID   int32
+	Division      string
+	Round         int32
+	TableNumber   int32
+	SubmittedBy   int32
+	Reason        string
+	Declined      bool
+	CreatedAt     pgtype.Timestamptz
+	BroadcastSlug string
+	BroadcastName string
+}
+
+func (q *Queries) GetBroadcastSubmission(ctx context.Context, gameUuid string) (GetBroadcastSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, getBroadcastSubmission, gameUuid)
+	var i GetBroadcastSubmissionRow
+	err := row.Scan(
+		&i.GameUuid,
+		&i.BroadcastID,
+		&i.Division,
+		&i.Round,
+		&i.TableNumber,
+		&i.SubmittedBy,
+		&i.Reason,
+		&i.Declined,
+		&i.CreatedAt,
+		&i.BroadcastSlug,
+		&i.BroadcastName,
+	)
+	return i, err
+}
+
 const getBroadcastVersion = `-- name: GetBroadcastVersion :one
 SELECT b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
 FROM broadcasts b
@@ -1011,6 +1171,44 @@ func (q *Queries) GetBroadcastVersion(ctx context.Context, slug string) (GetBroa
 	var i GetBroadcastVersionRow
 	err := row.Scan(&i.GamesVersion, &i.FeedHash)
 	return i, err
+}
+
+const getBroadcastsForGame = `-- name: GetBroadcastsForGame :many
+
+SELECT b.id, b.slug, b.name
+FROM irl_event_games eg JOIN broadcasts b ON b.event_id = eg.event_id
+WHERE eg.game_uuid = $1
+ORDER BY b.active DESC, b.created_at DESC, b.id
+`
+
+type GetBroadcastsForGameRow struct {
+	ID   int32
+	Slug string
+	Name string
+}
+
+// ---------------------------------------------------------------------------
+// Games that their annotators submit to a broadcast.
+// ---------------------------------------------------------------------------
+// The broadcasts of the event a game is in.
+func (q *Queries) GetBroadcastsForGame(ctx context.Context, gameUuid string) ([]GetBroadcastsForGameRow, error) {
+	rows, err := q.db.Query(ctx, getBroadcastsForGame, gameUuid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetBroadcastsForGameRow
+	for rows.Next() {
+		var i GetBroadcastsForGameRow
+		if err := rows.Scan(&i.ID, &i.Slug, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getLatestAnnotationForUser = `-- name: GetLatestAnnotationForUser :one
@@ -1080,8 +1278,8 @@ SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_num
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        u.username AS annotator_username,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
@@ -1110,8 +1308,8 @@ type GetMyClaimedGamesRow struct {
 	StatsComputedAt   pgtype.Timestamptz
 	CompletedAt       pgtype.Timestamptz
 	AnnotatorUsername pgtype.Text
-	Player1Name       interface{}
-	Player2Name       interface{}
+	Player1Name       string
+	Player2Name       string
 }
 
 func (q *Queries) GetMyClaimedGames(ctx context.Context, arg GetMyClaimedGamesParams) ([]GetMyClaimedGamesRow, error) {
@@ -1156,8 +1354,8 @@ SELECT
     bs.round,
     bs.table_number,
     COALESCE(bg.game_uuid, '')                              AS game_uuid,
-    COALESCE(gd.document->'players'->0->>'realName', '')   AS player1_name,
-    COALESCE(gd.document->'players'->1->>'realName', '')   AS player2_name
+    COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text   AS player1_name,
+    COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text   AS player2_name
 FROM broadcast_slots bs
 JOIN broadcasts b ON bs.broadcast_id = b.id
 LEFT JOIN broadcast_games bg
@@ -1179,8 +1377,8 @@ type GetSlotCurrentGameRow struct {
 	Round       int32
 	TableNumber int32
 	GameUuid    string
-	Player1Name interface{}
-	Player2Name interface{}
+	Player1Name string
+	Player2Name string
 }
 
 // Resolves (slug, slot_name) → current game with player names, for UI confirmation warnings.
@@ -1403,6 +1601,85 @@ func (q *Queries) ListBroadcastSlots(ctx context.Context, broadcastID int64) ([]
 	return items, nil
 }
 
+const listBroadcastSubmissions = `-- name: ListBroadcastSubmissions :many
+SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, u.username AS submitter,
+       COALESCE(gd.document->'players'->0->>'realName', gd.document->'players'->0->>'nickname', '')::text AS player1_name,
+       COALESCE(gd.document->'players'->1->>'realName', gd.document->'players'->1->>'nickname', '')::text AS player2_name,
+       COALESCE((gd.document->'currentScores'->>0)::int, 0)::int AS player1_score,
+       COALESCE((gd.document->'currentScores'->>1)::int, 0)::int AS player2_score,
+       COALESCE(bg.game_uuid, '')::text AS shown_game_uuid,
+       COALESCE(su.username, '')::text AS shown_annotator
+FROM broadcast_submissions s
+JOIN users u ON u.id = s.submitted_by
+JOIN game_documents gd ON gd.game_id = s.game_uuid
+LEFT JOIN broadcast_games bg
+    ON  bg.broadcast_id = s.broadcast_id
+    AND bg.division     = s.division
+    AND bg.round        = s.round
+    AND bg.table_number = s.table_number
+LEFT JOIN users su ON su.id = bg.annotator_user_id
+WHERE s.broadcast_id = $1 AND NOT s.declined
+ORDER BY s.created_at, s.game_uuid
+`
+
+type ListBroadcastSubmissionsRow struct {
+	GameUuid       string
+	BroadcastID    int32
+	Division       string
+	Round          int32
+	TableNumber    int32
+	SubmittedBy    int32
+	Reason         string
+	Declined       bool
+	CreatedAt      pgtype.Timestamptz
+	Submitter      string
+	Player1Name    string
+	Player2Name    string
+	Player1Score   int32
+	Player2Score   int32
+	ShownGameUuid  string
+	ShownAnnotator string
+}
+
+// Those waiting for a director, the oldest first, with the game now shown at
+// each one's table.
+func (q *Queries) ListBroadcastSubmissions(ctx context.Context, broadcastID int32) ([]ListBroadcastSubmissionsRow, error) {
+	rows, err := q.db.Query(ctx, listBroadcastSubmissions, broadcastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBroadcastSubmissionsRow
+	for rows.Next() {
+		var i ListBroadcastSubmissionsRow
+		if err := rows.Scan(
+			&i.GameUuid,
+			&i.BroadcastID,
+			&i.Division,
+			&i.Round,
+			&i.TableNumber,
+			&i.SubmittedBy,
+			&i.Reason,
+			&i.Declined,
+			&i.CreatedAt,
+			&i.Submitter,
+			&i.Player1Name,
+			&i.Player2Name,
+			&i.Player1Score,
+			&i.Player2Score,
+			&i.ShownGameUuid,
+			&i.ShownAnnotator,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUserObsSlots = `-- name: ListUserObsSlots :many
 SELECT
     us.slot_name,
@@ -1414,8 +1691,8 @@ SELECT
     COALESCE(bs.round, 0)::int                            AS round,
     COALESCE(bs.table_number, 0)::int                     AS table_number,
     COALESCE(bg.game_uuid, '')                            AS game_uuid,
-    COALESCE(gd.document->'players'->0->>'realName', '')  AS player1_name,
-    COALESCE(gd.document->'players'->1->>'realName', '')  AS player2_name
+    COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text  AS player1_name,
+    COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text  AS player2_name
 FROM user_obs_slots us
 LEFT JOIN broadcasts b ON b.id = us.target_broadcast_id
 LEFT JOIN broadcast_slots bs
@@ -1441,8 +1718,8 @@ type ListUserObsSlotsRow struct {
 	Round          int32
 	TableNumber    int32
 	GameUuid       string
-	Player1Name    interface{}
-	Player2Name    interface{}
+	Player1Name    string
+	Player2Name    string
 }
 
 // Same resolution as GetUserSlotGame, for every slot the user owns, plus player
@@ -1584,29 +1861,59 @@ func (q *Queries) SaveBroadcastFeed(ctx context.Context, arg SaveBroadcastFeedPa
 	return err
 }
 
-const unclaimBroadcastGame = `-- name: UnclaimBroadcastGame :one
-DELETE FROM broadcast_games
-WHERE broadcast_id = $1 AND division = $2 AND round = $3 AND table_number = $4
-RETURNING game_uuid
+const saveBroadcastSubmission = `-- name: SaveBroadcastSubmission :execrows
+INSERT INTO broadcast_submissions (game_uuid, broadcast_id, division, round, table_number, submitted_by, reason)
+SELECT $1::text, $2::int, $3::text, $4::int, $5::int, $6::int, $7::text
+WHERE NOT EXISTS (SELECT 1 FROM broadcast_games bg WHERE bg.game_uuid = $1::text)
+ON CONFLICT (game_uuid) DO UPDATE
+SET broadcast_id = EXCLUDED.broadcast_id, division = EXCLUDED.division, round = EXCLUDED.round,
+    table_number = EXCLUDED.table_number, submitted_by = EXCLUDED.submitted_by,
+    reason = EXCLUDED.reason, declined = FALSE, created_at = NOW()
 `
 
-type UnclaimBroadcastGameParams struct {
+type SaveBroadcastSubmissionParams struct {
+	GameUuid    string
 	BroadcastID int32
 	Division    string
 	Round       int32
 	TableNumber int32
+	SubmittedBy int32
+	Reason      string
 }
 
-func (q *Queries) UnclaimBroadcastGame(ctx context.Context, arg UnclaimBroadcastGameParams) (string, error) {
-	row := q.db.QueryRow(ctx, unclaimBroadcastGame,
+// Leaves a game for the directors to look at, unless a broadcast shows it.
+func (q *Queries) SaveBroadcastSubmission(ctx context.Context, arg SaveBroadcastSubmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveBroadcastSubmission,
+		arg.GameUuid,
 		arg.BroadcastID,
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
+		arg.SubmittedBy,
+		arg.Reason,
 	)
-	var game_uuid string
-	err := row.Scan(&game_uuid)
-	return game_uuid, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const takeGameOffBroadcast = `-- name: TakeGameOffBroadcast :execrows
+DELETE FROM broadcast_games WHERE broadcast_id = $1 AND game_uuid = $2
+`
+
+type TakeGameOffBroadcastParams struct {
+	BroadcastID int32
+	GameUuid    string
+}
+
+// By game, not by table, as the table may have come to show another.
+func (q *Queries) TakeGameOffBroadcast(ctx context.Context, arg TakeGameOffBroadcastParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeGameOffBroadcast, arg.BroadcastID, arg.GameUuid)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateBroadcast = `-- name: UpdateBroadcast :exec
@@ -1750,6 +2057,23 @@ func (q *Queries) UpdateUserObsSlotTarget(ctx context.Context, arg UpdateUserObs
 		arg.UserID,
 		arg.SlotName,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const withdrawBroadcastSubmission = `-- name: WithdrawBroadcastSubmission :execrows
+DELETE FROM broadcast_submissions WHERE game_uuid = $1 AND submitted_by = $2
+`
+
+type WithdrawBroadcastSubmissionParams struct {
+	GameUuid    string
+	SubmittedBy int32
+}
+
+func (q *Queries) WithdrawBroadcastSubmission(ctx context.Context, arg WithdrawBroadcastSubmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, withdrawBroadcastSubmission, arg.GameUuid, arg.SubmittedBy)
 	if err != nil {
 		return 0, err
 	}

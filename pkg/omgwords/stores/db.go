@@ -128,6 +128,10 @@ func (s *DBStore) DeleteAnnotatedGame(ctx context.Context, uuid string) error {
 	if err != nil {
 		return err
 	}
+	_, err = tx.Exec(ctx, `DELETE FROM broadcast_submissions WHERE game_uuid = $1`, uuid)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `DELETE FROM games WHERE uuid = $1`, uuid)
 	if err != nil {
 		return err

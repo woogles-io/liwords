@@ -100,24 +100,26 @@ func (bs *BroadcastService) requireDirector(ctx context.Context, broadcastID int
 	if err != nil {
 		return nil, err
 	}
-	canManage, err := rbac.HasPermission(ctx, bs.queries, u.ID, rbac.CanManageBroadcasts)
+	ok, err := bs.canDirect(ctx, u, broadcastID)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	if canManage {
-		return u, nil
-	}
-	isDir, err := bs.queries.IsBroadcastDirector(ctx, models.IsBroadcastDirectorParams{
-		BroadcastID: broadcastID,
-		UserID:      int32(u.ID),
-	})
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	if !isDir {
+	if !ok {
 		return nil, apiserver.PermissionDenied("not a director of this broadcast")
 	}
 	return u, nil
+}
+
+// canDirect tells if a user can do what a broadcast's directors can.
+func (bs *BroadcastService) canDirect(ctx context.Context, u *entity.User, broadcastID int32) (bool, error) {
+	canManage, err := rbac.HasPermission(ctx, bs.queries, u.ID, rbac.CanManageBroadcasts)
+	if err != nil || canManage {
+		return canManage, err
+	}
+	return bs.queries.IsBroadcastDirector(ctx, models.IsBroadcastDirectorParams{
+		BroadcastID: broadcastID,
+		UserID:      int32(u.ID),
+	})
 }
 
 func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Request[pb.CreateBroadcastRequest]) (
@@ -365,6 +367,7 @@ func (bs *BroadcastService) computeGetBroadcastGames(
 			}
 			if claimed, ok := claimedByTable[int32(p.TableNumber)]; ok {
 				g.GameUuid = claimed.GameUuid
+				g.Submitted = claimed.Origin == originSubmitted
 				if claimed.AnnotatorUsername.Valid {
 					g.AnnotatorUsername = claimed.AnnotatorUsername.String
 				}
@@ -553,6 +556,9 @@ func (bs *BroadcastService) hydrateLiveScores(ctx context.Context, broadcast mod
 		}
 		if doc.PlayState == ipc.PlayState_GAME_OVER {
 			p1Name, p2Name := docPlayerNames(doc)
+			if n1, n2 := asStr(row.Player1Name), asStr(row.Player2Name); n1 != "" && n2 != "" {
+				p1Name, p2Name = n1, n2 // the feed's, for a submitted game
+			}
 			p1Rating, p2Rating := playerRatings(bs.feedAt(ctx, broadcast.Slug, feedHash), p1Name, p2Name)
 			stat := ComputeGameStat(doc, p1Rating, p2Rating)
 			statBytes, _ := MarshalGameStat(stat)
@@ -755,9 +761,8 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 	}); err != nil {
 		// Best effort: game was created, log the error but still return the game ID.
 		log.Err(err).Str("gameID", gameID).Msg("record-broadcast-game-failed")
-	} else if err := bs.queries.AddBroadcastGamesToEvent(ctx, broadcast.ID); err != nil {
-		// The next claim puts it there.
-		log.Err(err).Str("gameID", gameID).Msg("add-broadcast-game-to-event-failed")
+	} else {
+		bs.addGamesToEvent(ctx, broadcast.ID, gameID)
 	}
 
 	bs.gamesChanged(ctx, broadcast.ID)
@@ -765,6 +770,16 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 	return connect.NewResponse(&pb.ClaimGameResponse{GameId: gameID}), nil
 }
 
+// addGamesToEvent puts a broadcast's games, gameID just added, in its event.
+func (bs *BroadcastService) addGamesToEvent(ctx context.Context, broadcastID int32, gameID string) {
+	if err := bs.queries.AddBroadcastGamesToEvent(ctx, broadcastID); err != nil {
+		// The next game added puts it there.
+		log.Err(err).Str("gameID", gameID).Msg("add-broadcast-game-to-event-failed")
+	}
+}
+
+// UnclaimGame takes a game off a broadcast. One claimed there is deleted; one
+// its annotator submitted is only taken off.
 func (bs *BroadcastService) UnclaimGame(ctx context.Context, req *connect.Request[pb.UnclaimGameRequest]) (
 	*connect.Response[pb.UnclaimGameResponse], error) {
 
@@ -790,16 +805,15 @@ func (bs *BroadcastService) UnclaimGame(ctx context.Context, req *connect.Reques
 		return nil, apiserver.NotFound("game not found")
 	}
 
+	submitted := gameInfo.Origin == originSubmitted
+
 	// Refuse to unclaim a game whose annotation is already finished.
-	if gameInfo.GameUuid != "" && bs.isAnnotatedGameDone(ctx, gameInfo.GameUuid) {
+	if !submitted && gameInfo.GameUuid != "" && bs.isAnnotatedGameDone(ctx, gameInfo.GameUuid) {
 		return nil, apiserver.InvalidArg("cannot unclaim a game that has already been fully annotated")
 	}
 
 	// Check permission: must be a director, OR the annotator of this specific game.
-	isDir, err := bs.queries.IsBroadcastDirector(ctx, models.IsBroadcastDirectorParams{
-		BroadcastID: broadcast.ID,
-		UserID:      int32(u.ID),
-	})
+	isDir, err := bs.canDirect(ctx, u, broadcast.ID)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -809,18 +823,21 @@ func (bs *BroadcastService) UnclaimGame(ctx context.Context, req *connect.Reques
 		}
 	}
 
-	gameUUID, err := bs.queries.UnclaimBroadcastGame(ctx, models.UnclaimBroadcastGameParams{
+	gameUUID := gameInfo.GameUuid
+	n, err := bs.queries.TakeGameOffBroadcast(ctx, models.TakeGameOffBroadcastParams{
 		BroadcastID: broadcast.ID,
-		Division:    req.Msg.Division,
-		Round:       req.Msg.Round,
-		TableNumber: req.Msg.TableNumber,
+		GameUuid:    gameUUID,
 	})
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
+	if n == 0 {
+		// Unclaimed or replaced just now. Either way it isn't ours to delete.
+		return nil, apiserver.NotFound("game not found")
+	}
 
 	// Clean up the game document if one was created.
-	if gameUUID != "" {
+	if gameUUID != "" && !submitted {
 		if err := bs.metadataStore.DeleteAnnotatedGame(ctx, gameUUID); err != nil {
 			log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to delete annotated game metadata")
 		}
@@ -1524,6 +1541,9 @@ func (bs *BroadcastService) HandleAnnotatedGameDone(ctx context.Context, gameUUI
 	}
 
 	p1Name, p2Name := docPlayerNames(doc)
+	if row.FeedPlayer1 != "" {
+		p1Name, p2Name = row.FeedPlayer1, row.FeedPlayer2
+	}
 	p1Rating, p2Rating := playerRatings(bs.feed(ctx, row.BroadcastSlug), p1Name, p2Name)
 
 	stat := ComputeGameStat(doc, p1Rating, p2Rating)

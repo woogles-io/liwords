@@ -21,6 +21,7 @@ import {
   eventDetailsRequest,
   eventKinds,
 } from "./EventDetailsFields";
+import { SubmitToBroadcast } from "../broadcasts/SubmitToBroadcast";
 import { EventPicker } from "./EventPicker";
 import {
   eventDates,
@@ -76,7 +77,42 @@ const EditModal = (props: {
   );
 };
 
-const Annotation = ({ game, label }: { game: EventGame; label: string }) => (
+// Offers to show the user's own game in a broadcast of the event.
+const AddToBroadcast = (props: { game: EventGame; onChange: () => void }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="small" type="link" onClick={() => setOpen(true)}>
+        Add to broadcast
+      </Button>
+      <Modal
+        open={open}
+        title={`${props.game.player1Name} vs. ${props.game.player2Name}`}
+        onCancel={() => setOpen(false)}
+        footer={null}
+        destroyOnHidden
+      >
+        <SubmitToBroadcast
+          gameUuid={props.game.gameUuid}
+          onChange={props.onChange}
+        />
+      </Modal>
+    </>
+  );
+};
+
+// Whose games can be added to a broadcast, if the event has one.
+type Submitting = { userID: string; onChange: () => void } | undefined;
+
+const Annotation = ({
+  game,
+  label,
+  submitting,
+}: {
+  game: EventGame;
+  label: string;
+  submitting: Submitting;
+}) => (
   <>
     <Link to={`/anno/${game.gameUuid}`}>{label}</Link>
     <span className="event-facts">
@@ -85,11 +121,22 @@ const Annotation = ({ game, label }: { game: EventGame; label: string }) => (
       {game.inBroadcast && " · broadcast"}
       {!game.done && " · in progress"}
     </span>
+    {submitting?.userID === game.annotatorUuid &&
+      game.done &&
+      !game.inBroadcast && (
+        <AddToBroadcast game={game} onChange={submitting.onChange} />
+      )}
   </>
 );
 
 // One real game: its first annotation, then others' of the same game.
-const GameRow = ({ versions }: { versions: EventGame[] }) => {
+const GameRow = ({
+  versions,
+  submitting,
+}: {
+  versions: EventGame[];
+  submitting: Submitting;
+}) => {
   const [g, ...others] = versions;
   const score = g.done ? ` ${g.player1Score}–${g.player2Score} ` : " vs. ";
   return (
@@ -98,10 +145,15 @@ const GameRow = ({ versions }: { versions: EventGame[] }) => {
         <Annotation
           game={g}
           label={`${g.player1Name}${score}${g.player2Name}`}
+          submitting={submitting}
         />
         {others.map((o, i) => (
           <div key={o.gameUuid} className="event-facts">
-            <Annotation game={o} label={`Another annotation (${i + 2})`} />
+            <Annotation
+              game={o}
+              label={`Another annotation (${i + 2})`}
+              submitting={submitting}
+            />
           </div>
         ))}
       </div>
@@ -112,7 +164,13 @@ const GameRow = ({ versions }: { versions: EventGame[] }) => {
   );
 };
 
-const Games = ({ games }: { games: EventGame[] }) => {
+const Games = ({
+  games,
+  submitting,
+}: {
+  games: EventGame[];
+  submitting: Submitting;
+}) => {
   // They come sorted by division and round.
   const sections = new Map<string, EventGame[][]>();
   groupVersions(games).forEach((versions) => {
@@ -134,7 +192,11 @@ const Games = ({ games }: { games: EventGame[] }) => {
           <Typography.Title level={5}>{title}</Typography.Title>
           <ul className="event-rows">
             {rows.map((versions) => (
-              <GameRow key={versions[0].gameUuid} versions={versions} />
+              <GameRow
+                key={versions[0].gameUuid}
+                versions={versions}
+                submitting={submitting}
+              />
             ))}
           </ul>
         </section>
@@ -261,7 +323,14 @@ export const EventPage = () => {
             <Link to="/editor">editor</Link> and set its event.
           </p>
         )}
-        <Games games={data.games} />
+        <Games
+          games={data.games}
+          submitting={
+            loginState.loggedIn && data.broadcasts.length > 0
+              ? { userID: loginState.userID, onChange: () => refetch() }
+              : undefined
+          }
+        />
         {data.collections.length > 0 && (
           <section className="event-links">
             <Typography.Title level={4}>Collections</Typography.Title>

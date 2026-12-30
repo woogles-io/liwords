@@ -5,6 +5,31 @@
 import { BroadcastService } from "./broadcast_service_pb";
 
 /**
+ * @generated from rpc broadcast_service.BroadcastService.SubmitGame
+ */
+export const submitGame = BroadcastService.method.submitGame;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.GetSubmissionOptions
+ */
+export const getSubmissionOptions = BroadcastService.method.getSubmissionOptions;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.ListSubmissions
+ */
+export const listSubmissions = BroadcastService.method.listSubmissions;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.ReviewSubmission
+ */
+export const reviewSubmission = BroadcastService.method.reviewSubmission;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.WithdrawSubmission
+ */
+export const withdrawSubmission = BroadcastService.method.withdrawSubmission;
+
+/**
  * @generated from rpc broadcast_service.BroadcastService.CreateBroadcast
  */
 export const createBroadcast = BroadcastService.method.createBroadcast;

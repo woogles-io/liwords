@@ -200,9 +200,9 @@ RETURNING id;
 SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
-       u.username AS annotator_username,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       u.username AS annotator_username, bg.origin,
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
@@ -218,13 +218,12 @@ FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 WHERE bg.broadcast_id = $1 AND bg.division = $2 AND bg.round = $3 AND bg.table_number = $4;
 
--- name: UnclaimBroadcastGame :one
-DELETE FROM broadcast_games
-WHERE broadcast_id = $1 AND division = $2 AND round = $3 AND table_number = $4
-RETURNING game_uuid;
+-- name: TakeGameOffBroadcast :execrows
+-- By game, not by table, as the table may have come to show another.
+DELETE FROM broadcast_games WHERE broadcast_id = @broadcast_id AND game_uuid = @game_uuid;
 
 -- name: GetBroadcastGameAnnotatorInfo :one
-SELECT annotator_user_id, game_uuid
+SELECT annotator_user_id, game_uuid, origin
 FROM broadcast_games
 WHERE broadcast_id = $1 AND division = $2 AND round = $3 AND table_number = $4;
 
@@ -233,8 +232,8 @@ SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_num
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        u.username AS annotator_username,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
@@ -247,7 +246,8 @@ SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_num
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        b.uuid as broadcast_uuid, b.slug as broadcast_slug, b.name as broadcast_name,
-       b.broadcast_url, b.broadcast_url_format
+       b.broadcast_url, b.broadcast_url_format,
+       bg.origin, bg.feed_player1, bg.feed_player2
 FROM broadcast_games bg
 JOIN broadcasts b ON bg.broadcast_id = b.id
 WHERE bg.game_uuid = $1;
@@ -258,8 +258,8 @@ WHERE bg.game_uuid = $1;
 SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
-       COALESCE(gd.document->'players'->0->>'realName', '') AS player1_name,
-       COALESCE(gd.document->'players'->1->>'realName', '') AS player2_name
+       COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
+       COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text AS player2_name
 FROM broadcast_games bg
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
 JOIN broadcasts b ON bg.broadcast_id = b.id
@@ -306,8 +306,8 @@ SELECT
     bs.round,
     bs.table_number,
     COALESCE(bg.game_uuid, '')                              AS game_uuid,
-    COALESCE(gd.document->'players'->0->>'realName', '')   AS player1_name,
-    COALESCE(gd.document->'players'->1->>'realName', '')   AS player2_name
+    COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text   AS player1_name,
+    COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text   AS player2_name
 FROM broadcast_slots bs
 JOIN broadcasts b ON bs.broadcast_id = b.id
 LEFT JOIN broadcast_games bg
@@ -399,8 +399,8 @@ SELECT
     COALESCE(bs.round, 0)::int                            AS round,
     COALESCE(bs.table_number, 0)::int                     AS table_number,
     COALESCE(bg.game_uuid, '')                            AS game_uuid,
-    COALESCE(gd.document->'players'->0->>'realName', '')  AS player1_name,
-    COALESCE(gd.document->'players'->1->>'realName', '')  AS player2_name
+    COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text  AS player1_name,
+    COALESCE(NULLIF(bg.feed_player2, ''), gd.document->'players'->1->>'realName', '')::text  AS player2_name
 FROM user_obs_slots us
 LEFT JOIN broadcasts b ON b.id = us.target_broadcast_id
 LEFT JOIN broadcast_slots bs
@@ -469,3 +469,94 @@ WHERE user_id = $1 AND slot_name = $2;
 
 -- name: CountUserObsSlots :one
 SELECT COUNT(*) FROM user_obs_slots WHERE user_id = $1;
+
+-- ---------------------------------------------------------------------------
+-- Games that their annotators submit to a broadcast.
+-- ---------------------------------------------------------------------------
+
+-- name: GetBroadcastsForGame :many
+-- The broadcasts of the event a game is in.
+SELECT b.id, b.slug, b.name
+FROM irl_event_games eg JOIN broadcasts b ON b.event_id = eg.event_id
+WHERE eg.game_uuid = @game_uuid
+ORDER BY b.active DESC, b.created_at DESC, b.id;
+
+-- name: AcceptSubmittedGame :one
+-- Shows a game at a table that has none. Returns 0 if the table has one.
+WITH shown AS (
+    INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number,
+        annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
+    VALUES (@broadcast_id, @game_uuid, @division, @round, @table_number,
+        @submitted_by::int, NOW(), 'submitted', @feed_player1, @feed_player2)
+    ON CONFLICT DO NOTHING
+    RETURNING game_uuid
+), gone AS (
+    DELETE FROM broadcast_submissions s USING shown WHERE s.game_uuid = shown.game_uuid
+)
+SELECT COUNT(*) FROM shown;
+
+-- name: SaveBroadcastSubmission :execrows
+-- Leaves a game for the directors to look at, unless a broadcast shows it.
+INSERT INTO broadcast_submissions (game_uuid, broadcast_id, division, round, table_number, submitted_by, reason)
+SELECT @game_uuid::text, @broadcast_id::int, @division::text, @round::int, @table_number::int, @submitted_by::int, @reason::text
+WHERE NOT EXISTS (SELECT 1 FROM broadcast_games bg WHERE bg.game_uuid = @game_uuid::text)
+ON CONFLICT (game_uuid) DO UPDATE
+SET broadcast_id = EXCLUDED.broadcast_id, division = EXCLUDED.division, round = EXCLUDED.round,
+    table_number = EXCLUDED.table_number, submitted_by = EXCLUDED.submitted_by,
+    reason = EXCLUDED.reason, declined = FALSE, created_at = NOW();
+
+-- name: GetBroadcastSubmission :one
+SELECT s.*, b.slug AS broadcast_slug, b.name AS broadcast_name
+FROM broadcast_submissions s JOIN broadcasts b ON b.id = s.broadcast_id
+WHERE s.game_uuid = @game_uuid;
+
+-- name: ListBroadcastSubmissions :many
+-- Those waiting for a director, the oldest first, with the game now shown at
+-- each one's table.
+SELECT s.*, u.username AS submitter,
+       COALESCE(gd.document->'players'->0->>'realName', gd.document->'players'->0->>'nickname', '')::text AS player1_name,
+       COALESCE(gd.document->'players'->1->>'realName', gd.document->'players'->1->>'nickname', '')::text AS player2_name,
+       COALESCE((gd.document->'currentScores'->>0)::int, 0)::int AS player1_score,
+       COALESCE((gd.document->'currentScores'->>1)::int, 0)::int AS player2_score,
+       COALESCE(bg.game_uuid, '')::text AS shown_game_uuid,
+       COALESCE(su.username, '')::text AS shown_annotator
+FROM broadcast_submissions s
+JOIN users u ON u.id = s.submitted_by
+JOIN game_documents gd ON gd.game_id = s.game_uuid
+LEFT JOIN broadcast_games bg
+    ON  bg.broadcast_id = s.broadcast_id
+    AND bg.division     = s.division
+    AND bg.round        = s.round
+    AND bg.table_number = s.table_number
+LEFT JOIN users su ON su.id = bg.annotator_user_id
+WHERE s.broadcast_id = @broadcast_id AND NOT s.declined
+ORDER BY s.created_at, s.game_uuid;
+
+-- name: ApproveBroadcastSubmission :execrows
+-- Shows a waiting game at its table, in place of the one the director saw
+-- there ('' for none). Changes nothing if that is no longer so. The game that
+-- was shown stays its annotator's.
+WITH shown AS (
+    INSERT INTO broadcast_games AS bg (broadcast_id, game_uuid, division, round, table_number,
+        annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
+    SELECT s.broadcast_id, s.game_uuid, s.division, s.round, s.table_number,
+        s.submitted_by, NOW(), 'submitted', @feed_player1::text, @feed_player2::text
+    FROM broadcast_submissions s
+    WHERE s.game_uuid = @game_uuid AND s.broadcast_id = @broadcast_id AND s.division = @division
+      AND s.round = @round AND s.table_number = @table_number AND NOT s.declined
+    ON CONFLICT (broadcast_id, division, round, table_number) DO UPDATE
+    SET game_uuid = EXCLUDED.game_uuid, annotator_user_id = EXCLUDED.annotator_user_id,
+        claimed_at = NOW(), origin = EXCLUDED.origin,
+        feed_player1 = EXCLUDED.feed_player1, feed_player2 = EXCLUDED.feed_player2,
+        stats = NULL, stats_computed_at = NULL, completed_at = NULL
+    WHERE bg.game_uuid = @replaces::text
+    RETURNING bg.game_uuid
+)
+DELETE FROM broadcast_submissions d USING shown WHERE d.game_uuid = shown.game_uuid;
+
+-- name: DeclineBroadcastSubmission :execrows
+UPDATE broadcast_submissions SET declined = TRUE
+WHERE game_uuid = @game_uuid AND broadcast_id = @broadcast_id AND NOT declined;
+
+-- name: WithdrawBroadcastSubmission :execrows
+DELETE FROM broadcast_submissions WHERE game_uuid = @game_uuid AND submitted_by = @submitted_by;

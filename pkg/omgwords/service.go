@@ -888,6 +888,12 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 		return nil, err
 	}
 
+	// Saved first, as what follows from the game being done reads it.
+	err = gs.gameStore.UpdateDocument(ctx, gdoc)
+	if err != nil {
+		return nil, err
+	}
+
 	if gdoc.PlayState == ipc.PlayState_GAME_OVER {
 		if err = gs.metadataStore.MarkAnnotatedGameDone(ctx, gdoc.Uid); err != nil {
 			return nil, err
@@ -895,11 +901,6 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 		if gs.onGameDone != nil {
 			gs.onGameDone(ctx, gdoc.Uid)
 		}
-	}
-
-	err = gs.gameStore.UpdateDocument(ctx, gdoc)
-	if err != nil {
-		return nil, err
 	}
 
 	return connect.NewResponse(&pb.ImportGCGResponse{GameId: gdoc.Uid}), nil
