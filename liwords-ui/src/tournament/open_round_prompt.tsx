@@ -50,7 +50,7 @@ const OpenRoundPrompt = ({ division, onOpened }: PromptProps) => {
     <Alert
       type="warning"
       showIcon
-      style={{ marginBottom: 12 }}
+      style={{ margin: "12px 16px 0" }}
       message={
         paired
           ? `${scoresIn} Round ${round + 1} is not open yet.`
