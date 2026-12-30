@@ -1,0 +1,65 @@
+{
+	"tourneys": [
+		{
+			"tourneyid": "13378",
+			"name": "Lake George NY (CSW)",
+			"date": "Oct 16, 2026",
+			"numplayers": "37",
+			"numdivs": "2",
+			"numgames": "15",
+			"lexiconid": "1",
+			"org": "1"
+		},
+		{
+			"tourneyid": "13377",
+			"name": "Lake George NY",
+			"date": "Oct 16, 2026",
+			"numplayers": "81",
+			"numdivs": "3",
+			"numgames": "15",
+			"lexiconid": "0",
+			"org": "1"
+		},
+		{
+			"tourneyid": "13376",
+			"name": "Lake George NY Early Bird",
+			"date": "Oct 16, 2026",
+			"numplayers": "31",
+			"numdivs": "5",
+			"numgames": "5",
+			"lexiconid": "0",
+			"org": "1"
+		},
+		{
+			"tourneyid": "13375",
+			"name": "Lake George, NY Early Bird (CSW)",
+			"date": "Oct 16, 2026",
+			"numplayers": "10",
+			"numdivs": "1",
+			"numgames": "5",
+			"lexiconid": "1",
+			"org": "1"
+		},
+		{
+			"tourneyid": "13374",
+			"name": "Lake George, NY Early Bird",
+			"date": "Oct 15, 2026",
+			"numplayers": "16",
+			"numdivs": "2",
+			"numgames": "7",
+			"lexiconid": "0",
+			"org": "1"
+		},
+		{
+			"tourneyid": "13373",
+			"name": "Lake George NY Early Bird (CSW)",
+			"date": "Oct 15, 2026",
+			"numplayers": "10",
+			"numdivs": "1",
+			"numgames": "7",
+			"lexiconid": "1",
+			"org": "1"
+		}
+	],
+	"overallcount": "6"
+}

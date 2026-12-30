@@ -60,6 +60,8 @@ import (
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/humancheck"
 	"github.com/woogles-io/liwords/pkg/integrations"
+	"github.com/woogles-io/liwords/pkg/irlevents"
+	"github.com/woogles-io/liwords/pkg/irlevents/sources"
 	"github.com/woogles-io/liwords/pkg/jobs"
 	"github.com/woogles-io/liwords/pkg/league"
 	"github.com/woogles-io/liwords/pkg/maintenance"
@@ -92,6 +94,7 @@ import (
 	"github.com/woogles-io/liwords/rpc/api/proto/config_service/config_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/crosstables_service/crosstables_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/game_service/game_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/irl_event_service/irl_event_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/league_service/league_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/mod_service/mod_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/omgwords_service/omgwords_serviceconnect"
@@ -394,6 +397,7 @@ func main() {
 	commentService := comments.NewCommentsService(stores.UserStore, stores.GameStore, stores.CommentsStore, stores.Queries)
 	collectionsService := collections.NewCollectionsService(stores.UserStore, stores.Queries, dbPool)
 	broadcastService := broadcasts.NewBroadcastService(stores.UserStore, stores.Queries, cfg, stores.GameDocumentStore, stores.AnnotatedGameStore)
+	irlEventService := irlevents.NewService(stores.UserStore, stores.Queries, dbPool, sources.NewClient(sources.DefaultSites))
 	omgwordsService.SetAnnotatedGameDoneHook(broadcastService.HandleAnnotatedGameDone)
 	pairService := pair.NewPairService(cfg, lambdaClient)
 	pushService := push.NewService(pushSender)
@@ -543,6 +547,9 @@ func main() {
 	connectapi.Handle(
 		broadcast_serviceconnect.NewBroadcastServiceHandler(broadcastService, options),
 	)
+	connectapi.Handle(
+		irl_event_serviceconnect.NewIRLEventServiceHandler(irlEventService, options),
+	)
 
 	connectapichain := middlewares.Then(connectapi)
 
@@ -624,6 +631,7 @@ func main() {
 			bus:         pubsubBus,
 			analysis:    analysisService,
 			broadcasts:  broadcastService,
+			irlEvents:   irlEventService,
 			vdo:         vdoWebhookService,
 			users:       stores.UserStore,
 			outbox:      outbox.NewSender(stores.Queries, outboxChannels(cfg), 0),

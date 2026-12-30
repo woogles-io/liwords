@@ -119,6 +119,10 @@ const TopMenu = React.memo((props: Props) => {
       label: <Link to="/broadcasts">Broadcasts</Link>,
     },
     {
+      key: "events",
+      label: <Link to="/events">Real-life events</Link>,
+    },
+    {
       key: "blog",
       label: (
         <a

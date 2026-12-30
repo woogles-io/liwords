@@ -10,6 +10,8 @@ import { LexiconFormItem, historicalLexica } from "../shared/lexicon_display";
 import { ChallengeRule } from "../gen/api/proto/ipc/omgwords_pb";
 import { UploadOutlined } from "@ant-design/icons";
 import { VariantFormItem, annotatedGameRules } from "./variants";
+import { PlaceFields } from "../events/PlaceFields";
+import { useAttachGame } from "../events/useAttachGame";
 
 type Props = {
   gcg: string;
@@ -24,6 +26,7 @@ export const GCGProcessForm = (props: Props) => {
   const [gcg, setGcg] = useState(props.gcg);
   const { dispatchGameContext } = useGameContextStoreContext();
   const navigate = useNavigate();
+  const attachGame = useAttachGame();
 
   // See editor.tsx for this function definition.
   // XXX: combine with that code.
@@ -69,6 +72,8 @@ export const GCGProcessForm = (props: Props) => {
             rules: annotatedGameRules(lexicon, vals.variant),
             challengeRule: vals.challengerule,
           });
+          // If it can't be, that is said, and it can be tried again there.
+          if (vals.place) await attachGame(resp.gameId, vals.place);
           fetchAndDispatchDocument(resp.gameId, true);
         } catch (e) {
           flashError(e);
@@ -142,6 +147,10 @@ export const GCGProcessForm = (props: Props) => {
             Single
           </Select.Option>
         </Select>
+      </Form.Item>
+
+      <Form.Item label="Event it was played in (optional)" name="place">
+        <PlaceFields />
       </Form.Item>
 
       <Form.Item>

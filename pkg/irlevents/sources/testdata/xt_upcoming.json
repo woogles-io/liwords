@@ -1,0 +1,284 @@
+{
+	"upcoming": [
+		{
+			"upcomingid": "6721",
+			"identifier": "6721",
+			"name": "Scarsdale, NY",
+			"flyerurl": "https:\/\/drive.google.com\/file\/d\/15yPYV74JfaEq6SeUweb3fMgFX1Q8pnb0\/view?usp=drive_link",
+			"dates": "Dec 29, 2026",
+			"startdate": "2026-12-29",
+			"enddate": "2026-12-29",
+			"entrants": "14",
+			"month": "12",
+			"monthname": "December",
+			"year": "2026",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=17114",
+					"lexicon": "NWL",
+					"numentrants": 14
+				}
+			]
+		},
+		{
+			"upcomingid": "WGPO1304",
+			"identifier": "WGPO1304",
+			"name": "Palm Springs, CA",
+			"flyerurl": "https:\/\/drive.google.com\/file\/d\/11dfGKfJjUhtz-UknRMB4TJaEuEDnxkLj\/view?usp=sharing",
+			"dates": "Dec 29-30, 2026",
+			"startdate": "2026-12-29",
+			"enddate": "2026-12-29",
+			"entrants": "19",
+			"month": "12",
+			"monthname": "December",
+			"year": "2026",
+			"org": "1",
+			"orgname": "WGPO",
+			"orgurl": "https:\/\/wordgameplayers.org\/",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/wgpo.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Main Event",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1304\/",
+					"lexicon": "WOW",
+					"numentrants": 12
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1305\/",
+					"lexicon": "CSW",
+					"numentrants": 4
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1307\/",
+					"lexicon": "WOW",
+					"numentrants": 3
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1306\/",
+					"lexicon": "WOW",
+					"numentrants": 8
+				}
+			]
+		},
+		{
+			"upcomingid": "WGPO1239",
+			"identifier": "WGPO1239",
+			"name": "New Year's Eve",
+			"flyerurl": "https:\/\/www.letsplayscrabble.com\/new-years-2027",
+			"dates": "Dec 30, 2026",
+			"startdate": "2026-12-30",
+			"enddate": "2026-12-30",
+			"entrants": "34",
+			"month": "12",
+			"monthname": "December",
+			"year": "2026",
+			"org": "1",
+			"orgname": "WGPO",
+			"orgurl": "https:\/\/wordgameplayers.org\/",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/wgpo.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Early Bird",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1239\/",
+					"lexicon": "WOW",
+					"numentrants": 22
+				},
+				{
+					"title": "Early Bird",
+					"entrantsurl": "https:\/\/www.wordgameplayers.org\/tournaments\/1240\/",
+					"lexicon": "CSW",
+					"numentrants": 12
+				}
+			]
+		},
+		{
+			"upcomingid": "6626",
+			"identifier": "6626",
+			"name": "Metairie, LA",
+			"flyerurl": "https:\/\/docs.google.com\/document\/d\/11n9rdi-1WcpUXTv55rzOH99hvVIUq_zJxvSfuS_F1c0\/edit?usp=sharing",
+			"dates": "Jan 9, 2027",
+			"startdate": "2027-01-09",
+			"enddate": "2027-01-09",
+			"entrants": "21",
+			"month": "1",
+			"monthname": "January",
+			"year": "2027",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16934",
+					"lexicon": "NWL",
+					"numentrants": 21
+				}
+			]
+		},
+		{
+			"upcomingid": "6736",
+			"identifier": "6736",
+			"name": "Wilmington, DE",
+			"flyerurl": "https:\/\/docs.google.com\/document\/d\/e\/2PACX-1vQmIlR2wmGgLUvAcq63akEwjdEBQwKzqaLPtNaWyxmGmLj0STbeCxSi7cWHRJSjq1gEF_fgnCaCo8Ih\/pub",
+			"dates": "Jan 10, 2027",
+			"startdate": "2027-01-10",
+			"enddate": "2027-01-10",
+			"entrants": "8",
+			"month": "1",
+			"monthname": "January",
+			"year": "2027",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=17142",
+					"lexicon": "NWL",
+					"numentrants": 8
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=17143",
+					"lexicon": "CSW",
+					"numentrants": 0
+				}
+			]
+		},
+		{
+			"upcomingid": "6636",
+			"identifier": "6636",
+			"name": "Texas Scrabble Classic - San Antonio, TX",
+			"flyerurl": "https:\/\/storage.googleapis.com\/xt-firebase-flyers\/flyers\/legacy\/2027\/01\/texasscrabbleclassic-sanantonio.pdf",
+			"dates": "Jan 15-18, 2027",
+			"startdate": "2027-01-15",
+			"enddate": "2027-01-18",
+			"entrants": "102",
+			"month": "1",
+			"monthname": "January",
+			"year": "2027",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Early Bird",
+					"entrantsurl": "\/entrants.php?u=16953",
+					"lexicon": "NWL",
+					"numentrants": 48
+				},
+				{
+					"title": "Early Bird",
+					"entrantsurl": "\/entrants.php?u=16981",
+					"lexicon": "CSW",
+					"numentrants": 6
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16954",
+					"lexicon": "NWL",
+					"numentrants": 90
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16982",
+					"lexicon": "CSW",
+					"numentrants": 10
+				}
+			]
+		},
+		{
+			"upcomingid": "6640",
+			"identifier": "6640",
+			"name": "PTCT Charity Tourney (Durham, NC)",
+			"flyerurl": "https:\/\/sites.google.com\/site\/trianglescrabble\/upcoming-tournaments\/ptct-2027",
+			"dates": "Jan 15-18, 2027",
+			"startdate": "2027-01-15",
+			"enddate": "2027-01-18",
+			"entrants": "36",
+			"month": "1",
+			"monthname": "January",
+			"year": "2027",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Early Bird",
+					"entrantsurl": "\/entrants.php?u=16963",
+					"lexicon": "NWL",
+					"numentrants": 16
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16964",
+					"lexicon": "NWL",
+					"numentrants": 31
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16965",
+					"lexicon": "CSW",
+					"numentrants": 5
+				},
+				{
+					"title": "Late Bird",
+					"entrantsurl": "\/entrants.php?u=16966",
+					"lexicon": "NWL",
+					"numentrants": 14
+				}
+			]
+		},
+		{
+			"upcomingid": "6628",
+			"identifier": "6628",
+			"name": "Manhattan, NY",
+			"flyerurl": "https:\/\/drive.google.com\/file\/d\/16EvBYyQMYYMvQ-fzy-RqAO8hNqHGHhcM\/view",
+			"dates": "Jan 16-17, 2027",
+			"startdate": "2027-01-16",
+			"enddate": "2027-01-17",
+			"entrants": "28",
+			"month": "1",
+			"monthname": "January",
+			"year": "2027",
+			"org": 0,
+			"orgname": "NASPA",
+			"orgurl": "https:\/\/www.scrabbleplayers.org",
+			"orgiconurl": "https:\/\/www.cross-tables.com\/i\/naspa.png",
+			"new": false,
+			"elists": [
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16936",
+					"lexicon": "NWL",
+					"numentrants": 26
+				},
+				{
+					"title": "Main Event",
+					"entrantsurl": "\/entrants.php?u=16937",
+					"lexicon": "CSW",
+					"numentrants": 2
+				}
+			]
+		}
+	]
+}

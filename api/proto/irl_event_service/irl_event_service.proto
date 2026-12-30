@@ -1,0 +1,247 @@
+syntax = "proto3";
+package irl_event_service;
+
+// Real-life events: tournaments, club nights and casual matches, which
+// annotated games, broadcasts and collections belong to.
+//
+// Most come from another site (cross-tables, WESPA) or a Woogles in-person
+// tournament. Such an event is synced: nobody edits it here. An event found
+// nowhere can be made by hand, and edited by who made it.
+
+// Dates are YYYY-MM-DD.
+message IRLEvent {
+  string uuid = 1;
+  string slug = 2;
+  string name = 3;
+  string kind = 4; // tournament, club or casual
+  string start_date = 5;
+  string end_date = 6;
+  string location = 7;
+  string lexicon = 8;
+  int32 game_count = 9;
+  // The source that owns its details; "" if it was made by hand.
+  string primary_source = 10;
+  // Who made it, for a handmade event only.
+  string creator_username = 11;
+}
+
+message EventSource {
+  string source = 1; // xt_tourney, xt_upcoming, wespa or woogles_tournament
+  string url = 2;
+  bool primary = 3;
+}
+
+// Something an event can be picked from: an event here already, or a
+// tournament of another site.
+message Candidate {
+  // What to pass to PickEvent.
+  string key = 1;
+  // "" for a handmade event here.
+  string source = 2;
+  string name = 3;
+  string start_date = 4;
+  string end_date = 5;
+  string location = 6;
+  string lexicon = 7;
+  int32 num_players = 8;
+  int32 num_divisions = 9;
+  string url = 10;
+  // Set if it is an event here already.
+  string event_slug = 11;
+}
+
+message FindEventsRequest {
+  string date = 1;
+  // Words the name must have. Optional.
+  string name = 2;
+}
+
+message FindEventsResponse {
+  repeated Candidate candidates = 1;
+  // The sites that couldn't be read, so may have more.
+  repeated string unavailable = 2;
+}
+
+message FindEventByLinkRequest { string link = 1; }
+message FindEventByLinkResponse { Candidate candidate = 1; }
+
+message PickEventRequest { string key = 1; }
+message PickEventResponse { IRLEvent event = 1; }
+
+message CreateEventRequest {
+  string name = 1;
+  string kind = 2;
+  string start_date = 3;
+  string end_date = 4;
+  string location = 5;
+  string lexicon = 6;
+  // The keys of the candidates the user was shown, and said are not it.
+  repeated string dismissed_keys = 7;
+}
+
+message CreateEventResponse {
+  // Unset if there were candidates the user hasn't dismissed.
+  IRLEvent event = 1;
+  repeated Candidate undismissed = 2;
+}
+
+message UpdateEventRequest {
+  string event_uuid = 1;
+  string name = 2;
+  string kind = 3;
+  string start_date = 4;
+  string end_date = 5;
+  string location = 6;
+  string lexicon = 7;
+}
+message UpdateEventResponse { IRLEvent event = 1; }
+
+message ListEventsRequest {
+  // Words the name must have, in any order. Optional.
+  string name = 1;
+  int32 limit = 2;
+  int32 offset = 3;
+  // Only events on any of these days. Either can be left out.
+  string from_date = 4;
+  string until_date = 5;
+}
+message ListEventsResponse { repeated IRLEvent events = 1; }
+
+// An annotated game in an event. Player 1 went first.
+message EventGame {
+  string game_uuid = 1;
+  string division = 2;
+  int32 round = 3; // 0 if unknown
+  int32 table_number = 4; // 0 if unknown
+  string player1_name = 5;
+  string player2_name = 6;
+  int32 player1_score = 7;
+  int32 player2_score = 8;
+  bool done = 9;
+  string annotator_uuid = 10;
+  string annotator_username = 11;
+  bool in_broadcast = 12;
+  string lexicon = 13;
+}
+
+message EventBroadcast {
+  string slug = 1;
+  string name = 2;
+  bool active = 3;
+}
+
+message EventCollection {
+  string uuid = 1;
+  string title = 2;
+  string creator_username = 3;
+}
+
+message GetEventRequest { string slug = 1; }
+message GetEventResponse {
+  IRLEvent event = 1;
+  repeated EventSource sources = 2;
+  repeated EventGame games = 3;
+  repeated EventBroadcast broadcasts = 4;
+  repeated EventCollection collections = 5;
+  // Whether the user asking can edit its details, match it to another site's
+  // tournament, and merge it.
+  bool can_edit = 6;
+  bool can_match = 7;
+  bool can_merge = 8;
+}
+
+message GameToAttach {
+  string game_uuid = 1;
+  string division = 2;
+  int32 round = 3; // 0 if unknown
+  int32 table_number = 4; // 0 if unknown
+}
+// Puts the user's own annotated games in an event, moving them from any other.
+message AttachGamesRequest {
+  string event_uuid = 1;
+  repeated GameToAttach games = 2;
+}
+message AttachGamesResponse {}
+
+message DetachGameRequest { string game_uuid = 1; }
+message DetachGameResponse {}
+
+// The event of a game, a collection or a broadcast; set just one.
+message GetEventOfRequest {
+  string game_uuid = 1;
+  string collection_uuid = 2;
+  string broadcast_slug = 3;
+}
+message GetEventOfResponse {
+  // All empty if it is in no event.
+  string event_uuid = 1;
+  string slug = 2;
+  string name = 3;
+  // For a game.
+  string division = 4;
+  int32 round = 5;
+  int32 table_number = 6;
+}
+
+// The games of a collection that the user annotated, in its order.
+message GetOwnCollectionGamesRequest { string collection_uuid = 1; }
+message GetOwnCollectionGamesResponse { repeated OwnCollectionGame games = 1; }
+message OwnCollectionGame {
+  string game_uuid = 1;
+  int32 chapter_number = 2;
+  string chapter_title = 3;
+  string player1_name = 4;
+  string player2_name = 5;
+  // The event it is in already, if any, and where it was played.
+  string event_uuid = 6;
+  string event_name = 7;
+  string division = 8;
+  int32 round = 9;
+  // A game shown in a broadcast stays in that broadcast's event.
+  bool in_broadcast = 10;
+}
+
+message LinkCollectionRequest {
+  string collection_uuid = 1;
+  string event_uuid = 2; // "" to unlink
+}
+message LinkCollectionResponse {}
+
+message LinkBroadcastRequest {
+  string broadcast_slug = 1;
+  string event_uuid = 2;
+}
+message LinkBroadcastResponse {}
+
+// Says that an event is a tournament found on another site. If that has an
+// event already, the two are merged.
+message MatchEventRequest {
+  string event_uuid = 1;
+  string key = 2;
+}
+message MatchEventResponse { IRLEvent event = 1; }
+
+message MergeEventsRequest {
+  string from_uuid = 1;
+  string into_uuid = 2;
+}
+message MergeEventsResponse { IRLEvent event = 1; }
+
+service IRLEventService {
+  rpc FindEvents(FindEventsRequest) returns (FindEventsResponse);
+  rpc FindEventByLink(FindEventByLinkRequest) returns (FindEventByLinkResponse);
+  rpc PickEvent(PickEventRequest) returns (PickEventResponse);
+  rpc CreateEvent(CreateEventRequest) returns (CreateEventResponse);
+  rpc UpdateEvent(UpdateEventRequest) returns (UpdateEventResponse);
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+  rpc GetEvent(GetEventRequest) returns (GetEventResponse);
+  rpc AttachGames(AttachGamesRequest) returns (AttachGamesResponse);
+  rpc DetachGame(DetachGameRequest) returns (DetachGameResponse);
+  rpc GetEventOf(GetEventOfRequest) returns (GetEventOfResponse);
+  rpc GetOwnCollectionGames(GetOwnCollectionGamesRequest)
+      returns (GetOwnCollectionGamesResponse);
+  rpc LinkCollection(LinkCollectionRequest) returns (LinkCollectionResponse);
+  rpc LinkBroadcast(LinkBroadcastRequest) returns (LinkBroadcastResponse);
+  rpc MatchEvent(MatchEventRequest) returns (MatchEventResponse);
+  rpc MergeEvents(MergeEventsRequest) returns (MergeEventsResponse);
+}

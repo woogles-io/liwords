@@ -120,6 +120,7 @@ type Broadcast struct {
 	UpdatedAt           pgtype.Timestamptz
 	NextPollAt          pgtype.Timestamptz
 	GamesVersion        int64
+	EventID             pgtype.Int8
 }
 
 type BroadcastAnnotator struct {
@@ -205,6 +206,7 @@ type Collection struct {
 	Public      pgtype.Bool
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	EventID     pgtype.Int8
 }
 
 type CollectionGame struct {
@@ -327,6 +329,44 @@ type IntegrationsGlobal struct {
 	IntegrationName string
 	Data            []byte
 	LastUpdated     pgtype.Timestamptz
+}
+
+type IrlEvent struct {
+	ID         int64
+	Uuid       uuid.UUID
+	Slug       string
+	Name       string
+	Kind       string
+	StartDate  pgtype.Date
+	EndDate    pgtype.Date
+	Location   string
+	Lexicon    string
+	AddedBy    pgtype.Int8
+	MergedInto pgtype.Int8
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type IrlEventGame struct {
+	GameUuid    string
+	EventID     int64
+	Division    string
+	Round       pgtype.Int4
+	TableNumber pgtype.Int4
+	AddedBy     pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+}
+
+type IrlEventSource struct {
+	ID         int64
+	EventID    int64
+	Source     string
+	ExternalID string
+	Url        string
+	IsPrimary  bool
+	Data       []byte
+	SyncedAt   pgtype.Timestamptz
+	LastError  string
 }
 
 type Job struct {

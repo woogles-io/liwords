@@ -755,6 +755,9 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 	}); err != nil {
 		// Best effort: game was created, log the error but still return the game ID.
 		log.Err(err).Str("gameID", gameID).Msg("record-broadcast-game-failed")
+	} else if err := bs.queries.AddBroadcastGamesToEvent(ctx, broadcast.ID); err != nil {
+		// The next claim puts it there.
+		log.Err(err).Str("gameID", gameID).Msg("add-broadcast-game-to-event-failed")
 	}
 
 	bs.gamesChanged(ctx, broadcast.ID)

@@ -83,6 +83,8 @@ import { CallbackHandler as ScrabblecamCallbackHandler } from "./boardwizard/cal
 import { CollectionViewer } from "./collections/CollectionViewer";
 import { BroadcastRoom } from "./broadcasts/BroadcastRoom";
 import { BroadcastsList } from "./broadcasts/BroadcastsList";
+import { EventsList } from "./events/EventsList";
+import { EventPage } from "./events/EventPage";
 import { CreateBroadcast } from "./broadcasts/CreateBroadcast";
 import { EditBroadcast } from "./broadcasts/EditBroadcast";
 import { create, toBinary } from "@bufbuild/protobuf";
@@ -481,6 +483,8 @@ const App = React.memo(() => {
                 <Route path="editor" element={<BoardEditor />}>
                   <Route path=":gameID" element={<BoardEditor />} />
                 </Route>
+                <Route path="events" element={<EventsList />} />
+                <Route path="events/:slug" element={<EventPage />} />
                 <Route path="broadcasts" element={<BroadcastsList />} />
                 <Route path="broadcasts/new" element={<CreateBroadcast />} />
                 <Route
