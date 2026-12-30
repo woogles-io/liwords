@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Space } from "antd";
+import { Alert, Button, Space } from "antd";
 import { Link } from "react-router";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import {
@@ -18,21 +18,32 @@ export const BroadcastEvent = (props: { slug: string; canLink: boolean }) => {
     onError: (e) => flashError(e),
   });
   if (!data || (!data.slug && !props.canLink)) return null;
+  const button = props.canLink && (
+    <Button
+      size="small"
+      loading={link.isPending}
+      onClick={() => setPicking(true)}
+    >
+      {data.slug ? "Change event" : "Link to event"}
+    </Button>
+  );
   return (
-    <Space wrap>
-      {data.slug && (
-        <span>
-          Event: <Link to={`/events/${data.slug}`}>{data.name}</Link>
-        </span>
-      )}
-      {props.canLink && (
-        <Button
-          size="small"
-          loading={link.isPending}
-          onClick={() => setPicking(true)}
-        >
-          {data.slug ? "Change event" : "Link to event"}
-        </Button>
+    <>
+      {data.slug ? (
+        <Space wrap>
+          <span>
+            Event: <Link to={`/events/${data.slug}`}>{data.name}</Link>
+          </span>
+          {button}
+        </Space>
+      ) : (
+        <Alert
+          type="warning"
+          showIcon
+          message="This broadcast has no event"
+          description="Link it to its tournament, so that its games are on the tournament's page."
+          action={button}
+        />
       )}
       <EventPicker
         open={picking}
@@ -42,6 +53,6 @@ export const BroadcastEvent = (props: { slug: string; canLink: boolean }) => {
           link.mutate({ broadcastSlug: props.slug, eventUuid: e.uuid });
         }}
       />
-    </Space>
+    </>
   );
 };

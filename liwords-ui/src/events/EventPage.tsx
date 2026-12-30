@@ -234,7 +234,7 @@ export const EventPage = () => {
         )}
 
         {data.broadcasts.length > 0 && (
-          <section>
+          <section className="event-links">
             <Typography.Title level={4}>Broadcasts</Typography.Title>
             <ul>
               {data.broadcasts.map((b) => (
@@ -254,7 +254,7 @@ export const EventPage = () => {
         )}
         <Games games={data.games} />
         {data.collections.length > 0 && (
-          <section>
+          <section className="event-links">
             <Typography.Title level={4}>Collections</Typography.Title>
             <ul>
               {data.collections.map((c) => (
@@ -278,9 +278,10 @@ export const EventPage = () => {
         open={dialog === "match"}
         title="Which listed tournament is it?"
         onClose={() => setDialog(undefined)}
-        onKey={(key) =>
+        notUuid={event.uuid}
+        onKey={(key, name) =>
           modal.confirm({
-            title: "Match this event?",
+            title: `Match to ${name}?`,
             content:
               "Its name, dates and location will come from that listing, and can't be edited here afterwards.",
             okText: "Match",
@@ -291,6 +292,7 @@ export const EventPage = () => {
       <EventPicker
         open={dialog === "merge"}
         title="Merge into which event?"
+        notUuid={event.uuid}
         onClose={() => setDialog(undefined)}
         onPick={(into) =>
           modal.confirm({

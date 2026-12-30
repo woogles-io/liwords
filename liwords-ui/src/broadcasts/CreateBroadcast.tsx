@@ -1,10 +1,11 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   Form,
   Input,
   InputNumber,
   Button,
   Card,
+  Checkbox,
   Space,
   Select,
   App,
@@ -21,17 +22,66 @@ import { createBroadcast } from "../gen/api/proto/broadcast_service/broadcast_se
 import { dayjsToProtobufTimestampIgnoringNanos } from "../utils/datetime";
 import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import { flashError } from "../utils/hooks/connect";
+import { linkBroadcast } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
+import { EventPicker } from "../events/EventPicker";
+import { PickedEvent } from "../events/events";
 
 const { TextArea } = Input;
+
+// The event of the broadcast being made. A field of its form, which keeps the
+// value; the picker is outside the form, as it has one of its own.
+const EventField = (props: {
+  id?: string;
+  value?: PickedEvent;
+  onChange?: (event?: PickedEvent) => void;
+  disabled: boolean;
+  onPick: () => void;
+}) => (
+  <Space wrap>
+    {props.value && <strong>{props.value.name}</strong>}
+    <Button
+      id={props.id}
+      // Else the field's label is its name.
+      aria-label={props.value ? "Change event" : "Find the event"}
+      disabled={props.disabled}
+      onClick={props.onPick}
+    >
+      {props.value ? "Change event" : "Find the event"}
+    </Button>
+    {props.value && (
+      <Button
+        type="link"
+        disabled={props.disabled}
+        onClick={() => props.onChange?.(undefined)}
+      >
+        Remove
+      </Button>
+    )}
+  </Space>
+);
 
 export const CreateBroadcast: React.FC = () => {
   const navigate = useNavigate();
   const { loginState } = useLoginStateStoreContext();
   const { notification } = App.useApp();
   const [form] = Form.useForm();
+  const [picking, setPicking] = useState(false);
+  const skipEvent = Form.useWatch("skipEvent", form) as boolean | undefined;
+  const link = useMutation(linkBroadcast);
 
   const createMutation = useMutation(createBroadcast, {
-    onSuccess: (resp) => {
+    onSuccess: async (resp) => {
+      const event = form.getFieldValue("event") as PickedEvent | undefined;
+      if (event && !form.getFieldValue("skipEvent")) {
+        try {
+          await link.mutateAsync({
+            broadcastSlug: resp.slug,
+            eventUuid: event.uuid,
+          });
+        } catch (e) {
+          flashError(e); // the broadcast's page asks for it again
+        }
+      }
       notification.success({ message: "Broadcast created" });
       navigate(`/broadcasts/${resp.slug}`);
     },
@@ -109,6 +159,29 @@ export const CreateBroadcast: React.FC = () => {
             <Form.Item label="Name" name="name" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
+            <Form.Item
+              label="Event"
+              name="event"
+              dependencies={["skipEvent"]}
+              extra="The tournament this broadcasts. Its page will show the broadcast and the annotated games."
+              rules={[
+                {
+                  validator: async (_, value) => {
+                    if (!value && !form.getFieldValue("skipEvent")) {
+                      throw new Error("Find its event, or skip it for now");
+                    }
+                  },
+                },
+              ]}
+            >
+              <EventField
+                disabled={!!skipEvent}
+                onPick={() => setPicking(true)}
+              />
+            </Form.Item>
+            <Form.Item name="skipEvent" valuePropName="checked">
+              <Checkbox>Skip the event for now</Checkbox>
+            </Form.Item>
             <Form.Item label="Description" name="description">
               <TextArea rows={2} />
             </Form.Item>
@@ -159,7 +232,7 @@ export const CreateBroadcast: React.FC = () => {
                 <Button
                   type="primary"
                   htmlType="submit"
-                  loading={createMutation.isPending}
+                  loading={createMutation.isPending || link.isPending}
                 >
                   Create
                 </Button>
@@ -168,6 +241,15 @@ export const CreateBroadcast: React.FC = () => {
             </Form.Item>
           </Form>
         </Card>
+        <EventPicker
+          open={picking}
+          onClose={() => setPicking(false)}
+          onPick={(event) => {
+            setPicking(false);
+            form.setFieldValue("event", event);
+            form.validateFields(["event"]).catch(() => {});
+          }}
+        />
       </div>
     </div>
   );

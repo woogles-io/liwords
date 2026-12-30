@@ -289,6 +289,10 @@ $point-size-desktop: calc($tile-font-size-desktop / 2.8);
     .ant-modal-footer {
       border: 0;
     }
+    .ant-modal-confirm-title,
+    .ant-modal-confirm-content {
+      color: m($gray-extreme);
+    }
     @media (max-width: $screen-mobile-min+1) {
       .ant-modal-mask {
         background: m($background);
