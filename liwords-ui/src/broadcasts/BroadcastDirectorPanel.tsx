@@ -11,6 +11,7 @@ import {
   removeBroadcastDirectors,
   triggerPoll,
   listSlots,
+  listSubmissions,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
@@ -19,6 +20,7 @@ import moment from "moment";
 import { flashError } from "../utils/hooks/connect";
 import { StreamSlotsPanel } from "./StreamSlotsPanel";
 import { BroadcastSlotsSection } from "./BroadcastSlotsSection";
+import { SubmissionsSection } from "./SubmissionsSection";
 import { UserListSection } from "./UserListSection";
 import { useLoginStateStoreContext } from "../store/store";
 
@@ -91,6 +93,13 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
   );
   const slots = slotsData?.slots ?? [];
 
+  const { data: submissionsData } = useQuery(
+    listSubmissions,
+    { slug: broadcast.slug },
+    { refetchInterval: 30_000 },
+  );
+  const submissions = submissionsData?.submissions ?? [];
+
   const addAnnotatorMutation = useMutation(addBroadcastAnnotators, {
     onSuccess: invalidateBroadcast,
     onError: (e) => flashError(e),
@@ -138,6 +147,13 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
           activeDivision={activeDivision}
           activeRound={activeRound}
         />
+      ),
+    },
+    {
+      key: "submissions",
+      label: `Submissions (${submissions.length})`,
+      children: (
+        <SubmissionsSection slug={broadcast.slug} submissions={submissions} />
       ),
     },
     // Stream slots belong to the viewer, not the broadcast, so this tab is only

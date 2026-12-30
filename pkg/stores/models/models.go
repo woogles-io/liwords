@@ -159,6 +159,9 @@ type BroadcastGame struct {
 	Stats           []byte
 	StatsComputedAt pgtype.Timestamptz
 	CompletedAt     pgtype.Timestamptz
+	Origin          string
+	FeedPlayer1     string
+	FeedPlayer2     string
 }
 
 type BroadcastSlot struct {
@@ -168,6 +171,18 @@ type BroadcastSlot struct {
 	Round       int32
 	TableNumber int32
 	UpdatedAt   pgtype.Timestamptz
+}
+
+type BroadcastSubmission struct {
+	GameUuid    string
+	BroadcastID int32
+	Division    string
+	Round       int32
+	TableNumber int32
+	SubmittedBy int32
+	Reason      string
+	Declined    bool
+	CreatedAt   pgtype.Timestamptz
 }
 
 type ChatMessage struct {

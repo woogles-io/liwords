@@ -33,6 +33,21 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// BroadcastServiceSubmitGameProcedure is the fully-qualified name of the BroadcastService's
+	// SubmitGame RPC.
+	BroadcastServiceSubmitGameProcedure = "/broadcast_service.BroadcastService/SubmitGame"
+	// BroadcastServiceGetSubmissionOptionsProcedure is the fully-qualified name of the
+	// BroadcastService's GetSubmissionOptions RPC.
+	BroadcastServiceGetSubmissionOptionsProcedure = "/broadcast_service.BroadcastService/GetSubmissionOptions"
+	// BroadcastServiceListSubmissionsProcedure is the fully-qualified name of the BroadcastService's
+	// ListSubmissions RPC.
+	BroadcastServiceListSubmissionsProcedure = "/broadcast_service.BroadcastService/ListSubmissions"
+	// BroadcastServiceReviewSubmissionProcedure is the fully-qualified name of the BroadcastService's
+	// ReviewSubmission RPC.
+	BroadcastServiceReviewSubmissionProcedure = "/broadcast_service.BroadcastService/ReviewSubmission"
+	// BroadcastServiceWithdrawSubmissionProcedure is the fully-qualified name of the BroadcastService's
+	// WithdrawSubmission RPC.
+	BroadcastServiceWithdrawSubmissionProcedure = "/broadcast_service.BroadcastService/WithdrawSubmission"
 	// BroadcastServiceCreateBroadcastProcedure is the fully-qualified name of the BroadcastService's
 	// CreateBroadcast RPC.
 	BroadcastServiceCreateBroadcastProcedure = "/broadcast_service.BroadcastService/CreateBroadcast"
@@ -115,6 +130,11 @@ const (
 
 // BroadcastServiceClient is a client for the broadcast_service.BroadcastService service.
 type BroadcastServiceClient interface {
+	SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error)
+	GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error)
+	ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error)
+	ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error)
+	WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error)
 	CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error)
 	GetBroadcast(context.Context, *connect.Request[broadcast_service.GetBroadcastRequest]) (*connect.Response[broadcast_service.GetBroadcastResponse], error)
 	GetBroadcastGames(context.Context, *connect.Request[broadcast_service.GetBroadcastGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastGamesResponse], error)
@@ -154,6 +174,36 @@ func NewBroadcastServiceClient(httpClient connect.HTTPClient, baseURL string, op
 	baseURL = strings.TrimRight(baseURL, "/")
 	broadcastServiceMethods := broadcast_service.File_proto_broadcast_service_broadcast_service_proto.Services().ByName("BroadcastService").Methods()
 	return &broadcastServiceClient{
+		submitGame: connect.NewClient[broadcast_service.SubmitGameRequest, broadcast_service.SubmitGameResponse](
+			httpClient,
+			baseURL+BroadcastServiceSubmitGameProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("SubmitGame")),
+			connect.WithClientOptions(opts...),
+		),
+		getSubmissionOptions: connect.NewClient[broadcast_service.GetSubmissionOptionsRequest, broadcast_service.GetSubmissionOptionsResponse](
+			httpClient,
+			baseURL+BroadcastServiceGetSubmissionOptionsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("GetSubmissionOptions")),
+			connect.WithClientOptions(opts...),
+		),
+		listSubmissions: connect.NewClient[broadcast_service.ListSubmissionsRequest, broadcast_service.ListSubmissionsResponse](
+			httpClient,
+			baseURL+BroadcastServiceListSubmissionsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("ListSubmissions")),
+			connect.WithClientOptions(opts...),
+		),
+		reviewSubmission: connect.NewClient[broadcast_service.ReviewSubmissionRequest, broadcast_service.ReviewSubmissionResponse](
+			httpClient,
+			baseURL+BroadcastServiceReviewSubmissionProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("ReviewSubmission")),
+			connect.WithClientOptions(opts...),
+		),
+		withdrawSubmission: connect.NewClient[broadcast_service.WithdrawSubmissionRequest, broadcast_service.WithdrawSubmissionResponse](
+			httpClient,
+			baseURL+BroadcastServiceWithdrawSubmissionProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("WithdrawSubmission")),
+			connect.WithClientOptions(opts...),
+		),
 		createBroadcast: connect.NewClient[broadcast_service.CreateBroadcastRequest, broadcast_service.CreateBroadcastResponse](
 			httpClient,
 			baseURL+BroadcastServiceCreateBroadcastProcedure,
@@ -315,6 +365,11 @@ func NewBroadcastServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // broadcastServiceClient implements BroadcastServiceClient.
 type broadcastServiceClient struct {
+	submitGame                *connect.Client[broadcast_service.SubmitGameRequest, broadcast_service.SubmitGameResponse]
+	getSubmissionOptions      *connect.Client[broadcast_service.GetSubmissionOptionsRequest, broadcast_service.GetSubmissionOptionsResponse]
+	listSubmissions           *connect.Client[broadcast_service.ListSubmissionsRequest, broadcast_service.ListSubmissionsResponse]
+	reviewSubmission          *connect.Client[broadcast_service.ReviewSubmissionRequest, broadcast_service.ReviewSubmissionResponse]
+	withdrawSubmission        *connect.Client[broadcast_service.WithdrawSubmissionRequest, broadcast_service.WithdrawSubmissionResponse]
 	createBroadcast           *connect.Client[broadcast_service.CreateBroadcastRequest, broadcast_service.CreateBroadcastResponse]
 	getBroadcast              *connect.Client[broadcast_service.GetBroadcastRequest, broadcast_service.GetBroadcastResponse]
 	getBroadcastGames         *connect.Client[broadcast_service.GetBroadcastGamesRequest, broadcast_service.GetBroadcastGamesResponse]
@@ -341,6 +396,31 @@ type broadcastServiceClient struct {
 	createStreamSlot          *connect.Client[broadcast_service.CreateStreamSlotRequest, broadcast_service.CreateStreamSlotResponse]
 	pointStreamSlot           *connect.Client[broadcast_service.PointStreamSlotRequest, broadcast_service.PointStreamSlotResponse]
 	deleteStreamSlot          *connect.Client[broadcast_service.DeleteStreamSlotRequest, broadcast_service.DeleteStreamSlotResponse]
+}
+
+// SubmitGame calls broadcast_service.BroadcastService.SubmitGame.
+func (c *broadcastServiceClient) SubmitGame(ctx context.Context, req *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error) {
+	return c.submitGame.CallUnary(ctx, req)
+}
+
+// GetSubmissionOptions calls broadcast_service.BroadcastService.GetSubmissionOptions.
+func (c *broadcastServiceClient) GetSubmissionOptions(ctx context.Context, req *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error) {
+	return c.getSubmissionOptions.CallUnary(ctx, req)
+}
+
+// ListSubmissions calls broadcast_service.BroadcastService.ListSubmissions.
+func (c *broadcastServiceClient) ListSubmissions(ctx context.Context, req *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error) {
+	return c.listSubmissions.CallUnary(ctx, req)
+}
+
+// ReviewSubmission calls broadcast_service.BroadcastService.ReviewSubmission.
+func (c *broadcastServiceClient) ReviewSubmission(ctx context.Context, req *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error) {
+	return c.reviewSubmission.CallUnary(ctx, req)
+}
+
+// WithdrawSubmission calls broadcast_service.BroadcastService.WithdrawSubmission.
+func (c *broadcastServiceClient) WithdrawSubmission(ctx context.Context, req *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error) {
+	return c.withdrawSubmission.CallUnary(ctx, req)
 }
 
 // CreateBroadcast calls broadcast_service.BroadcastService.CreateBroadcast.
@@ -475,6 +555,11 @@ func (c *broadcastServiceClient) DeleteStreamSlot(ctx context.Context, req *conn
 
 // BroadcastServiceHandler is an implementation of the broadcast_service.BroadcastService service.
 type BroadcastServiceHandler interface {
+	SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error)
+	GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error)
+	ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error)
+	ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error)
+	WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error)
 	CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error)
 	GetBroadcast(context.Context, *connect.Request[broadcast_service.GetBroadcastRequest]) (*connect.Response[broadcast_service.GetBroadcastResponse], error)
 	GetBroadcastGames(context.Context, *connect.Request[broadcast_service.GetBroadcastGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastGamesResponse], error)
@@ -510,6 +595,36 @@ type BroadcastServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	broadcastServiceMethods := broadcast_service.File_proto_broadcast_service_broadcast_service_proto.Services().ByName("BroadcastService").Methods()
+	broadcastServiceSubmitGameHandler := connect.NewUnaryHandler(
+		BroadcastServiceSubmitGameProcedure,
+		svc.SubmitGame,
+		connect.WithSchema(broadcastServiceMethods.ByName("SubmitGame")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceGetSubmissionOptionsHandler := connect.NewUnaryHandler(
+		BroadcastServiceGetSubmissionOptionsProcedure,
+		svc.GetSubmissionOptions,
+		connect.WithSchema(broadcastServiceMethods.ByName("GetSubmissionOptions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceListSubmissionsHandler := connect.NewUnaryHandler(
+		BroadcastServiceListSubmissionsProcedure,
+		svc.ListSubmissions,
+		connect.WithSchema(broadcastServiceMethods.ByName("ListSubmissions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceReviewSubmissionHandler := connect.NewUnaryHandler(
+		BroadcastServiceReviewSubmissionProcedure,
+		svc.ReviewSubmission,
+		connect.WithSchema(broadcastServiceMethods.ByName("ReviewSubmission")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceWithdrawSubmissionHandler := connect.NewUnaryHandler(
+		BroadcastServiceWithdrawSubmissionProcedure,
+		svc.WithdrawSubmission,
+		connect.WithSchema(broadcastServiceMethods.ByName("WithdrawSubmission")),
+		connect.WithHandlerOptions(opts...),
+	)
 	broadcastServiceCreateBroadcastHandler := connect.NewUnaryHandler(
 		BroadcastServiceCreateBroadcastProcedure,
 		svc.CreateBroadcast,
@@ -668,6 +783,16 @@ func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.Han
 	)
 	return "/broadcast_service.BroadcastService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case BroadcastServiceSubmitGameProcedure:
+			broadcastServiceSubmitGameHandler.ServeHTTP(w, r)
+		case BroadcastServiceGetSubmissionOptionsProcedure:
+			broadcastServiceGetSubmissionOptionsHandler.ServeHTTP(w, r)
+		case BroadcastServiceListSubmissionsProcedure:
+			broadcastServiceListSubmissionsHandler.ServeHTTP(w, r)
+		case BroadcastServiceReviewSubmissionProcedure:
+			broadcastServiceReviewSubmissionHandler.ServeHTTP(w, r)
+		case BroadcastServiceWithdrawSubmissionProcedure:
+			broadcastServiceWithdrawSubmissionHandler.ServeHTTP(w, r)
 		case BroadcastServiceCreateBroadcastProcedure:
 			broadcastServiceCreateBroadcastHandler.ServeHTTP(w, r)
 		case BroadcastServiceGetBroadcastProcedure:
@@ -728,6 +853,26 @@ func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.Han
 
 // UnimplementedBroadcastServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBroadcastServiceHandler struct{}
+
+func (UnimplementedBroadcastServiceHandler) SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.SubmitGame is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetSubmissionOptions is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.ListSubmissions is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.ReviewSubmission is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.WithdrawSubmission is not implemented"))
+}
 
 func (UnimplementedBroadcastServiceHandler) CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.CreateBroadcast is not implemented"))

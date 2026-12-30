@@ -37,6 +37,9 @@ message BroadcastRoundGame {
   string annotator_username = 9;
   bool annotation_done = 10;
   string division = 11;
+  // Its annotator's own game, submitted to the broadcast, rather than one
+  // claimed and made here.
+  bool submitted = 12;
 }
 
 // A player entry from the feed, for standings display.
@@ -386,7 +389,89 @@ message GetBroadcastAllGamesResponse {
   repeated BroadcastGameStat stats = 1;
 }
 
+// Submitting a game: whoever annotated it asks for a broadcast to show it at
+// the table it was played at. If the players and the result are those of the
+// feed, and the table has no annotation, it is shown at once. If not, it waits
+// for a director.
+
+message SubmitGameRequest {
+  string slug = 1;
+  string game_uuid = 2;
+  string division = 3;
+  int32 round = 4;
+  int32 table_number = 5;
+}
+message SubmitGameResponse {
+  bool shown = 1;
+  // Why it waits for a director, if it isn't shown.
+  string reason = 2;
+}
+
+message BroadcastSubmission {
+  string game_uuid = 1;
+  string broadcast_slug = 2;
+  string broadcast_name = 3;
+  string reason = 4;
+  // A director declined it. It can be submitted again.
+  bool declined = 5;
+  string submitter_username = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // What the annotation says. Only in ListSubmissions.
+  string player1_name = 8;
+  string player2_name = 9;
+  int32 player1_score = 10;
+  int32 player2_score = 11;
+  // The table it is for: what the feed says of it, and the game the
+  // broadcast shows there now, if any.
+  BroadcastRoundGame table = 12;
+}
+
+// What the annotator of a game can do about showing it in a broadcast.
+message GetSubmissionOptionsRequest { string game_uuid = 1; }
+message GetSubmissionOptionsResponse {
+  // Only a finished annotation can be submitted.
+  bool finished = 1;
+  // The broadcast that shows it, if one does.
+  GetBroadcastGameContextResponse shown_in = 2;
+  bool shown_by_submission = 3;
+  // Unset if it isn't waiting, and wasn't declined.
+  BroadcastSubmission submission = 4;
+  // The broadcasts of its event, if none shows it.
+  repeated SubmissionBroadcast broadcasts = 5;
+  // How the score of a shown submission differs from the feed's, if it does.
+  string score_difference = 6;
+}
+message SubmissionBroadcast {
+  string slug = 1;
+  string name = 2;
+  repeated string divisions = 3;
+  // The tables where its two players met, those with its result first.
+  repeated BroadcastRoundGame matches = 4;
+}
+
+// For directors.
+message ListSubmissionsRequest { string slug = 1; }
+message ListSubmissionsResponse { repeated BroadcastSubmission submissions = 1; }
+
+message ReviewSubmissionRequest {
+  string slug = 1;
+  string game_uuid = 2;
+  bool approve = 3;
+  // The game the table shows now, which this one is to replace; "" if none.
+  // It isn't deleted. Approving fails if the table shows something else.
+  string replaces_game_uuid = 4;
+}
+message ReviewSubmissionResponse {}
+
+message WithdrawSubmissionRequest { string game_uuid = 1; }
+message WithdrawSubmissionResponse {}
+
 service BroadcastService {
+  rpc SubmitGame(SubmitGameRequest) returns (SubmitGameResponse);
+  rpc GetSubmissionOptions(GetSubmissionOptionsRequest) returns (GetSubmissionOptionsResponse);
+  rpc ListSubmissions(ListSubmissionsRequest) returns (ListSubmissionsResponse);
+  rpc ReviewSubmission(ReviewSubmissionRequest) returns (ReviewSubmissionResponse);
+  rpc WithdrawSubmission(WithdrawSubmissionRequest) returns (WithdrawSubmissionResponse);
   rpc CreateBroadcast(CreateBroadcastRequest) returns (CreateBroadcastResponse);
   rpc GetBroadcast(GetBroadcastRequest) returns (GetBroadcastResponse);
   rpc GetBroadcastGames(GetBroadcastGamesRequest) returns (GetBroadcastGamesResponse);

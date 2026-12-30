@@ -11,6 +11,7 @@ import {
   Space,
   App,
   Select,
+  Popconfirm,
   Popover,
 } from "antd";
 
@@ -30,6 +31,7 @@ import {
   getBroadcastGameStats,
   getBroadcastAllGames,
   claimGame,
+  unclaimGame,
   listSlots,
   assignSlot,
   getSlotCurrentGame,
@@ -118,6 +120,16 @@ export const BroadcastRoom: React.FC = () => {
       }
     },
     onError: (e) => message.error(`Could not claim game: ${e.message}`),
+  });
+
+  const removeMutation = useMutation(unclaimGame, {
+    onSuccess: () =>
+      ["GetBroadcastGames", "GetBroadcastGameStats"].forEach((methodName) =>
+        queryClient.invalidateQueries({
+          queryKey: ["connect-query", { methodName }],
+        }),
+      ),
+    onError: (e) => flashError(e),
   });
 
   const assignSlotMutation = useMutation(assignSlot, {
@@ -362,6 +374,23 @@ export const BroadcastRoom: React.FC = () => {
               <Link to={`/anno/${row.gameUuid}`}>
                 <LinkOutlined /> {row.scoresFinalized ? "Review" : "Watch"}
               </Link>
+              {row.submitted && (isDirector || canManageBroadcast) && (
+                <Popconfirm
+                  title="Take this game off the broadcast?"
+                  description={`${row.annotatorUsername} submitted it, and keeps it.`}
+                  okText="Take it off"
+                  onConfirm={() =>
+                    removeMutation.mutate({
+                      slug: slug ?? "",
+                      round: activeRound,
+                      tableNumber: row.tableNumber,
+                      division: activeDivision,
+                    })
+                  }
+                >
+                  <Button size="small">Take off</Button>
+                </Popconfirm>
+              )}
             </Space>
           );
         }
