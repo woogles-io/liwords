@@ -58,7 +58,7 @@ type Listing struct {
 	Location string `json:"location,omitempty"`
 	// WESPA's code of the country it was in (THA, ENG).
 	Country string `json:"country,omitempty"`
-	// NWL or CSW, or empty if the site doesn't say.
+	// NWL, WOW or CSW, or empty if the site doesn't say.
 	Lexicon   string `json:"lexicon,omitempty"`
 	Players   int    `json:"players,omitempty"`
 	Divisions int    `json:"divisions,omitempty"`

@@ -53,6 +53,7 @@ func TestXTFinished(t *testing.T) {
 	is.Equal(len(ls), 6) // each part of Lake George is its own tournament
 	is.Equal(ls[0], Listing{Source: XTTourney, ID: "13378", Name: "Lake George NY (CSW)", Start: "2026-10-16", End: "2026-10-16",
 		Lexicon: "CSW", Players: 37, Divisions: 2, URL: "https://www.cross-tables.com/tourney/13378"})
+	is.Equal(ls[1].Lexicon, "WOW") // WGPO's
 }
 
 func TestXTComing(t *testing.T) {
@@ -66,11 +67,11 @@ func TestXTComing(t *testing.T) {
 	}
 	is.Equal(names, []string{
 		"6721/17114 Scarsdale, NY NWL",
-		"WGPO1304/1304 Palm Springs, CA NWL",
+		"WGPO1304/1304 Palm Springs, CA WOW",
 		"WGPO1304/1305 Palm Springs, CA (CSW) CSW",
-		"WGPO1304/1307 Palm Springs, CA NWL",
-		"WGPO1304/1306 Palm Springs, CA NWL",
-		"WGPO1239/1239 New Year's Eve Early Bird NWL",
+		"WGPO1304/1307 Palm Springs, CA WOW",
+		"WGPO1304/1306 Palm Springs, CA WOW",
+		"WGPO1239/1239 New Year's Eve Early Bird WOW",
 		"WGPO1239/1240 New Year's Eve Early Bird (CSW) CSW",
 	})
 }
@@ -161,4 +162,11 @@ func TestCountryName(t *testing.T) {
 		"XQZ": "XQZ", "": ""} {
 		is.Equal(countryName(code), want)
 	}
+}
+
+func TestXTLexicon(t *testing.T) {
+	is := is.New(t)
+	is.Equal(xtLexicon("0", "0"), "NWL") // NASPA's
+	is.Equal(xtLexicon("0", "1"), "WOW") // WGPO's
+	is.Equal(xtLexicon("1", "1"), "CSW")
 }

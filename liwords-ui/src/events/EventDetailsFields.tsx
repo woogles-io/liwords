@@ -54,7 +54,7 @@ export const EventDetailsFields = () => (
       <Input maxLength={100} />
     </Form.Item>
     <Form.Item label="Word list" name="lexicon">
-      <Input maxLength={20} placeholder="NWL, CSW…" />
+      <Input maxLength={20} placeholder="NWL, WOW, CSW…" />
     </Form.Item>
   </>
 );
