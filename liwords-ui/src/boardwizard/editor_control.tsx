@@ -37,6 +37,9 @@ import {
 import { OBSPanel } from "../broadcasts/OBSPanel";
 import { StreamSlotsPanel } from "../broadcasts/StreamSlotsPanel";
 import { VariantFormItem } from "./variants";
+import { GamePlace } from "../events/events";
+import { PlaceFields } from "../events/PlaceFields";
+import { GameEventPanel } from "../events/GameEventPanel";
 
 type Props = {
   gameID?: string;
@@ -46,6 +49,7 @@ type Props = {
     lex: string,
     chrule: ChallengeRule,
     variant: string,
+    place?: GamePlace,
   ) => void;
   deleteGame: (gid: string) => void;
   editGame: (p1name: string, p2name: string, description: string) => void;
@@ -151,6 +155,17 @@ export const EditorControl = (props: Props) => {
       label: "Game details",
       children: (
         <EditForm editGame={props.editGame} isBroadcastGame={!!broadcastCtx} />
+      ),
+    },
+    {
+      key: "event",
+      label: "Event",
+      children: (
+        <GameEventPanel
+          key={props.gameID}
+          gameID={props.gameID}
+          isBroadcastGame={!!broadcastCtx}
+        />
       ),
     },
     {
@@ -324,6 +339,7 @@ type CreationFormProps = {
     lex: string,
     chrule: ChallengeRule,
     variant: string,
+    place?: GamePlace,
   ) => void;
 };
 const CreationForm = (props: CreationFormProps) => {
@@ -337,6 +353,7 @@ const CreationForm = (props: CreationFormProps) => {
           vals.lexicon,
           vals.challengerule,
           vals.variant,
+          vals.place,
         )
       }
     >
@@ -394,6 +411,10 @@ const CreationForm = (props: CreationFormProps) => {
             Single
           </Select.Option>
         </Select>
+      </Form.Item>
+
+      <Form.Item label="Event it was played in (optional)" name="place">
+        <PlaceFields />
       </Form.Item>
 
       <Form.Item>

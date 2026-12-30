@@ -47,6 +47,8 @@ import { create } from "@bufbuild/protobuf";
 import { useComments } from "../utils/hooks/comments";
 import { GameCommentService } from "../gen/api/proto/comments_service/comments_service_pb";
 import { gameEventsToTurns } from "../store/reducers/turns";
+import { GamePlace } from "../events/events";
+import { useAttachGame } from "../events/useAttachGame";
 import { GameEvent_Type } from "../gen/api/proto/vendored/macondo/macondo_pb";
 
 const doNothing = () => {};
@@ -427,12 +429,15 @@ export const BoardEditor = () => {
     });
   };
 
+  const attachGame = useAttachGame();
+
   const createNewGame = async (
     p1name: string,
     p2name: string,
     lex: string,
     chrule: OMGChallengeRule,
     variant: string,
+    place?: GamePlace,
   ) => {
     try {
       const resp = await eventClient.createAnnotatedGame({
@@ -443,6 +448,7 @@ export const BoardEditor = () => {
         challengeRule: chrule,
         public: false,
       });
+      if (place) await attachGame(resp.gameId, place);
       fetchAndDispatchDocument(resp.gameId, true);
     } catch (e) {
       flashError(e);

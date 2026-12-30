@@ -20,6 +20,7 @@ export const Perm = {
   CanRevokeFromLeagues: "can_revoke_from_leagues",
   CanVerifyUserIdentities: "can_verify_user_identities",
   CanCreateBroadcasts: "can_create_broadcasts",
+  CanManageEvents: "can_manage_events",
 } as const;
 
 export type PermCode = (typeof Perm)[keyof typeof Perm];

@@ -42,6 +42,7 @@ import { TopBar } from "../navigation/topbar";
 import { useLoginStateStoreContext } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
 import { BroadcastDirectorPanel } from "./BroadcastDirectorPanel";
+import { BroadcastEvent } from "../events/BroadcastEvent";
 import { BroadcastAnnotatorPanel } from "./BroadcastAnnotatorPanel";
 import { AlignedScorePair } from "../shared/score_pair";
 import { flashError } from "../utils/hooks/connect";
@@ -520,6 +521,10 @@ export const BroadcastRoom: React.FC = () => {
               <ReactMarkdown>{broadcast.description}</ReactMarkdown>
             </div>
           )}
+          <BroadcastEvent
+            slug={broadcast.slug}
+            canLink={isDirector || canManageBroadcast}
+          />
         </Space>
 
         {screens.sm ? (

@@ -27,6 +27,7 @@ import { HTML5Backend } from "react-dnd-html5-backend";
 import { TouchBackend } from "react-dnd-touch-backend";
 import { TouchTransition, MouseTransition } from "react-dnd-multi-backend";
 import { useNavigate } from "react-router";
+import { CollectionEvent } from "../events/LinkCollection";
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -326,6 +327,8 @@ export const CollectionNavigation: React.FC<CollectionNavigationProps> = ({
       </div>
 
       <Divider />
+
+      <CollectionEvent collectionUuid={collection.uuid} isOwner={isOwner} />
 
       <div className="chapter-list">
         <Title level={5}>

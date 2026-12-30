@@ -15,6 +15,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/emailer"
 	"github.com/woogles-io/liwords/pkg/finishedgames"
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/irlevents"
 	"github.com/woogles-io/liwords/pkg/jobs"
 	"github.com/woogles-io/liwords/pkg/maintenance"
 	"github.com/woogles-io/liwords/pkg/notify"
@@ -36,6 +37,7 @@ type jobDeps struct {
 	bus         *bus.Bus
 	analysis    *analysis.AnalysisService
 	broadcasts  *broadcasts.BroadcastService
+	irlEvents   *irlevents.Service
 	vdo         *vdowebhook.VDOWebhookService
 	users       user.Store
 	outbox      *outbox.Sender
@@ -99,6 +101,7 @@ func registerJobs(r *jobs.Runner, d jobDeps) error {
 	schedule("login_limits_cleanup", daily, func(ctx context.Context) error {
 		return auth.CleanupLoginLimits(d.stores.Queries)(ctx)
 	})
+	schedule("irl_events_sync", "23 7 * * *", d.irlEvents.SyncRecent)
 	schedule("unverified_users_cleanup", daily, d.maintenance.UnverifiedUsersCleanup)
 	schedule("league_unstarted_reminders", daily, d.maintenance.LeagueUnstartedReminders)
 
