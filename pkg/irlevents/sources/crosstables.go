@@ -8,10 +8,14 @@ import (
 	"time"
 )
 
-// xtLexicon is the lexicon of a finished tournament on cross-tables.
-func xtLexicon(id text) string {
+// xtLexicon is the lexicon of a finished tournament on cross-tables. It says
+// only whether that was Collins: if not, WGPO's play WOW, and NASPA's NWL.
+func xtLexicon(id, org text) string {
 	switch id {
 	case "0":
+		if org == "1" {
+			return "WOW"
+		}
 		return "NWL"
 	case "1":
 		return "CSW"
@@ -42,6 +46,7 @@ func (c *Client) xtTourney(ctx context.Context, id string) (*Listing, error) {
 			Name      string `json:"name"`
 			Date      string `json:"date"`
 			Lexicon   text   `json:"lexicon"`
+			Org       text   `json:"org"`
 			Players   text   `json:"numplayers"`
 			Divisions text   `json:"numdivisions"`
 		} `json:"tourney"`
@@ -72,8 +77,8 @@ func (c *Client) xtTourney(ctx context.Context, id string) (*Listing, error) {
 			return &l, nil
 		}
 	}
-	return &Listing{Source: XTTourney, ID: id, Name: xtName(t.Name, xtLexicon(t.Lexicon)), Start: d, End: d,
-		Lexicon: xtLexicon(t.Lexicon), Players: t.Players.int(), Divisions: t.Divisions.int(), URL: xtTourneyURL(id)}, nil
+	return &Listing{Source: XTTourney, ID: id, Name: xtName(t.Name, xtLexicon(t.Lexicon, t.Org)), Start: d, End: d,
+		Lexicon: xtLexicon(t.Lexicon, t.Org), Players: t.Players.int(), Divisions: t.Divisions.int(), URL: xtTourneyURL(id)}, nil
 }
 
 // XTFinished lists cross-tables' finished tournaments of these days. It gives
@@ -87,6 +92,7 @@ func (c *Client) XTFinished(ctx context.Context, from, until time.Time) ([]Listi
 			Name      string `json:"name"`
 			Date      string `json:"date"`
 			Lexicon   text   `json:"lexiconid"`
+			Org       text   `json:"org"`
 			Players   text   `json:"numplayers"`
 			Divisions text   `json:"numdivs"`
 		} `json:"tourneys"`
@@ -100,8 +106,8 @@ func (c *Client) XTFinished(ctx context.Context, from, until time.Time) ([]Listi
 		if d == "" || !digits.MatchString(string(t.ID)) {
 			continue
 		}
-		ls = append(ls, Listing{Source: XTTourney, ID: string(t.ID), Name: xtName(t.Name, xtLexicon(t.Lexicon)), Start: d, End: d,
-			Lexicon: xtLexicon(t.Lexicon), Players: t.Players.int(), Divisions: t.Divisions.int(),
+		ls = append(ls, Listing{Source: XTTourney, ID: string(t.ID), Name: xtName(t.Name, xtLexicon(t.Lexicon, t.Org)), Start: d, End: d,
+			Lexicon: xtLexicon(t.Lexicon, t.Org), Players: t.Players.int(), Divisions: t.Divisions.int(),
 			URL: xtTourneyURL(string(t.ID))})
 	}
 	return ls, nil
@@ -159,9 +165,6 @@ func (c *Client) xtCalendar(ctx context.Context, id string) ([]Listing, error) {
 			p.URL = addr
 			p.Players = el.Entrants.int()
 			p.Lexicon = strings.ToUpper(el.Lexicon)
-			if p.Lexicon == "WOW" { // WGPO's name for the same words
-				p.Lexicon = "NWL"
-			}
 			// Named as cross-tables names finished ones.
 			if t := cleanName(el.Title); t != "" && t != "Main Event" {
 				p.Name += " " + t

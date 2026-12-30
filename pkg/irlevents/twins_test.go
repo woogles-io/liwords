@@ -15,7 +15,7 @@ import (
 // boardwalk is a tournament on both sites, and others near it.
 func boardwalk(e *testEnv, start, end string) {
 	w := func(id, name, day, country string) sources.Listing {
-		return sources.Listing{Source: sources.WESPA, ID: id, Name: name, Start: day, End: day, Lexicon: "CSW", Location: country, Players: 5}
+		return sources.Listing{Source: sources.WESPA, ID: id, Name: name, Start: day, End: day, Lexicon: "CSW", Location: country, Country: country, Players: 5}
 	}
 	x := func(id, name string) sources.Listing {
 		l := xt(id, name, start, "CSW")
@@ -147,4 +147,40 @@ func TestMatchingLinksBothSites(t *testing.T) {
 	e.is.NoErr(err)
 	e.is.Equal(got.Uuid, first.Uuid)
 	e.is.Equal(len(e.get(second.Slug).Games), 2)
+}
+
+func TestEventDays(t *testing.T) {
+	l := func(source, start, end string) sources.Listing {
+		return sources.Listing{Source: source, Start: start, End: end}
+	}
+	xt, wespa := l(sources.XTTourney, "2026-07-18", "2026-07-18"), l(sources.WESPA, "2026-07-22", "2026-07-22")
+	for _, c := range []struct {
+		name             string
+		primary          sources.Listing
+		others           []sources.Listing
+		hadStart, hadEnd string
+		start, end       string
+	}{
+		{"cross-tables, had days", xt, nil, "2026-07-17", "2026-07-22", "2026-07-18", "2026-07-22"},
+		{"WESPA, had days", wespa, nil, "2026-07-18", "2026-07-23", "2026-07-18", "2026-07-22"},
+		{"cross-tables with WESPA", xt, []sources.Listing{wespa}, "2026-07-10", "2026-07-24", "2026-07-18", "2026-07-22"},
+		{"WESPA with cross-tables", wespa, []sources.Listing{xt}, "2026-07-10", "2026-07-24", "2026-07-18", "2026-07-22"},
+		{"days that can't be right", wespa, nil, "2026-05-01", "2026-09-01", "2026-07-22", "2026-07-22"},
+		{"both on one day", xt, []sources.Listing{l(sources.WESPA, "2026-07-18", "2026-07-18")}, "2026-07-18", "2026-07-20", "2026-07-18", "2026-07-18"},
+		{"a source that gives both", l(sources.XTUpcoming, "2026-07-18", "2026-07-19"), nil, "2026-07-17", "2026-07-22", "2026-07-18", "2026-07-19"},
+	} {
+		if start, end := eventDays(c.primary, c.others, c.hadStart, c.hadEnd); start != c.start || end != c.end {
+			t.Errorf("%s: got %s to %s", c.name, start, end)
+		}
+	}
+}
+
+func TestDaysOfBothSites(t *testing.T) {
+	e := setup(t)
+	boardwalk(e, "2026-01-31", "2026-02-01")
+	for _, key := range []string{"xt_tourney:10", "wespa:20"} {
+		got := e.get(e.pick("ann", key).Slug).Event
+		e.is.Equal(got.StartDate, "2026-01-31")
+		e.is.Equal(got.EndDate, "2026-02-01")
+	}
 }

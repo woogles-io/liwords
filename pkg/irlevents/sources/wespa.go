@@ -4,6 +4,9 @@ import (
 	"context"
 	"net/url"
 	"time"
+
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 // wespaDateSlack is how many days later WESPA's site is asked for: it gives a
@@ -75,13 +78,34 @@ func (c *Client) wespaSearch(ctx context.Context, from, until time.Time) ([]List
 			continue
 		}
 		l := Listing{Source: WESPA, ID: string(t.ID), Name: cleanName(t.Name), Start: start, End: max(start, end),
-			Location: t.Country, Lexicon: wespaLexicon, URL: wespaURL(string(t.ID))}
+			Location: countryName(t.Country), Country: t.Country, Lexicon: wespaLexicon, URL: wespaURL(string(t.ID))}
 		if t.Location != nil && *t.Location != "" {
-			l.Location = cleanName(*t.Location + ", " + t.Country)
+			l.Location = cleanName(*t.Location + ", " + l.Location)
 		}
 		ls = append(ls, l)
 	}
 	return ls, nil
+}
+
+// countryName is the name of a country by its code of three letters, or the
+// code if it isn't known.
+func countryName(code string) string {
+	switch code { // these aren't countries to ISO
+	case "ENG":
+		return "England"
+	case "SCO":
+		return "Scotland"
+	case "WAL":
+		return "Wales"
+	case "NIR":
+		return "Northern Ireland"
+	}
+	if r, err := language.ParseRegion(code); err == nil {
+		if name := display.English.Regions().Name(r); name != "" {
+			return name
+		}
+	}
+	return code
 }
 
 func wespaURL(id string) string { return "https://wespa.xerafin.net/tournament.html?id=" + id }

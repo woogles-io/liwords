@@ -53,6 +53,7 @@ func TestXTFinished(t *testing.T) {
 	is.Equal(len(ls), 6) // each part of Lake George is its own tournament
 	is.Equal(ls[0], Listing{Source: XTTourney, ID: "13378", Name: "Lake George NY (CSW)", Start: "2026-10-16", End: "2026-10-16",
 		Lexicon: "CSW", Players: 37, Divisions: 2, URL: "https://www.cross-tables.com/tourney/13378"})
+	is.Equal(ls[1].Lexicon, "WOW") // WGPO's
 }
 
 func TestXTComing(t *testing.T) {
@@ -66,11 +67,11 @@ func TestXTComing(t *testing.T) {
 	}
 	is.Equal(names, []string{
 		"6721/17114 Scarsdale, NY NWL",
-		"WGPO1304/1304 Palm Springs, CA NWL",
+		"WGPO1304/1304 Palm Springs, CA WOW",
 		"WGPO1304/1305 Palm Springs, CA (CSW) CSW",
-		"WGPO1304/1307 Palm Springs, CA NWL",
-		"WGPO1304/1306 Palm Springs, CA NWL",
-		"WGPO1239/1239 New Year's Eve Early Bird NWL",
+		"WGPO1304/1307 Palm Springs, CA WOW",
+		"WGPO1304/1306 Palm Springs, CA WOW",
+		"WGPO1239/1239 New Year's Eve Early Bird WOW",
 		"WGPO1239/1240 New Year's Eve Early Bird (CSW) CSW",
 	})
 }
@@ -81,7 +82,7 @@ func TestWESPAFinished(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(ls), 9)
 	is.Equal(ls[2], Listing{Source: WESPA, ID: "1247", Name: "Niagara Falls International Open 2024", Start: "2024-05-22",
-		End: "2024-05-22", Location: "CAN", Lexicon: "CSW", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
+		End: "2024-05-22", Location: "Canada", Country: "CAN", Lexicon: "CSW", URL: "https://wespa.xerafin.net/tournament.html?id=1247"})
 }
 
 func TestByLink(t *testing.T) {
@@ -118,7 +119,7 @@ func TestFetchWESPAHasDivisionsAndCountry(t *testing.T) {
 	is := is.New(t)
 	l, err := testClient(t).Fetch(context.Background(), WESPA, "1247")
 	is.NoErr(err)
-	is.Equal(l.Location, "CAN")
+	is.Equal(l.Location, "Canada")
 	is.Equal(l.Divisions, 2)
 	is.Equal(l.Players, 40)
 }
@@ -153,4 +154,19 @@ func TestResults(t *testing.T) {
 		is.NoErr(err)
 		is.Equal(*r, Results{Players: []string{"Ann Ash", "Bo Birch"}, Games: 5})
 	}
+}
+
+func TestCountryName(t *testing.T) {
+	is := is.New(t)
+	for code, want := range map[string]string{"THA": "Thailand", "USA": "United States", "ENG": "England", "LKA": "Sri Lanka",
+		"XQZ": "XQZ", "": ""} {
+		is.Equal(countryName(code), want)
+	}
+}
+
+func TestXTLexicon(t *testing.T) {
+	is := is.New(t)
+	is.Equal(xtLexicon("0", "0"), "NWL") // NASPA's
+	is.Equal(xtLexicon("0", "1"), "WOW") // WGPO's
+	is.Equal(xtLexicon("1", "1"), "CSW")
 }
