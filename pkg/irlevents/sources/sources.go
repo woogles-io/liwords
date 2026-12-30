@@ -45,7 +45,7 @@ const (
 
 var (
 	ErrNotFound     = errors.New("that tournament was not found")
-	ErrUnrecognized = errors.New("that isn't a link to a tournament we can read. Paste one like https://www.cross-tables.com/tourney/13377 or https://wespa.xerafin.net/tournament.html?id=1652")
+	ErrUnrecognized = errors.New("that isn't a link to a tournament we can read. Paste one like https://www.cross-tables.com/tourney/13377, https://wespa.xerafin.net/tournament.html?id=1652 or https://woogles.io/tournament/bethel")
 )
 
 // Listing is a tournament as its site lists it.

@@ -5,6 +5,7 @@ import {
   DatePicker,
   Form,
   Input,
+  message,
   Modal,
   Space,
   Spin,
@@ -31,7 +32,7 @@ type Props = {
   // Given what was picked. It isn't made into an event here if onKey is set:
   // that is for saying what another event is.
   onPick?: (event: PickedEvent) => void;
-  onKey?: (key: string, name: string) => void;
+  onKey?: (candidate: Candidate) => void;
   // The event this is about, which isn't one to pick.
   notUuid?: string;
 };
@@ -133,16 +134,22 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
       setMissed(false);
       setUnavailable([]);
       setFilter("");
-      if (r.candidate) show([r.candidate]);
+      const found = r.candidate;
+      if (found && props.notUuid && found.key === `event:${props.notUuid}`) {
+        setCandidates(undefined);
+        message.info("This event has that link already.");
+      } else if (found) {
+        show([found]);
+      }
     });
 
-  const pick = ({ key, name }: Candidate) => {
+  const pick = (candidate: Candidate) => {
     if (props.onKey) {
-      props.onKey(key, name);
+      props.onKey(candidate);
       return;
     }
     run(async () => {
-      const { event } = await client.pickEvent({ key });
+      const { event } = await client.pickEvent({ key: candidate.key });
       if (event) props.onPick?.(event);
     });
   };
@@ -201,8 +208,8 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
             e.preventDefault();
             if (link.trim()) findLink();
           }}
-          placeholder="Or paste its cross-tables or WESPA link"
-          aria-label="Its cross-tables or WESPA link"
+          placeholder="Or paste its cross-tables, WESPA or Woogles link"
+          aria-label="Its cross-tables, WESPA or Woogles link"
         />
         <Button onClick={findLink} disabled={busy || !link.trim()}>
           Find
