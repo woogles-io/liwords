@@ -21,6 +21,7 @@ import {
 } from "../store/store";
 import { RecentTourneyGames } from "./recent_games";
 import { ActionType } from "../actions/actions";
+import { OpenRoundPrompts } from "./open_round_prompt";
 import { Pairings } from "./pairings";
 import { isPairedMode, isClubType } from "../store/constants";
 import { Standings } from "./standings";
@@ -33,6 +34,7 @@ import { PairingMethod } from "../gen/api/proto/ipc/tournament_pb";
 import {
   isLaggedRound,
   pairingBasisRound,
+  roundWaitingToOpen,
   roundsCompleteThrough,
 } from "../store/selectors/round_selectors";
 // import { CheckIn } from './check_in';
@@ -203,6 +205,13 @@ export const ActionsPanel = React.memo((props: Props) => {
         })}
       </Select>
     ) : null;
+  const showOpenRoundPrompts =
+    itIsPairedMode && isFullDirector && !tournamentContext.finished;
+  const onRoundOpened = (divisionID: string, round: number) => {
+    if (divisionID === selectedDivision) {
+      setSelectedRound(round);
+    }
+  };
   const renderStartRoundButton = () => {
     const division = tournamentContext.divisions[selectedDivision];
     if (!division) {
@@ -217,7 +226,9 @@ export const ActionsPanel = React.memo((props: Props) => {
       !isDirector ||
       !(typeof roundToStart === "number") ||
       !(roundToStart === selectedRound) ||
-      roundToStart === 0 // (handle this with Start Tournament)
+      roundToStart === 0 || // (handle this with Start Tournament)
+      // OpenRoundPrompts already shows this button.
+      (showOpenRoundPrompts && roundWaitingToOpen(division) === roundToStart)
     ) {
       return null;
     }
@@ -589,6 +600,9 @@ export const ActionsPanel = React.memo((props: Props) => {
           )}
         </div>
         <div className="main-content">
+          {showOpenRoundPrompts && (
+            <OpenRoundPrompts onOpened={onRoundOpened} />
+          )}
           {(isDirector || canManageTournaments) &&
             selectedGameTab === "DIRECTOR TOOLS" &&
             renderDirectorTools()}

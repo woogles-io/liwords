@@ -16,9 +16,12 @@ import {
   hasLaggedRounds,
   isCalledToRound,
   isRoundComplete,
+  isRoundPaired,
+  nextRoundToOpen,
   openRounds,
   pairingBasisRound,
   playerActiveRound,
+  roundWaitingToOpen,
   roundsCompleteThrough,
 } from "./round_selectors";
 import { TourneyStatus, getCompetitorState } from "./tournament_selectors";
@@ -168,6 +171,37 @@ describe("a lagged round", () => {
   it("falls back to the current round once a player is done", () => {
     const div = makeDivision(1, [0, 1, 0], [[0], [0]]);
     expect(playerActiveRound(div, "a1:alice")).toBe(1);
+  });
+});
+
+describe("the round waiting for a director to open it", () => {
+  it("is the next round once every score is in", () => {
+    const waiting = makeDivision(0, [0, 0, 0], [[0]]);
+    expect(nextRoundToOpen(waiting)).toBe(1);
+    expect(roundWaitingToOpen(waiting)).toBeUndefined();
+    const div = makeDivision(0, [0, 0, 0], [[0, 1]]);
+    expect(roundWaitingToOpen(div)).toBe(1);
+  });
+
+  it("is still waiting when its pairings were deleted", () => {
+    const div = makeDivision(0, [0, 0, 0], [[0, 1]]);
+    expect(isRoundPaired(div, 1)).toBe(true);
+    div.pairings[1] = { roundPairings: [] };
+    expect(isRoundPaired(div, 1)).toBe(false);
+    expect(roundWaitingToOpen(div)).toBe(1);
+  });
+
+  it("does not wait for the current round if it is lagged", () => {
+    const div = makeDivision(1, [0, 0, 1], [[0, 1], []]);
+    expect(roundWaitingToOpen(div)).toBe(2);
+  });
+
+  it("does not exist before the start or after the last round", () => {
+    expect(nextRoundToOpen(makeDivision(-1, [0, 0, 0], []))).toBeUndefined();
+    const all = [0, 1];
+    const div = makeDivision(2, [0, 0, 0], [all, all, all]);
+    expect(nextRoundToOpen(div)).toBeUndefined();
+    expect(roundWaitingToOpen(div)).toBeUndefined();
   });
 });
 

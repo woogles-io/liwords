@@ -116,3 +116,32 @@ export const playerActiveRound = (
   }
   return division.currentRound;
 };
+
+// Whether every player in the division has a pairing in the round.
+export const isRoundPaired = (division: Division, round: number): boolean => {
+  const roundPairings = division.pairings?.[round]?.roundPairings;
+  return (
+    !!roundPairings &&
+    division.players.every((_, idx) => !!roundPairings[idx]?.players)
+  );
+};
+
+// The round a director opens next, or undefined if the division has not
+// started or is on its last round.
+export const nextRoundToOpen = (division: Division): number | undefined => {
+  const next = division.currentRound + 1;
+  return division.currentRound < 0 || next >= division.numRounds
+    ? undefined
+    : next;
+};
+
+// The next round, if the scores it waits for are all in, so that it is only
+// waiting for a director to open it (and to pair it, if isRoundPaired is
+// false). Rounds don't open by themselves unless the division has autoStart.
+export const roundWaitingToOpen = (division: Division): number | undefined => {
+  const next = nextRoundToOpen(division);
+  return next !== undefined &&
+    roundsCompleteThrough(division, pairingBasisRound(division, next))
+    ? next
+    : undefined;
+};
