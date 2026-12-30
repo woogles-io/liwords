@@ -322,8 +322,21 @@ func (s *Service) ListEvents(ctx context.Context, req *connect.Request[pb.ListEv
 	if lim <= 0 || lim > maxListed {
 		lim = maxListed
 	}
-	rows, err := s.queries.ListIRLEvents(ctx, models.ListIRLEventsParams{
-		Name: strings.TrimSpace(req.Msg.Name), Lim: lim, Off: max(req.Msg.Offset, 0)})
+	p := models.ListIRLEventsParams{Words: strings.Fields(strings.ToLower(req.Msg.Name)), Lim: lim, Off: max(req.Msg.Offset, 0)}
+	for _, d := range []struct {
+		given string
+		to    *pgtype.Date
+	}{{req.Msg.FromDate, &p.FromDate}, {req.Msg.UntilDate, &p.UntilDate}} {
+		if d.given == "" {
+			continue
+		}
+		t, err := parseDay(d.given)
+		if err != nil {
+			return nil, err
+		}
+		*d.to = pgtype.Date{Time: t, Valid: true}
+	}
+	rows, err := s.queries.ListIRLEvents(ctx, p)
 	if err != nil {
 		return nil, connectErr(err)
 	}

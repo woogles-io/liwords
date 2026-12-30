@@ -97,9 +97,13 @@ message UpdateEventRequest {
 message UpdateEventResponse { IRLEvent event = 1; }
 
 message ListEventsRequest {
+  // Words the name must have, in any order. Optional.
   string name = 1;
   int32 limit = 2;
   int32 offset = 3;
+  // Only events on any of these days. Either can be left out.
+  string from_date = 4;
+  string until_date = 5;
 }
 message ListEventsResponse { repeated IRLEvent events = 1; }
 

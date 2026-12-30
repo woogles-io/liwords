@@ -26,13 +26,16 @@ SET name = @name, kind = @kind, start_date = @start_date, end_date = @end_date,
 WHERE id = @id;
 
 -- name: ListIRLEvents :many
--- Events whose name has the text, the latest first.
+-- Events whose name has all the words (in lowercase), on any of the days, the
+-- latest first.
 SELECT e.*,
        (SELECT COUNT(*) FROM irl_event_games g WHERE g.event_id = e.id)::int AS game_count,
        COALESCE((SELECT s.source FROM irl_event_sources s WHERE s.event_id = e.id AND s.is_primary), '')::text AS source
 FROM irl_events e
 WHERE e.merged_into IS NULL
-  AND (@name::text = '' OR strpos(lower(e.name), lower(@name::text)) > 0)
+  AND NOT EXISTS (SELECT 1 FROM unnest(@words::text[]) w WHERE strpos(lower(e.name), w) = 0)
+  AND (sqlc.narg(from_date)::date IS NULL OR e.end_date >= sqlc.narg(from_date)::date)
+  AND (sqlc.narg(until_date)::date IS NULL OR e.start_date <= sqlc.narg(until_date)::date)
 ORDER BY e.start_date DESC, e.id DESC
 LIMIT @lim OFFSET @off;
 

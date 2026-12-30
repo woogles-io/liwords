@@ -485,3 +485,31 @@ func TestSameNameInOneMonthGetsANumber(t *testing.T) {
 	e.is.Equal(e.pick("ann", "xt_tourney:3").Slug, "lake-george-ny-2026-10-2")
 	e.is.Equal(e.pick("ann", "xt_tourney:4").Slug, "lake-george-ny-2026-11")
 }
+
+func TestListByNameAndDate(t *testing.T) {
+	e := setup(t)
+	e.pick("ann", "xt_tourney:1")
+	e.pick("ann", "xt_tourney:2")
+	e.exec(`INSERT INTO irl_events (slug, name, start_date, end_date) VALUES ('league', 'City League', '2026-09-01', '2026-10-20')`)
+	for _, c := range []struct {
+		name, from, until string
+		want              int
+	}{
+		{"", "", "", 3},
+		{"GEORGE lake", "", "", 2},
+		{"csw george", "", "", 1},
+		{"nowhere", "", "", 0},
+		{"", "2026-10-17", "", 1}, // the league goes on
+		{"", "", "2026-10-15", 1},
+		{"lake", "2026-10-16", "2026-10-16", 2},
+		{"lake", "2026-10-17", "2026-10-30", 0},
+	} {
+		r, err := e.svc.ListEvents(context.Background(), connect.NewRequest(&pb.ListEventsRequest{Name: c.name, FromDate: c.from, UntilDate: c.until}))
+		e.is.NoErr(err)
+		if len(r.Msg.Events) != c.want {
+			t.Errorf("%+v: got %d events", c, len(r.Msg.Events))
+		}
+	}
+	_, err := e.svc.ListEvents(context.Background(), connect.NewRequest(&pb.ListEventsRequest{FromDate: "October"}))
+	e.is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
+}

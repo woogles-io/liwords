@@ -902,10 +902,14 @@ func (x *UpdateEventResponse) GetEvent() *IRLEvent {
 }
 
 type ListEventsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
-	Offset        int32                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Words the name must have, in any order. Optional.
+	Name   string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Limit  int32  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	Offset int32  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	// Only events on any of these days. Either can be left out.
+	FromDate      string `protobuf:"bytes,4,opt,name=from_date,json=fromDate,proto3" json:"from_date,omitempty"`
+	UntilDate     string `protobuf:"bytes,5,opt,name=until_date,json=untilDate,proto3" json:"until_date,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -959,6 +963,20 @@ func (x *ListEventsRequest) GetOffset() int32 {
 		return x.Offset
 	}
 	return 0
+}
+
+func (x *ListEventsRequest) GetFromDate() string {
+	if x != nil {
+		return x.FromDate
+	}
+	return ""
+}
+
+func (x *ListEventsRequest) GetUntilDate() string {
+	if x != nil {
+		return x.UntilDate
+	}
+	return ""
 }
 
 type ListEventsResponse struct {
@@ -2452,11 +2470,14 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\blocation\x18\x06 \x01(\tR\blocation\x12\x18\n" +
 	"\alexicon\x18\a \x01(\tR\alexicon\"H\n" +
 	"\x13UpdateEventResponse\x121\n" +
-	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\"U\n" +
+	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\"\x91\x01\n" +
 	"\x11ListEventsRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06offset\x18\x03 \x01(\x05R\x06offset\"I\n" +
+	"\x06offset\x18\x03 \x01(\x05R\x06offset\x12\x1b\n" +
+	"\tfrom_date\x18\x04 \x01(\tR\bfromDate\x12\x1d\n" +
+	"\n" +
+	"until_date\x18\x05 \x01(\tR\tuntilDate\"I\n" +
 	"\x12ListEventsResponse\x123\n" +
 	"\x06events\x18\x01 \x03(\v2\x1b.irl_event_service.IRLEventR\x06events\"\xb4\x03\n" +
 	"\tEventGame\x12\x1b\n" +

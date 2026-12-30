@@ -770,15 +770,19 @@ SELECT e.id, e.uuid, e.slug, e.name, e.kind, e.start_date, e.end_date, e.locatio
        COALESCE((SELECT s.source FROM irl_event_sources s WHERE s.event_id = e.id AND s.is_primary), '')::text AS source
 FROM irl_events e
 WHERE e.merged_into IS NULL
-  AND ($1::text = '' OR strpos(lower(e.name), lower($1::text)) > 0)
+  AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w WHERE strpos(lower(e.name), w) = 0)
+  AND ($2::date IS NULL OR e.end_date >= $2::date)
+  AND ($3::date IS NULL OR e.start_date <= $3::date)
 ORDER BY e.start_date DESC, e.id DESC
-LIMIT $3 OFFSET $2
+LIMIT $5 OFFSET $4
 `
 
 type ListIRLEventsParams struct {
-	Name string
-	Off  int32
-	Lim  int32
+	Words     []string
+	FromDate  pgtype.Date
+	UntilDate pgtype.Date
+	Off       int32
+	Lim       int32
 }
 
 type ListIRLEventsRow struct {
@@ -799,9 +803,16 @@ type ListIRLEventsRow struct {
 	Source     string
 }
 
-// Events whose name has the text, the latest first.
+// Events whose name has all the words (in lowercase), on any of the days, the
+// latest first.
 func (q *Queries) ListIRLEvents(ctx context.Context, arg ListIRLEventsParams) ([]ListIRLEventsRow, error) {
-	rows, err := q.db.Query(ctx, listIRLEvents, arg.Name, arg.Off, arg.Lim)
+	rows, err := q.db.Query(ctx, listIRLEvents,
+		arg.Words,
+		arg.FromDate,
+		arg.UntilDate,
+		arg.Off,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

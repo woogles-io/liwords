@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Input, Spin, Tag, Typography } from "antd";
+import { Button, DatePicker, Input, Space, Spin, Tag, Typography } from "antd";
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@connectrpc/connect-query";
 import { keepPreviousData } from "@tanstack/react-query";
@@ -14,13 +14,15 @@ const pageSize = 50;
 
 export const EventsList = () => {
   const [name, setName] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [untilDate, setUntilDate] = useState("");
   const [page, setPage] = useState(0);
   const [picking, setPicking] = useState(false);
   const { loginState } = useLoginStateStoreContext();
   const navigate = useNavigate();
   const { data, isLoading, error } = useQuery(
     listEvents,
-    { name, limit: pageSize, offset: page * pageSize },
+    { name, fromDate, untilDate, limit: pageSize, offset: page * pageSize },
     { placeholderData: keepPreviousData },
   );
   const events = data?.events ?? [];
@@ -41,18 +43,36 @@ export const EventsList = () => {
           Real-life tournaments, club nights and casual games, with the games
           people annotated from them.
         </p>
-        <Input.Search
-          onSearch={(v) => {
-            setName(v);
-            setPage(0);
-          }}
-          placeholder="Search by name"
-          aria-label="Search by name"
-          allowClear
-        />
+        <Space wrap>
+          <Input.Search
+            onSearch={(v) => {
+              setName(v);
+              setPage(0);
+            }}
+            placeholder="Search by name"
+            aria-label="Search by name"
+            allowClear
+            style={{ width: 280 }}
+          />
+          <DatePicker.RangePicker
+            allowEmpty={[true, true]}
+            format="MMM D, YYYY"
+            placeholder={["Played from", "until"]}
+            onChange={(days) => {
+              setFromDate(days?.[0]?.format("YYYY-MM-DD") ?? "");
+              setUntilDate(days?.[1]?.format("YYYY-MM-DD") ?? "");
+              setPage(0);
+            }}
+          />
+        </Space>
         {isLoading && <Spin />}
         {error && <p>{error.message}</p>}
-        {data && events.length === 0 && <p>No events found.</p>}
+        {data && events.length === 0 && (
+          <p>
+            No events here match. Events appear once somebody links something to
+            them, or adds them.
+          </p>
+        )}
         <ul className="event-rows">
           {events.map((e) => (
             <li className="event-row" key={e.uuid}>
