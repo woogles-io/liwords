@@ -38,6 +38,7 @@ func TestSlugIgnoresCase(t *testing.T) {
 		BoardLayout:         "CrosswordGame",
 		LetterDistribution:  "english",
 		CreatorID:           b.creatorID,
+		EventUuid:           b.event,
 	})
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {

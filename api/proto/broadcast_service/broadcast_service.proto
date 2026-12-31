@@ -21,6 +21,9 @@ message Broadcast {
   bool active = 15;
   string creator_username = 16;
   google.protobuf.Timestamp created_at = 17;
+  // Whether the home page shows it: only if its creator can add broadcasts of
+  // outside feeds. Set by GetAllBroadcasts and GetActiveBroadcasts.
+  bool announced = 18;
 }
 
 // A game pairing within a round, derived from the feed data.
@@ -54,9 +57,7 @@ message BroadcastPlayer {
 }
 
 message CreateBroadcastRequest {
-  string slug = 1;
-  string name = 2;
-  string description = 3;
+  reserved 1, 2, 3;
   string broadcast_url = 4;
   string broadcast_url_format = 5;
   int32 poll_interval_seconds = 6;
@@ -66,6 +67,9 @@ message CreateBroadcastRequest {
   string board_layout = 10;
   string letter_distribution = 11;
   int32 challenge_rule = 12;
+  // The event it broadcasts, which it takes its name and slug from. Required.
+  // An event has one broadcast at most.
+  string event_uuid = 13;
 }
 
 message CreateBroadcastResponse {
@@ -92,6 +96,9 @@ message GetBroadcastResponse {
   google.protobuf.Timestamp feed_error_at = 9;
   // It was switched off, its time is up, or its tournament here has finished.
   bool ended = 10;
+  // Those of director_usernames who direct its tournament here, and so can't be
+  // removed.
+  repeated string tournament_director_usernames = 11;
 }
 
 message GetBroadcastGamesRequest {
@@ -409,6 +416,11 @@ message SubmitGameResponse {
   string reason = 2;
 }
 
+// Deletes a broadcast, for its directors. Overlays on its slots go blank. The
+// games it shows are not deleted, and stay in its event.
+message DeleteBroadcastRequest { string slug = 1; }
+message DeleteBroadcastResponse {}
+
 // Broadcasts an in-person tournament run on Woogles, for one of its directors.
 // Its pairings, scores and standings come from the tournament. If it already
 // has a broadcast, gives that one.
@@ -498,6 +510,7 @@ service BroadcastService {
   rpc ReviewSubmission(ReviewSubmissionRequest) returns (ReviewSubmissionResponse);
   rpc WithdrawSubmission(WithdrawSubmissionRequest) returns (WithdrawSubmissionResponse);
   rpc CreateBroadcast(CreateBroadcastRequest) returns (CreateBroadcastResponse);
+  rpc DeleteBroadcast(DeleteBroadcastRequest) returns (DeleteBroadcastResponse);
   rpc BroadcastTournament(BroadcastTournamentRequest) returns (BroadcastTournamentResponse);
   rpc GetTournamentLinks(GetTournamentLinksRequest) returns (GetTournamentLinksResponse);
   rpc GetBroadcast(GetBroadcastRequest) returns (GetBroadcastResponse);

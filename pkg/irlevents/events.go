@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/rs/zerolog/log"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/woogles-io/liwords/pkg/irlevents/sources"
@@ -217,6 +218,7 @@ func (s *Service) importListing(ctx context.Context, l sources.Listing, by uint)
 		return 0, err
 	}
 	var id int64
+	var slug string
 	taken := errors.New("taken")
 	err = s.inTx(ctx, func(q *models.Queries) error {
 		row, err := insertEvent(ctx, q, models.InsertIRLEventParams{Slug: slugFor(l.Name, l.Start), Name: l.Name,
@@ -225,7 +227,7 @@ func (s *Service) importListing(ctx context.Context, l sources.Listing, by uint)
 		if err != nil {
 			return err
 		}
-		id = row.ID
+		id, slug = row.ID, row.Slug
 		n, err := q.InsertIRLEventSource(ctx, models.InsertIRLEventSourceParams{EventID: row.ID,
 			Source: l.Source, ExternalID: l.ID, Url: l.URL, IsPrimary: true, Data: data})
 		if err == nil && n == 0 {
@@ -235,6 +237,9 @@ func (s *Service) importListing(ctx context.Context, l sources.Listing, by uint)
 	})
 	if errors.Is(err, taken) { // somebody else picked it first
 		return s.queries.GetIRLEventIDBySource(ctx, models.GetIRLEventIDBySourceParams{Source: l.Source, ExternalID: l.ID})
+	}
+	if err == nil {
+		log.Ctx(ctx).Info().Str("event", slug).Uint("by-id", by).Str("source", l.Source).Msg("irl-event-created")
 	}
 	return id, err
 }

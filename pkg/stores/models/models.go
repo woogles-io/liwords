@@ -347,19 +347,20 @@ type IntegrationsGlobal struct {
 }
 
 type IrlEvent struct {
-	ID         int64
-	Uuid       uuid.UUID
-	Slug       string
-	Name       string
-	Kind       string
-	StartDate  pgtype.Date
-	EndDate    pgtype.Date
-	Location   string
-	Lexicon    string
-	AddedBy    pgtype.Int8
-	MergedInto pgtype.Int8
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+	ID          int64
+	Uuid        uuid.UUID
+	Slug        string
+	Name        string
+	Kind        string
+	StartDate   pgtype.Date
+	EndDate     pgtype.Date
+	Location    string
+	Lexicon     string
+	AddedBy     pgtype.Int8
+	MergedInto  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	Description string
 }
 
 type IrlEventGame struct {

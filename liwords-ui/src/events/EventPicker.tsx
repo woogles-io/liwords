@@ -95,6 +95,8 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
   const [seen, setSeen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [byHand, setByHand] = useState(false);
+  // How many more events the user can add by hand; undefined for no limit.
+  const [byHandLeft, setByHandLeft] = useState<number>();
   const [missed, setMissed] = useState(false);
   const [form] = Form.useForm<EventDetails>();
 
@@ -123,6 +125,7 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
     run(async () => {
       const r = await client.findEvents({ date: d.format("YYYY-MM-DD") });
       setUnavailable(r.unavailable);
+      setByHandLeft(r.byHandLeft);
       show(r.candidates);
     });
   };
@@ -164,7 +167,7 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
         props.onPick?.(r.event);
         return;
       }
-      setByHand(false);
+      // The form stays, under these: adding it again says it is none of them.
       setMissed(true);
       setFilter("");
       show(r.undismissed);
@@ -181,6 +184,8 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
     words.every((w) => c.name.toLowerCase().includes(w)),
   );
 
+  const hidden = eligible?.filter((c) => !matching?.includes(c)) ?? [];
+
   return (
     <div className="event-picker">
       <Space wrap align="start">
@@ -195,8 +200,8 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
         <Input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Part of its name (optional)"
-          aria-label="Part of its name"
+          placeholder="Its name, or part of it"
+          aria-label="Its name, or part of it"
           allowClear
         />
       </Space>
@@ -232,10 +237,10 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
         <Alert
           type="info"
           showIcon
-          message="These are on the dates you gave. Is it one of them?"
+          message="These are on the dates you gave. Pick it if it's one of them. If not, add yours again."
         />
       )}
-      {matching && !byHand && (
+      {matching && (!byHand || missed) && (
         <>
           {matching.length > 0 ? (
             <ul className="event-rows">
@@ -255,23 +260,29 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
                 : "No events found around that date."}
             </p>
           )}
-          {!props.onKey && (date || missed) && (
-            <Button
-              type="link"
-              disabled={busy}
-              onClick={() => {
-                // Show all of them before it is said to be none of them.
-                if (filter) {
-                  setFilter("");
-                  setMissed(true);
-                  return;
-                }
-                if (!missed) form.setFieldsValue({ start: date ?? undefined });
-                setByHand(true);
-              }}
-            >
-              It's not listed
-            </Button>
+          {!props.onKey && date && !byHand && (
+            <Space wrap>
+              Not listed?
+              <Button
+                disabled={busy || byHandLeft === 0}
+                onClick={() => {
+                  form.setFieldsValue({
+                    name: filter.trim(),
+                    start: date,
+                    end: date,
+                  });
+                  setByHand(true);
+                }}
+              >
+                {filter.trim() ? `Add "${filter.trim()}"` : "Add it yourself"}
+              </Button>
+              {byHandLeft === 0 && (
+                <span className="event-facts">
+                  You have added all the events you can this week. Contact us if
+                  you need more.
+                </span>
+              )}
+            </Space>
           )}
         </>
       )}
@@ -284,12 +295,33 @@ const Picker = (props: Omit<Props, "open" | "title">) => {
         initialValues={{ kind: "tournament" }}
         style={{ display: byHand ? undefined : "none", marginTop: 16 }}
       >
+        {/* Adding it says that it is none of these either. */}
+        {!missed && hidden.length > 0 && (
+          <p className="event-facts">
+            Also found around that date: {hidden.map((c) => c.name).join(", ")}.
+          </p>
+        )}
         <EventDetailsFields />
+        {byHandLeft !== undefined && (
+          <p className="event-facts">
+            {byHandLeft === 1
+              ? "This is the last event you can add yourself this week."
+              : `You can add ${byHandLeft} events yourself this week.`}{" "}
+            Those picked from the list don&apos;t count.
+          </p>
+        )}
         <Space>
           <Button onClick={() => form.submit()} type="primary" loading={busy}>
             Add event
           </Button>
-          <Button onClick={() => setByHand(false)}>Back to the list</Button>
+          <Button
+            onClick={() => {
+              setByHand(false);
+              setMissed(false);
+            }}
+          >
+            Back to the list
+          </Button>
         </Space>
       </Form>
     </div>

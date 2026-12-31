@@ -49,8 +49,13 @@ export const EditBroadcast: React.FC = () => {
 
   const canEdit =
     loginState.loggedIn &&
-    (hasPermission(loginState.permissions, Perm.CanCreateBroadcasts) ||
-      broadcast?.creatorUsername === loginState.username);
+    (hasPermission(loginState.permissions, Perm.CanManageBroadcasts) ||
+      !!data?.directorUsernames.includes(loginState.username));
+  // Our server reads the feed's address, so not every director can set it.
+  const canSetFeed = hasPermission(
+    loginState.permissions,
+    Perm.CanCreateBroadcasts,
+  );
 
   useEffect(() => {
     if (!broadcast) return;
@@ -162,12 +167,16 @@ export const EditBroadcast: React.FC = () => {
                   label="Feed URL"
                   name="broadcastUrl"
                   rules={[{ required: true }]}
-                  extra="URL of the TSH tourney.js file"
+                  extra={
+                    canSetFeed
+                      ? "URL of the TSH tourney.js file"
+                      : "Only those who can create broadcasts can change this. Contact us if it's wrong."
+                  }
                 >
-                  <Input />
+                  <Input disabled={!canSetFeed} />
                 </Form.Item>
                 <Form.Item label="Feed format" name="broadcastUrlFormat">
-                  <Select>
+                  <Select disabled={!canSetFeed}>
                     <Select.Option value="tsh_newt_json">
                       tsh_newt_json
                     </Select.Option>

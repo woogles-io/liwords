@@ -29,7 +29,9 @@ const PERMISSION_LABELS: Record<string, string> = {
   can_invite_to_leagues: "Invite Users to Leagues",
   can_revoke_from_leagues: "Revoke Users from Leagues",
   can_verify_user_identities: "Verify User Identities",
-  can_create_broadcasts: "Create & Manage Broadcasts",
+  can_create_broadcasts: "Add Broadcasts With an Outside Feed",
+  can_manage_broadcasts: "Manage Any Broadcast",
+  can_manage_events: "Manage Real-Life Events",
 };
 
 export const RolesPermissions = () => {

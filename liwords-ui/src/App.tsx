@@ -85,7 +85,6 @@ import { BroadcastRoom } from "./broadcasts/BroadcastRoom";
 import { BroadcastsList } from "./broadcasts/BroadcastsList";
 import { EventsList } from "./events/EventsList";
 import { EventPage } from "./events/EventPage";
-import { CreateBroadcast } from "./broadcasts/CreateBroadcast";
 import { EditBroadcast } from "./broadcasts/EditBroadcast";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
@@ -486,7 +485,10 @@ const App = React.memo(() => {
                 <Route path="events" element={<EventsList />} />
                 <Route path="events/:slug" element={<EventPage />} />
                 <Route path="broadcasts" element={<BroadcastsList />} />
-                <Route path="broadcasts/new" element={<CreateBroadcast />} />
+                <Route
+                  path="broadcasts/new"
+                  element={<Navigate to="/events" replace />}
+                />
                 <Route
                   path="broadcasts/:slug/edit"
                   element={<EditBroadcast />}

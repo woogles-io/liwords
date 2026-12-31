@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file proto/irl_event_service/irl_event_service.proto.
  */
 export const file_proto_irl_event_service_irl_event_service: GenFile = /*@__PURE__*/
-  fileDesc("Ci9wcm90by9pcmxfZXZlbnRfc2VydmljZS9pcmxfZXZlbnRfc2VydmljZS5wcm90bxIRaXJsX2V2ZW50X3NlcnZpY2Ui0QEKCElSTEV2ZW50EgwKBHV1aWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBGtpbmQYBCABKAkSEgoKc3RhcnRfZGF0ZRgFIAEoCRIQCghlbmRfZGF0ZRgGIAEoCRIQCghsb2NhdGlvbhgHIAEoCRIPCgdsZXhpY29uGAggASgJEhIKCmdhbWVfY291bnQYCSABKAUSFgoOcHJpbWFyeV9zb3VyY2UYCiABKAkSGAoQY3JlYXRvcl91c2VybmFtZRgLIAEoCSI7CgtFdmVudFNvdXJjZRIOCgZzb3VyY2UYASABKAkSCwoDdXJsGAIgASgJEg8KB3ByaW1hcnkYAyABKAgizAEKCUNhbmRpZGF0ZRILCgNrZXkYASABKAkSDgoGc291cmNlGAIgASgJEgwKBG5hbWUYAyABKAkSEgoKc3RhcnRfZGF0ZRgEIAEoCRIQCghlbmRfZGF0ZRgFIAEoCRIQCghsb2NhdGlvbhgGIAEoCRIPCgdsZXhpY29uGAcgASgJEhMKC251bV9wbGF5ZXJzGAggASgFEhUKDW51bV9kaXZpc2lvbnMYCSABKAUSCwoDdXJsGAogASgJEhIKCmV2ZW50X3NsdWcYCyABKAkiLwoRRmluZEV2ZW50c1JlcXVlc3QSDAoEZGF0ZRgBIAEoCRIMCgRuYW1lGAIgASgJIlsKEkZpbmRFdmVudHNSZXNwb25zZRIwCgpjYW5kaWRhdGVzGAEgAygLMhwuaXJsX2V2ZW50X3NlcnZpY2UuQ2FuZGlkYXRlEhMKC3VuYXZhaWxhYmxlGAIgAygJIiYKFkZpbmRFdmVudEJ5TGlua1JlcXVlc3QSDAoEbGluaxgBIAEoCSJKChdGaW5kRXZlbnRCeUxpbmtSZXNwb25zZRIvCgljYW5kaWRhdGUYASABKAsyHC5pcmxfZXZlbnRfc2VydmljZS5DYW5kaWRhdGUiHwoQUGlja0V2ZW50UmVxdWVzdBILCgNrZXkYASABKAkiPwoRUGlja0V2ZW50UmVzcG9uc2USKgoFZXZlbnQYASABKAsyGy5pcmxfZXZlbnRfc2VydmljZS5JUkxFdmVudCKRAQoSQ3JlYXRlRXZlbnRSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRISCgpzdGFydF9kYXRlGAMgASgJEhAKCGVuZF9kYXRlGAQgASgJEhAKCGxvY2F0aW9uGAUgASgJEg8KB2xleGljb24YBiABKAkSFgoOZGlzbWlzc2VkX2tleXMYByADKAkidAoTQ3JlYXRlRXZlbnRSZXNwb25zZRIqCgVldmVudBgBIAEoCzIbLmlybF9ldmVudF9zZXJ2aWNlLklSTEV2ZW50EjEKC3VuZGlzbWlzc2VkGAIgAygLMhwuaXJsX2V2ZW50X3NlcnZpY2UuQ2FuZGlkYXRlIo0BChJVcGRhdGVFdmVudFJlcXVlc3QSEgoKZXZlbnRfdXVpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEgoKc3RhcnRfZGF0ZRgEIAEoCRIQCghlbmRfZGF0ZRgFIAEoCRIQCghsb2NhdGlvbhgGIAEoCRIPCgdsZXhpY29uGAcgASgJIkEKE1VwZGF0ZUV2ZW50UmVzcG9uc2USKgoFZXZlbnQYASABKAsyGy5pcmxfZXZlbnRfc2VydmljZS5JUkxFdmVudCJnChFMaXN0RXZlbnRzUmVxdWVzdBIMCgRuYW1lGAEgASgJEg0KBWxpbWl0GAIgASgFEg4KBm9mZnNldBgDIAEoBRIRCglmcm9tX2RhdGUYBCABKAkSEgoKdW50aWxfZGF0ZRgFIAEoCSJBChJMaXN0RXZlbnRzUmVzcG9uc2USKwoGZXZlbnRzGAEgAygLMhsuaXJsX2V2ZW50X3NlcnZpY2UuSVJMRXZlbnQimAIKCUV2ZW50R2FtZRIRCglnYW1lX3V1aWQYASABKAkSEAoIZGl2aXNpb24YAiABKAkSDQoFcm91bmQYAyABKAUSFAoMdGFibGVfbnVtYmVyGAQgASgFEhQKDHBsYXllcjFfbmFtZRgFIAEoCRIUCgxwbGF5ZXIyX25hbWUYBiABKAkSFQoNcGxheWVyMV9zY29yZRgHIAEoBRIVCg1wbGF5ZXIyX3Njb3JlGAggASgFEgwKBGRvbmUYCSABKAgSFgoOYW5ub3RhdG9yX3V1aWQYCiABKAkSGgoSYW5ub3RhdG9yX3VzZXJuYW1lGAsgASgJEhQKDGluX2Jyb2FkY2FzdBgMIAEoCBIPCgdsZXhpY29uGA0gASgJIjwKDkV2ZW50QnJvYWRjYXN0EgwKBHNsdWcYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhY3RpdmUYAyABKAgiSAoPRXZlbnRDb2xsZWN0aW9uEgwKBHV1aWQYASABKAkSDQoFdGl0bGUYAiABKAkSGAoQY3JlYXRvcl91c2VybmFtZRgDIAEoCSIfCg9HZXRFdmVudFJlcXVlc3QSDAoEc2x1ZxgBIAEoCSLEAgoQR2V0RXZlbnRSZXNwb25zZRIqCgVldmVudBgBIAEoCzIbLmlybF9ldmVudF9zZXJ2aWNlLklSTEV2ZW50Ei8KB3NvdXJjZXMYAiADKAsyHi5pcmxfZXZlbnRfc2VydmljZS5FdmVudFNvdXJjZRIrCgVnYW1lcxgDIAMoCzIcLmlybF9ldmVudF9zZXJ2aWNlLkV2ZW50R2FtZRI1Cgpicm9hZGNhc3RzGAQgAygLMiEuaXJsX2V2ZW50X3NlcnZpY2UuRXZlbnRCcm9hZGNhc3QSNwoLY29sbGVjdGlvbnMYBSADKAsyIi5pcmxfZXZlbnRfc2VydmljZS5FdmVudENvbGxlY3Rpb24SEAoIY2FuX2VkaXQYBiABKAgSEQoJY2FuX21hdGNoGAcgASgIEhEKCWNhbl9tZXJnZRgIIAEoCCJYCgxHYW1lVG9BdHRhY2gSEQoJZ2FtZV91dWlkGAEgASgJEhAKCGRpdmlzaW9uGAIgASgJEg0KBXJvdW5kGAMgASgFEhQKDHRhYmxlX251bWJlchgEIAEoBSJYChJBdHRhY2hHYW1lc1JlcXVlc3QSEgoKZXZlbnRfdXVpZBgBIAEoCRIuCgVnYW1lcxgCIAMoCzIfLmlybF9ldmVudF9zZXJ2aWNlLkdhbWVUb0F0dGFjaCIVChNBdHRhY2hHYW1lc1Jlc3BvbnNlIiYKEURldGFjaEdhbWVSZXF1ZXN0EhEKCWdhbWVfdXVpZBgBIAEoCSIUChJEZXRhY2hHYW1lUmVzcG9uc2UiVwoRR2V0RXZlbnRPZlJlcXVlc3QSEQoJZ2FtZV91dWlkGAEgASgJEhcKD2NvbGxlY3Rpb25fdXVpZBgCIAEoCRIWCg5icm9hZGNhc3Rfc2x1ZxgDIAEoCSJ7ChJHZXRFdmVudE9mUmVzcG9uc2USEgoKZXZlbnRfdXVpZBgBIAEoCRIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkSEAoIZGl2aXNpb24YBCABKAkSDQoFcm91bmQYBSABKAUSFAoMdGFibGVfbnVtYmVyGAYgASgFIjcKHEdldE93bkNvbGxlY3Rpb25HYW1lc1JlcXVlc3QSFwoPY29sbGVjdGlvbl91dWlkGAEgASgJIlQKHUdldE93bkNvbGxlY3Rpb25HYW1lc1Jlc3BvbnNlEjMKBWdhbWVzGAEgAygLMiQuaXJsX2V2ZW50X3NlcnZpY2UuT3duQ29sbGVjdGlvbkdhbWUi4AEKEU93bkNvbGxlY3Rpb25HYW1lEhEKCWdhbWVfdXVpZBgBIAEoCRIWCg5jaGFwdGVyX251bWJlchgCIAEoBRIVCg1jaGFwdGVyX3RpdGxlGAMgASgJEhQKDHBsYXllcjFfbmFtZRgEIAEoCRIUCgxwbGF5ZXIyX25hbWUYBSABKAkSEgoKZXZlbnRfdXVpZBgGIAEoCRISCgpldmVudF9uYW1lGAcgASgJEhAKCGRpdmlzaW9uGAggASgJEg0KBXJvdW5kGAkgASgFEhQKDGluX2Jyb2FkY2FzdBgKIAEoCCJEChVMaW5rQ29sbGVjdGlvblJlcXVlc3QSFwoPY29sbGVjdGlvbl91dWlkGAEgASgJEhIKCmV2ZW50X3V1aWQYAiABKAkiGAoWTGlua0NvbGxlY3Rpb25SZXNwb25zZSJCChRMaW5rQnJvYWRjYXN0UmVxdWVzdBIWCg5icm9hZGNhc3Rfc2x1ZxgBIAEoCRISCgpldmVudF91dWlkGAIgASgJIhcKFUxpbmtCcm9hZGNhc3RSZXNwb25zZSI0ChFNYXRjaEV2ZW50UmVxdWVzdBISCgpldmVudF91dWlkGAEgASgJEgsKA2tleRgCIAEoCSJAChJNYXRjaEV2ZW50UmVzcG9uc2USKgoFZXZlbnQYASABKAsyGy5pcmxfZXZlbnRfc2VydmljZS5JUkxFdmVudCI6ChJNZXJnZUV2ZW50c1JlcXVlc3QSEQoJZnJvbV91dWlkGAEgASgJEhEKCWludG9fdXVpZBgCIAEoCSJBChNNZXJnZUV2ZW50c1Jlc3BvbnNlEioKBWV2ZW50GAEgASgLMhsuaXJsX2V2ZW50X3NlcnZpY2UuSVJMRXZlbnQyrgsKD0lSTEV2ZW50U2VydmljZRJZCgpGaW5kRXZlbnRzEiQuaXJsX2V2ZW50X3NlcnZpY2UuRmluZEV2ZW50c1JlcXVlc3QaJS5pcmxfZXZlbnRfc2VydmljZS5GaW5kRXZlbnRzUmVzcG9uc2USaAoPRmluZEV2ZW50QnlMaW5rEikuaXJsX2V2ZW50X3NlcnZpY2UuRmluZEV2ZW50QnlMaW5rUmVxdWVzdBoqLmlybF9ldmVudF9zZXJ2aWNlLkZpbmRFdmVudEJ5TGlua1Jlc3BvbnNlElYKCVBpY2tFdmVudBIjLmlybF9ldmVudF9zZXJ2aWNlLlBpY2tFdmVudFJlcXVlc3QaJC5pcmxfZXZlbnRfc2VydmljZS5QaWNrRXZlbnRSZXNwb25zZRJcCgtDcmVhdGVFdmVudBIlLmlybF9ldmVudF9zZXJ2aWNlLkNyZWF0ZUV2ZW50UmVxdWVzdBomLmlybF9ldmVudF9zZXJ2aWNlLkNyZWF0ZUV2ZW50UmVzcG9uc2USXAoLVXBkYXRlRXZlbnQSJS5pcmxfZXZlbnRfc2VydmljZS5VcGRhdGVFdmVudFJlcXVlc3QaJi5pcmxfZXZlbnRfc2VydmljZS5VcGRhdGVFdmVudFJlc3BvbnNlElkKCkxpc3RFdmVudHMSJC5pcmxfZXZlbnRfc2VydmljZS5MaXN0RXZlbnRzUmVxdWVzdBolLmlybF9ldmVudF9zZXJ2aWNlLkxpc3RFdmVudHNSZXNwb25zZRJTCghHZXRFdmVudBIiLmlybF9ldmVudF9zZXJ2aWNlLkdldEV2ZW50UmVxdWVzdBojLmlybF9ldmVudF9zZXJ2aWNlLkdldEV2ZW50UmVzcG9uc2USXAoLQXR0YWNoR2FtZXMSJS5pcmxfZXZlbnRfc2VydmljZS5BdHRhY2hHYW1lc1JlcXVlc3QaJi5pcmxfZXZlbnRfc2VydmljZS5BdHRhY2hHYW1lc1Jlc3BvbnNlElkKCkRldGFjaEdhbWUSJC5pcmxfZXZlbnRfc2VydmljZS5EZXRhY2hHYW1lUmVxdWVzdBolLmlybF9ldmVudF9zZXJ2aWNlLkRldGFjaEdhbWVSZXNwb25zZRJZCgpHZXRFdmVudE9mEiQuaXJsX2V2ZW50X3NlcnZpY2UuR2V0RXZlbnRPZlJlcXVlc3QaJS5pcmxfZXZlbnRfc2VydmljZS5HZXRFdmVudE9mUmVzcG9uc2USegoVR2V0T3duQ29sbGVjdGlvbkdhbWVzEi8uaXJsX2V2ZW50X3NlcnZpY2UuR2V0T3duQ29sbGVjdGlvbkdhbWVzUmVxdWVzdBowLmlybF9ldmVudF9zZXJ2aWNlLkdldE93bkNvbGxlY3Rpb25HYW1lc1Jlc3BvbnNlEmUKDkxpbmtDb2xsZWN0aW9uEiguaXJsX2V2ZW50X3NlcnZpY2UuTGlua0NvbGxlY3Rpb25SZXF1ZXN0GikuaXJsX2V2ZW50X3NlcnZpY2UuTGlua0NvbGxlY3Rpb25SZXNwb25zZRJiCg1MaW5rQnJvYWRjYXN0EicuaXJsX2V2ZW50X3NlcnZpY2UuTGlua0Jyb2FkY2FzdFJlcXVlc3QaKC5pcmxfZXZlbnRfc2VydmljZS5MaW5rQnJvYWRjYXN0UmVzcG9uc2USWQoKTWF0Y2hFdmVudBIkLmlybF9ldmVudF9zZXJ2aWNlLk1hdGNoRXZlbnRSZXF1ZXN0GiUuaXJsX2V2ZW50X3NlcnZpY2UuTWF0Y2hFdmVudFJlc3BvbnNlElwKC01lcmdlRXZlbnRzEiUuaXJsX2V2ZW50X3NlcnZpY2UuTWVyZ2VFdmVudHNSZXF1ZXN0GiYuaXJsX2V2ZW50X3NlcnZpY2UuTWVyZ2VFdmVudHNSZXNwb25zZULIAQoVY29tLmlybF9ldmVudF9zZXJ2aWNlQhRJcmxFdmVudFNlcnZpY2VQcm90b1ABWj1naXRodWIuY29tL3dvb2dsZXMtaW8vbGl3b3Jkcy9ycGMvYXBpL3Byb3RvL2lybF9ldmVudF9zZXJ2aWNlogIDSVhYqgIPSXJsRXZlbnRTZXJ2aWNlygIPSXJsRXZlbnRTZXJ2aWNl4gIbSXJsRXZlbnRTZXJ2aWNlXEdQQk1ldGFkYXRh6gIPSXJsRXZlbnRTZXJ2aWNlYgZwcm90bzM");
+  fileDesc("Ci9wcm90by9pcmxfZXZlbnRfc2VydmljZS9pcmxfZXZlbnRfc2VydmljZS5wcm90bxIRaXJsX2V2ZW50X3NlcnZpY2Ui5gEKCElSTEV2ZW50EgwKBHV1aWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBGtpbmQYBCABKAkSEgoKc3RhcnRfZGF0ZRgFIAEoCRIQCghlbmRfZGF0ZRgGIAEoCRIQCghsb2NhdGlvbhgHIAEoCRIPCgdsZXhpY29uGAggASgJEhIKCmdhbWVfY291bnQYCSABKAUSFgoOcHJpbWFyeV9zb3VyY2UYCiABKAkSGAoQY3JlYXRvcl91c2VybmFtZRgLIAEoCRITCgtkZXNjcmlwdGlvbhgMIAEoCSI7CgtFdmVudFNvdXJjZRIOCgZzb3VyY2UYASABKAkSCwoDdXJsGAIgASgJEg8KB3ByaW1hcnkYAyABKAgizAEKCUNhbmRpZGF0ZRILCgNrZXkYASABKAkSDgoGc291cmNlGAIgASgJEgwKBG5hbWUYAyABKAkSEgoKc3RhcnRfZGF0ZRgEIAEoCRIQCghlbmRfZGF0ZRgFIAEoCRIQCghsb2NhdGlvbhgGIAEoCRIPCgdsZXhpY29uGAcgASgJEhMKC251bV9wbGF5ZXJzGAggASgFEhUKDW51bV9kaXZpc2lvbnMYCSABKAUSCwoDdXJsGAogASgJEhIKCmV2ZW50X3NsdWcYCyABKAkiLwoRRmluZEV2ZW50c1JlcXVlc3QSDAoEZGF0ZRgBIAEoCRIMCgRuYW1lGAIgASgJIocBChJGaW5kRXZlbnRzUmVzcG9uc2USMAoKY2FuZGlkYXRlcxgBIAMoCzIcLmlybF9ldmVudF9zZXJ2aWNlLkNhbmRpZGF0ZRITCgt1bmF2YWlsYWJsZRgCIAMoCRIZCgxieV9oYW5kX2xlZnQYAyABKAVIAIgBAUIPCg1fYnlfaGFuZF9sZWZ0IiYKFkZpbmRFdmVudEJ5TGlua1JlcXVlc3QSDAoEbGluaxgBIAEoCSJKChdGaW5kRXZlbnRCeUxpbmtSZXNwb25zZRIvCgljYW5kaWRhdGUYASABKAsyHC5pcmxfZXZlbnRfc2VydmljZS5DYW5kaWRhdGUiHwoQUGlja0V2ZW50UmVxdWVzdBILCgNrZXkYASABKAkiPwoRUGlja0V2ZW50UmVzcG9uc2USKgoFZXZlbnQYASABKAsyGy5pcmxfZXZlbnRfc2VydmljZS5JUkxFdmVudCKmAQoSQ3JlYXRlRXZlbnRSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEa2luZBgCIAEoCRISCgpzdGFydF9kYXRlGAMgASgJEhAKCGVuZF9kYXRlGAQgASgJEhAKCGxvY2F0aW9uGAUgASgJEg8KB2xleGljb24YBiABKAkSFgoOZGlzbWlzc2VkX2tleXMYByADKAkSEwoLZGVzY3JpcHRpb24YCCABKAkidAoTQ3JlYXRlRXZlbnRSZXNwb25zZRIqCgVldmVudBgBIAEoCzIbLmlybF9ldmVudF9zZXJ2aWNlLklSTEV2ZW50EjEKC3VuZGlzbWlzc2VkGAIgAygLMhwuaXJsX2V2ZW50X3NlcnZpY2UuQ2FuZGlkYXRlIqIBChJVcGRhdGVFdmVudFJlcXVlc3QSEgoKZXZlbnRfdXVpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgwKBGtpbmQYAyABKAkSEgoKc3RhcnRfZGF0ZRgEIAEoCRIQCghlbmRfZGF0ZRgFIAEoCRIQCghsb2NhdGlvbhgGIAEoCRIPCgdsZXhpY29uGAcgASgJEhMKC2Rlc2NyaXB0aW9uGAggASgJIkEKE1VwZGF0ZUV2ZW50UmVzcG9uc2USKgoFZXZlbnQYASABKAsyGy5pcmxfZXZlbnRfc2VydmljZS5JUkxFdmVudCJnChFMaXN0RXZlbnRzUmVxdWVzdBIMCgRuYW1lGAEgASgJEg0KBWxpbWl0GAIgASgFEg4KBm9mZnNldBgDIAEoBRIRCglmcm9tX2RhdGUYBCABKAkSEgoKdW50aWxfZGF0ZRgFIAEoCSJBChJMaXN0RXZlbnRzUmVzcG9uc2USKwoGZXZlbnRzGAEgAygLMhsuaXJsX2V2ZW50X3NlcnZpY2UuSVJMRXZlbnQimAIKCUV2ZW50R2FtZRIRCglnYW1lX3V1aWQYASABKAkSEAoIZGl2aXNpb24YAiABKAkSDQoFcm91bmQYAyABKAUSFAoMdGFibGVfbnVtYmVyGAQgASgFEhQKDHBsYXllcjFfbmFtZRgFIAEoCRIUCgxwbGF5ZXIyX25hbWUYBiABKAkSFQoNcGxheWVyMV9zY29yZRgHIAEoBRIVCg1wbGF5ZXIyX3Njb3JlGAggASgFEgwKBGRvbmUYCSABKAgSFgoOYW5ub3RhdG9yX3V1aWQYCiABKAkSGgoSYW5ub3RhdG9yX3VzZXJuYW1lGAsgASgJEhQKDGluX2Jyb2FkY2FzdBgMIAEoCBIPCgdsZXhpY29uGA0gASgJIjwKDkV2ZW50QnJvYWRjYXN0EgwKBHNsdWcYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZhY3RpdmUYAyABKAgiSAoPRXZlbnRDb2xsZWN0aW9uEgwKBHV1aWQYASABKAkSDQoFdGl0bGUYAiABKAkSGAoQY3JlYXRvcl91c2VybmFtZRgDIAEoCSIfCg9HZXRFdmVudFJlcXVlc3QSDAoEc2x1ZxgBIAEoCSLYAgoQR2V0RXZlbnRSZXNwb25zZRIqCgVldmVudBgBIAEoCzIbLmlybF9ldmVudF9zZXJ2aWNlLklSTEV2ZW50Ei8KB3NvdXJjZXMYAiADKAsyHi5pcmxfZXZlbnRfc2VydmljZS5FdmVudFNvdXJjZRIrCgVnYW1lcxgDIAMoCzIcLmlybF9ldmVudF9zZXJ2aWNlLkV2ZW50R2FtZRI1Cgpicm9hZGNhc3RzGAQgAygLMiEuaXJsX2V2ZW50X3NlcnZpY2UuRXZlbnRCcm9hZGNhc3QSNwoLY29sbGVjdGlvbnMYBSADKAsyIi5pcmxfZXZlbnRfc2VydmljZS5FdmVudENvbGxlY3Rpb24SEAoIY2FuX2VkaXQYBiABKAgSEQoJY2FuX21hdGNoGAcgASgIEhEKCWNhbl9tZXJnZRgIIAEoCBISCgpjYW5fZGVsZXRlGAkgASgIIigKEkRlbGV0ZUV2ZW50UmVxdWVzdBISCgpldmVudF91dWlkGAEgASgJIhUKE0RlbGV0ZUV2ZW50UmVzcG9uc2UiWAoMR2FtZVRvQXR0YWNoEhEKCWdhbWVfdXVpZBgBIAEoCRIQCghkaXZpc2lvbhgCIAEoCRINCgVyb3VuZBgDIAEoBRIUCgx0YWJsZV9udW1iZXIYBCABKAUiWAoSQXR0YWNoR2FtZXNSZXF1ZXN0EhIKCmV2ZW50X3V1aWQYASABKAkSLgoFZ2FtZXMYAiADKAsyHy5pcmxfZXZlbnRfc2VydmljZS5HYW1lVG9BdHRhY2giFQoTQXR0YWNoR2FtZXNSZXNwb25zZSImChFEZXRhY2hHYW1lUmVxdWVzdBIRCglnYW1lX3V1aWQYASABKAkiFAoSRGV0YWNoR2FtZVJlc3BvbnNlIlcKEUdldEV2ZW50T2ZSZXF1ZXN0EhEKCWdhbWVfdXVpZBgBIAEoCRIXCg9jb2xsZWN0aW9uX3V1aWQYAiABKAkSFgoOYnJvYWRjYXN0X3NsdWcYAyABKAkiewoSR2V0RXZlbnRPZlJlc3BvbnNlEhIKCmV2ZW50X3V1aWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRuYW1lGAMgASgJEhAKCGRpdmlzaW9uGAQgASgJEg0KBXJvdW5kGAUgASgFEhQKDHRhYmxlX251bWJlchgGIAEoBSI3ChxHZXRPd25Db2xsZWN0aW9uR2FtZXNSZXF1ZXN0EhcKD2NvbGxlY3Rpb25fdXVpZBgBIAEoCSJUCh1HZXRPd25Db2xsZWN0aW9uR2FtZXNSZXNwb25zZRIzCgVnYW1lcxgBIAMoCzIkLmlybF9ldmVudF9zZXJ2aWNlLk93bkNvbGxlY3Rpb25HYW1lIuABChFPd25Db2xsZWN0aW9uR2FtZRIRCglnYW1lX3V1aWQYASABKAkSFgoOY2hhcHRlcl9udW1iZXIYAiABKAUSFQoNY2hhcHRlcl90aXRsZRgDIAEoCRIUCgxwbGF5ZXIxX25hbWUYBCABKAkSFAoMcGxheWVyMl9uYW1lGAUgASgJEhIKCmV2ZW50X3V1aWQYBiABKAkSEgoKZXZlbnRfbmFtZRgHIAEoCRIQCghkaXZpc2lvbhgIIAEoCRINCgVyb3VuZBgJIAEoBRIUCgxpbl9icm9hZGNhc3QYCiABKAgiRAoVTGlua0NvbGxlY3Rpb25SZXF1ZXN0EhcKD2NvbGxlY3Rpb25fdXVpZBgBIAEoCRISCgpldmVudF91dWlkGAIgASgJIhgKFkxpbmtDb2xsZWN0aW9uUmVzcG9uc2UiQgoUTGlua0Jyb2FkY2FzdFJlcXVlc3QSFgoOYnJvYWRjYXN0X3NsdWcYASABKAkSEgoKZXZlbnRfdXVpZBgCIAEoCSIXChVMaW5rQnJvYWRjYXN0UmVzcG9uc2UiNAoRTWF0Y2hFdmVudFJlcXVlc3QSEgoKZXZlbnRfdXVpZBgBIAEoCRILCgNrZXkYAiABKAkiQAoSTWF0Y2hFdmVudFJlc3BvbnNlEioKBWV2ZW50GAEgASgLMhsuaXJsX2V2ZW50X3NlcnZpY2UuSVJMRXZlbnQiOgoSTWVyZ2VFdmVudHNSZXF1ZXN0EhEKCWZyb21fdXVpZBgBIAEoCRIRCglpbnRvX3V1aWQYAiABKAkiQQoTTWVyZ2VFdmVudHNSZXNwb25zZRIqCgVldmVudBgBIAEoCzIbLmlybF9ldmVudF9zZXJ2aWNlLklSTEV2ZW50MowMCg9JUkxFdmVudFNlcnZpY2USWQoKRmluZEV2ZW50cxIkLmlybF9ldmVudF9zZXJ2aWNlLkZpbmRFdmVudHNSZXF1ZXN0GiUuaXJsX2V2ZW50X3NlcnZpY2UuRmluZEV2ZW50c1Jlc3BvbnNlEmgKD0ZpbmRFdmVudEJ5TGluaxIpLmlybF9ldmVudF9zZXJ2aWNlLkZpbmRFdmVudEJ5TGlua1JlcXVlc3QaKi5pcmxfZXZlbnRfc2VydmljZS5GaW5kRXZlbnRCeUxpbmtSZXNwb25zZRJWCglQaWNrRXZlbnQSIy5pcmxfZXZlbnRfc2VydmljZS5QaWNrRXZlbnRSZXF1ZXN0GiQuaXJsX2V2ZW50X3NlcnZpY2UuUGlja0V2ZW50UmVzcG9uc2USXAoLQ3JlYXRlRXZlbnQSJS5pcmxfZXZlbnRfc2VydmljZS5DcmVhdGVFdmVudFJlcXVlc3QaJi5pcmxfZXZlbnRfc2VydmljZS5DcmVhdGVFdmVudFJlc3BvbnNlElwKC1VwZGF0ZUV2ZW50EiUuaXJsX2V2ZW50X3NlcnZpY2UuVXBkYXRlRXZlbnRSZXF1ZXN0GiYuaXJsX2V2ZW50X3NlcnZpY2UuVXBkYXRlRXZlbnRSZXNwb25zZRJcCgtEZWxldGVFdmVudBIlLmlybF9ldmVudF9zZXJ2aWNlLkRlbGV0ZUV2ZW50UmVxdWVzdBomLmlybF9ldmVudF9zZXJ2aWNlLkRlbGV0ZUV2ZW50UmVzcG9uc2USWQoKTGlzdEV2ZW50cxIkLmlybF9ldmVudF9zZXJ2aWNlLkxpc3RFdmVudHNSZXF1ZXN0GiUuaXJsX2V2ZW50X3NlcnZpY2UuTGlzdEV2ZW50c1Jlc3BvbnNlElMKCEdldEV2ZW50EiIuaXJsX2V2ZW50X3NlcnZpY2UuR2V0RXZlbnRSZXF1ZXN0GiMuaXJsX2V2ZW50X3NlcnZpY2UuR2V0RXZlbnRSZXNwb25zZRJcCgtBdHRhY2hHYW1lcxIlLmlybF9ldmVudF9zZXJ2aWNlLkF0dGFjaEdhbWVzUmVxdWVzdBomLmlybF9ldmVudF9zZXJ2aWNlLkF0dGFjaEdhbWVzUmVzcG9uc2USWQoKRGV0YWNoR2FtZRIkLmlybF9ldmVudF9zZXJ2aWNlLkRldGFjaEdhbWVSZXF1ZXN0GiUuaXJsX2V2ZW50X3NlcnZpY2UuRGV0YWNoR2FtZVJlc3BvbnNlElkKCkdldEV2ZW50T2YSJC5pcmxfZXZlbnRfc2VydmljZS5HZXRFdmVudE9mUmVxdWVzdBolLmlybF9ldmVudF9zZXJ2aWNlLkdldEV2ZW50T2ZSZXNwb25zZRJ6ChVHZXRPd25Db2xsZWN0aW9uR2FtZXMSLy5pcmxfZXZlbnRfc2VydmljZS5HZXRPd25Db2xsZWN0aW9uR2FtZXNSZXF1ZXN0GjAuaXJsX2V2ZW50X3NlcnZpY2UuR2V0T3duQ29sbGVjdGlvbkdhbWVzUmVzcG9uc2USZQoOTGlua0NvbGxlY3Rpb24SKC5pcmxfZXZlbnRfc2VydmljZS5MaW5rQ29sbGVjdGlvblJlcXVlc3QaKS5pcmxfZXZlbnRfc2VydmljZS5MaW5rQ29sbGVjdGlvblJlc3BvbnNlEmIKDUxpbmtCcm9hZGNhc3QSJy5pcmxfZXZlbnRfc2VydmljZS5MaW5rQnJvYWRjYXN0UmVxdWVzdBooLmlybF9ldmVudF9zZXJ2aWNlLkxpbmtCcm9hZGNhc3RSZXNwb25zZRJZCgpNYXRjaEV2ZW50EiQuaXJsX2V2ZW50X3NlcnZpY2UuTWF0Y2hFdmVudFJlcXVlc3QaJS5pcmxfZXZlbnRfc2VydmljZS5NYXRjaEV2ZW50UmVzcG9uc2USXAoLTWVyZ2VFdmVudHMSJS5pcmxfZXZlbnRfc2VydmljZS5NZXJnZUV2ZW50c1JlcXVlc3QaJi5pcmxfZXZlbnRfc2VydmljZS5NZXJnZUV2ZW50c1Jlc3BvbnNlQsgBChVjb20uaXJsX2V2ZW50X3NlcnZpY2VCFElybEV2ZW50U2VydmljZVByb3RvUAFaPWdpdGh1Yi5jb20vd29vZ2xlcy1pby9saXdvcmRzL3JwYy9hcGkvcHJvdG8vaXJsX2V2ZW50X3NlcnZpY2WiAgNJWFiqAg9JcmxFdmVudFNlcnZpY2XKAg9JcmxFdmVudFNlcnZpY2XiAhtJcmxFdmVudFNlcnZpY2VcR1BCTWV0YWRhdGHqAg9JcmxFdmVudFNlcnZpY2ViBnByb3RvMw");
 
 /**
  * Dates are YYYY-MM-DD.
@@ -78,6 +78,13 @@ export type IRLEvent = Message<"irl_event_service.IRLEvent"> & {
    * @generated from field: string creator_username = 11;
    */
   creatorUsername: string;
+
+  /**
+   * What its maker says about it. Not set in lists.
+   *
+   * @generated from field: string description = 12;
+   */
+  description: string;
 };
 
 /**
@@ -231,6 +238,14 @@ export type FindEventsResponse = Message<"irl_event_service.FindEventsResponse">
    * @generated from field: repeated string unavailable = 2;
    */
   unavailable: string[];
+
+  /**
+   * How many more events the user can add by hand this week. Unset if there is
+   * no limit for them.
+   *
+   * @generated from field: optional int32 by_hand_left = 3;
+   */
+  byHandLeft?: number | undefined;
 };
 
 /**
@@ -348,6 +363,13 @@ export type CreateEventRequest = Message<"irl_event_service.CreateEventRequest">
    * @generated from field: repeated string dismissed_keys = 7;
    */
   dismissedKeys: string[];
+
+  /**
+   * At least a sentence.
+   *
+   * @generated from field: string description = 8;
+   */
+  description: string;
 };
 
 /**
@@ -419,6 +441,11 @@ export type UpdateEventRequest = Message<"irl_event_service.UpdateEventRequest">
    * @generated from field: string lexicon = 7;
    */
   lexicon: string;
+
+  /**
+   * @generated from field: string description = 8;
+   */
+  description: string;
 };
 
 /**
@@ -703,6 +730,13 @@ export type GetEventResponse = Message<"irl_event_service.GetEventResponse"> & {
    * @generated from field: bool can_merge = 8;
    */
   canMerge: boolean;
+
+  /**
+   * Only a handmade event with nothing in it can be deleted.
+   *
+   * @generated from field: bool can_delete = 9;
+   */
+  canDelete: boolean;
 };
 
 /**
@@ -711,6 +745,36 @@ export type GetEventResponse = Message<"irl_event_service.GetEventResponse"> & {
  */
 export const GetEventResponseSchema: GenMessage<GetEventResponse> = /*@__PURE__*/
   messageDesc(file_proto_irl_event_service_irl_event_service, 19);
+
+/**
+ * @generated from message irl_event_service.DeleteEventRequest
+ */
+export type DeleteEventRequest = Message<"irl_event_service.DeleteEventRequest"> & {
+  /**
+   * @generated from field: string event_uuid = 1;
+   */
+  eventUuid: string;
+};
+
+/**
+ * Describes the message irl_event_service.DeleteEventRequest.
+ * Use `create(DeleteEventRequestSchema)` to create a new message.
+ */
+export const DeleteEventRequestSchema: GenMessage<DeleteEventRequest> = /*@__PURE__*/
+  messageDesc(file_proto_irl_event_service_irl_event_service, 20);
+
+/**
+ * @generated from message irl_event_service.DeleteEventResponse
+ */
+export type DeleteEventResponse = Message<"irl_event_service.DeleteEventResponse"> & {
+};
+
+/**
+ * Describes the message irl_event_service.DeleteEventResponse.
+ * Use `create(DeleteEventResponseSchema)` to create a new message.
+ */
+export const DeleteEventResponseSchema: GenMessage<DeleteEventResponse> = /*@__PURE__*/
+  messageDesc(file_proto_irl_event_service_irl_event_service, 21);
 
 /**
  * @generated from message irl_event_service.GameToAttach
@@ -746,7 +810,7 @@ export type GameToAttach = Message<"irl_event_service.GameToAttach"> & {
  * Use `create(GameToAttachSchema)` to create a new message.
  */
 export const GameToAttachSchema: GenMessage<GameToAttach> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 20);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 22);
 
 /**
  * Puts the user's own annotated games in an event, moving them from any other.
@@ -770,7 +834,7 @@ export type AttachGamesRequest = Message<"irl_event_service.AttachGamesRequest">
  * Use `create(AttachGamesRequestSchema)` to create a new message.
  */
 export const AttachGamesRequestSchema: GenMessage<AttachGamesRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 21);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 23);
 
 /**
  * @generated from message irl_event_service.AttachGamesResponse
@@ -783,7 +847,7 @@ export type AttachGamesResponse = Message<"irl_event_service.AttachGamesResponse
  * Use `create(AttachGamesResponseSchema)` to create a new message.
  */
 export const AttachGamesResponseSchema: GenMessage<AttachGamesResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 22);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 24);
 
 /**
  * @generated from message irl_event_service.DetachGameRequest
@@ -800,7 +864,7 @@ export type DetachGameRequest = Message<"irl_event_service.DetachGameRequest"> &
  * Use `create(DetachGameRequestSchema)` to create a new message.
  */
 export const DetachGameRequestSchema: GenMessage<DetachGameRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 23);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 25);
 
 /**
  * @generated from message irl_event_service.DetachGameResponse
@@ -813,7 +877,7 @@ export type DetachGameResponse = Message<"irl_event_service.DetachGameResponse">
  * Use `create(DetachGameResponseSchema)` to create a new message.
  */
 export const DetachGameResponseSchema: GenMessage<DetachGameResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 24);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 26);
 
 /**
  * The event of a game, a collection or a broadcast; set just one.
@@ -842,7 +906,7 @@ export type GetEventOfRequest = Message<"irl_event_service.GetEventOfRequest"> &
  * Use `create(GetEventOfRequestSchema)` to create a new message.
  */
 export const GetEventOfRequestSchema: GenMessage<GetEventOfRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 25);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 27);
 
 /**
  * @generated from message irl_event_service.GetEventOfResponse
@@ -888,7 +952,7 @@ export type GetEventOfResponse = Message<"irl_event_service.GetEventOfResponse">
  * Use `create(GetEventOfResponseSchema)` to create a new message.
  */
 export const GetEventOfResponseSchema: GenMessage<GetEventOfResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 26);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 28);
 
 /**
  * The games of a collection that the user annotated, in its order.
@@ -907,7 +971,7 @@ export type GetOwnCollectionGamesRequest = Message<"irl_event_service.GetOwnColl
  * Use `create(GetOwnCollectionGamesRequestSchema)` to create a new message.
  */
 export const GetOwnCollectionGamesRequestSchema: GenMessage<GetOwnCollectionGamesRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 27);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 29);
 
 /**
  * @generated from message irl_event_service.GetOwnCollectionGamesResponse
@@ -924,7 +988,7 @@ export type GetOwnCollectionGamesResponse = Message<"irl_event_service.GetOwnCol
  * Use `create(GetOwnCollectionGamesResponseSchema)` to create a new message.
  */
 export const GetOwnCollectionGamesResponseSchema: GenMessage<GetOwnCollectionGamesResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 28);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 30);
 
 /**
  * @generated from message irl_event_service.OwnCollectionGame
@@ -990,7 +1054,7 @@ export type OwnCollectionGame = Message<"irl_event_service.OwnCollectionGame"> &
  * Use `create(OwnCollectionGameSchema)` to create a new message.
  */
 export const OwnCollectionGameSchema: GenMessage<OwnCollectionGame> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 29);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 31);
 
 /**
  * @generated from message irl_event_service.LinkCollectionRequest
@@ -1014,7 +1078,7 @@ export type LinkCollectionRequest = Message<"irl_event_service.LinkCollectionReq
  * Use `create(LinkCollectionRequestSchema)` to create a new message.
  */
 export const LinkCollectionRequestSchema: GenMessage<LinkCollectionRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 30);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 32);
 
 /**
  * @generated from message irl_event_service.LinkCollectionResponse
@@ -1027,7 +1091,7 @@ export type LinkCollectionResponse = Message<"irl_event_service.LinkCollectionRe
  * Use `create(LinkCollectionResponseSchema)` to create a new message.
  */
 export const LinkCollectionResponseSchema: GenMessage<LinkCollectionResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 31);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 33);
 
 /**
  * @generated from message irl_event_service.LinkBroadcastRequest
@@ -1049,7 +1113,7 @@ export type LinkBroadcastRequest = Message<"irl_event_service.LinkBroadcastReque
  * Use `create(LinkBroadcastRequestSchema)` to create a new message.
  */
 export const LinkBroadcastRequestSchema: GenMessage<LinkBroadcastRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 32);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 34);
 
 /**
  * @generated from message irl_event_service.LinkBroadcastResponse
@@ -1062,7 +1126,7 @@ export type LinkBroadcastResponse = Message<"irl_event_service.LinkBroadcastResp
  * Use `create(LinkBroadcastResponseSchema)` to create a new message.
  */
 export const LinkBroadcastResponseSchema: GenMessage<LinkBroadcastResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 33);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 35);
 
 /**
  * Says that an event is a tournament found on another site. If that has an
@@ -1087,7 +1151,7 @@ export type MatchEventRequest = Message<"irl_event_service.MatchEventRequest"> &
  * Use `create(MatchEventRequestSchema)` to create a new message.
  */
 export const MatchEventRequestSchema: GenMessage<MatchEventRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 34);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 36);
 
 /**
  * @generated from message irl_event_service.MatchEventResponse
@@ -1104,7 +1168,7 @@ export type MatchEventResponse = Message<"irl_event_service.MatchEventResponse">
  * Use `create(MatchEventResponseSchema)` to create a new message.
  */
 export const MatchEventResponseSchema: GenMessage<MatchEventResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 35);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 37);
 
 /**
  * @generated from message irl_event_service.MergeEventsRequest
@@ -1126,7 +1190,7 @@ export type MergeEventsRequest = Message<"irl_event_service.MergeEventsRequest">
  * Use `create(MergeEventsRequestSchema)` to create a new message.
  */
 export const MergeEventsRequestSchema: GenMessage<MergeEventsRequest> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 36);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 38);
 
 /**
  * @generated from message irl_event_service.MergeEventsResponse
@@ -1143,7 +1207,7 @@ export type MergeEventsResponse = Message<"irl_event_service.MergeEventsResponse
  * Use `create(MergeEventsResponseSchema)` to create a new message.
  */
 export const MergeEventsResponseSchema: GenMessage<MergeEventsResponse> = /*@__PURE__*/
-  messageDesc(file_proto_irl_event_service_irl_event_service, 37);
+  messageDesc(file_proto_irl_event_service_irl_event_service, 39);
 
 /**
  * @generated from service irl_event_service.IRLEventService
@@ -1188,6 +1252,14 @@ export const IRLEventService: GenService<{
     methodKind: "unary";
     input: typeof UpdateEventRequestSchema;
     output: typeof UpdateEventResponseSchema;
+  },
+  /**
+   * @generated from rpc irl_event_service.IRLEventService.DeleteEvent
+   */
+  deleteEvent: {
+    methodKind: "unary";
+    input: typeof DeleteEventRequestSchema;
+    output: typeof DeleteEventResponseSchema;
   },
   /**
    * @generated from rpc irl_event_service.IRLEventService.ListEvents

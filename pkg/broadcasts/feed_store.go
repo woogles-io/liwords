@@ -72,6 +72,7 @@ func (f *parsedFeed) division(division string) *FeedData {
 
 // broadcastVersion is what a broadcast's cached responses depend on.
 type broadcastVersion struct {
+	id       int32  // a deleted broadcast's slug can be used again
 	feedHash string // "" when nothing is stored yet
 	games    int64
 }
@@ -86,7 +87,7 @@ type rpcCacheKey struct {
 }
 
 func (k rpcCacheKey) String() string {
-	return fmt.Sprintf("%s|%s|%d|%s|%d", k.slug, k.division, k.round, k.version.feedHash, k.version.games)
+	return fmt.Sprintf("%s|%d|%s|%d|%s|%d", k.slug, k.version.id, k.division, k.round, k.version.feedHash, k.version.games)
 }
 
 func newParsedFeedCache() *lru.Cache[string, *parsedFeed] {
@@ -103,7 +104,7 @@ func (bs *BroadcastService) version(ctx context.Context, slug string) (broadcast
 	if err != nil {
 		return broadcastVersion{}, err
 	}
-	return broadcastVersion{feedHash: row.FeedHash, games: row.GamesVersion}, nil
+	return broadcastVersion{id: row.ID, feedHash: row.FeedHash, games: row.GamesVersion}, nil
 }
 
 // feed returns the broadcast's stored feed, parsed, or nil if none is stored

@@ -30,6 +30,11 @@ export const createEvent = IRLEventService.method.createEvent;
 export const updateEvent = IRLEventService.method.updateEvent;
 
 /**
+ * @generated from rpc irl_event_service.IRLEventService.DeleteEvent
+ */
+export const deleteEvent = IRLEventService.method.deleteEvent;
+
+/**
  * @generated from rpc irl_event_service.IRLEventService.ListEvents
  */
 export const listEvents = IRLEventService.method.listEvents;

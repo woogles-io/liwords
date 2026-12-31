@@ -58,6 +58,7 @@ type BroadcastService struct {
 	// Short-TTL response caches: absorb viewer fan-out on polled read endpoints.
 	cacheSF       singleflight.Group
 	tournaments   TournamentGetter
+	events        TournamentEvents
 	statsCache    *expirable.LRU[rpcCacheKey, *pb.GetBroadcastGameStatsResponse]
 	allGamesCache *expirable.LRU[rpcCacheKey, *pb.GetBroadcastAllGamesResponse]
 	gamesCache    *expirable.LRU[rpcCacheKey, *pb.GetBroadcastGamesResponse]
@@ -137,9 +138,6 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 	if !allowed {
 		return nil, apiserver.PermissionDenied("not permitted to create broadcasts")
 	}
-	if req.Msg.Slug == "" || req.Msg.Name == "" {
-		return nil, apiserver.InvalidArg("slug and name are required")
-	}
 	if req.Msg.BroadcastUrl == "" {
 		return nil, apiserver.InvalidArg("broadcast_url is required")
 	}
@@ -149,6 +147,10 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 	}
 	if _, err := NewFeedParser(format); err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
+	}
+	eventUUID, err := uuid.Parse(req.Msg.EventUuid)
+	if err != nil {
+		return nil, apiserver.InvalidArg("choose the event it broadcasts")
 	}
 	interval := req.Msg.PollIntervalSeconds
 	if interval <= 0 {
@@ -167,12 +169,7 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 		letterDist = "english"
 	}
 
-	broadcastUUID := uuid.New()
-	result, err := bs.queries.CreateBroadcast(ctx, models.CreateBroadcastParams{
-		Uuid:                broadcastUUID,
-		Slug:                req.Msg.Slug,
-		Name:                req.Msg.Name,
-		Description:         pgtype.Text{String: req.Msg.Description, Valid: req.Msg.Description != ""},
+	made, slug, err := bs.addBroadcast(ctx, u, models.CreateBroadcastParams{
 		BroadcastUrl:        req.Msg.BroadcastUrl,
 		BroadcastUrlFormat:  format,
 		PollIntervalSeconds: interval,
@@ -182,30 +179,73 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 		BoardLayout:         boardLayout,
 		LetterDistribution:  letterDist,
 		ChallengeRule:       req.Msg.ChallengeRule,
-		CreatorID:           int32(u.ID),
+		EventUuid:           eventUUID,
 	})
 	if err != nil {
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			// Slugs are unique ignoring case.
-			return nil, connect.NewError(connect.CodeAlreadyExists,
-				fmt.Errorf("a broadcast with slug %q already exists", req.Msg.Slug))
+		return nil, err
+	}
+	return connect.NewResponse(&pb.CreateBroadcastResponse{Uuid: made.Uuid.String(), Slug: slug}), nil
+}
+
+// addBroadcast makes the broadcast of p.EventUuid, naming it after the event.
+// Its slug is the event's too, or "slug-2" if another broadcast has that.
+func (bs *BroadcastService) addBroadcast(ctx context.Context, u *entity.User, p models.CreateBroadcastParams) (
+	made models.CreateBroadcastRow, slug string, err error) {
+
+	p.CreatorID = int32(u.ID)
+	for n := 1; ; n++ {
+		// Read again each time: the slug may have gone to this same request,
+		// sent twice.
+		e, err := bs.queries.GetEventToBroadcast(ctx, p.EventUuid)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return made, "", errEventGone
 		}
-		log.Err(err).Str("slug", req.Msg.Slug).Msg("create-broadcast-failed")
+		if err != nil {
+			return made, "", apiserver.InternalErr(err)
+		}
+		if e.HasBroadcast {
+			return made, "", connect.NewError(connect.CodeAlreadyExists, errors.New("this event already has a broadcast"))
+		}
+		p.Uuid, p.Name, p.Slug = uuid.New(), e.Name, e.Slug
+		if n > 1 {
+			p.Slug = fmt.Sprintf("%s-%d", e.Slug, n)
+		}
+		made, err = bs.queries.CreateBroadcast(ctx, p)
+		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" && n < 20 {
+			continue // slugs are unique ignoring case
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return made, "", errEventGone
+		}
+		if err != nil {
+			log.Err(err).Str("slug", p.Slug).Msg("create-broadcast-failed")
+			return made, "", apiserver.InternalErr(err)
+		}
+		log.Info().Str("slug", p.Slug).Str("by", u.Username).Str("format", p.BroadcastUrlFormat).Msg("broadcast-created")
+		return made, p.Slug, nil
+	}
+}
+
+var errEventGone = apiserver.InvalidArg("that event isn't here any more. Choose it again")
+
+func (bs *BroadcastService) DeleteBroadcast(ctx context.Context, req *connect.Request[pb.DeleteBroadcastRequest]) (
+	*connect.Response[pb.DeleteBroadcastResponse], error) {
+
+	broadcast, err := bs.queries.GetBroadcastBySlug(ctx, req.Msg.Slug)
+	if err != nil {
+		return nil, apiserver.NotFound("broadcast not found")
+	}
+	u, err := bs.requireDirector(ctx, broadcast.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := bs.queries.DeleteBroadcast(ctx, broadcast.ID); err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-
-	// Auto-add creator as director.
-	if err := bs.queries.AddBroadcastDirector(ctx, models.AddBroadcastDirectorParams{
-		BroadcastID: result.ID,
-		UserID:      int32(u.ID),
-	}); err != nil {
-		log.Err(err).Msg("add-broadcast-director-failed")
-	}
-
-	return connect.NewResponse(&pb.CreateBroadcastResponse{
-		Uuid: result.Uuid.String(),
-		Slug: req.Msg.Slug,
-	}), nil
+	log.Info().Str("slug", broadcast.Slug).Str("by", u.Username).Msg("broadcast-deleted")
+	// Overlays open on its slots clear themselves.
+	bs.notifyBroadcastGamesUpdated(broadcast.Uuid.String(), broadcast.Slug)
+	return connect.NewResponse(&pb.DeleteBroadcastResponse{}), nil
 }
 
 func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Request[pb.GetBroadcastRequest]) (
@@ -246,10 +286,11 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 		return nil, apiserver.InternalErr(err)
 	}
 
-	dirUsernames := make([]string, 0, len(directors))
+	var dirUsernames, tournamentDirs []string
 	for _, d := range directors {
-		if d.Username != "" {
-			dirUsernames = append(dirUsernames, d.Username)
+		dirUsernames = append(dirUsernames, d.Username)
+		if d.OfTournament {
+			tournamentDirs = append(tournamentDirs, d.Username)
 		}
 	}
 	annUsernames := make([]string, 0, len(annotators))
@@ -272,6 +313,8 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 		AnnotatorUsernames: annUsernames,
 		TotalRounds:        totalRounds,
 		Divisions:          divisionNames,
+
+		TournamentDirectorUsernames: tournamentDirs,
 	}
 	if resp.Ended, err = bs.queries.BroadcastEnded(ctx, row.ID); err != nil {
 		return nil, apiserver.InternalErr(err)
@@ -1301,7 +1344,8 @@ func (bs *BroadcastService) UpdateBroadcast(ctx context.Context, req *connect.Re
 		return nil, apiserver.NotFound("broadcast not found")
 	}
 
-	if _, err := bs.requireDirector(ctx, broadcast.ID); err != nil {
+	u, err := bs.requireDirector(ctx, broadcast.ID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -1311,6 +1355,16 @@ func (bs *BroadcastService) UpdateBroadcast(ctx context.Context, req *connect.Re
 		feedURL, format = broadcast.BroadcastUrl, broadcast.BroadcastUrlFormat
 	} else if _, err := NewFeedParser(format); err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
+	} else if feedURL != broadcast.BroadcastUrl || format != broadcast.BroadcastUrlFormat {
+		// Our server reads whatever address this is, so directing the
+		// broadcast isn't enough.
+		allowed, err := rbac.HasPermission(ctx, bs.queries, u.ID, rbac.CanCreateBroadcasts)
+		if err != nil {
+			return nil, apiserver.InternalErr(err)
+		}
+		if !allowed {
+			return nil, apiserver.PermissionDenied("not permitted to change where the feed comes from")
+		}
 	}
 
 	if err := bs.queries.UpdateBroadcast(ctx, models.UpdateBroadcastParams{
@@ -1452,6 +1506,7 @@ func (bs *BroadcastService) GetActiveBroadcasts(ctx context.Context, req *connec
 			row.Active, row.CreatedAt, row.CreatorUsername,
 		)
 		b.CurrentRound = row.FeedCurrentRound
+		b.Announced = row.Announced
 		broadcasts = append(broadcasts, b)
 	}
 
@@ -1476,6 +1531,7 @@ func (bs *BroadcastService) GetAllBroadcasts(ctx context.Context, req *connect.R
 			row.Active, row.CreatedAt, row.CreatorUsername,
 		)
 		b.CurrentRound = row.FeedCurrentRound
+		b.Announced = row.Announced
 		broadcasts = append(broadcasts, b)
 	}
 

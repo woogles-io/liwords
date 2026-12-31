@@ -154,8 +154,11 @@ func (e *testEnv) pick(who, key string) *pb.IRLEvent {
 	return r.Msg.Event
 }
 
+const about = "Two divisions, played in the library."
+
 func (e *testEnv) create(who, name, day string, dismissed ...string) (*pb.CreateEventResponse, error) {
-	r, err := e.svc.CreateEvent(as(who), connect.NewRequest(&pb.CreateEventRequest{Name: name, Kind: "tournament", StartDate: day, DismissedKeys: dismissed}))
+	r, err := e.svc.CreateEvent(as(who), connect.NewRequest(&pb.CreateEventRequest{Name: name, Kind: "tournament", StartDate: day,
+		Location: "Albany NY", Description: about, DismissedKeys: dismissed}))
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +193,8 @@ func (e *testEnv) attach(who string, ev *pb.IRLEvent, gid string, round int32) e
 }
 
 func (e *testEnv) update(who string, ev *pb.IRLEvent, name string) error {
-	_, err := e.svc.UpdateEvent(as(who), connect.NewRequest(&pb.UpdateEventRequest{EventUuid: ev.Uuid, Name: name, Kind: "club", StartDate: ev.StartDate}))
+	_, err := e.svc.UpdateEvent(as(who), connect.NewRequest(&pb.UpdateEventRequest{EventUuid: ev.Uuid, Name: name, Kind: "club", StartDate: ev.StartDate,
+		Location: "Troy NY", Description: about}))
 	return err
 }
 
@@ -566,4 +570,90 @@ func TestFindWooglesTournamentByLink(t *testing.T) {
 	e.is.NoErr(err)
 	e.is.Equal(c.Key, "event:"+ev.Uuid) // it has an event now
 	e.is.Equal(c.EventSlug, ev.Slug)
+}
+
+// An event added by hand says where it was and what it is.
+func TestHandmadeEventDetails(t *testing.T) {
+	e := setup(t)
+	add := func(location, description string) (*pb.CreateEventResponse, error) {
+		r, err := e.svc.CreateEvent(as("ann"), connect.NewRequest(&pb.CreateEventRequest{Name: "Club", Kind: "club",
+			StartDate: "2026-03-01", Location: location, Description: description}))
+		if err != nil {
+			return nil, err
+		}
+		return r.Msg, nil
+	}
+	for _, d := range [][2]string{{"", about}, {" ", about}, {"Albany", ""}, {"Albany", "  short                   "}} {
+		_, err := add(d[0], d[1])
+		e.is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
+	}
+	r, err := add("Albany", about)
+	e.is.NoErr(err)
+	e.is.Equal(e.get(r.Event.Slug).Event.Description, about)
+	_, err = e.svc.UpdateEvent(as("ann"), connect.NewRequest(&pb.UpdateEventRequest{EventUuid: r.Event.Uuid, Name: "Club", Kind: "club",
+		StartDate: "2026-03-01", Location: "Albany", Description: "Now in the church hall."}))
+	e.is.NoErr(err)
+	e.is.Equal(e.get(r.Event.Slug).Event.Description, "Now in the church hall.")
+}
+
+// A user adds three events by hand a week. Those found on a site don't count,
+// and moderators have no limit.
+func TestWeeklyLimitOfHandmadeEvents(t *testing.T) {
+	e := setup(t)
+	left := func(who string) *int32 {
+		e.Helper()
+		r, err := e.svc.FindEvents(as(who), connect.NewRequest(&pb.FindEventsRequest{Date: "2026-03-01"}))
+		e.is.NoErr(err)
+		return r.Msg.ByHandLeft
+	}
+	e.pick("ann", "xt_tourney:1")
+	e.is.Equal(*left("ann"), int32(3))
+	for i, name := range []string{"One", "Two", "Three"} {
+		e.handmade("ann", name, []string{"2026-01-01", "2026-02-01", "2026-03-01"}[i])
+	}
+	e.is.Equal(*left("ann"), int32(0))
+	_, err := e.create("ann", "Four", "2026-04-01")
+	e.is.Equal(connect.CodeOf(err), connect.CodeResourceExhausted)
+	e.pick("ann", "xt_tourney:2")
+	e.handmade("bo", "Four", "2026-04-01")
+
+	e.exec(`UPDATE irl_events SET created_at = NOW() - INTERVAL '8 days' WHERE name = 'One'`)
+	e.is.Equal(*left("ann"), int32(1))
+	e.handmade("ann", "Five", "2026-05-01")
+
+	e.is.True(left("mod") == nil)
+	for i, day := range []string{"2025-01-01", "2025-02-01", "2025-03-01", "2025-04-01"} {
+		e.handmade("mod", "Mod "+string(rune('a'+i)), day)
+	}
+}
+
+// Only an event made by hand with nothing in it can be deleted, by its maker or
+// a moderator. The slugs that led to it go too.
+func TestDeleteEvent(t *testing.T) {
+	e := setup(t)
+	del := func(who string, ev *pb.IRLEvent) connect.Code {
+		_, err := e.svc.DeleteEvent(as(who), connect.NewRequest(&pb.DeleteEventRequest{EventUuid: ev.Uuid}))
+		if err == nil {
+			return 0
+		}
+		return connect.CodeOf(err)
+	}
+	e.is.Equal(del("mod", e.pick("ann", "xt_tourney:1")), connect.CodeInvalidArgument)
+
+	ev := e.handmade("ann", "Kitchen table", "2026-03-01")
+	e.exec(`INSERT INTO irl_events (slug, name, start_date, end_date, merged_into)
+		SELECT 'old', 'Old', start_date, end_date, id FROM irl_events WHERE uuid = $1`, ev.Uuid)
+	e.is.Equal(del("bo", ev), connect.CodePermissionDenied)
+	e.game("g1", "bo")
+	e.is.NoErr(e.attach("bo", ev, "g1", 1))
+	e.is.Equal(del("ann", ev), connect.CodeInvalidArgument)
+	e.exec(`DELETE FROM irl_event_games`)
+	bo := e.count(`SELECT id FROM users WHERE username = 'bo'`)
+	e.exec(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id, event_id)
+		SELECT 'lg', 'LG', 'http://x', $1, id FROM irl_events WHERE uuid = $2`, bo, ev.Uuid)
+	e.is.Equal(del("ann", ev), connect.CodeInvalidArgument)
+	e.exec(`DELETE FROM broadcasts`)
+	e.is.Equal(del("ann", ev), connect.Code(0))
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_events WHERE slug = 'old' OR uuid = $1`, ev.Uuid), 0)
+	e.is.Equal(del("ann", ev), connect.CodeNotFound)
 }
