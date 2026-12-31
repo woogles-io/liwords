@@ -437,10 +437,11 @@ func TestLinkBroadcast(t *testing.T) {
 	ev := e.pick("ann", "xt_tourney:1")
 	bo := e.count(`SELECT id FROM users WHERE username = 'bo'`)
 	e.exec(`INSERT INTO irl_events (slug, name, start_date, end_date) VALUES ('was', 'Was', '2026-10-16', '2026-10-16')`)
-	e.exec(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id, event_id) SELECT 'lg', 'LG', 'http://x', $1, id FROM irl_events WHERE slug = 'was'`, bo)
+	e.exec(`INSERT INTO broadcasts (slug, name, creator_id, event_id) SELECT 'lg', 'LG', $1, id FROM irl_events WHERE slug = 'was'`, bo)
 	e.exec(`INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT id, $1 FROM broadcasts`, bo)
 	e.game("g1", "bo")
-	e.exec(`INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number) SELECT id, 'g1', 'A', 4, 2 FROM broadcasts`)
+	e.exec(`INSERT INTO broadcast_feeds (broadcast_id, url) SELECT id, 'http://x' FROM broadcasts`)
+	e.exec(`INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, division, round, table_number) SELECT broadcast_id, id, 'g1', 'A', 4, 2 FROM broadcast_feeds`)
 	link := func(who string, to *pb.IRLEvent) error {
 		_, err := e.svc.LinkBroadcast(as(who), connect.NewRequest(&pb.LinkBroadcastRequest{BroadcastSlug: "lg", EventUuid: to.Uuid}))
 		return err

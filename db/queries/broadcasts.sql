@@ -41,7 +41,7 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
        u.username as creator_username
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
-WHERE b.id = broadcast_id_of_slug(@slug);
+WHERE lower(b.slug) = lower(@slug);
 
 -- name: GetBroadcastByUUID :one
 SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
@@ -237,7 +237,7 @@ SELECT b.id, b.games_version,
        ARRAY(SELECT f.id FROM broadcast_feeds f WHERE f.broadcast_id = b.id ORDER BY f.id)::int[] AS feed_ids,
        ARRAY(SELECT f.content_hash FROM broadcast_feeds f WHERE f.broadcast_id = b.id ORDER BY f.id)::text[] AS feed_hashes
 FROM broadcasts b
-WHERE b.id = broadcast_id_of_slug(@slug);
+WHERE lower(b.slug) = lower(@slug);
 
 -- name: GetFeedHash :one
 SELECT content_hash FROM broadcast_feeds WHERE id = $1;
@@ -404,7 +404,7 @@ SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, 
 FROM broadcast_games bg
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
 JOIN broadcasts b ON bg.broadcast_id = b.id
-WHERE b.id = broadcast_id_of_slug(@slug)
+WHERE lower(b.slug) = lower(@slug)
 ORDER BY bg.completed_at DESC NULLS LAST;
 
 -- name: UpdateBroadcastGameStats :exec
@@ -458,7 +458,7 @@ LEFT JOIN broadcast_games bg
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
-WHERE b.id = broadcast_id_of_slug(@slug) AND bs.slot_name = sqlc.arg(slot_name);
+WHERE lower(b.slug) = lower(@slug) AND bs.slot_name = sqlc.arg(slot_name);
 
 -- name: GetBroadcastSlotGame :one
 -- Resolves (slug, slot_name) → current game at that (div, round, table), if any.
@@ -478,7 +478,7 @@ LEFT JOIN broadcast_games bg
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
-WHERE b.id = broadcast_id_of_slug(@slug) AND bs.slot_name = sqlc.arg(slot_name);
+WHERE lower(b.slug) = lower(@slug) AND bs.slot_name = sqlc.arg(slot_name);
 
 -- name: GetSlotsByGame :many
 -- Returns all slots currently pointing at a given game's (div, round, table).

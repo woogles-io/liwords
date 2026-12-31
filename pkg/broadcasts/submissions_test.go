@@ -299,7 +299,7 @@ func TestUnclaimClaimedGame(t *testing.T) {
 	e := setupSubmissions(t)
 	e.game("claimed", "bo", "Ash, Alice", "Bell, Bob", 10, 0)
 	e.exec(`UPDATE annotated_game_metadata SET done = false WHERE game_uuid = 'claimed'`)
-	e.exec(`INSERT INTO broadcast_games (broadcast_id, game_uuid, round, table_number) VALUES ($1, 'claimed', 1, 2)`, e.b.id)
+	e.exec(`INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, round, table_number) VALUES ($1, $2, 'claimed', 1, 2)`, e.b.id, e.b.feed)
 	e.is.NoErr(e.unclaim("dir", 1, 2))
 	e.is.Equal(e.count(documentsOf, "claimed"), 0)
 }

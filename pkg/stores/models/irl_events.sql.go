@@ -504,7 +504,7 @@ func (q *Queries) GetIRLEventIDsBySources(ctx context.Context, keys []string) ([
 const getIRLEventOfBroadcast = `-- name: GetIRLEventOfBroadcast :one
 SELECT e.uuid, e.slug, e.name
 FROM broadcasts b JOIN irl_events e ON e.id = b.event_id
-WHERE b.id = broadcast_id_of_slug($1)
+WHERE lower(b.slug) = lower($1)
 `
 
 type GetIRLEventOfBroadcastRow struct {

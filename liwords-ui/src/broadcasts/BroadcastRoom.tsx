@@ -18,7 +18,7 @@ import {
 const { useBreakpoint } = Grid;
 import type { TableColumnsType } from "antd";
 import { LinkOutlined, PlayCircleOutlined } from "@ant-design/icons";
-import { useParams, Link, Navigate, useNavigate } from "react-router";
+import { useParams, Link, useNavigate } from "react-router";
 import {
   useQuery,
   useMutation,
@@ -194,10 +194,6 @@ export const BroadcastRoom: React.FC = () => {
   }
 
   const broadcast = broadcastData.broadcast;
-  if (slug && broadcast.slug.toLowerCase() !== slug.toLowerCase()) {
-    // It was combined into this one.
-    return <Navigate to={`/broadcasts/${broadcast.slug}`} replace />;
-  }
   const currentRound = Math.min(
     Math.max(broadcast.currentRound ?? 1, 1),
     totalRounds,

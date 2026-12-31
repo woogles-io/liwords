@@ -184,11 +184,6 @@ type BroadcastGame struct {
 	FeedID          int32
 }
 
-type BroadcastOldSlug struct {
-	Slug        string
-	BroadcastID int32
-}
-
 type BroadcastSlot struct {
 	BroadcastID int64
 	SlotName    string

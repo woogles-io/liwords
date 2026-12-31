@@ -217,7 +217,7 @@ WHERE c.uuid = @uuid;
 -- name: GetIRLEventOfBroadcast :one
 SELECT e.uuid, e.slug, e.name
 FROM broadcasts b JOIN irl_events e ON e.id = b.event_id
-WHERE b.id = broadcast_id_of_slug(@slug);
+WHERE lower(b.slug) = lower(@slug);
 
 -- name: GetIRLEventGames :many
 SELECT eg.game_uuid, eg.division, eg.round, eg.table_number,

@@ -9,15 +9,6 @@ ALTER TABLE broadcasts
     ADD CONSTRAINT broadcasts_event_id_fkey FOREIGN KEY (event_id) REFERENCES irl_events(id) ON DELETE SET NULL;
 CREATE INDEX broadcasts_event_idx ON broadcasts (event_id) WHERE event_id IS NOT NULL;
 
-DROP FUNCTION broadcast_id_of_slug(TEXT);
-DROP TABLE broadcast_old_slugs;
-DROP TRIGGER broadcasts_add_first_feed ON broadcasts;
-DROP FUNCTION broadcast_add_first_feed();
-DROP TRIGGER broadcast_games_first_feed ON broadcast_games;
-DROP TRIGGER broadcast_slots_first_feed ON broadcast_slots;
-DROP TRIGGER broadcast_submissions_first_feed ON broadcast_submissions;
-DROP FUNCTION broadcast_first_feed();
-
 DELETE FROM broadcast_games g USING broadcast_feeds f WHERE f.broadcast_id = g.broadcast_id AND f.id < g.feed_id;
 DELETE FROM broadcast_slots s USING broadcast_feeds f WHERE f.broadcast_id = s.broadcast_id AND f.id < s.feed_id;
 DELETE FROM broadcast_submissions s USING broadcast_feeds f WHERE f.broadcast_id = s.broadcast_id AND f.id < s.feed_id;
