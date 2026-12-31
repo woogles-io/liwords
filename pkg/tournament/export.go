@@ -321,12 +321,14 @@ func exportToTOU(ctx context.Context, t *entity.Tournament, us user.Store, opts 
 	// Get tournament name
 	tournamentName := toASCII(t.Name)
 
+	// Write header line: *MDD.MM.YYYY Tournament Name
+	// This appears once per file. Any later line starting with * is read as a
+	// division name.
+	fmt.Fprintf(&sb, "*M%s %s%s", dateStr, tournamentName, crlf)
+
 	divNames := sortedDivNames(t)
 	for _, dname := range divNames {
 		division := t.Divisions[dname]
-
-		// Write header line: *MDD.MM.YYYY Tournament Name
-		fmt.Fprintf(&sb, "*M%s %s%s", dateStr, tournamentName, crlf)
 
 		// Write division name line
 		fmt.Fprintf(&sb, "*%s%s", toASCII(dname), crlf)
