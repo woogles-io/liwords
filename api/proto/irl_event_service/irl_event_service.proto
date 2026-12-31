@@ -23,6 +23,8 @@ message IRLEvent {
   string primary_source = 10;
   // Who made it, for a handmade event only.
   string creator_username = 11;
+  // What its maker says about it. Not set in lists.
+  string description = 12;
 }
 
 message EventSource {
@@ -60,6 +62,9 @@ message FindEventsResponse {
   repeated Candidate candidates = 1;
   // The sites that couldn't be read, so may have more.
   repeated string unavailable = 2;
+  // How many more events the user can add by hand this week. Unset if there is
+  // no limit for them.
+  optional int32 by_hand_left = 3;
 }
 
 message FindEventByLinkRequest { string link = 1; }
@@ -77,6 +82,8 @@ message CreateEventRequest {
   string lexicon = 6;
   // The keys of the candidates the user was shown, and said are not it.
   repeated string dismissed_keys = 7;
+  // At least a sentence.
+  string description = 8;
 }
 
 message CreateEventResponse {
@@ -93,6 +100,7 @@ message UpdateEventRequest {
   string end_date = 5;
   string location = 6;
   string lexicon = 7;
+  string description = 8;
 }
 message UpdateEventResponse { IRLEvent event = 1; }
 
@@ -148,7 +156,12 @@ message GetEventResponse {
   bool can_edit = 6;
   bool can_match = 7;
   bool can_merge = 8;
+  // Only a handmade event with nothing in it can be deleted.
+  bool can_delete = 9;
 }
+
+message DeleteEventRequest { string event_uuid = 1; }
+message DeleteEventResponse {}
 
 message GameToAttach {
   string game_uuid = 1;
@@ -233,6 +246,7 @@ service IRLEventService {
   rpc PickEvent(PickEventRequest) returns (PickEventResponse);
   rpc CreateEvent(CreateEventRequest) returns (CreateEventResponse);
   rpc UpdateEvent(UpdateEventRequest) returns (UpdateEventResponse);
+  rpc DeleteEvent(DeleteEventRequest) returns (DeleteEventResponse);
   rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
   rpc GetEvent(GetEventRequest) returns (GetEventResponse);
   rpc AttachGames(AttachGamesRequest) returns (AttachGamesResponse);

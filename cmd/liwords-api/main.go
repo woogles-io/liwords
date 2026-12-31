@@ -399,6 +399,7 @@ func main() {
 	broadcastService := broadcasts.NewBroadcastService(stores.UserStore, stores.Queries, cfg, stores.GameDocumentStore, stores.AnnotatedGameStore)
 	broadcastService.SetTournamentStore(stores.TournamentStore)
 	irlEventService := irlevents.NewService(stores.UserStore, stores.Queries, dbPool, sources.NewClient(sources.DefaultSites))
+	broadcastService.SetTournamentEvents(irlEventService)
 	omgwordsService.SetAnnotatedGameDoneHook(broadcastService.HandleAnnotatedGameDone)
 	pairService := pair.NewPairService(cfg, lambdaClient)
 	pushService := push.NewService(pushSender)

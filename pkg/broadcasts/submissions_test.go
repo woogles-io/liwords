@@ -263,7 +263,7 @@ func TestSubmitCloseScoreOfRematch(t *testing.T) {
 	e.game("near", "ann", "Alice Ash", "Bob Bell", 391, 385)
 	e.waits("ann", "near", 2, 1, "similar result at another table")
 	e.game("exact", "ann", "Alice Ash", "Bob Bell", 390, 385)
-	e.exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'exact', id FROM irl_events`)
+	e.exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'exact', id FROM irl_events WHERE slug = 'ev'`)
 	m := e.options("ann", "exact").Broadcasts[0].Matches
 	e.is.Equal(len(m), 2)
 	e.is.Equal(m[0].Round, int32(2)) // its own result first
@@ -326,7 +326,7 @@ func TestSubmissionOptions(t *testing.T) {
 	e := setupSubmissions(t)
 	e.game("g", "ann", "Carol Cole", "Alice Ash", 370, 350)
 	e.is.Equal(len(e.options("ann", "g").Broadcasts), 0) // in no event
-	e.exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'g', id FROM irl_events`)
+	e.exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'g', id FROM irl_events WHERE slug = 'ev'`)
 	o := e.options("ann", "g")
 	e.is.True(o.Finished)
 	e.is.Equal(len(o.Broadcasts), 1)
@@ -335,4 +335,94 @@ func TestSubmissionOptions(t *testing.T) {
 	e.is.Equal(o.Broadcasts[0].Matches[0].TableNumber, int32(1))
 	_, err := e.svc.GetSubmissionOptions(asUser("bo"), connect.NewRequest(&pb.GetSubmissionOptionsRequest{GameUuid: "g"}))
 	e.is.Equal(connect.CodeOf(err), connect.CodePermissionDenied)
+}
+
+// Deleting a broadcast takes everything of its own, but no games: those stay in
+// its event, whether they were claimed or submitted.
+func TestDeleteBroadcast(t *testing.T) {
+	e := setupSubmissions(t)
+	e.game("mine", "ann", "Alice Ash", "Bob Bell", 400, 380)
+	r, err := e.submit("ann", "mine", 1, 2)
+	e.is.NoErr(err)
+	e.is.True(r.Shown)
+	e.game("waiting", "ann", "Carol Cole", "Bob Bell", 1, 2)
+	e.waits("ann", "waiting", 3, 3, reasonNoResult)
+	e.exec(`INSERT INTO broadcast_slots (broadcast_id, slot_name, division) VALUES ($1, 'featured', '')`, e.b.id)
+
+	del := func(who string) error {
+		_, err := e.svc.DeleteBroadcast(asUser(who), connect.NewRequest(&pb.DeleteBroadcastRequest{Slug: "MAIN"}))
+		return err
+	}
+	e.is.Equal(connect.CodeOf(del("ann")), connect.CodePermissionDenied)
+	e.is.NoErr(del("dir"))
+	e.is.Equal(connect.CodeOf(del("dir")), connect.CodeNotFound)
+	for _, table := range []string{"broadcasts", "broadcast_games", "broadcast_slots", "broadcast_feeds", "broadcast_submissions"} {
+		e.is.Equal(e.count(`SELECT COUNT(*) FROM `+table), 0)
+	}
+	e.is.Equal(e.count(documentsOf, "mine"), 1)
+	e.is.Equal(e.count(documentsOf, "waiting"), 1)
+
+	// Another can be made at its address, and nothing cached of the old one is
+	// shown there.
+	old, err := e.svc.version(context.Background(), "main")
+	e.is.True(err != nil)
+	e.exec(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id, event_id)
+		SELECT 'main', 'Main', 'http://x', $1, id FROM irl_events WHERE uuid = $2`, e.b.creatorID, e.b.event)
+	again, err := e.svc.version(context.Background(), "main")
+	e.is.NoErr(err)
+	e.is.True(again.id != e.b.id && again != old)
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_event_games WHERE game_uuid = 'mine' AND round = 1 AND table_number = 2`), 1)
+}
+
+func TestCreateBroadcastNeedsAnEvent(t *testing.T) {
+	e := setupSubmissions(t)
+	create := func(event string) error {
+		_, err := e.svc.CreateBroadcast(asUser("dir"), connect.NewRequest(&pb.CreateBroadcastRequest{
+			BroadcastUrl: "http://localhost", EventUuid: event}))
+		return err
+	}
+	e.is.Equal(connect.CodeOf(create(e.b.event.String())), connect.CodePermissionDenied)
+	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r
+		WHERE u.username = 'dir' AND r.name = 'Broadcast Creator'`)
+	e.is.Equal(connect.CodeOf(create("")), connect.CodeInvalidArgument)
+	e.is.Equal(connect.CodeOf(create("00000000-0000-0000-0000-000000000000")), connect.CodeInvalidArgument)
+	// An event has one broadcast.
+	var has, event string
+	e.is.NoErr(e.pool.QueryRow(context.Background(), `SELECT uuid::text FROM irl_events WHERE slug = 'ev'`).Scan(&has))
+	e.is.Equal(connect.CodeOf(create(has)), connect.CodeAlreadyExists)
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcasts`), 1)
+	e.is.NoErr(e.pool.QueryRow(context.Background(), `INSERT INTO irl_events (slug, name, start_date, end_date)
+		VALUES ('new', 'New', '2026-03-01', '2026-03-01') RETURNING uuid::text`).Scan(&event))
+	e.is.NoErr(create(event))
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcasts b JOIN irl_events v ON v.id = b.event_id
+		JOIN broadcast_directors d ON d.broadcast_id = b.id JOIN users u ON u.id = d.user_id
+		WHERE b.slug = 'new' AND b.name = 'New' AND v.uuid = $1 AND u.username = 'dir'`, event), 1)
+}
+
+// The home page shows only the broadcasts of those who can add outside feeds.
+func TestAnnouncedBroadcasts(t *testing.T) {
+	e := setupSubmissions(t)
+	announced := func() bool {
+		r, err := e.svc.GetAllBroadcasts(context.Background(), connect.NewRequest(&pb.GetAllBroadcastsRequest{}))
+		e.is.NoErr(err)
+		return r.Msg.Broadcasts[0].Announced
+	}
+	e.is.True(!announced())
+	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT $1, id FROM roles WHERE name = 'Broadcast Creator'`, e.b.creatorID)
+	e.is.True(announced())
+}
+
+// Our server reads the feed's address, so a director can't change it.
+func TestChangingTheFeedNeedsPermission(t *testing.T) {
+	e := setupSubmissions(t)
+	update := func(url string) error {
+		_, err := e.svc.UpdateBroadcast(asUser("dir"), connect.NewRequest(&pb.UpdateBroadcastRequest{Slug: "main", Name: "Renamed",
+			BroadcastUrl: url, BroadcastUrlFormat: "tsh_newt_json", PollIntervalSeconds: 60, Active: true}))
+		return err
+	}
+	e.is.NoErr(update(e.b.url))
+	e.is.Equal(connect.CodeOf(update("http://10.0.0.1")), connect.CodePermissionDenied)
+	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r
+		WHERE u.username = 'dir' AND r.name = 'Broadcast Creator'`)
+	e.is.NoErr(update("http://localhost/other"))
 }

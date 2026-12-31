@@ -19,7 +19,6 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
@@ -44,6 +43,17 @@ type TournamentGetter interface {
 
 func (bs *BroadcastService) SetTournamentStore(ts TournamentGetter) {
 	bs.tournaments = ts
+}
+
+// TournamentEvents is the part of the event service broadcasts need.
+type TournamentEvents interface {
+	// EventOfTournament gives the event of an in-person tournament here,
+	// making it for the user if it has none.
+	EventOfTournament(ctx context.Context, tournamentID string, by uint) (uuid.UUID, error)
+}
+
+func (bs *BroadcastService) SetTournamentEvents(e TournamentEvents) {
+	bs.events = e
 }
 
 // tournamentFeed makes the feed of a tournament. prev is the broadcast's
@@ -348,13 +358,6 @@ func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connec
 	if err != nil {
 		return nil, err
 	}
-	allowed, err := rbac.HasPermission(ctx, bs.queries, u.ID, rbac.CanCreateBroadcasts)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	if !allowed {
-		return nil, apiserver.PermissionDenied("not permitted to create broadcasts")
-	}
 	m := req.Msg
 	if m.Lexicon == "" || m.LetterDistribution == "" {
 		return nil, apiserver.InvalidArg("lexicon and letter_distribution are required")
@@ -364,55 +367,32 @@ func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connec
 		return nil, err
 	}
 
-	// "/tournament/bethel" is broadcast at "bethel", or "bethel-2" if another
-	// broadcast is there.
-	base := t.Slug[strings.LastIndex(t.Slug, "/")+1:]
-	if base == "" {
-		base = t.UUID
+	if b, err := bs.broadcastOfTournament(ctx, t.UUID); err != nil {
+		return nil, err
+	} else if b.Slug != "" {
+		return connect.NewResponse(&pb.BroadcastTournamentResponse{Slug: b.Slug}), nil
 	}
-	var made models.CreateBroadcastRow
-	slug := ""
-	for n := 1; slug == ""; n++ {
-		// Also after losing a slug, maybe to the same request sent twice.
+	event, err := bs.events.EventOfTournament(ctx, t.UUID, u.ID)
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
+
+	made, slug, err := bs.addBroadcast(ctx, u, models.CreateBroadcastParams{
+		BroadcastUrl: t.UUID, BroadcastUrlFormat: formatWooglesTournament,
+		PollIntervalSeconds: tournamentPollSeconds,
+		Lexicon:             m.Lexicon, BoardLayout: "CrosswordGame", LetterDistribution: m.LetterDistribution,
+		ChallengeRule: m.ChallengeRule, EventUuid: event,
+	})
+	if connect.CodeOf(err) == connect.CodeAlreadyExists {
+		// It may be this one, if the request was sent twice.
 		if b, err := bs.broadcastOfTournament(ctx, t.UUID); err != nil {
 			return nil, err
 		} else if b.Slug != "" {
 			return connect.NewResponse(&pb.BroadcastTournamentResponse{Slug: b.Slug}), nil
 		}
-		try := base
-		if n > 1 {
-			try = fmt.Sprintf("%s-%d", base, n)
-		}
-		made, err = bs.queries.CreateBroadcast(ctx, models.CreateBroadcastParams{
-			Uuid: uuid.New(), Slug: try, Name: t.Name,
-			BroadcastUrl: t.UUID, BroadcastUrlFormat: formatWooglesTournament,
-			PollIntervalSeconds: tournamentPollSeconds,
-			Lexicon:             m.Lexicon, BoardLayout: "CrosswordGame", LetterDistribution: m.LetterDistribution,
-			ChallengeRule: m.ChallengeRule, CreatorID: int32(u.ID),
-		})
-		if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.Code == "23505" && n < 20 {
-			continue
-		}
-		if err != nil {
-			return nil, apiserver.InternalErr(err)
-		}
-		slug = try
 	}
-
-	directors := []uint{u.ID}
-	for _, id := range fullDirectors(t) {
-		d, err := bs.userStore.GetByUUID(ctx, id)
-		if err != nil {
-			log.Err(err).Str("user", id).Msg("broadcast-tournament-director")
-			continue
-		}
-		directors = append(directors, d.ID)
-	}
-	for _, id := range directors {
-		if err := bs.queries.AddBroadcastDirector(ctx, models.AddBroadcastDirectorParams{
-			BroadcastID: made.ID, UserID: int32(id)}); err != nil {
-			log.Err(err).Msg("add-broadcast-director-failed")
-		}
+	if err != nil {
+		return nil, err
 	}
 	// So that its page has the pairings when they get there. If this fails, the
 	// poller does it.

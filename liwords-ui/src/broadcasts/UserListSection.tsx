@@ -6,6 +6,8 @@ type Props = {
   title: string;
   hint?: string;
   usernames: string[];
+  // Those that can't be removed here.
+  fixed?: string[];
   onAdd: (username: string) => void;
   onRemove: (username: string) => void;
   adding?: boolean;
@@ -29,6 +31,7 @@ export const UserListSection: React.FC<Props> = ({
   title,
   hint,
   usernames,
+  fixed = [],
   onAdd,
   onRemove,
   adding = false,
@@ -55,7 +58,9 @@ export const UserListSection: React.FC<Props> = ({
       ) : (
         <div className="user-list-tags">
           {usernames.map((u) =>
-            confirmRemove ? (
+            fixed.includes(u) ? (
+              <Tag key={u}>{u}</Tag>
+            ) : confirmRemove ? (
               <Popconfirm
                 key={u}
                 title={confirmRemove(u)}

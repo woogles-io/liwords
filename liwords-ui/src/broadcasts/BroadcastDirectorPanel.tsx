@@ -21,6 +21,7 @@ import { flashError } from "../utils/hooks/connect";
 import { StreamSlotsPanel } from "./StreamSlotsPanel";
 import { BroadcastSlotsSection } from "./BroadcastSlotsSection";
 import { SubmissionsSection } from "./SubmissionsSection";
+import { DeleteBroadcast } from "./DeleteBroadcast";
 import { UserListSection } from "./UserListSection";
 import { useLoginStateStoreContext } from "../store/store";
 
@@ -28,6 +29,8 @@ type Props = {
   broadcast: Broadcast;
   annotatorUsernames: string[];
   directorUsernames: string[];
+  // Those of them who direct its tournament here, so always direct it.
+  tournamentDirectorUsernames: string[];
   divisions?: string[];
   activeDivision?: string;
   activeRound?: number;
@@ -68,6 +71,7 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
   broadcast,
   annotatorUsernames,
   directorUsernames,
+  tournamentDirectorUsernames,
   divisions = [],
   activeDivision = "",
   activeRound = 1,
@@ -200,8 +204,14 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
           />
           <UserListSection
             title="Directors"
-            hint="Directors manage slots, annotators and this panel."
+            hint={
+              "Directors manage slots, annotators and this panel." +
+              (tournamentDirectorUsernames.length > 0
+                ? " Those of its tournament are always included."
+                : "")
+            }
             usernames={directorUsernames}
+            fixed={tournamentDirectorUsernames}
             adding={addDirectorMutation.isPending}
             emptyText="No directors yet."
             confirmRemove={(u) => `Remove ${u} as director?`}
@@ -231,14 +241,21 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
       style={{ marginTop: 24 }}
       styles={{ header: { paddingBlock: 10 } }}
       extra={
-        <Button
-          icon={<ReloadOutlined />}
-          size="small"
-          loading={pollMutation.isPending}
-          onClick={() => pollMutation.mutate({ slug: broadcast.slug })}
-        >
-          Force poll
-        </Button>
+        <Space>
+          <Button
+            icon={<ReloadOutlined />}
+            size="small"
+            loading={pollMutation.isPending}
+            onClick={() => pollMutation.mutate({ slug: broadcast.slug })}
+          >
+            Force poll
+          </Button>
+          <DeleteBroadcast
+            slug={broadcast.slug}
+            name={broadcast.name}
+            slotNames={slots.map((s) => s.slotName)}
+          />
+        </Space>
       }
     >
       <FeedStatus

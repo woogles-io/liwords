@@ -37,8 +37,10 @@ type IRLEvent struct {
 	PrimarySource string `protobuf:"bytes,10,opt,name=primary_source,json=primarySource,proto3" json:"primary_source,omitempty"`
 	// Who made it, for a handmade event only.
 	CreatorUsername string `protobuf:"bytes,11,opt,name=creator_username,json=creatorUsername,proto3" json:"creator_username,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// What its maker says about it. Not set in lists.
+	Description   string `protobuf:"bytes,12,opt,name=description,proto3" json:"description,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *IRLEvent) Reset() {
@@ -144,6 +146,13 @@ func (x *IRLEvent) GetPrimarySource() string {
 func (x *IRLEvent) GetCreatorUsername() string {
 	if x != nil {
 		return x.CreatorUsername
+	}
+	return ""
+}
+
+func (x *IRLEvent) GetDescription() string {
+	if x != nil {
+		return x.Description
 	}
 	return ""
 }
@@ -394,7 +403,10 @@ type FindEventsResponse struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Candidates []*Candidate           `protobuf:"bytes,1,rep,name=candidates,proto3" json:"candidates,omitempty"`
 	// The sites that couldn't be read, so may have more.
-	Unavailable   []string `protobuf:"bytes,2,rep,name=unavailable,proto3" json:"unavailable,omitempty"`
+	Unavailable []string `protobuf:"bytes,2,rep,name=unavailable,proto3" json:"unavailable,omitempty"`
+	// How many more events the user can add by hand this week. Unset if there is
+	// no limit for them.
+	ByHandLeft    *int32 `protobuf:"varint,3,opt,name=by_hand_left,json=byHandLeft,proto3,oneof" json:"by_hand_left,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -441,6 +453,13 @@ func (x *FindEventsResponse) GetUnavailable() []string {
 		return x.Unavailable
 	}
 	return nil
+}
+
+func (x *FindEventsResponse) GetByHandLeft() int32 {
+	if x != nil && x.ByHandLeft != nil {
+		return *x.ByHandLeft
+	}
+	return 0
 }
 
 type FindEventByLinkRequest struct {
@@ -629,6 +648,8 @@ type CreateEventRequest struct {
 	Lexicon   string                 `protobuf:"bytes,6,opt,name=lexicon,proto3" json:"lexicon,omitempty"`
 	// The keys of the candidates the user was shown, and said are not it.
 	DismissedKeys []string `protobuf:"bytes,7,rep,name=dismissed_keys,json=dismissedKeys,proto3" json:"dismissed_keys,omitempty"`
+	// At least a sentence.
+	Description   string `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -712,6 +733,13 @@ func (x *CreateEventRequest) GetDismissedKeys() []string {
 	return nil
 }
 
+func (x *CreateEventRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
 type CreateEventResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unset if there were candidates the user hasn't dismissed.
@@ -774,6 +802,7 @@ type UpdateEventRequest struct {
 	EndDate       string                 `protobuf:"bytes,5,opt,name=end_date,json=endDate,proto3" json:"end_date,omitempty"`
 	Location      string                 `protobuf:"bytes,6,opt,name=location,proto3" json:"location,omitempty"`
 	Lexicon       string                 `protobuf:"bytes,7,opt,name=lexicon,proto3" json:"lexicon,omitempty"`
+	Description   string                 `protobuf:"bytes,8,opt,name=description,proto3" json:"description,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -853,6 +882,13 @@ func (x *UpdateEventRequest) GetLocation() string {
 func (x *UpdateEventRequest) GetLexicon() string {
 	if x != nil {
 		return x.Lexicon
+	}
+	return ""
+}
+
+func (x *UpdateEventRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
 	}
 	return ""
 }
@@ -1337,9 +1373,11 @@ type GetEventResponse struct {
 	Collections []*EventCollection     `protobuf:"bytes,5,rep,name=collections,proto3" json:"collections,omitempty"`
 	// Whether the user asking can edit its details, match it to another site's
 	// tournament, and merge it.
-	CanEdit       bool `protobuf:"varint,6,opt,name=can_edit,json=canEdit,proto3" json:"can_edit,omitempty"`
-	CanMatch      bool `protobuf:"varint,7,opt,name=can_match,json=canMatch,proto3" json:"can_match,omitempty"`
-	CanMerge      bool `protobuf:"varint,8,opt,name=can_merge,json=canMerge,proto3" json:"can_merge,omitempty"`
+	CanEdit  bool `protobuf:"varint,6,opt,name=can_edit,json=canEdit,proto3" json:"can_edit,omitempty"`
+	CanMatch bool `protobuf:"varint,7,opt,name=can_match,json=canMatch,proto3" json:"can_match,omitempty"`
+	CanMerge bool `protobuf:"varint,8,opt,name=can_merge,json=canMerge,proto3" json:"can_merge,omitempty"`
+	// Only a handmade event with nothing in it can be deleted.
+	CanDelete     bool `protobuf:"varint,9,opt,name=can_delete,json=canDelete,proto3" json:"can_delete,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1430,6 +1468,93 @@ func (x *GetEventResponse) GetCanMerge() bool {
 	return false
 }
 
+func (x *GetEventResponse) GetCanDelete() bool {
+	if x != nil {
+		return x.CanDelete
+	}
+	return false
+}
+
+type DeleteEventRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventUuid     string                 `protobuf:"bytes,1,opt,name=event_uuid,json=eventUuid,proto3" json:"event_uuid,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteEventRequest) Reset() {
+	*x = DeleteEventRequest{}
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteEventRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteEventRequest) ProtoMessage() {}
+
+func (x *DeleteEventRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteEventRequest.ProtoReflect.Descriptor instead.
+func (*DeleteEventRequest) Descriptor() ([]byte, []int) {
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *DeleteEventRequest) GetEventUuid() string {
+	if x != nil {
+		return x.EventUuid
+	}
+	return ""
+}
+
+type DeleteEventResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteEventResponse) Reset() {
+	*x = DeleteEventResponse{}
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteEventResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteEventResponse) ProtoMessage() {}
+
+func (x *DeleteEventResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteEventResponse.ProtoReflect.Descriptor instead.
+func (*DeleteEventResponse) Descriptor() ([]byte, []int) {
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{21}
+}
+
 type GameToAttach struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	GameUuid      string                 `protobuf:"bytes,1,opt,name=game_uuid,json=gameUuid,proto3" json:"game_uuid,omitempty"`
@@ -1442,7 +1567,7 @@ type GameToAttach struct {
 
 func (x *GameToAttach) Reset() {
 	*x = GameToAttach{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[20]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1454,7 +1579,7 @@ func (x *GameToAttach) String() string {
 func (*GameToAttach) ProtoMessage() {}
 
 func (x *GameToAttach) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[20]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1467,7 +1592,7 @@ func (x *GameToAttach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GameToAttach.ProtoReflect.Descriptor instead.
 func (*GameToAttach) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{20}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GameToAttach) GetGameUuid() string {
@@ -1509,7 +1634,7 @@ type AttachGamesRequest struct {
 
 func (x *AttachGamesRequest) Reset() {
 	*x = AttachGamesRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[21]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1521,7 +1646,7 @@ func (x *AttachGamesRequest) String() string {
 func (*AttachGamesRequest) ProtoMessage() {}
 
 func (x *AttachGamesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[21]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1534,7 +1659,7 @@ func (x *AttachGamesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachGamesRequest.ProtoReflect.Descriptor instead.
 func (*AttachGamesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{21}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AttachGamesRequest) GetEventUuid() string {
@@ -1559,7 +1684,7 @@ type AttachGamesResponse struct {
 
 func (x *AttachGamesResponse) Reset() {
 	*x = AttachGamesResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[22]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1571,7 +1696,7 @@ func (x *AttachGamesResponse) String() string {
 func (*AttachGamesResponse) ProtoMessage() {}
 
 func (x *AttachGamesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[22]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1584,7 +1709,7 @@ func (x *AttachGamesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachGamesResponse.ProtoReflect.Descriptor instead.
 func (*AttachGamesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{22}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{24}
 }
 
 type DetachGameRequest struct {
@@ -1596,7 +1721,7 @@ type DetachGameRequest struct {
 
 func (x *DetachGameRequest) Reset() {
 	*x = DetachGameRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[23]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1608,7 +1733,7 @@ func (x *DetachGameRequest) String() string {
 func (*DetachGameRequest) ProtoMessage() {}
 
 func (x *DetachGameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[23]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1621,7 +1746,7 @@ func (x *DetachGameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachGameRequest.ProtoReflect.Descriptor instead.
 func (*DetachGameRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{23}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *DetachGameRequest) GetGameUuid() string {
@@ -1639,7 +1764,7 @@ type DetachGameResponse struct {
 
 func (x *DetachGameResponse) Reset() {
 	*x = DetachGameResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[24]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1651,7 +1776,7 @@ func (x *DetachGameResponse) String() string {
 func (*DetachGameResponse) ProtoMessage() {}
 
 func (x *DetachGameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[24]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1664,7 +1789,7 @@ func (x *DetachGameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachGameResponse.ProtoReflect.Descriptor instead.
 func (*DetachGameResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{24}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{26}
 }
 
 // The event of a game, a collection or a broadcast; set just one.
@@ -1679,7 +1804,7 @@ type GetEventOfRequest struct {
 
 func (x *GetEventOfRequest) Reset() {
 	*x = GetEventOfRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[25]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +1816,7 @@ func (x *GetEventOfRequest) String() string {
 func (*GetEventOfRequest) ProtoMessage() {}
 
 func (x *GetEventOfRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[25]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +1829,7 @@ func (x *GetEventOfRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventOfRequest.ProtoReflect.Descriptor instead.
 func (*GetEventOfRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{25}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetEventOfRequest) GetGameUuid() string {
@@ -1744,7 +1869,7 @@ type GetEventOfResponse struct {
 
 func (x *GetEventOfResponse) Reset() {
 	*x = GetEventOfResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[26]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1881,7 @@ func (x *GetEventOfResponse) String() string {
 func (*GetEventOfResponse) ProtoMessage() {}
 
 func (x *GetEventOfResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[26]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1894,7 @@ func (x *GetEventOfResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEventOfResponse.ProtoReflect.Descriptor instead.
 func (*GetEventOfResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{26}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetEventOfResponse) GetEventUuid() string {
@@ -1824,7 +1949,7 @@ type GetOwnCollectionGamesRequest struct {
 
 func (x *GetOwnCollectionGamesRequest) Reset() {
 	*x = GetOwnCollectionGamesRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[27]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1836,7 +1961,7 @@ func (x *GetOwnCollectionGamesRequest) String() string {
 func (*GetOwnCollectionGamesRequest) ProtoMessage() {}
 
 func (x *GetOwnCollectionGamesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[27]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1849,7 +1974,7 @@ func (x *GetOwnCollectionGamesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOwnCollectionGamesRequest.ProtoReflect.Descriptor instead.
 func (*GetOwnCollectionGamesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{27}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetOwnCollectionGamesRequest) GetCollectionUuid() string {
@@ -1868,7 +1993,7 @@ type GetOwnCollectionGamesResponse struct {
 
 func (x *GetOwnCollectionGamesResponse) Reset() {
 	*x = GetOwnCollectionGamesResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[28]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1880,7 +2005,7 @@ func (x *GetOwnCollectionGamesResponse) String() string {
 func (*GetOwnCollectionGamesResponse) ProtoMessage() {}
 
 func (x *GetOwnCollectionGamesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[28]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1893,7 +2018,7 @@ func (x *GetOwnCollectionGamesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOwnCollectionGamesResponse.ProtoReflect.Descriptor instead.
 func (*GetOwnCollectionGamesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{28}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GetOwnCollectionGamesResponse) GetGames() []*OwnCollectionGame {
@@ -1923,7 +2048,7 @@ type OwnCollectionGame struct {
 
 func (x *OwnCollectionGame) Reset() {
 	*x = OwnCollectionGame{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[29]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1935,7 +2060,7 @@ func (x *OwnCollectionGame) String() string {
 func (*OwnCollectionGame) ProtoMessage() {}
 
 func (x *OwnCollectionGame) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[29]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1948,7 +2073,7 @@ func (x *OwnCollectionGame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OwnCollectionGame.ProtoReflect.Descriptor instead.
 func (*OwnCollectionGame) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{29}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *OwnCollectionGame) GetGameUuid() string {
@@ -2031,7 +2156,7 @@ type LinkCollectionRequest struct {
 
 func (x *LinkCollectionRequest) Reset() {
 	*x = LinkCollectionRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[30]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2043,7 +2168,7 @@ func (x *LinkCollectionRequest) String() string {
 func (*LinkCollectionRequest) ProtoMessage() {}
 
 func (x *LinkCollectionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[30]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2056,7 +2181,7 @@ func (x *LinkCollectionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkCollectionRequest.ProtoReflect.Descriptor instead.
 func (*LinkCollectionRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{30}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *LinkCollectionRequest) GetCollectionUuid() string {
@@ -2081,7 +2206,7 @@ type LinkCollectionResponse struct {
 
 func (x *LinkCollectionResponse) Reset() {
 	*x = LinkCollectionResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[31]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2093,7 +2218,7 @@ func (x *LinkCollectionResponse) String() string {
 func (*LinkCollectionResponse) ProtoMessage() {}
 
 func (x *LinkCollectionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[31]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2106,7 +2231,7 @@ func (x *LinkCollectionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkCollectionResponse.ProtoReflect.Descriptor instead.
 func (*LinkCollectionResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{31}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{33}
 }
 
 type LinkBroadcastRequest struct {
@@ -2119,7 +2244,7 @@ type LinkBroadcastRequest struct {
 
 func (x *LinkBroadcastRequest) Reset() {
 	*x = LinkBroadcastRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[32]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2131,7 +2256,7 @@ func (x *LinkBroadcastRequest) String() string {
 func (*LinkBroadcastRequest) ProtoMessage() {}
 
 func (x *LinkBroadcastRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[32]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2144,7 +2269,7 @@ func (x *LinkBroadcastRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkBroadcastRequest.ProtoReflect.Descriptor instead.
 func (*LinkBroadcastRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{32}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *LinkBroadcastRequest) GetBroadcastSlug() string {
@@ -2169,7 +2294,7 @@ type LinkBroadcastResponse struct {
 
 func (x *LinkBroadcastResponse) Reset() {
 	*x = LinkBroadcastResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[33]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2181,7 +2306,7 @@ func (x *LinkBroadcastResponse) String() string {
 func (*LinkBroadcastResponse) ProtoMessage() {}
 
 func (x *LinkBroadcastResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[33]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2194,7 +2319,7 @@ func (x *LinkBroadcastResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkBroadcastResponse.ProtoReflect.Descriptor instead.
 func (*LinkBroadcastResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{33}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{35}
 }
 
 // Says that an event is a tournament found on another site. If that has an
@@ -2209,7 +2334,7 @@ type MatchEventRequest struct {
 
 func (x *MatchEventRequest) Reset() {
 	*x = MatchEventRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[34]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2221,7 +2346,7 @@ func (x *MatchEventRequest) String() string {
 func (*MatchEventRequest) ProtoMessage() {}
 
 func (x *MatchEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[34]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2234,7 +2359,7 @@ func (x *MatchEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchEventRequest.ProtoReflect.Descriptor instead.
 func (*MatchEventRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{34}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *MatchEventRequest) GetEventUuid() string {
@@ -2260,7 +2385,7 @@ type MatchEventResponse struct {
 
 func (x *MatchEventResponse) Reset() {
 	*x = MatchEventResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[35]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2272,7 +2397,7 @@ func (x *MatchEventResponse) String() string {
 func (*MatchEventResponse) ProtoMessage() {}
 
 func (x *MatchEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[35]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2285,7 +2410,7 @@ func (x *MatchEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MatchEventResponse.ProtoReflect.Descriptor instead.
 func (*MatchEventResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{35}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *MatchEventResponse) GetEvent() *IRLEvent {
@@ -2305,7 +2430,7 @@ type MergeEventsRequest struct {
 
 func (x *MergeEventsRequest) Reset() {
 	*x = MergeEventsRequest{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[36]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2317,7 +2442,7 @@ func (x *MergeEventsRequest) String() string {
 func (*MergeEventsRequest) ProtoMessage() {}
 
 func (x *MergeEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[36]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2330,7 +2455,7 @@ func (x *MergeEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergeEventsRequest.ProtoReflect.Descriptor instead.
 func (*MergeEventsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{36}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *MergeEventsRequest) GetFromUuid() string {
@@ -2356,7 +2481,7 @@ type MergeEventsResponse struct {
 
 func (x *MergeEventsResponse) Reset() {
 	*x = MergeEventsResponse{}
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[37]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2368,7 +2493,7 @@ func (x *MergeEventsResponse) String() string {
 func (*MergeEventsResponse) ProtoMessage() {}
 
 func (x *MergeEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[37]
+	mi := &file_proto_irl_event_service_irl_event_service_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2381,7 +2506,7 @@ func (x *MergeEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergeEventsResponse.ProtoReflect.Descriptor instead.
 func (*MergeEventsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{37}
+	return file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *MergeEventsResponse) GetEvent() *IRLEvent {
@@ -2395,7 +2520,7 @@ var File_proto_irl_event_service_irl_event_service_proto protoreflect.FileDescri
 
 const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\n" +
-	"/proto/irl_event_service/irl_event_service.proto\x12\x11irl_event_service\"\xbb\x02\n" +
+	"/proto/irl_event_service/irl_event_service.proto\x12\x11irl_event_service\"\xdd\x02\n" +
 	"\bIRLEvent\x12\x12\n" +
 	"\x04uuid\x18\x01 \x01(\tR\x04uuid\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -2410,7 +2535,8 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"game_count\x18\t \x01(\x05R\tgameCount\x12%\n" +
 	"\x0eprimary_source\x18\n" +
 	" \x01(\tR\rprimarySource\x12)\n" +
-	"\x10creator_username\x18\v \x01(\tR\x0fcreatorUsername\"Q\n" +
+	"\x10creator_username\x18\v \x01(\tR\x0fcreatorUsername\x12 \n" +
+	"\vdescription\x18\f \x01(\tR\vdescription\"Q\n" +
 	"\vEventSource\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x10\n" +
 	"\x03url\x18\x02 \x01(\tR\x03url\x12\x18\n" +
@@ -2433,12 +2559,15 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"event_slug\x18\v \x01(\tR\teventSlug\";\n" +
 	"\x11FindEventsRequest\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"t\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xac\x01\n" +
 	"\x12FindEventsResponse\x12<\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\v2\x1c.irl_event_service.CandidateR\n" +
 	"candidates\x12 \n" +
-	"\vunavailable\x18\x02 \x03(\tR\vunavailable\",\n" +
+	"\vunavailable\x18\x02 \x03(\tR\vunavailable\x12%\n" +
+	"\fby_hand_left\x18\x03 \x01(\x05H\x00R\n" +
+	"byHandLeft\x88\x01\x01B\x0f\n" +
+	"\r_by_hand_left\",\n" +
 	"\x16FindEventByLinkRequest\x12\x12\n" +
 	"\x04link\x18\x01 \x01(\tR\x04link\"U\n" +
 	"\x17FindEventByLinkResponse\x12:\n" +
@@ -2446,7 +2575,7 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\x10PickEventRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\"F\n" +
 	"\x11PickEventResponse\x121\n" +
-	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\"\xd3\x01\n" +
+	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\"\xf5\x01\n" +
 	"\x12CreateEventRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1d\n" +
@@ -2455,10 +2584,11 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\bend_date\x18\x04 \x01(\tR\aendDate\x12\x1a\n" +
 	"\blocation\x18\x05 \x01(\tR\blocation\x12\x18\n" +
 	"\alexicon\x18\x06 \x01(\tR\alexicon\x12%\n" +
-	"\x0edismissed_keys\x18\a \x03(\tR\rdismissedKeys\"\x88\x01\n" +
+	"\x0edismissed_keys\x18\a \x03(\tR\rdismissedKeys\x12 \n" +
+	"\vdescription\x18\b \x01(\tR\vdescription\"\x88\x01\n" +
 	"\x13CreateEventResponse\x121\n" +
 	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\x12>\n" +
-	"\vundismissed\x18\x02 \x03(\v2\x1c.irl_event_service.CandidateR\vundismissed\"\xcb\x01\n" +
+	"\vundismissed\x18\x02 \x03(\v2\x1c.irl_event_service.CandidateR\vundismissed\"\xed\x01\n" +
 	"\x12UpdateEventRequest\x12\x1d\n" +
 	"\n" +
 	"event_uuid\x18\x01 \x01(\tR\teventUuid\x12\x12\n" +
@@ -2468,7 +2598,8 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"start_date\x18\x04 \x01(\tR\tstartDate\x12\x19\n" +
 	"\bend_date\x18\x05 \x01(\tR\aendDate\x12\x1a\n" +
 	"\blocation\x18\x06 \x01(\tR\blocation\x12\x18\n" +
-	"\alexicon\x18\a \x01(\tR\alexicon\"H\n" +
+	"\alexicon\x18\a \x01(\tR\alexicon\x12 \n" +
+	"\vdescription\x18\b \x01(\tR\vdescription\"H\n" +
 	"\x13UpdateEventResponse\x121\n" +
 	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\"\x91\x01\n" +
 	"\x11ListEventsRequest\x12\x12\n" +
@@ -2504,7 +2635,7 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12)\n" +
 	"\x10creator_username\x18\x03 \x01(\tR\x0fcreatorUsername\"%\n" +
 	"\x0fGetEventRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x91\x03\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xb0\x03\n" +
 	"\x10GetEventResponse\x121\n" +
 	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\x128\n" +
 	"\asources\x18\x02 \x03(\v2\x1e.irl_event_service.EventSourceR\asources\x122\n" +
@@ -2515,7 +2646,13 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\vcollections\x18\x05 \x03(\v2\".irl_event_service.EventCollectionR\vcollections\x12\x19\n" +
 	"\bcan_edit\x18\x06 \x01(\bR\acanEdit\x12\x1b\n" +
 	"\tcan_match\x18\a \x01(\bR\bcanMatch\x12\x1b\n" +
-	"\tcan_merge\x18\b \x01(\bR\bcanMerge\"\x80\x01\n" +
+	"\tcan_merge\x18\b \x01(\bR\bcanMerge\x12\x1d\n" +
+	"\n" +
+	"can_delete\x18\t \x01(\bR\tcanDelete\"3\n" +
+	"\x12DeleteEventRequest\x12\x1d\n" +
+	"\n" +
+	"event_uuid\x18\x01 \x01(\tR\teventUuid\"\x15\n" +
+	"\x13DeleteEventResponse\"\x80\x01\n" +
 	"\fGameToAttach\x12\x1b\n" +
 	"\tgame_uuid\x18\x01 \x01(\tR\bgameUuid\x12\x1a\n" +
 	"\bdivision\x18\x02 \x01(\tR\bdivision\x12\x14\n" +
@@ -2579,14 +2716,15 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\tfrom_uuid\x18\x01 \x01(\tR\bfromUuid\x12\x1b\n" +
 	"\tinto_uuid\x18\x02 \x01(\tR\bintoUuid\"H\n" +
 	"\x13MergeEventsResponse\x121\n" +
-	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event2\xae\v\n" +
+	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event2\x8c\f\n" +
 	"\x0fIRLEventService\x12Y\n" +
 	"\n" +
 	"FindEvents\x12$.irl_event_service.FindEventsRequest\x1a%.irl_event_service.FindEventsResponse\x12h\n" +
 	"\x0fFindEventByLink\x12).irl_event_service.FindEventByLinkRequest\x1a*.irl_event_service.FindEventByLinkResponse\x12V\n" +
 	"\tPickEvent\x12#.irl_event_service.PickEventRequest\x1a$.irl_event_service.PickEventResponse\x12\\\n" +
 	"\vCreateEvent\x12%.irl_event_service.CreateEventRequest\x1a&.irl_event_service.CreateEventResponse\x12\\\n" +
-	"\vUpdateEvent\x12%.irl_event_service.UpdateEventRequest\x1a&.irl_event_service.UpdateEventResponse\x12Y\n" +
+	"\vUpdateEvent\x12%.irl_event_service.UpdateEventRequest\x1a&.irl_event_service.UpdateEventResponse\x12\\\n" +
+	"\vDeleteEvent\x12%.irl_event_service.DeleteEventRequest\x1a&.irl_event_service.DeleteEventResponse\x12Y\n" +
 	"\n" +
 	"ListEvents\x12$.irl_event_service.ListEventsRequest\x1a%.irl_event_service.ListEventsResponse\x12S\n" +
 	"\bGetEvent\x12\".irl_event_service.GetEventRequest\x1a#.irl_event_service.GetEventResponse\x12\\\n" +
@@ -2615,7 +2753,7 @@ func file_proto_irl_event_service_irl_event_service_proto_rawDescGZIP() []byte {
 	return file_proto_irl_event_service_irl_event_service_proto_rawDescData
 }
 
-var file_proto_irl_event_service_irl_event_service_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_proto_irl_event_service_irl_event_service_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_proto_irl_event_service_irl_event_service_proto_goTypes = []any{
 	(*IRLEvent)(nil),                      // 0: irl_event_service.IRLEvent
 	(*EventSource)(nil),                   // 1: irl_event_service.EventSource
@@ -2637,24 +2775,26 @@ var file_proto_irl_event_service_irl_event_service_proto_goTypes = []any{
 	(*EventCollection)(nil),               // 17: irl_event_service.EventCollection
 	(*GetEventRequest)(nil),               // 18: irl_event_service.GetEventRequest
 	(*GetEventResponse)(nil),              // 19: irl_event_service.GetEventResponse
-	(*GameToAttach)(nil),                  // 20: irl_event_service.GameToAttach
-	(*AttachGamesRequest)(nil),            // 21: irl_event_service.AttachGamesRequest
-	(*AttachGamesResponse)(nil),           // 22: irl_event_service.AttachGamesResponse
-	(*DetachGameRequest)(nil),             // 23: irl_event_service.DetachGameRequest
-	(*DetachGameResponse)(nil),            // 24: irl_event_service.DetachGameResponse
-	(*GetEventOfRequest)(nil),             // 25: irl_event_service.GetEventOfRequest
-	(*GetEventOfResponse)(nil),            // 26: irl_event_service.GetEventOfResponse
-	(*GetOwnCollectionGamesRequest)(nil),  // 27: irl_event_service.GetOwnCollectionGamesRequest
-	(*GetOwnCollectionGamesResponse)(nil), // 28: irl_event_service.GetOwnCollectionGamesResponse
-	(*OwnCollectionGame)(nil),             // 29: irl_event_service.OwnCollectionGame
-	(*LinkCollectionRequest)(nil),         // 30: irl_event_service.LinkCollectionRequest
-	(*LinkCollectionResponse)(nil),        // 31: irl_event_service.LinkCollectionResponse
-	(*LinkBroadcastRequest)(nil),          // 32: irl_event_service.LinkBroadcastRequest
-	(*LinkBroadcastResponse)(nil),         // 33: irl_event_service.LinkBroadcastResponse
-	(*MatchEventRequest)(nil),             // 34: irl_event_service.MatchEventRequest
-	(*MatchEventResponse)(nil),            // 35: irl_event_service.MatchEventResponse
-	(*MergeEventsRequest)(nil),            // 36: irl_event_service.MergeEventsRequest
-	(*MergeEventsResponse)(nil),           // 37: irl_event_service.MergeEventsResponse
+	(*DeleteEventRequest)(nil),            // 20: irl_event_service.DeleteEventRequest
+	(*DeleteEventResponse)(nil),           // 21: irl_event_service.DeleteEventResponse
+	(*GameToAttach)(nil),                  // 22: irl_event_service.GameToAttach
+	(*AttachGamesRequest)(nil),            // 23: irl_event_service.AttachGamesRequest
+	(*AttachGamesResponse)(nil),           // 24: irl_event_service.AttachGamesResponse
+	(*DetachGameRequest)(nil),             // 25: irl_event_service.DetachGameRequest
+	(*DetachGameResponse)(nil),            // 26: irl_event_service.DetachGameResponse
+	(*GetEventOfRequest)(nil),             // 27: irl_event_service.GetEventOfRequest
+	(*GetEventOfResponse)(nil),            // 28: irl_event_service.GetEventOfResponse
+	(*GetOwnCollectionGamesRequest)(nil),  // 29: irl_event_service.GetOwnCollectionGamesRequest
+	(*GetOwnCollectionGamesResponse)(nil), // 30: irl_event_service.GetOwnCollectionGamesResponse
+	(*OwnCollectionGame)(nil),             // 31: irl_event_service.OwnCollectionGame
+	(*LinkCollectionRequest)(nil),         // 32: irl_event_service.LinkCollectionRequest
+	(*LinkCollectionResponse)(nil),        // 33: irl_event_service.LinkCollectionResponse
+	(*LinkBroadcastRequest)(nil),          // 34: irl_event_service.LinkBroadcastRequest
+	(*LinkBroadcastResponse)(nil),         // 35: irl_event_service.LinkBroadcastResponse
+	(*MatchEventRequest)(nil),             // 36: irl_event_service.MatchEventRequest
+	(*MatchEventResponse)(nil),            // 37: irl_event_service.MatchEventResponse
+	(*MergeEventsRequest)(nil),            // 38: irl_event_service.MergeEventsRequest
+	(*MergeEventsResponse)(nil),           // 39: irl_event_service.MergeEventsResponse
 }
 var file_proto_irl_event_service_irl_event_service_proto_depIdxs = []int32{
 	2,  // 0: irl_event_service.FindEventsResponse.candidates:type_name -> irl_event_service.Candidate
@@ -2669,8 +2809,8 @@ var file_proto_irl_event_service_irl_event_service_proto_depIdxs = []int32{
 	15, // 9: irl_event_service.GetEventResponse.games:type_name -> irl_event_service.EventGame
 	16, // 10: irl_event_service.GetEventResponse.broadcasts:type_name -> irl_event_service.EventBroadcast
 	17, // 11: irl_event_service.GetEventResponse.collections:type_name -> irl_event_service.EventCollection
-	20, // 12: irl_event_service.AttachGamesRequest.games:type_name -> irl_event_service.GameToAttach
-	29, // 13: irl_event_service.GetOwnCollectionGamesResponse.games:type_name -> irl_event_service.OwnCollectionGame
+	22, // 12: irl_event_service.AttachGamesRequest.games:type_name -> irl_event_service.GameToAttach
+	31, // 13: irl_event_service.GetOwnCollectionGamesResponse.games:type_name -> irl_event_service.OwnCollectionGame
 	0,  // 14: irl_event_service.MatchEventResponse.event:type_name -> irl_event_service.IRLEvent
 	0,  // 15: irl_event_service.MergeEventsResponse.event:type_name -> irl_event_service.IRLEvent
 	3,  // 16: irl_event_service.IRLEventService.FindEvents:input_type -> irl_event_service.FindEventsRequest
@@ -2678,33 +2818,35 @@ var file_proto_irl_event_service_irl_event_service_proto_depIdxs = []int32{
 	7,  // 18: irl_event_service.IRLEventService.PickEvent:input_type -> irl_event_service.PickEventRequest
 	9,  // 19: irl_event_service.IRLEventService.CreateEvent:input_type -> irl_event_service.CreateEventRequest
 	11, // 20: irl_event_service.IRLEventService.UpdateEvent:input_type -> irl_event_service.UpdateEventRequest
-	13, // 21: irl_event_service.IRLEventService.ListEvents:input_type -> irl_event_service.ListEventsRequest
-	18, // 22: irl_event_service.IRLEventService.GetEvent:input_type -> irl_event_service.GetEventRequest
-	21, // 23: irl_event_service.IRLEventService.AttachGames:input_type -> irl_event_service.AttachGamesRequest
-	23, // 24: irl_event_service.IRLEventService.DetachGame:input_type -> irl_event_service.DetachGameRequest
-	25, // 25: irl_event_service.IRLEventService.GetEventOf:input_type -> irl_event_service.GetEventOfRequest
-	27, // 26: irl_event_service.IRLEventService.GetOwnCollectionGames:input_type -> irl_event_service.GetOwnCollectionGamesRequest
-	30, // 27: irl_event_service.IRLEventService.LinkCollection:input_type -> irl_event_service.LinkCollectionRequest
-	32, // 28: irl_event_service.IRLEventService.LinkBroadcast:input_type -> irl_event_service.LinkBroadcastRequest
-	34, // 29: irl_event_service.IRLEventService.MatchEvent:input_type -> irl_event_service.MatchEventRequest
-	36, // 30: irl_event_service.IRLEventService.MergeEvents:input_type -> irl_event_service.MergeEventsRequest
-	4,  // 31: irl_event_service.IRLEventService.FindEvents:output_type -> irl_event_service.FindEventsResponse
-	6,  // 32: irl_event_service.IRLEventService.FindEventByLink:output_type -> irl_event_service.FindEventByLinkResponse
-	8,  // 33: irl_event_service.IRLEventService.PickEvent:output_type -> irl_event_service.PickEventResponse
-	10, // 34: irl_event_service.IRLEventService.CreateEvent:output_type -> irl_event_service.CreateEventResponse
-	12, // 35: irl_event_service.IRLEventService.UpdateEvent:output_type -> irl_event_service.UpdateEventResponse
-	14, // 36: irl_event_service.IRLEventService.ListEvents:output_type -> irl_event_service.ListEventsResponse
-	19, // 37: irl_event_service.IRLEventService.GetEvent:output_type -> irl_event_service.GetEventResponse
-	22, // 38: irl_event_service.IRLEventService.AttachGames:output_type -> irl_event_service.AttachGamesResponse
-	24, // 39: irl_event_service.IRLEventService.DetachGame:output_type -> irl_event_service.DetachGameResponse
-	26, // 40: irl_event_service.IRLEventService.GetEventOf:output_type -> irl_event_service.GetEventOfResponse
-	28, // 41: irl_event_service.IRLEventService.GetOwnCollectionGames:output_type -> irl_event_service.GetOwnCollectionGamesResponse
-	31, // 42: irl_event_service.IRLEventService.LinkCollection:output_type -> irl_event_service.LinkCollectionResponse
-	33, // 43: irl_event_service.IRLEventService.LinkBroadcast:output_type -> irl_event_service.LinkBroadcastResponse
-	35, // 44: irl_event_service.IRLEventService.MatchEvent:output_type -> irl_event_service.MatchEventResponse
-	37, // 45: irl_event_service.IRLEventService.MergeEvents:output_type -> irl_event_service.MergeEventsResponse
-	31, // [31:46] is the sub-list for method output_type
-	16, // [16:31] is the sub-list for method input_type
+	20, // 21: irl_event_service.IRLEventService.DeleteEvent:input_type -> irl_event_service.DeleteEventRequest
+	13, // 22: irl_event_service.IRLEventService.ListEvents:input_type -> irl_event_service.ListEventsRequest
+	18, // 23: irl_event_service.IRLEventService.GetEvent:input_type -> irl_event_service.GetEventRequest
+	23, // 24: irl_event_service.IRLEventService.AttachGames:input_type -> irl_event_service.AttachGamesRequest
+	25, // 25: irl_event_service.IRLEventService.DetachGame:input_type -> irl_event_service.DetachGameRequest
+	27, // 26: irl_event_service.IRLEventService.GetEventOf:input_type -> irl_event_service.GetEventOfRequest
+	29, // 27: irl_event_service.IRLEventService.GetOwnCollectionGames:input_type -> irl_event_service.GetOwnCollectionGamesRequest
+	32, // 28: irl_event_service.IRLEventService.LinkCollection:input_type -> irl_event_service.LinkCollectionRequest
+	34, // 29: irl_event_service.IRLEventService.LinkBroadcast:input_type -> irl_event_service.LinkBroadcastRequest
+	36, // 30: irl_event_service.IRLEventService.MatchEvent:input_type -> irl_event_service.MatchEventRequest
+	38, // 31: irl_event_service.IRLEventService.MergeEvents:input_type -> irl_event_service.MergeEventsRequest
+	4,  // 32: irl_event_service.IRLEventService.FindEvents:output_type -> irl_event_service.FindEventsResponse
+	6,  // 33: irl_event_service.IRLEventService.FindEventByLink:output_type -> irl_event_service.FindEventByLinkResponse
+	8,  // 34: irl_event_service.IRLEventService.PickEvent:output_type -> irl_event_service.PickEventResponse
+	10, // 35: irl_event_service.IRLEventService.CreateEvent:output_type -> irl_event_service.CreateEventResponse
+	12, // 36: irl_event_service.IRLEventService.UpdateEvent:output_type -> irl_event_service.UpdateEventResponse
+	21, // 37: irl_event_service.IRLEventService.DeleteEvent:output_type -> irl_event_service.DeleteEventResponse
+	14, // 38: irl_event_service.IRLEventService.ListEvents:output_type -> irl_event_service.ListEventsResponse
+	19, // 39: irl_event_service.IRLEventService.GetEvent:output_type -> irl_event_service.GetEventResponse
+	24, // 40: irl_event_service.IRLEventService.AttachGames:output_type -> irl_event_service.AttachGamesResponse
+	26, // 41: irl_event_service.IRLEventService.DetachGame:output_type -> irl_event_service.DetachGameResponse
+	28, // 42: irl_event_service.IRLEventService.GetEventOf:output_type -> irl_event_service.GetEventOfResponse
+	30, // 43: irl_event_service.IRLEventService.GetOwnCollectionGames:output_type -> irl_event_service.GetOwnCollectionGamesResponse
+	33, // 44: irl_event_service.IRLEventService.LinkCollection:output_type -> irl_event_service.LinkCollectionResponse
+	35, // 45: irl_event_service.IRLEventService.LinkBroadcast:output_type -> irl_event_service.LinkBroadcastResponse
+	37, // 46: irl_event_service.IRLEventService.MatchEvent:output_type -> irl_event_service.MatchEventResponse
+	39, // 47: irl_event_service.IRLEventService.MergeEvents:output_type -> irl_event_service.MergeEventsResponse
+	32, // [32:48] is the sub-list for method output_type
+	16, // [16:32] is the sub-list for method input_type
 	16, // [16:16] is the sub-list for extension type_name
 	16, // [16:16] is the sub-list for extension extendee
 	0,  // [0:16] is the sub-list for field type_name
@@ -2715,13 +2857,14 @@ func file_proto_irl_event_service_irl_event_service_proto_init() {
 	if File_proto_irl_event_service_irl_event_service_proto != nil {
 		return
 	}
+	file_proto_irl_event_service_irl_event_service_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_irl_event_service_irl_event_service_proto_rawDesc), len(file_proto_irl_event_service_irl_event_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   38,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

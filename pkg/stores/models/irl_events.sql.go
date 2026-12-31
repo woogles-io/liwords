@@ -75,8 +75,65 @@ func (q *Queries) CountGamesInOtherEventsBroadcasts(ctx context.Context, arg Cou
 	return count, err
 }
 
+const countOtherBroadcastsOfEvent = `-- name: CountOtherBroadcastsOfEvent :one
+SELECT COUNT(*) FROM broadcasts WHERE event_id = $1::bigint AND id <> $2
+`
+
+type CountOtherBroadcastsOfEventParams struct {
+	EventID     int64
+	BroadcastID int32
+}
+
+func (q *Queries) CountOtherBroadcastsOfEvent(ctx context.Context, arg CountOtherBroadcastsOfEventParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherBroadcastsOfEvent, arg.EventID, arg.BroadcastID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countRecentHandmadeIRLEvents = `-- name: CountRecentHandmadeIRLEvents :one
+SELECT COUNT(*) FROM irl_events e
+WHERE e.added_by = $1::bigint AND e.created_at > $2 AND e.merged_into IS NULL
+  AND NOT EXISTS (SELECT 1 FROM irl_event_sources s WHERE s.event_id = e.id)
+`
+
+type CountRecentHandmadeIRLEventsParams struct {
+	AddedBy int64
+	Since   pgtype.Timestamptz
+}
+
+// Those that turned out to be on a site, or were merged, don't count.
+func (q *Queries) CountRecentHandmadeIRLEvents(ctx context.Context, arg CountRecentHandmadeIRLEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRecentHandmadeIRLEvents, arg.AddedBy, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const deleteEmptyIRLEvent = `-- name: DeleteEmptyIRLEvent :execrows
+WITH empty AS (
+    SELECT e.id FROM irl_events e
+    WHERE e.id = $1
+      AND NOT EXISTS (SELECT 1 FROM irl_event_games g WHERE g.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM collections c WHERE c.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM irl_event_sources s WHERE s.event_id = e.id)
+)
+DELETE FROM irl_events x USING empty WHERE x.id = empty.id OR x.merged_into = empty.id
+`
+
+// Deletes a locked handmade event that nothing is in, and the slugs that lead to
+// it. Returns 0 rows if something is.
+func (q *Queries) DeleteEmptyIRLEvent(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteEmptyIRLEvent, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const findIRLEventsByDate = `-- name: FindIRLEventsByDate :many
-SELECT e.id, e.uuid, e.slug, e.name, e.kind, e.start_date, e.end_date, e.location, e.lexicon, e.added_by, e.merged_into, e.created_at, e.updated_at,
+SELECT e.id, e.uuid, e.slug, e.name, e.kind, e.start_date, e.end_date, e.location, e.lexicon, e.added_by, e.merged_into, e.created_at, e.updated_at, e.description,
        (SELECT COUNT(*) FROM irl_event_games g WHERE g.event_id = e.id)::int AS game_count,
        COALESCE((SELECT s.source FROM irl_event_sources s WHERE s.event_id = e.id AND s.is_primary), '')::text AS source
 FROM irl_events e
@@ -92,21 +149,22 @@ type FindIRLEventsByDateParams struct {
 }
 
 type FindIRLEventsByDateRow struct {
-	ID         int64
-	Uuid       uuid.UUID
-	Slug       string
-	Name       string
-	Kind       string
-	StartDate  pgtype.Date
-	EndDate    pgtype.Date
-	Location   string
-	Lexicon    string
-	AddedBy    pgtype.Int8
-	MergedInto pgtype.Int8
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
-	GameCount  int32
-	Source     string
+	ID          int64
+	Uuid        uuid.UUID
+	Slug        string
+	Name        string
+	Kind        string
+	StartDate   pgtype.Date
+	EndDate     pgtype.Date
+	Location    string
+	Lexicon     string
+	AddedBy     pgtype.Int8
+	MergedInto  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	Description string
+	GameCount   int32
+	Source      string
 }
 
 func (q *Queries) FindIRLEventsByDate(ctx context.Context, arg FindIRLEventsByDateParams) ([]FindIRLEventsByDateRow, error) {
@@ -132,6 +190,7 @@ func (q *Queries) FindIRLEventsByDate(ctx context.Context, arg FindIRLEventsByDa
 			&i.MergedInto,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 			&i.GameCount,
 			&i.Source,
 		); err != nil {
@@ -200,7 +259,7 @@ func (q *Queries) FindIRLTournamentsByDate(ctx context.Context, arg FindIRLTourn
 }
 
 const getIRLEvent = `-- name: GetIRLEvent :one
-SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at FROM irl_events WHERE id = $1
+SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at, description FROM irl_events WHERE id = $1
 `
 
 func (q *Queries) GetIRLEvent(ctx context.Context, id int64) (IrlEvent, error) {
@@ -220,6 +279,7 @@ func (q *Queries) GetIRLEvent(ctx context.Context, id int64) (IrlEvent, error) {
 		&i.MergedInto,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -255,7 +315,7 @@ func (q *Queries) GetIRLEventBroadcasts(ctx context.Context, eventID int64) ([]G
 }
 
 const getIRLEventBySlug = `-- name: GetIRLEventBySlug :one
-SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at FROM irl_events
+SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at, description FROM irl_events
 WHERE id = (SELECT COALESCE(s.merged_into, s.id) FROM irl_events s WHERE lower(s.slug) = lower($1))
 `
 
@@ -277,6 +337,7 @@ func (q *Queries) GetIRLEventBySlug(ctx context.Context, slug string) (IrlEvent,
 		&i.MergedInto,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -692,21 +753,22 @@ func (q *Queries) IRLEventSourcesToSync(ctx context.Context, lim int32) ([]IrlEv
 }
 
 const insertIRLEvent = `-- name: InsertIRLEvent :one
-INSERT INTO irl_events (slug, name, kind, start_date, end_date, location, lexicon, added_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO irl_events (slug, name, kind, start_date, end_date, location, lexicon, description, added_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT DO NOTHING
 RETURNING id, uuid, slug
 `
 
 type InsertIRLEventParams struct {
-	Slug      string
-	Name      string
-	Kind      string
-	StartDate pgtype.Date
-	EndDate   pgtype.Date
-	Location  string
-	Lexicon   string
-	AddedBy   pgtype.Int8
+	Slug        string
+	Name        string
+	Kind        string
+	StartDate   pgtype.Date
+	EndDate     pgtype.Date
+	Location    string
+	Lexicon     string
+	Description string
+	AddedBy     pgtype.Int8
 }
 
 type InsertIRLEventRow struct {
@@ -725,6 +787,7 @@ func (q *Queries) InsertIRLEvent(ctx context.Context, arg InsertIRLEventParams) 
 		arg.EndDate,
 		arg.Location,
 		arg.Lexicon,
+		arg.Description,
 		arg.AddedBy,
 	)
 	var i InsertIRLEventRow
@@ -778,7 +841,7 @@ func (q *Queries) IsGameInEventBroadcast(ctx context.Context, gameUuid string) (
 }
 
 const listIRLEvents = `-- name: ListIRLEvents :many
-SELECT e.id, e.uuid, e.slug, e.name, e.kind, e.start_date, e.end_date, e.location, e.lexicon, e.added_by, e.merged_into, e.created_at, e.updated_at,
+SELECT e.id, e.uuid, e.slug, e.name, e.kind, e.start_date, e.end_date, e.location, e.lexicon, e.added_by, e.merged_into, e.created_at, e.updated_at, e.description,
        (SELECT COUNT(*) FROM irl_event_games g WHERE g.event_id = e.id)::int AS game_count,
        COALESCE((SELECT s.source FROM irl_event_sources s WHERE s.event_id = e.id AND s.is_primary), '')::text AS source
 FROM irl_events e
@@ -799,21 +862,22 @@ type ListIRLEventsParams struct {
 }
 
 type ListIRLEventsRow struct {
-	ID         int64
-	Uuid       uuid.UUID
-	Slug       string
-	Name       string
-	Kind       string
-	StartDate  pgtype.Date
-	EndDate    pgtype.Date
-	Location   string
-	Lexicon    string
-	AddedBy    pgtype.Int8
-	MergedInto pgtype.Int8
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
-	GameCount  int32
-	Source     string
+	ID          int64
+	Uuid        uuid.UUID
+	Slug        string
+	Name        string
+	Kind        string
+	StartDate   pgtype.Date
+	EndDate     pgtype.Date
+	Location    string
+	Lexicon     string
+	AddedBy     pgtype.Int8
+	MergedInto  pgtype.Int8
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	Description string
+	GameCount   int32
+	Source      string
 }
 
 // Events whose name has all the words (in lowercase), on any of the days, the
@@ -847,6 +911,7 @@ func (q *Queries) ListIRLEvents(ctx context.Context, arg ListIRLEventsParams) ([
 			&i.MergedInto,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.Description,
 			&i.GameCount,
 			&i.Source,
 		); err != nil {
@@ -861,7 +926,7 @@ func (q *Queries) ListIRLEvents(ctx context.Context, arg ListIRLEventsParams) ([
 }
 
 const lockIRLEvent = `-- name: LockIRLEvent :one
-SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at FROM irl_events WHERE id = $1 FOR UPDATE
+SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at, description FROM irl_events WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockIRLEvent(ctx context.Context, id int64) (IrlEvent, error) {
@@ -881,12 +946,13 @@ func (q *Queries) LockIRLEvent(ctx context.Context, id int64) (IrlEvent, error) 
 		&i.MergedInto,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
 
 const lockIRLEventByUUID = `-- name: LockIRLEventByUUID :one
-SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at FROM irl_events WHERE uuid = $1 AND merged_into IS NULL FOR UPDATE
+SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at, description FROM irl_events WHERE uuid = $1 AND merged_into IS NULL FOR UPDATE
 `
 
 func (q *Queries) LockIRLEventByUUID(ctx context.Context, argUuid uuid.UUID) (IrlEvent, error) {
@@ -906,6 +972,7 @@ func (q *Queries) LockIRLEventByUUID(ctx context.Context, argUuid uuid.UUID) (Ir
 		&i.MergedInto,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Description,
 	)
 	return i, err
 }
@@ -1091,6 +1158,20 @@ func (q *Queries) SetCollectionEvent(ctx context.Context, arg SetCollectionEvent
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setIRLEventDescription = `-- name: SetIRLEventDescription :exec
+UPDATE irl_events SET description = $1 WHERE id = $2
+`
+
+type SetIRLEventDescriptionParams struct {
+	Description string
+	ID          int64
+}
+
+func (q *Queries) SetIRLEventDescription(ctx context.Context, arg SetIRLEventDescriptionParams) error {
+	_, err := q.db.Exec(ctx, setIRLEventDescription, arg.Description, arg.ID)
+	return err
 }
 
 const setIRLEventDetails = `-- name: SetIRLEventDetails :exec

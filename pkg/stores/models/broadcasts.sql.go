@@ -215,14 +215,27 @@ func (q *Queries) CountUserObsSlots(ctx context.Context, userID int64) (int64, e
 }
 
 const createBroadcast = `-- name: CreateBroadcast :one
-INSERT INTO broadcasts (uuid, slug, name, description, broadcast_url, broadcast_url_format,
-    poll_interval_seconds, poll_start_time, poll_end_time,
-    lexicon, board_layout, letter_distribution, challenge_rule, creator_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, uuid, created_at
+WITH e AS (
+    SELECT irl_events.id FROM irl_events
+    WHERE irl_events.uuid = $1 AND merged_into IS NULL
+    FOR SHARE
+), b AS (
+    INSERT INTO broadcasts (uuid, slug, name, description, broadcast_url, broadcast_url_format,
+        poll_interval_seconds, poll_start_time, poll_end_time,
+        lexicon, board_layout, letter_distribution, challenge_rule, creator_id, event_id)
+    SELECT $2, $3, $4, $5, $6, $7,
+        $8, $9, $10,
+        $11, $12, $13, $14, $15::int, e.id
+    FROM e
+    RETURNING id, uuid, created_at, creator_id
+), d AS (
+    INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT b.id, b.creator_id FROM b
+)
+SELECT b.id, b.uuid, b.created_at FROM b
 `
 
 type CreateBroadcastParams struct {
+	EventUuid           uuid.UUID
 	Uuid                uuid.UUID
 	Slug                string
 	Name                string
@@ -245,8 +258,11 @@ type CreateBroadcastRow struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+// Makes a broadcast of an event, with its creator as a director. Returns no rows
+// if there is no such event.
 func (q *Queries) CreateBroadcast(ctx context.Context, arg CreateBroadcastParams) (CreateBroadcastRow, error) {
 	row := q.db.QueryRow(ctx, createBroadcast,
+		arg.EventUuid,
 		arg.Uuid,
 		arg.Slug,
 		arg.Name,
@@ -360,6 +376,17 @@ func (q *Queries) DeclineBroadcastSubmission(ctx context.Context, arg DeclineBro
 	return result.RowsAffected(), nil
 }
 
+const deleteBroadcast = `-- name: DeleteBroadcast :exec
+DELETE FROM broadcasts WHERE id = $1
+`
+
+// Its slots, stored feed, directors, annotators and submissions go with it. The
+// games it shows are only taken off it: they stay in its event.
+func (q *Queries) DeleteBroadcast(ctx context.Context, id int32) error {
+	_, err := q.db.Exec(ctx, deleteBroadcast, id)
+	return err
+}
+
 const deleteBroadcastSlot = `-- name: DeleteBroadcastSlot :exec
 DELETE FROM broadcast_slots
 WHERE broadcast_id = $1 AND slot_name = $2
@@ -399,7 +426,12 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
        b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
        b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round
+       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       EXISTS (SELECT 1 FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+               WHERE ur.user_id = b.creator_id
+                 AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
@@ -429,6 +461,7 @@ type GetActiveBroadcastsRow struct {
 	UpdatedAt           pgtype.Timestamptz
 	CreatorUsername     string
 	FeedCurrentRound    int32
+	Announced           bool
 }
 
 func (q *Queries) GetActiveBroadcasts(ctx context.Context) ([]GetActiveBroadcastsRow, error) {
@@ -462,6 +495,7 @@ func (q *Queries) GetActiveBroadcasts(ctx context.Context) ([]GetActiveBroadcast
 			&i.UpdatedAt,
 			&i.CreatorUsername,
 			&i.FeedCurrentRound,
+			&i.Announced,
 		); err != nil {
 			return nil, err
 		}
@@ -479,7 +513,12 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
        b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
        b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round
+       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       EXISTS (SELECT 1 FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+               WHERE ur.user_id = b.creator_id
+                 AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
@@ -508,6 +547,7 @@ type GetAllBroadcastsRow struct {
 	UpdatedAt           pgtype.Timestamptz
 	CreatorUsername     string
 	FeedCurrentRound    int32
+	Announced           bool
 }
 
 func (q *Queries) GetAllBroadcasts(ctx context.Context) ([]GetAllBroadcastsRow, error) {
@@ -541,6 +581,7 @@ func (q *Queries) GetAllBroadcasts(ctx context.Context) ([]GetAllBroadcastsRow, 
 			&i.UpdatedAt,
 			&i.CreatorUsername,
 			&i.FeedCurrentRound,
+			&i.Announced,
 		); err != nil {
 			return nil, err
 		}
@@ -709,17 +750,27 @@ func (q *Queries) GetBroadcastByUUID(ctx context.Context, argUuid uuid.UUID) (Ge
 }
 
 const getBroadcastDirectors = `-- name: GetBroadcastDirectors :many
-SELECT u.uuid, u.username
-FROM broadcast_directors bd
-JOIN users u ON bd.user_id = u.id
-WHERE bd.broadcast_id = $1
+SELECT u.username, bool_or(d.of_tournament)::boolean AS of_tournament
+FROM (
+    SELECT bd.user_id, false AS of_tournament FROM broadcast_directors bd WHERE bd.broadcast_id = $1
+    UNION ALL
+    SELECT td.user_id, true FROM broadcasts b
+    JOIN tournaments t ON t.uuid = b.broadcast_url
+    JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
+    WHERE b.id = $1 AND b.broadcast_url_format = 'woogles_tournament'
+) d
+JOIN users u ON u.id = d.user_id
+GROUP BY u.id, u.username
+ORDER BY u.username
 `
 
 type GetBroadcastDirectorsRow struct {
-	Uuid     string
-	Username string
+	Username     string
+	OfTournament bool
 }
 
+// Its own directors, and the full directors of its tournament here, if it has
+// one.
 func (q *Queries) GetBroadcastDirectors(ctx context.Context, broadcastID int32) ([]GetBroadcastDirectorsRow, error) {
 	rows, err := q.db.Query(ctx, getBroadcastDirectors, broadcastID)
 	if err != nil {
@@ -729,7 +780,7 @@ func (q *Queries) GetBroadcastDirectors(ctx context.Context, broadcastID int32) 
 	var items []GetBroadcastDirectorsRow
 	for rows.Next() {
 		var i GetBroadcastDirectorsRow
-		if err := rows.Scan(&i.Uuid, &i.Username); err != nil {
+		if err := rows.Scan(&i.Username, &i.OfTournament); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1189,23 +1240,25 @@ func (q *Queries) GetBroadcastSubmission(ctx context.Context, gameUuid string) (
 }
 
 const getBroadcastVersion = `-- name: GetBroadcastVersion :one
-SELECT b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
+SELECT b.id, b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
 FROM broadcasts b
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
 WHERE lower(b.slug) = lower($1)
 `
 
 type GetBroadcastVersionRow struct {
+	ID           int32
 	GamesVersion int64
 	FeedHash     string
 }
 
 // What a broadcast's cached responses depend on: the stored feed, and the
-// claims, slots and annotations (games_version).
+// claims, slots and annotations (games_version). The id tells a broadcast from
+// a deleted one that had its slug.
 func (q *Queries) GetBroadcastVersion(ctx context.Context, slug string) (GetBroadcastVersionRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastVersion, slug)
 	var i GetBroadcastVersionRow
-	err := row.Scan(&i.GamesVersion, &i.FeedHash)
+	err := row.Scan(&i.ID, &i.GamesVersion, &i.FeedHash)
 	return i, err
 }
 
@@ -1269,6 +1322,25 @@ func (q *Queries) GetEventOfTournament(ctx context.Context, tournamentID string)
 	row := q.db.QueryRow(ctx, getEventOfTournament, tournamentID)
 	var i GetEventOfTournamentRow
 	err := row.Scan(&i.Slug, &i.Games)
+	return i, err
+}
+
+const getEventToBroadcast = `-- name: GetEventToBroadcast :one
+SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast
+FROM irl_events e
+WHERE e.uuid = $1 AND e.merged_into IS NULL
+`
+
+type GetEventToBroadcastRow struct {
+	Slug         string
+	Name         string
+	HasBroadcast bool
+}
+
+func (q *Queries) GetEventToBroadcast(ctx context.Context, argUuid uuid.UUID) (GetEventToBroadcastRow, error) {
+	row := q.db.QueryRow(ctx, getEventToBroadcast, argUuid)
+	var i GetEventToBroadcastRow
+	err := row.Scan(&i.Slug, &i.Name, &i.HasBroadcast)
 	return i, err
 }
 
@@ -1596,10 +1668,16 @@ func (q *Queries) IsBroadcastAnnotator(ctx context.Context, arg IsBroadcastAnnot
 }
 
 const isBroadcastDirector = `-- name: IsBroadcastDirector :one
-SELECT EXISTS(
-    SELECT 1 FROM broadcast_directors
-    WHERE broadcast_id = $1 AND user_id = $2
-) as is_director
+SELECT (EXISTS(
+    SELECT 1 FROM broadcast_directors bd
+    WHERE bd.broadcast_id = $1 AND bd.user_id = $2
+) OR EXISTS(
+    SELECT 1 FROM broadcasts b
+    JOIN tournaments t ON t.uuid = b.broadcast_url
+    JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
+    WHERE b.id = $1 AND b.broadcast_url_format = 'woogles_tournament'
+      AND td.user_id = $2
+))::boolean AS is_director
 `
 
 type IsBroadcastDirectorParams struct {
@@ -1607,6 +1685,7 @@ type IsBroadcastDirectorParams struct {
 	UserID      int32
 }
 
+// As GetBroadcastDirectors.
 func (q *Queries) IsBroadcastDirector(ctx context.Context, arg IsBroadcastDirectorParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isBroadcastDirector, arg.BroadcastID, arg.UserID)
 	var is_director bool

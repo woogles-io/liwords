@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router";
 import { useQuery } from "@connectrpc/connect-query";
 import { keepPreviousData } from "@tanstack/react-query";
 import { listEvents } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
+import { hasPermission, Perm } from "../mod/perms";
 import { TopBar } from "../navigation/topbar";
 import { useLoginStateStoreContext } from "../store/store";
 import { EventPicker } from "./EventPicker";
@@ -20,6 +21,9 @@ export const EventsList = () => {
   const [picking, setPicking] = useState(false);
   const { loginState } = useLoginStateStoreContext();
   const navigate = useNavigate();
+  const canBroadcast =
+    loginState.loggedIn &&
+    hasPermission(loginState.permissions, Perm.CanCreateBroadcasts);
   const { data, isLoading, error } = useQuery(
     listEvents,
     { name, fromDate, untilDate, limit: pageSize, offset: page * pageSize },
@@ -35,13 +39,15 @@ export const EventsList = () => {
           <Typography.Title level={2}>Events</Typography.Title>
           {loginState.loggedIn && (
             <Button type="primary" onClick={() => setPicking(true)}>
-              Find or add an event
+              New event
             </Button>
           )}
         </div>
         <p>
           Real-life tournaments, club nights and casual games, with the games
           people annotated from them.
+          {canBroadcast &&
+            " To broadcast one, find or add it here first, then choose “Add broadcast” on its page."}
         </p>
         <Space wrap>
           <Input.Search
@@ -109,6 +115,7 @@ export const EventsList = () => {
       </div>
       <EventPicker
         open={picking}
+        title="New event"
         onClose={() => setPicking(false)}
         onPick={(e) => navigate(`/events/${e.slug}`)}
       />

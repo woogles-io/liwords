@@ -1,7 +1,7 @@
 -- name: InsertIRLEvent :one
 -- Returns no rows if the slug is taken.
-INSERT INTO irl_events (slug, name, kind, start_date, end_date, location, lexicon, added_by)
-VALUES (@slug, @name, @kind, @start_date, @end_date, @location, @lexicon, @added_by)
+INSERT INTO irl_events (slug, name, kind, start_date, end_date, location, lexicon, description, added_by)
+VALUES (@slug, @name, @kind, @start_date, @end_date, @location, @lexicon, @description, @added_by)
 ON CONFLICT DO NOTHING
 RETURNING id, uuid, slug;
 
@@ -18,6 +18,15 @@ SELECT * FROM irl_events WHERE id = @id FOR UPDATE;
 
 -- name: GetIRLEvent :one
 SELECT * FROM irl_events WHERE id = @id;
+
+-- name: CountRecentHandmadeIRLEvents :one
+-- Those that turned out to be on a site, or were merged, don't count.
+SELECT COUNT(*) FROM irl_events e
+WHERE e.added_by = @added_by::bigint AND e.created_at > @since AND e.merged_into IS NULL
+  AND NOT EXISTS (SELECT 1 FROM irl_event_sources s WHERE s.event_id = e.id);
+
+-- name: SetIRLEventDescription :exec
+UPDATE irl_events SET description = @description WHERE id = @id;
 
 -- name: SetIRLEventDetails :exec
 UPDATE irl_events
@@ -171,6 +180,22 @@ WHERE b.id = @broadcast_id AND b.event_id IS NOT NULL
 ON CONFLICT (game_uuid) DO UPDATE
 SET event_id = EXCLUDED.event_id, division = EXCLUDED.division,
     round = EXCLUDED.round, table_number = EXCLUDED.table_number;
+
+-- name: DeleteEmptyIRLEvent :execrows
+-- Deletes a locked handmade event that nothing is in, and the slugs that lead to
+-- it. Returns 0 rows if something is.
+WITH empty AS (
+    SELECT e.id FROM irl_events e
+    WHERE e.id = @id
+      AND NOT EXISTS (SELECT 1 FROM irl_event_games g WHERE g.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM collections c WHERE c.event_id = e.id)
+      AND NOT EXISTS (SELECT 1 FROM irl_event_sources s WHERE s.event_id = e.id)
+)
+DELETE FROM irl_events x USING empty WHERE x.id = empty.id OR x.merged_into = empty.id;
+
+-- name: CountOtherBroadcastsOfEvent :one
+SELECT COUNT(*) FROM broadcasts WHERE event_id = @event_id::bigint AND id <> @broadcast_id;
 
 -- name: SetBroadcastEvent :exec
 UPDATE broadcasts SET event_id = @event_id, updated_at = NOW() WHERE id = @id;

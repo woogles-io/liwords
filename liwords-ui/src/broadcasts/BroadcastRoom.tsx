@@ -176,7 +176,7 @@ export const BroadcastRoom: React.FC = () => {
   );
   const canManageBroadcast = hasPermission(
     loginState.permissions,
-    Perm.CanCreateBroadcasts,
+    Perm.CanManageBroadcasts,
   );
 
   const slots: BroadcastSlot[] = slotsData?.slots ?? [];
@@ -535,8 +535,7 @@ export const BroadcastRoom: React.FC = () => {
               {broadcast.name}
             </Title>
             {!broadcast.active && <Tag color="default">Archived</Tag>}
-            {(canManageBroadcast ||
-              broadcast.creatorUsername === loginState.username) && (
+            {(isDirector || canManageBroadcast) && (
               <Button
                 size="small"
                 onClick={() => navigate(`/broadcasts/${slug}/edit`)}
@@ -588,6 +587,9 @@ export const BroadcastRoom: React.FC = () => {
             broadcast={broadcast}
             annotatorUsernames={broadcastData.annotatorUsernames}
             directorUsernames={broadcastData.directorUsernames}
+            tournamentDirectorUsernames={
+              broadcastData.tournamentDirectorUsernames
+            }
             divisions={broadcastData.divisions ?? []}
             activeDivision={activeDivision}
             activeRound={activeRound}

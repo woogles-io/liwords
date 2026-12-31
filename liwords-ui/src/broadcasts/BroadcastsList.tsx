@@ -1,7 +1,7 @@
 import React from "react";
-import { Card, Tag, Typography, Spin, Button, Space, Row, Col } from "antd";
-import { PlusOutlined, CalendarOutlined } from "@ant-design/icons";
-import { Link, useNavigate } from "react-router";
+import { Card, Tag, Typography, Spin, Space, Row, Col } from "antd";
+import { CalendarOutlined } from "@ant-design/icons";
+import { Link } from "react-router";
 import { useQuery } from "@connectrpc/connect-query";
 import { getAllBroadcasts } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
@@ -84,7 +84,6 @@ const BroadcastCard: React.FC<{ b: Broadcast }> = ({ b }) => {
 export const BroadcastsList: React.FC = () => {
   const { data, isLoading } = useQuery(getAllBroadcasts, {});
   const { loginState } = useLoginStateStoreContext();
-  const navigate = useNavigate();
   const now = new Date();
   const all = data?.broadcasts ?? [];
 
@@ -142,13 +141,9 @@ export const BroadcastsList: React.FC = () => {
           </Col>
           {canManage && (
             <Col>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => navigate("/broadcasts/new")}
-              >
-                New Broadcast
-              </Button>
+              <Text type="secondary">
+                To add one, start from its <Link to="/events">event</Link>
+              </Text>
             </Col>
           )}
         </Row>

@@ -48,6 +48,9 @@ const (
 	// IRLEventServiceUpdateEventProcedure is the fully-qualified name of the IRLEventService's
 	// UpdateEvent RPC.
 	IRLEventServiceUpdateEventProcedure = "/irl_event_service.IRLEventService/UpdateEvent"
+	// IRLEventServiceDeleteEventProcedure is the fully-qualified name of the IRLEventService's
+	// DeleteEvent RPC.
+	IRLEventServiceDeleteEventProcedure = "/irl_event_service.IRLEventService/DeleteEvent"
 	// IRLEventServiceListEventsProcedure is the fully-qualified name of the IRLEventService's
 	// ListEvents RPC.
 	IRLEventServiceListEventsProcedure = "/irl_event_service.IRLEventService/ListEvents"
@@ -87,6 +90,7 @@ type IRLEventServiceClient interface {
 	PickEvent(context.Context, *connect.Request[irl_event_service.PickEventRequest]) (*connect.Response[irl_event_service.PickEventResponse], error)
 	CreateEvent(context.Context, *connect.Request[irl_event_service.CreateEventRequest]) (*connect.Response[irl_event_service.CreateEventResponse], error)
 	UpdateEvent(context.Context, *connect.Request[irl_event_service.UpdateEventRequest]) (*connect.Response[irl_event_service.UpdateEventResponse], error)
+	DeleteEvent(context.Context, *connect.Request[irl_event_service.DeleteEventRequest]) (*connect.Response[irl_event_service.DeleteEventResponse], error)
 	ListEvents(context.Context, *connect.Request[irl_event_service.ListEventsRequest]) (*connect.Response[irl_event_service.ListEventsResponse], error)
 	GetEvent(context.Context, *connect.Request[irl_event_service.GetEventRequest]) (*connect.Response[irl_event_service.GetEventResponse], error)
 	AttachGames(context.Context, *connect.Request[irl_event_service.AttachGamesRequest]) (*connect.Response[irl_event_service.AttachGamesResponse], error)
@@ -138,6 +142,12 @@ func NewIRLEventServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			httpClient,
 			baseURL+IRLEventServiceUpdateEventProcedure,
 			connect.WithSchema(iRLEventServiceMethods.ByName("UpdateEvent")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteEvent: connect.NewClient[irl_event_service.DeleteEventRequest, irl_event_service.DeleteEventResponse](
+			httpClient,
+			baseURL+IRLEventServiceDeleteEventProcedure,
+			connect.WithSchema(iRLEventServiceMethods.ByName("DeleteEvent")),
 			connect.WithClientOptions(opts...),
 		),
 		listEvents: connect.NewClient[irl_event_service.ListEventsRequest, irl_event_service.ListEventsResponse](
@@ -210,6 +220,7 @@ type iRLEventServiceClient struct {
 	pickEvent             *connect.Client[irl_event_service.PickEventRequest, irl_event_service.PickEventResponse]
 	createEvent           *connect.Client[irl_event_service.CreateEventRequest, irl_event_service.CreateEventResponse]
 	updateEvent           *connect.Client[irl_event_service.UpdateEventRequest, irl_event_service.UpdateEventResponse]
+	deleteEvent           *connect.Client[irl_event_service.DeleteEventRequest, irl_event_service.DeleteEventResponse]
 	listEvents            *connect.Client[irl_event_service.ListEventsRequest, irl_event_service.ListEventsResponse]
 	getEvent              *connect.Client[irl_event_service.GetEventRequest, irl_event_service.GetEventResponse]
 	attachGames           *connect.Client[irl_event_service.AttachGamesRequest, irl_event_service.AttachGamesResponse]
@@ -245,6 +256,11 @@ func (c *iRLEventServiceClient) CreateEvent(ctx context.Context, req *connect.Re
 // UpdateEvent calls irl_event_service.IRLEventService.UpdateEvent.
 func (c *iRLEventServiceClient) UpdateEvent(ctx context.Context, req *connect.Request[irl_event_service.UpdateEventRequest]) (*connect.Response[irl_event_service.UpdateEventResponse], error) {
 	return c.updateEvent.CallUnary(ctx, req)
+}
+
+// DeleteEvent calls irl_event_service.IRLEventService.DeleteEvent.
+func (c *iRLEventServiceClient) DeleteEvent(ctx context.Context, req *connect.Request[irl_event_service.DeleteEventRequest]) (*connect.Response[irl_event_service.DeleteEventResponse], error) {
+	return c.deleteEvent.CallUnary(ctx, req)
 }
 
 // ListEvents calls irl_event_service.IRLEventService.ListEvents.
@@ -304,6 +320,7 @@ type IRLEventServiceHandler interface {
 	PickEvent(context.Context, *connect.Request[irl_event_service.PickEventRequest]) (*connect.Response[irl_event_service.PickEventResponse], error)
 	CreateEvent(context.Context, *connect.Request[irl_event_service.CreateEventRequest]) (*connect.Response[irl_event_service.CreateEventResponse], error)
 	UpdateEvent(context.Context, *connect.Request[irl_event_service.UpdateEventRequest]) (*connect.Response[irl_event_service.UpdateEventResponse], error)
+	DeleteEvent(context.Context, *connect.Request[irl_event_service.DeleteEventRequest]) (*connect.Response[irl_event_service.DeleteEventResponse], error)
 	ListEvents(context.Context, *connect.Request[irl_event_service.ListEventsRequest]) (*connect.Response[irl_event_service.ListEventsResponse], error)
 	GetEvent(context.Context, *connect.Request[irl_event_service.GetEventRequest]) (*connect.Response[irl_event_service.GetEventResponse], error)
 	AttachGames(context.Context, *connect.Request[irl_event_service.AttachGamesRequest]) (*connect.Response[irl_event_service.AttachGamesResponse], error)
@@ -351,6 +368,12 @@ func NewIRLEventServiceHandler(svc IRLEventServiceHandler, opts ...connect.Handl
 		IRLEventServiceUpdateEventProcedure,
 		svc.UpdateEvent,
 		connect.WithSchema(iRLEventServiceMethods.ByName("UpdateEvent")),
+		connect.WithHandlerOptions(opts...),
+	)
+	iRLEventServiceDeleteEventHandler := connect.NewUnaryHandler(
+		IRLEventServiceDeleteEventProcedure,
+		svc.DeleteEvent,
+		connect.WithSchema(iRLEventServiceMethods.ByName("DeleteEvent")),
 		connect.WithHandlerOptions(opts...),
 	)
 	iRLEventServiceListEventsHandler := connect.NewUnaryHandler(
@@ -425,6 +448,8 @@ func NewIRLEventServiceHandler(svc IRLEventServiceHandler, opts ...connect.Handl
 			iRLEventServiceCreateEventHandler.ServeHTTP(w, r)
 		case IRLEventServiceUpdateEventProcedure:
 			iRLEventServiceUpdateEventHandler.ServeHTTP(w, r)
+		case IRLEventServiceDeleteEventProcedure:
+			iRLEventServiceDeleteEventHandler.ServeHTTP(w, r)
 		case IRLEventServiceListEventsProcedure:
 			iRLEventServiceListEventsHandler.ServeHTTP(w, r)
 		case IRLEventServiceGetEventProcedure:
@@ -472,6 +497,10 @@ func (UnimplementedIRLEventServiceHandler) CreateEvent(context.Context, *connect
 
 func (UnimplementedIRLEventServiceHandler) UpdateEvent(context.Context, *connect.Request[irl_event_service.UpdateEventRequest]) (*connect.Response[irl_event_service.UpdateEventResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("irl_event_service.IRLEventService.UpdateEvent is not implemented"))
+}
+
+func (UnimplementedIRLEventServiceHandler) DeleteEvent(context.Context, *connect.Request[irl_event_service.DeleteEventRequest]) (*connect.Response[irl_event_service.DeleteEventResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("irl_event_service.IRLEventService.DeleteEvent is not implemented"))
 }
 
 func (UnimplementedIRLEventServiceHandler) ListEvents(context.Context, *connect.Request[irl_event_service.ListEventsRequest]) (*connect.Response[irl_event_service.ListEventsResponse], error) {

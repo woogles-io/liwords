@@ -56,6 +56,7 @@ type testBroadcast struct {
 	slug      string
 	url       string
 	creatorID int32
+	event     uuid.UUID
 }
 
 func setupFeedDB(t *testing.T) (*pgxpool.Pool, *models.Queries) {
@@ -83,6 +84,11 @@ func createTestBroadcast(t *testing.T, pool *pgxpool.Pool, q *models.Queries, sl
 	if err != nil {
 		t.Fatal(err)
 	}
+	var event uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO irl_events (slug, name, start_date, end_date)
+		VALUES ('event-of-' || $1, $1, '2026-10-16', '2026-10-16') RETURNING uuid`, slug).Scan(&event); err != nil {
+		t.Fatal(err)
+	}
 	u := uuid.New()
 	row, err := q.CreateBroadcast(ctx, models.CreateBroadcastParams{
 		Uuid:                u,
@@ -95,11 +101,12 @@ func createTestBroadcast(t *testing.T, pool *pgxpool.Pool, q *models.Queries, sl
 		BoardLayout:         "CrosswordGame",
 		LetterDistribution:  "english",
 		CreatorID:           userID,
+		EventUuid:           event,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testBroadcast{id: row.ID, uuid: u.String(), slug: slug, url: url, creatorID: userID}
+	return testBroadcast{id: row.ID, uuid: u.String(), slug: slug, url: url, creatorID: userID, event: event}
 }
 
 func (bs *BroadcastService) pollTest(t *testing.T, b testBroadcast) (bool, error) {

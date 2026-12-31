@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
@@ -32,6 +33,12 @@ const (
 	maxDivision = 50
 	maxRound    = 200
 	maxTable    = 2000
+
+	// An event added by hand has to say something of itself.
+	minDescription = 20
+	maxDescription = 2000
+	// How many a user can add by hand in 7 days, unless they manage events.
+	maxByHandPerWeek = 3
 )
 
 // Service is the IRLEventService.
@@ -50,6 +57,11 @@ func NewService(u user.Store, q *models.Queries, db *pgxpool.Pool, sites Sites) 
 
 func (s *Service) log(ctx context.Context, err error, site string) {
 	log.Ctx(ctx).Err(err).Str("site", site).Msg("irl-events-site-unavailable")
+}
+
+// logChange starts the log line of a change that a user made to an event.
+func logChange(ctx context.Context, slug string, u *entity.User) *zerolog.Event {
+	return log.Ctx(ctx).Info().Str("event", slug).Str("by", u.Username)
 }
 
 // connectErr gives an error the code its caller should see.
@@ -93,6 +105,18 @@ func (s *Service) mayChange(ctx context.Context, u *entity.User, e models.IrlEve
 	return s.canManage(ctx, u)
 }
 
+// byHandLeft is how many more events a user can add by hand now, or nil if
+// there is no limit for them.
+func (s *Service) byHandLeft(ctx context.Context, u *entity.User) (*int32, error) {
+	if ok, err := s.canManage(ctx, u); err != nil || ok {
+		return nil, err
+	}
+	n, err := s.queries.CountRecentHandmadeIRLEvents(ctx, models.CountRecentHandmadeIRLEventsParams{
+		AddedBy: int64(u.ID), Since: pgtype.Timestamptz{Time: s.now().AddDate(0, 0, -7), Valid: true}})
+	left := int32(max(maxByHandPerWeek-n, 0))
+	return &left, err
+}
+
 func parseEventUUID(id string) (uuid.UUID, error) {
 	u, err := uuid.Parse(id)
 	if err != nil {
@@ -115,7 +139,8 @@ func (s *Service) eventProto(ctx context.Context, e models.IrlEvent) (*pb.IRLEve
 		return nil, err
 	}
 	out := &pb.IRLEvent{Uuid: e.Uuid.String(), Slug: e.Slug, Name: e.Name, Kind: e.Kind,
-		StartDate: dateStr(e.StartDate), EndDate: dateStr(e.EndDate), Location: e.Location, Lexicon: e.Lexicon}
+		StartDate: dateStr(e.StartDate), EndDate: dateStr(e.EndDate), Location: e.Location, Lexicon: e.Lexicon,
+		Description: e.Description}
 	if p != nil {
 		out.PrimarySource = p.Source
 	} else if e.AddedBy.Valid {
@@ -142,7 +167,8 @@ func (c candidate) proto() *pb.Candidate {
 }
 
 func (s *Service) FindEvents(ctx context.Context, req *connect.Request[pb.FindEventsRequest]) (*connect.Response[pb.FindEventsResponse], error) {
-	if _, err := apiserver.AuthUser(ctx, s.userStore); err != nil {
+	u, err := apiserver.AuthUser(ctx, s.userStore)
+	if err != nil {
 		return nil, err
 	}
 	d, err := parseDay(req.Msg.Date)
@@ -162,6 +188,9 @@ func (s *Service) FindEvents(ctx context.Context, req *connect.Request[pb.FindEv
 	}
 	slices.SortStableFunc(found, func(a, b candidate) int { return cmp.Compare(away(a), away(b)) })
 	resp := &pb.FindEventsResponse{Unavailable: unavailable}
+	if resp.ByHandLeft, err = s.byHandLeft(ctx, u); err != nil {
+		return nil, connectErr(err)
+	}
 	words := strings.Fields(normalName(req.Msg.Name))
 	for _, c := range found {
 		name := normalName(c.Name)
@@ -199,17 +228,35 @@ func (s *Service) PickEvent(ctx context.Context, req *connect.Request[pb.PickEve
 	return connect.NewResponse(&pb.PickEventResponse{Event: e}), nil
 }
 
-// details are what a user types of a handmade event.
-type details struct {
-	name, kind, location, lexicon string
-	start, end                    time.Time
+// EventOfTournament is the event of an in-person tournament here, made now if
+// it has none.
+func (s *Service) EventOfTournament(ctx context.Context, tournamentID string, by uint) (uuid.UUID, error) {
+	id, err := s.pick(ctx, sources.WooglesTournament+":"+tournamentID, by)
+	if err != nil {
+		return uuid.UUID{}, err
+	}
+	e, err := s.queries.GetIRLEvent(ctx, id)
+	return e.Uuid, err
 }
 
-func checkDetails(name, kind, start, end, location, lexicon string) (d details, err error) {
+// details are what a user types of a handmade event.
+type details struct {
+	name, kind, location, lexicon, description string
+	start, end                                 time.Time
+}
+
+func checkDetails(name, kind, start, end, location, lexicon, description string) (d details, err error) {
 	clean := func(s string) string { return strings.Join(strings.Fields(s), " ") }
-	d = details{name: clean(name), kind: kind, location: clean(location), lexicon: strings.TrimSpace(lexicon)}
+	d = details{name: clean(name), kind: kind, location: clean(location), lexicon: strings.TrimSpace(lexicon),
+		description: strings.TrimSpace(description)}
 	if d.name == "" || utf8.RuneCountInString(d.name) > maxNameLen || utf8.RuneCountInString(d.location) > maxNameLen || len(d.lexicon) > 20 {
 		return d, apiserver.InvalidArg("the event needs a name, and its name and location can't be too long")
+	}
+	if d.location == "" {
+		return d, apiserver.InvalidArg("say where the event was")
+	}
+	if n := utf8.RuneCountInString(d.description); n < minDescription || n > maxDescription {
+		return d, apiserver.InvalidArg(fmt.Sprintf("describe the event, in %d to %d characters", minDescription, maxDescription))
 	}
 	if !slices.Contains([]string{kindTournament, "club", "casual"}, kind) {
 		return d, apiserver.InvalidArg("an event is a tournament, club or casual")
@@ -237,9 +284,15 @@ func (s *Service) CreateEvent(ctx context.Context, req *connect.Request[pb.Creat
 		return nil, err
 	}
 	m := req.Msg
-	d, err := checkDetails(m.Name, m.Kind, m.StartDate, m.EndDate, m.Location, m.Lexicon)
+	d, err := checkDetails(m.Name, m.Kind, m.StartDate, m.EndDate, m.Location, m.Lexicon, m.Description)
 	if err != nil {
 		return nil, err
+	}
+	if left, err := s.byHandLeft(ctx, u); err != nil {
+		return nil, connectErr(err)
+	} else if left != nil && *left == 0 {
+		return nil, connect.NewError(connect.CodeResourceExhausted,
+			fmt.Errorf("you can add %d events by hand in a week. Contact us if you need more", maxByHandPerWeek))
 	}
 	// A site that can't be read doesn't stop anyone: the event can be matched
 	// to it later.
@@ -262,10 +315,12 @@ func (s *Service) CreateEvent(ctx context.Context, req *connect.Request[pb.Creat
 		return connect.NewResponse(resp), nil
 	}
 	row, err := insertEvent(ctx, s.queries, models.InsertIRLEventParams{Slug: slugFor(d.name, start), Name: d.name,
-		Kind: d.kind, StartDate: pgDate(start), EndDate: pgDate(end), Location: d.location, Lexicon: d.lexicon, AddedBy: int8(u.ID)})
+		Kind: d.kind, StartDate: pgDate(start), EndDate: pgDate(end), Location: d.location, Lexicon: d.lexicon,
+		Description: d.description, AddedBy: int8(u.ID)})
 	if err != nil {
 		return nil, connectErr(err)
 	}
+	logChange(ctx, row.Slug, u).Str("source", "").Msg("irl-event-created")
 	if resp.Event, err = s.eventProtoByID(ctx, row.ID); err != nil {
 		return nil, err
 	}
@@ -282,11 +337,12 @@ func (s *Service) UpdateEvent(ctx context.Context, req *connect.Request[pb.Updat
 	if err != nil {
 		return nil, err
 	}
-	d, err := checkDetails(m.Name, m.Kind, m.StartDate, m.EndDate, m.Location, m.Lexicon)
+	d, err := checkDetails(m.Name, m.Kind, m.StartDate, m.EndDate, m.Location, m.Lexicon, m.Description)
 	if err != nil {
 		return nil, err
 	}
 	var id int64
+	var slug string
 	err = s.inTx(ctx, func(q *models.Queries) error {
 		e, err := q.LockIRLEventByUUID(ctx, eu)
 		if err != nil {
@@ -303,6 +359,10 @@ func (s *Service) UpdateEvent(ctx context.Context, req *connect.Request[pb.Updat
 		} else if !ok {
 			return apiserver.PermissionDenied("only whoever made this event can edit it")
 		}
+		slug = e.Slug
+		if err := q.SetIRLEventDescription(ctx, models.SetIRLEventDescriptionParams{ID: e.ID, Description: d.description}); err != nil {
+			return err
+		}
 		return q.SetIRLEventDetails(ctx, models.SetIRLEventDetailsParams{ID: e.ID, Name: d.name, Kind: d.kind,
 			StartDate: pgtype.Date{Time: d.start, Valid: true}, EndDate: pgtype.Date{Time: d.end, Valid: true},
 			Location: d.location, Lexicon: d.lexicon})
@@ -310,11 +370,48 @@ func (s *Service) UpdateEvent(ctx context.Context, req *connect.Request[pb.Updat
 	if err != nil {
 		return nil, connectErr(err)
 	}
+	logChange(ctx, slug, u).Msg("irl-event-edited")
 	e, err := s.eventProtoByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&pb.UpdateEventResponse{Event: e}), nil
+}
+
+// DeleteEvent deletes a handmade event that nothing is in.
+func (s *Service) DeleteEvent(ctx context.Context, req *connect.Request[pb.DeleteEventRequest]) (*connect.Response[pb.DeleteEventResponse], error) {
+	u, err := apiserver.AuthUser(ctx, s.userStore)
+	if err != nil {
+		return nil, err
+	}
+	eu, err := parseEventUUID(req.Msg.EventUuid)
+	if err != nil {
+		return nil, err
+	}
+	var slug string
+	err = s.inTx(ctx, func(q *models.Queries) error {
+		// Locked, so nothing can be put in it meanwhile.
+		e, err := q.LockIRLEventByUUID(ctx, eu)
+		if err != nil {
+			return err
+		}
+		slug = e.Slug
+		if ok, err := s.mayChange(ctx, u, e); err != nil {
+			return err
+		} else if !ok {
+			return apiserver.PermissionDenied("only whoever made this event can delete it")
+		}
+		n, err := q.DeleteEmptyIRLEvent(ctx, e.ID)
+		if err == nil && n == 0 {
+			return apiserver.InvalidArg("only an event added by hand, with no games, broadcasts or collections, can be deleted")
+		}
+		return err
+	})
+	if err != nil {
+		return nil, connectErr(err)
+	}
+	logChange(ctx, slug, u).Msg("irl-event-deleted")
+	return connect.NewResponse(&pb.DeleteEventResponse{}), nil
 }
 
 func (s *Service) ListEvents(ctx context.Context, req *connect.Request[pb.ListEventsRequest]) (*connect.Response[pb.ListEventsResponse], error) {
@@ -400,6 +497,8 @@ func (s *Service) GetEvent(ctx context.Context, req *connect.Request[pb.GetEvent
 		mine := e.AddedBy.Valid && e.AddedBy.Int64 == int64(u.ID)
 		resp.CanEdit = handmade && (mine || resp.CanMerge)
 		resp.CanMatch = resp.CanEdit || resp.CanMerge
+		// Private collections aren't listed, so deleting can still be refused.
+		resp.CanDelete = resp.CanEdit && len(resp.Games)+len(resp.Broadcasts)+len(resp.Collections) == 0
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -633,6 +732,11 @@ func (s *Service) LinkBroadcast(ctx context.Context, req *connect.Request[pb.Lin
 		if err != nil {
 			return err
 		}
+		if others, err := q.CountOtherBroadcastsOfEvent(ctx, models.CountOtherBroadcastsOfEventParams{EventID: e.ID, BroadcastID: b.ID}); err != nil {
+			return err
+		} else if others > 0 {
+			return connect.NewError(connect.CodeAlreadyExists, errors.New("that event already has a broadcast"))
+		}
 		if err := q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: b.ID, EventID: eventID(e.ID)}); err != nil {
 			return err
 		}
@@ -711,6 +815,7 @@ func (s *Service) MatchEvent(ctx context.Context, req *connect.Request[pb.MatchE
 	if err != nil {
 		return nil, err
 	}
+	logChange(ctx, e.Slug, u).Str("from", eu.String()).Str("to", req.Msg.Key).Msg("irl-event-matched")
 	return connect.NewResponse(&pb.MatchEventResponse{Event: e}), nil
 }
 
@@ -737,5 +842,6 @@ func (s *Service) MergeEvents(ctx context.Context, req *connect.Request[pb.Merge
 	if err != nil {
 		return nil, err
 	}
+	logChange(ctx, e.Slug, u).Str("from", req.Msg.FromUuid).Msg("irl-event-merged")
 	return connect.NewResponse(&pb.MergeEventsResponse{Event: e}), nil
 }

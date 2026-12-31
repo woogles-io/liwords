@@ -12,6 +12,7 @@ import (
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/irlevents"
 	omgstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 	tstore "github.com/woogles-io/liwords/pkg/stores/tournament"
 	"github.com/woogles-io/liwords/pkg/stores/user"
@@ -106,6 +107,7 @@ func TestBroadcastTournament(t *testing.T) {
 	is.NoErr(err)
 	svc := NewBroadcastService(us, q, nil, docs, meta)
 	svc.SetTournamentStore(ts)
+	svc.SetTournamentEvents(irlevents.NewService(us, q, pool, noSites{}))
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		_, err := pool.Exec(ctx, sql, args...)
@@ -115,7 +117,7 @@ func TestBroadcastTournament(t *testing.T) {
 		is.NoErr(us.New(ctx, &entity.User{Username: name, Email: name + "@example.com", UUID: name}))
 	}
 	exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r
-		WHERE u.username IN ('dir', 'looker', 'other') AND r.name = 'Broadcast Creator'`)
+		WHERE u.username IN ('looker', 'other') AND r.name = 'Broadcast Creator'`)
 
 	// Four players with no accounts, two rounds.
 	div := tl.NewClassicDivision("Bethel", "A")
@@ -142,6 +144,9 @@ func TestBroadcastTournament(t *testing.T) {
 		Divisions: map[string]*entity.TournamentDivision{"A": {DivisionManager: div, ManagerType: entity.ClassicTournamentType}},
 		ExtraMeta: &entity.TournamentMeta{IRLMode: true}}
 	is.NoErr(ts.Create(ctx, tm))
+	exec(`INSERT INTO tournament_directors (tournament_id, user_id, role)
+		SELECT t.id, u.id, (CASE u.username WHEN 'looker' THEN 'readonly_director' ELSE 'director' END)::tournament_director_role
+		FROM tournaments t, users u WHERE t.uuid = 'tid' AND u.username IN ('dir', 'codir', 'looker')`)
 
 	broadcast := func(who string) (string, error) {
 		r, err := svc.BroadcastTournament(asUser(who), connect.NewRequest(&pb.BroadcastTournamentRequest{
@@ -151,14 +156,12 @@ func TestBroadcastTournament(t *testing.T) {
 		}
 		return r.Msg.Slug, nil
 	}
-	for _, who := range []string{"codir", "looker", "other"} { // may not make broadcasts, or not of this
+	for _, who := range []string{"looker", "other"} { // no director of it
 		_, err := broadcast(who)
 		is.Equal(connect.CodeOf(err), connect.CodePermissionDenied)
 	}
-	createTestBroadcast(t, pool, q, "Bethel", "http://localhost") // its slug is taken
-	slug, err := broadcast("dir")
+	slug, err := broadcast("dir") // who needs no permission to make broadcasts
 	is.NoErr(err)
-	is.Equal(slug, "bethel-2")
 	again, err := broadcast("dir")
 	is.NoErr(err)
 	is.Equal(again, slug)
@@ -169,16 +172,16 @@ func TestBroadcastTournament(t *testing.T) {
 		return r.Msg
 	}
 	is.Equal(links().BroadcastSlug, slug)
-	is.Equal(links().EventSlug, "")
-	// Its broadcast's event, unless it is an event's source itself.
-	exec(`INSERT INTO irl_events (slug, name, start_date, end_date) VALUES
-		('ev', 'Ev', '2026-10-16', '2026-10-16'), ('own', 'Own', '2026-10-16', '2026-10-16')`)
-	exec(`UPDATE broadcasts SET event_id = (SELECT id FROM irl_events WHERE slug = 'ev') WHERE slug = $1`, slug)
-	is.Equal(links().EventSlug, "ev")
-	exec(`INSERT INTO irl_event_sources (event_id, source, external_id) SELECT id, 'woogles_tournament', 'tid' FROM irl_events WHERE slug = 'own'`)
-	exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'g', id FROM irl_events WHERE slug = 'own'`)
-	is.Equal(links().EventSlug, "own")
+	// Its event was made with it, once.
+	own := links().EventSlug
+	is.True(strings.HasPrefix(own, "bethel-"))
+	is.Equal(slug, own)
+	exec(`INSERT INTO irl_event_games (game_uuid, event_id) SELECT 'g', id FROM irl_events WHERE slug = $1`, own)
 	is.Equal(links().EventGames, int32(1))
+	// If it isn't an event's source, it goes by its broadcast's event.
+	exec(`UPDATE irl_event_sources SET external_id = 'other'`)
+	is.Equal(links().EventSlug, own)
+	exec(`UPDATE irl_event_sources SET external_id = 'tid'`)
 
 	get := func() *pb.GetBroadcastResponse {
 		t.Helper()
@@ -187,7 +190,20 @@ func TestBroadcastTournament(t *testing.T) {
 		return r.Msg
 	}
 	b := get()
-	is.Equal(len(b.DirectorUsernames), 2)
+	// Its tournament's directors direct it, though only its maker is on its own
+	// list.
+	is.Equal(b.DirectorUsernames, []string{"codir", "dir"})
+	is.Equal(b.TournamentDirectorUsernames, []string{"codir", "dir"})
+	for who, want := range map[string]bool{"dir": true, "codir": true, "looker": false, "other": false} {
+		u, err := us.Get(ctx, who)
+		is.NoErr(err)
+		can, err := svc.canDirect(ctx, u, func() (id int32) {
+			is.NoErr(pool.QueryRow(ctx, `SELECT id FROM broadcasts WHERE slug = $1`, slug).Scan(&id))
+			return id
+		}())
+		is.NoErr(err)
+		is.Equal(can, want)
+	}
 	is.Equal(b.Divisions, []string{"A"})
 	is.Equal(b.Broadcast.CurrentRound, int32(1))
 	is.Equal(b.TotalRounds, int32(2))
@@ -268,3 +284,6 @@ func TestBroadcastTournament(t *testing.T) {
 	exec(`UPDATE broadcasts SET active = false`)
 	ended(true)
 }
+
+// noSites is no other sites to look for events on.
+type noSites struct{ irlevents.Sites }

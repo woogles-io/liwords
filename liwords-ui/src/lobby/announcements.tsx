@@ -442,7 +442,9 @@ export const TournamentsAndLeaguesContent = ({
 
   const now = new Date();
   const in14Days = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-  const allBroadcasts = broadcastsData?.broadcasts ?? [];
+  const allBroadcasts = (broadcastsData?.broadcasts ?? []).filter(
+    (b) => b.announced,
+  );
   const activeBroadcasts = allBroadcasts.filter((b) => b.active);
   const pastBroadcasts = allBroadcasts.filter((b) => !b.active).slice(0, 3);
   const liveBroadcasts = activeBroadcasts.filter((b) => {

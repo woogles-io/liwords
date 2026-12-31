@@ -4,6 +4,7 @@ import { dayjs } from "../utils/datetime";
 import { Link, useNavigate, useParams } from "react-router";
 import { useMutation, useQuery } from "@connectrpc/connect-query";
 import {
+  deleteEvent,
   getEvent,
   matchEvent,
   mergeEvents,
@@ -21,6 +22,7 @@ import {
   eventDetailsRequest,
   eventKinds,
 } from "./EventDetailsFields";
+import { AddBroadcast } from "../broadcasts/AddBroadcast";
 import { SubmitToBroadcast } from "../broadcasts/SubmitToBroadcast";
 import { EventPicker } from "./EventPicker";
 import {
@@ -31,6 +33,7 @@ import {
   sourceName,
 } from "./events";
 import { LinkYourCollection } from "./LinkCollection";
+import { hasPermission, Perm } from "../mod/perms";
 import { useLoginStateStoreContext } from "../store/store";
 import "./events.scss";
 
@@ -63,6 +66,7 @@ const EditModal = (props: {
           end: dayjs(e.endDate),
           location: e.location,
           lexicon: e.lexicon,
+          description: e.description,
         }}
         onFinish={(vals) =>
           update.mutate({ eventUuid: e.uuid, ...eventDetailsRequest(vals) })
@@ -211,7 +215,9 @@ export const EventPage = () => {
   const { modal } = App.useApp();
   const { loginState } = useLoginStateStoreContext();
   const { data, error, refetch } = useQuery(getEvent, { slug });
-  const [dialog, setDialog] = useState<"edit" | "match" | "merge">();
+  const [dialog, setDialog] = useState<
+    "edit" | "match" | "merge" | "broadcast"
+  >();
 
   const goTo = (event?: IRLEvent) => {
     setDialog(undefined);
@@ -224,6 +230,10 @@ export const EventPage = () => {
   });
   const merge = useMutation(mergeEvents, {
     onSuccess: (r) => goTo(r.event),
+    onError: (e) => flashError(e),
+  });
+  const remove = useMutation(deleteEvent, {
+    onSuccess: () => navigate("/events", { replace: true }),
     onError: (e) => flashError(e),
   });
 
@@ -252,6 +262,10 @@ export const EventPage = () => {
     );
   }
 
+  const canBroadcast =
+    loginState.loggedIn &&
+    data.broadcasts.length === 0 &&
+    hasPermission(loginState.permissions, Perm.CanCreateBroadcasts);
   const kind = eventKinds.find((k) => k.value === event.kind)?.label;
   return (
     <div>
@@ -286,7 +300,10 @@ export const EventPage = () => {
               })
             : event.creatorUsername || "Woogles"}
         </p>
-        {(data.canEdit || data.canMatch || data.canMerge) && (
+        {event.description && (
+          <p className="event-description">{event.description}</p>
+        )}
+        {(data.canEdit || data.canMatch || data.canMerge || canBroadcast) && (
           <Space wrap style={{ marginBottom: 16 }}>
             {data.canEdit && (
               <Button onClick={() => setDialog("edit")}>Edit</Button>
@@ -301,12 +318,35 @@ export const EventPage = () => {
                 Merge into another event
               </Button>
             )}
+            {canBroadcast && (
+              <Button onClick={() => setDialog("broadcast")}>
+                Add broadcast
+              </Button>
+            )}
+            {data.canDelete && (
+              <Button
+                danger
+                onClick={() =>
+                  modal.confirm({
+                    title: `Delete ${event.name}?`,
+                    content: "Nothing is in it. This can't be undone.",
+                    okText: "Delete event",
+                    okButtonProps: { danger: true },
+                    onOk: () => remove.mutateAsync({ eventUuid: event.uuid }),
+                  })
+                }
+              >
+                Delete
+              </Button>
+            )}
           </Space>
         )}
 
         {data.broadcasts.length > 0 && (
           <section className="event-links">
-            <Typography.Title level={4}>Broadcasts</Typography.Title>
+            <Typography.Title level={4}>
+              {data.broadcasts.length === 1 ? "Broadcast" : "Broadcasts"}
+            </Typography.Title>
             <ul>
               {data.broadcasts.map((b) => (
                 <li key={b.slug}>
@@ -354,6 +394,14 @@ export const EventPage = () => {
         open={dialog === "edit"}
         onClose={() => setDialog(undefined)}
         onSaved={() => goTo()}
+      />
+      <AddBroadcast
+        event={event}
+        tournamentUrl={
+          data.sources.find((s) => s.source === "woogles_tournament")?.url
+        }
+        open={dialog === "broadcast"}
+        onClose={() => setDialog(undefined)}
       />
       <EventPicker
         open={dialog === "match"}

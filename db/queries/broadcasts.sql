@@ -1,9 +1,33 @@
 -- name: CreateBroadcast :one
-INSERT INTO broadcasts (uuid, slug, name, description, broadcast_url, broadcast_url_format,
-    poll_interval_seconds, poll_start_time, poll_end_time,
-    lexicon, board_layout, letter_distribution, challenge_rule, creator_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-RETURNING id, uuid, created_at;
+-- Makes a broadcast of an event, with its creator as a director. Returns no rows
+-- if there is no such event.
+WITH e AS (
+    SELECT irl_events.id FROM irl_events
+    WHERE irl_events.uuid = @event_uuid AND merged_into IS NULL
+    FOR SHARE
+), b AS (
+    INSERT INTO broadcasts (uuid, slug, name, description, broadcast_url, broadcast_url_format,
+        poll_interval_seconds, poll_start_time, poll_end_time,
+        lexicon, board_layout, letter_distribution, challenge_rule, creator_id, event_id)
+    SELECT @uuid, @slug, @name, @description, @broadcast_url, @broadcast_url_format,
+        @poll_interval_seconds, @poll_start_time, @poll_end_time,
+        @lexicon, @board_layout, @letter_distribution, @challenge_rule, @creator_id::int, e.id
+    FROM e
+    RETURNING id, uuid, created_at, creator_id
+), d AS (
+    INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT b.id, b.creator_id FROM b
+)
+SELECT b.id, b.uuid, b.created_at FROM b;
+
+-- name: GetEventToBroadcast :one
+SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast
+FROM irl_events e
+WHERE e.uuid = @uuid AND e.merged_into IS NULL;
+
+-- name: DeleteBroadcast :exec
+-- Its slots, stored feed, directors, annotators and submissions go with it. The
+-- games it shows are only taken off it: they stay in its event.
+DELETE FROM broadcasts WHERE id = @id;
 
 -- name: GetBroadcastBySlug :one
 SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast_url_format,
@@ -59,7 +83,12 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
        b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
        b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round
+       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       EXISTS (SELECT 1 FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+               WHERE ur.user_id = b.creator_id
+                 AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
@@ -72,7 +101,12 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
        b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
        b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round
+       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       EXISTS (SELECT 1 FROM user_roles ur
+               JOIN role_permissions rp ON rp.role_id = ur.role_id
+               JOIN permissions p ON p.id = rp.permission_id
+               WHERE ur.user_id = b.creator_id
+                 AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
@@ -131,8 +165,9 @@ WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = @tournamen
 
 -- name: GetBroadcastVersion :one
 -- What a broadcast's cached responses depend on: the stored feed, and the
--- claims, slots and annotations (games_version).
-SELECT b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
+-- claims, slots and annotations (games_version). The id tells a broadcast from
+-- a deleted one that had its slug.
+SELECT b.id, b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
 FROM broadcasts b
 LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
 WHERE lower(b.slug) = lower(sqlc.arg(slug));
@@ -191,16 +226,33 @@ DELETE FROM broadcast_directors
 WHERE broadcast_id = $1 AND user_id = $2;
 
 -- name: GetBroadcastDirectors :many
-SELECT u.uuid, u.username
-FROM broadcast_directors bd
-JOIN users u ON bd.user_id = u.id
-WHERE bd.broadcast_id = $1;
+-- Its own directors, and the full directors of its tournament here, if it has
+-- one.
+SELECT u.username, bool_or(d.of_tournament)::boolean AS of_tournament
+FROM (
+    SELECT bd.user_id, false AS of_tournament FROM broadcast_directors bd WHERE bd.broadcast_id = @broadcast_id
+    UNION ALL
+    SELECT td.user_id, true FROM broadcasts b
+    JOIN tournaments t ON t.uuid = b.broadcast_url
+    JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
+    WHERE b.id = @broadcast_id AND b.broadcast_url_format = 'woogles_tournament'
+) d
+JOIN users u ON u.id = d.user_id
+GROUP BY u.id, u.username
+ORDER BY u.username;
 
 -- name: IsBroadcastDirector :one
-SELECT EXISTS(
-    SELECT 1 FROM broadcast_directors
-    WHERE broadcast_id = $1 AND user_id = $2
-) as is_director;
+-- As GetBroadcastDirectors.
+SELECT (EXISTS(
+    SELECT 1 FROM broadcast_directors bd
+    WHERE bd.broadcast_id = @broadcast_id AND bd.user_id = @user_id
+) OR EXISTS(
+    SELECT 1 FROM broadcasts b
+    JOIN tournaments t ON t.uuid = b.broadcast_url
+    JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
+    WHERE b.id = @broadcast_id AND b.broadcast_url_format = 'woogles_tournament'
+      AND td.user_id = @user_id
+))::boolean AS is_director;
 
 -- name: AddBroadcastAnnotator :exec
 INSERT INTO broadcast_annotators (broadcast_id, user_id)

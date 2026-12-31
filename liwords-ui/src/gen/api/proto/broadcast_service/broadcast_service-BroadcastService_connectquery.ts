@@ -35,6 +35,11 @@ export const withdrawSubmission = BroadcastService.method.withdrawSubmission;
 export const createBroadcast = BroadcastService.method.createBroadcast;
 
 /**
+ * @generated from rpc broadcast_service.BroadcastService.DeleteBroadcast
+ */
+export const deleteBroadcast = BroadcastService.method.deleteBroadcast;
+
+/**
  * @generated from rpc broadcast_service.BroadcastService.BroadcastTournament
  */
 export const broadcastTournament = BroadcastService.method.broadcastTournament;
