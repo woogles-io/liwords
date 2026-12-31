@@ -80,6 +80,24 @@ const playerKey = (name: string) =>
     .sort()
     .join(" ");
 
+// The annotation of a game between two players of a tournament, the one its
+// broadcast shows if there are several. An annotation whose round isn't known
+// counts only if they met once.
+export const findAnnotation = (
+  games: EventGame[],
+  players: [string, string],
+  round: number, // from 1
+  metOnce: boolean,
+): EventGame | undefined => {
+  const pairKey = (names: string[]) => names.map(playerKey).sort().join("|");
+  const found = games.filter(
+    (g) =>
+      (g.round ? g.round === round : metOnce) &&
+      pairKey([g.player1Name, g.player2Name]) === pairKey(players),
+  );
+  return found.find((g) => g.inBroadcast) ?? found[0];
+};
+
 // Groups the annotations of the same real game: the same division, round and
 // two players, whoever is said to go first. The one shown in the broadcast
 // comes first. Without a round, two players may have met twice, so those games

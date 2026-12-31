@@ -10,7 +10,11 @@ import { flashError } from "../utils/hooks/connect";
 import { EventPicker } from "./EventPicker";
 
 // The event of a broadcast, and for its directors, the way to set it.
-export const BroadcastEvent = (props: { slug: string; canLink: boolean }) => {
+export const BroadcastEvent = (props: {
+  slug: string;
+  canLink: boolean;
+  ended: boolean;
+}) => {
   const { data, refetch } = useQuery(getEventOf, { broadcastSlug: props.slug });
   const [picking, setPicking] = useState(false);
   const link = useMutation(linkBroadcast, {
@@ -29,13 +33,28 @@ export const BroadcastEvent = (props: { slug: string; canLink: boolean }) => {
   );
   return (
     <>
+      {props.ended && data.slug && (
+        <Alert
+          type="info"
+          showIcon
+          message={
+            <>
+              This broadcast has ended. All its annotated games are on the event
+              page, <Link to={`/events/${data.slug}`}>{data.name}</Link>.
+            </>
+          }
+        />
+      )}
       {data.slug ? (
-        <Space wrap>
-          <span>
-            Event: <Link to={`/events/${data.slug}`}>{data.name}</Link>
-          </span>
-          {button}
-        </Space>
+        // The notice names it already, for those who can't change it.
+        (!props.ended || props.canLink) && (
+          <Space wrap>
+            <span>
+              Event: <Link to={`/events/${data.slug}`}>{data.name}</Link>
+            </span>
+            {button}
+          </Space>
+        )
       ) : (
         <Alert
           type="warning"

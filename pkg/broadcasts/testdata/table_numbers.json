@@ -1,0 +1,9 @@
+[
+  {"name": "seats the first round by seed", "standings": [], "lags": [0, 0, 0], "complete": -1, "round": 0, "pairings": ["b-d", "e-e", "c-a"], "want": ["1:c-a", "2:b-d"]},
+  {"name": "seats a later round by the standings it was paired from", "standings": ["deacb"], "lags": [0, 0, 0], "complete": 0, "round": 1, "pairings": ["c-a", "e-d", "b-b"], "want": ["1:e-d", "2:c-a"]},
+  {"name": "keeps the round's own results out of it", "standings": ["deacb", "bcade"], "lags": [0, 0, 0], "complete": 1, "round": 1, "pairings": ["c-a", "e-d", "b-b"], "want": ["1:e-d", "2:c-a"]},
+  {"name": "seats a lagged round by the standings two rounds back", "standings": ["daecb", "bcade"], "lags": [0, 0, 1], "complete": 1, "round": 2, "pairings": ["b-a", "c-d", "e-e"], "want": ["1:c-d", "2:b-a"]},
+  {"name": "places anyone the standings leave out after everyone in them", "standings": ["dcba"], "lags": [0, 0, 0], "complete": 0, "round": 1, "pairings": ["e-a", "b-c", "d-d"], "want": ["1:b-c", "2:e-a"]},
+  {"name": "numbers nothing until the standings it was paired from are final", "standings": ["deacb"], "lags": [0, 0, 0], "complete": -1, "round": 1, "pairings": ["c-a", "e-d", "b-b"], "want": null},
+  {"name": "goes by seed in the first round whatever is still to come", "standings": ["deacb"], "lags": [0, 0, 0], "complete": -1, "round": 0, "pairings": ["b-d", "e-e", "c-a"], "want": ["1:c-a", "2:b-d"]}
+]

@@ -397,6 +397,7 @@ func main() {
 	commentService := comments.NewCommentsService(stores.UserStore, stores.GameStore, stores.CommentsStore, stores.Queries)
 	collectionsService := collections.NewCollectionsService(stores.UserStore, stores.Queries, dbPool)
 	broadcastService := broadcasts.NewBroadcastService(stores.UserStore, stores.Queries, cfg, stores.GameDocumentStore, stores.AnnotatedGameStore)
+	broadcastService.SetTournamentStore(stores.TournamentStore)
 	irlEventService := irlevents.NewService(stores.UserStore, stores.Queries, dbPool, sources.NewClient(sources.DefaultSites))
 	omgwordsService.SetAnnotatedGameDoneHook(broadcastService.HandleAnnotatedGameDone)
 	pairService := pair.NewPairService(cfg, lambdaClient)

@@ -88,7 +88,12 @@ func (bs *BroadcastService) pollBroadcast(ctx context.Context, id int32, broadca
 		span.End()
 	}()
 
-	raw, err := fetchURL(ctx, url)
+	var raw []byte
+	if format == formatWooglesTournament {
+		raw, err = bs.tournamentFeed(ctx, url, bs.feed(ctx, slug))
+	} else {
+		raw, err = fetchURL(ctx, url)
+	}
 	if err != nil {
 		return false, err
 	}

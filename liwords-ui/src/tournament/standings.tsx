@@ -2,6 +2,7 @@ import React, { ReactNode, useMemo, useState } from "react";
 import { useTournamentStoreContext } from "../store/store";
 import { UsernameWithContext } from "../shared/usernameWithContext";
 import { Table } from "antd";
+import type { EventGame } from "../gen/api/proto/irl_event_service/irl_event_service_pb";
 import { signed } from "./format";
 import { PlayerScorecardModal } from "./player_scorecard_modal";
 import { competitionRanks, rankLabel } from "./ranks";
@@ -14,6 +15,8 @@ import {
 type Props = {
   selectedDivision: string;
   selectedRound: number;
+  // Those of the tournament's event, for the scorecards to link to.
+  annotatedGames?: Array<EventGame>;
 };
 
 type StandingsTableData = {
@@ -165,6 +168,7 @@ export const Standings = (props: Props) => {
           playerId={scorecardPlayer}
           throughRound={props.selectedRound}
           irlMode={irlMode}
+          annotatedGames={props.annotatedGames}
           onClose={() => setScorecardPlayer(undefined)}
           onSelectPlayer={setScorecardPlayer}
         />

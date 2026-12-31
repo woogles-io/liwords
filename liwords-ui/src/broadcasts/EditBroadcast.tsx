@@ -100,16 +100,20 @@ export const EditBroadcast: React.FC = () => {
     );
   }
 
+  // Such a feed can't be changed, so its fields aren't shown.
+  const fromTournament = broadcast.broadcastUrlFormat === "woogles_tournament";
+
   const onFinish = (vals: Record<string, unknown>) => {
     const lexicon = (vals.lexicon as string) ?? broadcast.lexicon;
     updateMutation.mutate({
       slug: slug ?? "",
       name: vals.name as string,
       description: (vals.description as string) ?? "",
-      broadcastUrl: vals.broadcastUrl as string,
+      broadcastUrl: (vals.broadcastUrl as string) ?? broadcast.broadcastUrl,
       broadcastUrlFormat:
-        (vals.broadcastUrlFormat as string) ?? "tsh_newt_json",
-      pollIntervalSeconds: (vals.pollIntervalSeconds as number) ?? 300,
+        (vals.broadcastUrlFormat as string) ?? broadcast.broadcastUrlFormat,
+      pollIntervalSeconds:
+        (vals.pollIntervalSeconds as number) ?? broadcast.pollIntervalSeconds,
       pollStartTime: vals.pollStartTime
         ? dayjsToProtobufTimestampIgnoringNanos(
             vals.pollStartTime as Parameters<
@@ -147,27 +151,36 @@ export const EditBroadcast: React.FC = () => {
             <Form.Item label="Description" name="description">
               <TextArea rows={3} />
             </Form.Item>
-            <Form.Item
-              label="Feed URL"
-              name="broadcastUrl"
-              rules={[{ required: true }]}
-              extra="URL of the TSH tourney.js file"
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item label="Feed format" name="broadcastUrlFormat">
-              <Select>
-                <Select.Option value="tsh_newt_json">
-                  tsh_newt_json
-                </Select.Option>
-              </Select>
-            </Form.Item>
-            <Form.Item
-              label="Poll interval (seconds)"
-              name="pollIntervalSeconds"
-            >
-              <InputNumber min={30} max={3600} />
-            </Form.Item>
+            {fromTournament ? (
+              <p>
+                Its pairings, scores and standings come from its tournament on
+                Woogles.
+              </p>
+            ) : (
+              <>
+                <Form.Item
+                  label="Feed URL"
+                  name="broadcastUrl"
+                  rules={[{ required: true }]}
+                  extra="URL of the TSH tourney.js file"
+                >
+                  <Input />
+                </Form.Item>
+                <Form.Item label="Feed format" name="broadcastUrlFormat">
+                  <Select>
+                    <Select.Option value="tsh_newt_json">
+                      tsh_newt_json
+                    </Select.Option>
+                  </Select>
+                </Form.Item>
+                <Form.Item
+                  label="Poll interval (seconds)"
+                  name="pollIntervalSeconds"
+                >
+                  <InputNumber min={30} max={3600} />
+                </Form.Item>
+              </>
+            )}
             <Form.Item label="Poll start time" name="pollStartTime">
               <DatePicker showTime />
             </Form.Item>

@@ -731,6 +731,8 @@ type GetBroadcastResponse struct {
 	FeedFetchedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=feed_fetched_at,json=feedFetchedAt,proto3" json:"feed_fetched_at,omitempty"`
 	FeedError     string                 `protobuf:"bytes,8,opt,name=feed_error,json=feedError,proto3" json:"feed_error,omitempty"`
 	FeedErrorAt   *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=feed_error_at,json=feedErrorAt,proto3" json:"feed_error_at,omitempty"`
+	// It was switched off, its time is up, or its tournament here has finished.
+	Ended         bool `protobuf:"varint,10,opt,name=ended,proto3" json:"ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -826,6 +828,13 @@ func (x *GetBroadcastResponse) GetFeedErrorAt() *timestamppb.Timestamp {
 		return x.FeedErrorAt
 	}
 	return nil
+}
+
+func (x *GetBroadcastResponse) GetEnded() bool {
+	if x != nil {
+		return x.Ended
+	}
+	return false
 }
 
 type GetBroadcastGamesRequest struct {
@@ -3792,6 +3801,237 @@ func (x *SubmitGameResponse) GetReason() string {
 	return ""
 }
 
+// Broadcasts an in-person tournament run on Woogles, for one of its directors.
+// Its pairings, scores and standings come from the tournament. If it already
+// has a broadcast, gives that one.
+type BroadcastTournamentRequest struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TournamentId string                 `protobuf:"bytes,1,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
+	// For annotating its games.
+	Lexicon            string `protobuf:"bytes,2,opt,name=lexicon,proto3" json:"lexicon,omitempty"`
+	LetterDistribution string `protobuf:"bytes,3,opt,name=letter_distribution,json=letterDistribution,proto3" json:"letter_distribution,omitempty"`
+	ChallengeRule      int32  `protobuf:"varint,4,opt,name=challenge_rule,json=challengeRule,proto3" json:"challenge_rule,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *BroadcastTournamentRequest) Reset() {
+	*x = BroadcastTournamentRequest{}
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastTournamentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastTournamentRequest) ProtoMessage() {}
+
+func (x *BroadcastTournamentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastTournamentRequest.ProtoReflect.Descriptor instead.
+func (*BroadcastTournamentRequest) Descriptor() ([]byte, []int) {
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *BroadcastTournamentRequest) GetTournamentId() string {
+	if x != nil {
+		return x.TournamentId
+	}
+	return ""
+}
+
+func (x *BroadcastTournamentRequest) GetLexicon() string {
+	if x != nil {
+		return x.Lexicon
+	}
+	return ""
+}
+
+func (x *BroadcastTournamentRequest) GetLetterDistribution() string {
+	if x != nil {
+		return x.LetterDistribution
+	}
+	return ""
+}
+
+func (x *BroadcastTournamentRequest) GetChallengeRule() int32 {
+	if x != nil {
+		return x.ChallengeRule
+	}
+	return 0
+}
+
+type BroadcastTournamentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastTournamentResponse) Reset() {
+	*x = BroadcastTournamentResponse{}
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastTournamentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastTournamentResponse) ProtoMessage() {}
+
+func (x *BroadcastTournamentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastTournamentResponse.ProtoReflect.Descriptor instead.
+func (*BroadcastTournamentResponse) Descriptor() ([]byte, []int) {
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *BroadcastTournamentResponse) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+type GetTournamentLinksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TournamentId  string                 `protobuf:"bytes,1,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTournamentLinksRequest) Reset() {
+	*x = GetTournamentLinksRequest{}
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTournamentLinksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTournamentLinksRequest) ProtoMessage() {}
+
+func (x *GetTournamentLinksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTournamentLinksRequest.ProtoReflect.Descriptor instead.
+func (*GetTournamentLinksRequest) Descriptor() ([]byte, []int) {
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *GetTournamentLinksRequest) GetTournamentId() string {
+	if x != nil {
+		return x.TournamentId
+	}
+	return ""
+}
+
+// Where else an in-person tournament's games are. Slugs are empty if there is
+// no such page.
+type GetTournamentLinksResponse struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	BroadcastSlug  string                 `protobuf:"bytes,1,opt,name=broadcast_slug,json=broadcastSlug,proto3" json:"broadcast_slug,omitempty"`
+	BroadcastEnded bool                   `protobuf:"varint,2,opt,name=broadcast_ended,json=broadcastEnded,proto3" json:"broadcast_ended,omitempty"`
+	EventSlug      string                 `protobuf:"bytes,3,opt,name=event_slug,json=eventSlug,proto3" json:"event_slug,omitempty"`
+	// How many annotated games the event has.
+	EventGames    int32 `protobuf:"varint,4,opt,name=event_games,json=eventGames,proto3" json:"event_games,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTournamentLinksResponse) Reset() {
+	*x = GetTournamentLinksResponse{}
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTournamentLinksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTournamentLinksResponse) ProtoMessage() {}
+
+func (x *GetTournamentLinksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTournamentLinksResponse.ProtoReflect.Descriptor instead.
+func (*GetTournamentLinksResponse) Descriptor() ([]byte, []int) {
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *GetTournamentLinksResponse) GetBroadcastSlug() string {
+	if x != nil {
+		return x.BroadcastSlug
+	}
+	return ""
+}
+
+func (x *GetTournamentLinksResponse) GetBroadcastEnded() bool {
+	if x != nil {
+		return x.BroadcastEnded
+	}
+	return false
+}
+
+func (x *GetTournamentLinksResponse) GetEventSlug() string {
+	if x != nil {
+		return x.EventSlug
+	}
+	return ""
+}
+
+func (x *GetTournamentLinksResponse) GetEventGames() int32 {
+	if x != nil {
+		return x.EventGames
+	}
+	return 0
+}
+
 type BroadcastSubmission struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	GameUuid      string                 `protobuf:"bytes,1,opt,name=game_uuid,json=gameUuid,proto3" json:"game_uuid,omitempty"`
@@ -3816,7 +4056,7 @@ type BroadcastSubmission struct {
 
 func (x *BroadcastSubmission) Reset() {
 	*x = BroadcastSubmission{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[60]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3828,7 +4068,7 @@ func (x *BroadcastSubmission) String() string {
 func (*BroadcastSubmission) ProtoMessage() {}
 
 func (x *BroadcastSubmission) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[60]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3841,7 +4081,7 @@ func (x *BroadcastSubmission) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastSubmission.ProtoReflect.Descriptor instead.
 func (*BroadcastSubmission) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{60}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *BroadcastSubmission) GetGameUuid() string {
@@ -3938,7 +4178,7 @@ type GetSubmissionOptionsRequest struct {
 
 func (x *GetSubmissionOptionsRequest) Reset() {
 	*x = GetSubmissionOptionsRequest{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[61]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3950,7 +4190,7 @@ func (x *GetSubmissionOptionsRequest) String() string {
 func (*GetSubmissionOptionsRequest) ProtoMessage() {}
 
 func (x *GetSubmissionOptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[61]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3963,7 +4203,7 @@ func (x *GetSubmissionOptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSubmissionOptionsRequest.ProtoReflect.Descriptor instead.
 func (*GetSubmissionOptionsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{61}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *GetSubmissionOptionsRequest) GetGameUuid() string {
@@ -3992,7 +4232,7 @@ type GetSubmissionOptionsResponse struct {
 
 func (x *GetSubmissionOptionsResponse) Reset() {
 	*x = GetSubmissionOptionsResponse{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[62]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4004,7 +4244,7 @@ func (x *GetSubmissionOptionsResponse) String() string {
 func (*GetSubmissionOptionsResponse) ProtoMessage() {}
 
 func (x *GetSubmissionOptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[62]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4017,7 +4257,7 @@ func (x *GetSubmissionOptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSubmissionOptionsResponse.ProtoReflect.Descriptor instead.
 func (*GetSubmissionOptionsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{62}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *GetSubmissionOptionsResponse) GetFinished() bool {
@@ -4075,7 +4315,7 @@ type SubmissionBroadcast struct {
 
 func (x *SubmissionBroadcast) Reset() {
 	*x = SubmissionBroadcast{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[63]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4087,7 +4327,7 @@ func (x *SubmissionBroadcast) String() string {
 func (*SubmissionBroadcast) ProtoMessage() {}
 
 func (x *SubmissionBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[63]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4100,7 +4340,7 @@ func (x *SubmissionBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmissionBroadcast.ProtoReflect.Descriptor instead.
 func (*SubmissionBroadcast) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{63}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *SubmissionBroadcast) GetSlug() string {
@@ -4141,7 +4381,7 @@ type ListSubmissionsRequest struct {
 
 func (x *ListSubmissionsRequest) Reset() {
 	*x = ListSubmissionsRequest{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[64]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4153,7 +4393,7 @@ func (x *ListSubmissionsRequest) String() string {
 func (*ListSubmissionsRequest) ProtoMessage() {}
 
 func (x *ListSubmissionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[64]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4166,7 +4406,7 @@ func (x *ListSubmissionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubmissionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSubmissionsRequest) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{64}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *ListSubmissionsRequest) GetSlug() string {
@@ -4185,7 +4425,7 @@ type ListSubmissionsResponse struct {
 
 func (x *ListSubmissionsResponse) Reset() {
 	*x = ListSubmissionsResponse{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[65]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4197,7 +4437,7 @@ func (x *ListSubmissionsResponse) String() string {
 func (*ListSubmissionsResponse) ProtoMessage() {}
 
 func (x *ListSubmissionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[65]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4210,7 +4450,7 @@ func (x *ListSubmissionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubmissionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSubmissionsResponse) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{65}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *ListSubmissionsResponse) GetSubmissions() []*BroadcastSubmission {
@@ -4234,7 +4474,7 @@ type ReviewSubmissionRequest struct {
 
 func (x *ReviewSubmissionRequest) Reset() {
 	*x = ReviewSubmissionRequest{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[66]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4246,7 +4486,7 @@ func (x *ReviewSubmissionRequest) String() string {
 func (*ReviewSubmissionRequest) ProtoMessage() {}
 
 func (x *ReviewSubmissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[66]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4259,7 +4499,7 @@ func (x *ReviewSubmissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewSubmissionRequest.ProtoReflect.Descriptor instead.
 func (*ReviewSubmissionRequest) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{66}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ReviewSubmissionRequest) GetSlug() string {
@@ -4298,7 +4538,7 @@ type ReviewSubmissionResponse struct {
 
 func (x *ReviewSubmissionResponse) Reset() {
 	*x = ReviewSubmissionResponse{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[67]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4310,7 +4550,7 @@ func (x *ReviewSubmissionResponse) String() string {
 func (*ReviewSubmissionResponse) ProtoMessage() {}
 
 func (x *ReviewSubmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[67]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4323,7 +4563,7 @@ func (x *ReviewSubmissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewSubmissionResponse.ProtoReflect.Descriptor instead.
 func (*ReviewSubmissionResponse) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{67}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{71}
 }
 
 type WithdrawSubmissionRequest struct {
@@ -4335,7 +4575,7 @@ type WithdrawSubmissionRequest struct {
 
 func (x *WithdrawSubmissionRequest) Reset() {
 	*x = WithdrawSubmissionRequest{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[68]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4347,7 +4587,7 @@ func (x *WithdrawSubmissionRequest) String() string {
 func (*WithdrawSubmissionRequest) ProtoMessage() {}
 
 func (x *WithdrawSubmissionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[68]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4360,7 +4600,7 @@ func (x *WithdrawSubmissionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawSubmissionRequest.ProtoReflect.Descriptor instead.
 func (*WithdrawSubmissionRequest) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{68}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *WithdrawSubmissionRequest) GetGameUuid() string {
@@ -4378,7 +4618,7 @@ type WithdrawSubmissionResponse struct {
 
 func (x *WithdrawSubmissionResponse) Reset() {
 	*x = WithdrawSubmissionResponse{}
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[69]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4390,7 +4630,7 @@ func (x *WithdrawSubmissionResponse) String() string {
 func (*WithdrawSubmissionResponse) ProtoMessage() {}
 
 func (x *WithdrawSubmissionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[69]
+	mi := &file_proto_broadcast_service_broadcast_service_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4403,7 +4643,7 @@ func (x *WithdrawSubmissionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawSubmissionResponse.ProtoReflect.Descriptor instead.
 func (*WithdrawSubmissionResponse) Descriptor() ([]byte, []int) {
-	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{69}
+	return file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP(), []int{73}
 }
 
 var File_proto_broadcast_service_broadcast_service_proto protoreflect.FileDescriptor
@@ -4472,7 +4712,7 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\"E\n" +
 	"\x13GetBroadcastRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1a\n" +
-	"\bdivision\x18\x02 \x01(\tR\bdivision\"\xd4\x03\n" +
+	"\bdivision\x18\x02 \x01(\tR\bdivision\"\xea\x03\n" +
 	"\x14GetBroadcastResponse\x12:\n" +
 	"\tbroadcast\x18\x01 \x01(\v2\x1c.broadcast_service.BroadcastR\tbroadcast\x12<\n" +
 	"\aplayers\x18\x02 \x03(\v2\".broadcast_service.BroadcastPlayerR\aplayers\x12-\n" +
@@ -4483,7 +4723,9 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"\x0ffeed_fetched_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\rfeedFetchedAt\x12\x1d\n" +
 	"\n" +
 	"feed_error\x18\b \x01(\tR\tfeedError\x12>\n" +
-	"\rfeed_error_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vfeedErrorAt\"`\n" +
+	"\rfeed_error_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vfeedErrorAt\x12\x14\n" +
+	"\x05ended\x18\n" +
+	" \x01(\bR\x05ended\"`\n" +
 	"\x18GetBroadcastGamesRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x14\n" +
 	"\x05round\x18\x02 \x01(\x05R\x05round\x12\x1a\n" +
@@ -4676,7 +4918,23 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"\ftable_number\x18\x05 \x01(\x05R\vtableNumber\"B\n" +
 	"\x12SubmitGameResponse\x12\x14\n" +
 	"\x05shown\x18\x01 \x01(\bR\x05shown\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xeb\x03\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xb3\x01\n" +
+	"\x1aBroadcastTournamentRequest\x12#\n" +
+	"\rtournament_id\x18\x01 \x01(\tR\ftournamentId\x12\x18\n" +
+	"\alexicon\x18\x02 \x01(\tR\alexicon\x12/\n" +
+	"\x13letter_distribution\x18\x03 \x01(\tR\x12letterDistribution\x12%\n" +
+	"\x0echallenge_rule\x18\x04 \x01(\x05R\rchallengeRule\"1\n" +
+	"\x1bBroadcastTournamentResponse\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"@\n" +
+	"\x19GetTournamentLinksRequest\x12#\n" +
+	"\rtournament_id\x18\x01 \x01(\tR\ftournamentId\"\xac\x01\n" +
+	"\x1aGetTournamentLinksResponse\x12%\n" +
+	"\x0ebroadcast_slug\x18\x01 \x01(\tR\rbroadcastSlug\x12'\n" +
+	"\x0fbroadcast_ended\x18\x02 \x01(\bR\x0ebroadcastEnded\x12\x1d\n" +
+	"\n" +
+	"event_slug\x18\x03 \x01(\tR\teventSlug\x12\x1f\n" +
+	"\vevent_games\x18\x04 \x01(\x05R\n" +
+	"eventGames\"\xeb\x03\n" +
 	"\x13BroadcastSubmission\x12\x1b\n" +
 	"\tgame_uuid\x18\x01 \x01(\tR\bgameUuid\x12%\n" +
 	"\x0ebroadcast_slug\x18\x02 \x01(\tR\rbroadcastSlug\x12%\n" +
@@ -4727,7 +4985,7 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"#STREAM_SLOT_TARGET_KIND_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cSTREAM_SLOT_TARGET_KIND_NONE\x10\x01\x12*\n" +
 	"&STREAM_SLOT_TARGET_KIND_BROADCAST_SLOT\x10\x02\x12-\n" +
-	")STREAM_SLOT_TARGET_KIND_LATEST_ANNOTATION\x10\x032\xce\x1a\n" +
+	")STREAM_SLOT_TARGET_KIND_LATEST_ANNOTATION\x10\x032\xb7\x1c\n" +
 	"\x10BroadcastService\x12Y\n" +
 	"\n" +
 	"SubmitGame\x12$.broadcast_service.SubmitGameRequest\x1a%.broadcast_service.SubmitGameResponse\x12w\n" +
@@ -4735,7 +4993,9 @@ const file_proto_broadcast_service_broadcast_service_proto_rawDesc = "" +
 	"\x0fListSubmissions\x12).broadcast_service.ListSubmissionsRequest\x1a*.broadcast_service.ListSubmissionsResponse\x12k\n" +
 	"\x10ReviewSubmission\x12*.broadcast_service.ReviewSubmissionRequest\x1a+.broadcast_service.ReviewSubmissionResponse\x12q\n" +
 	"\x12WithdrawSubmission\x12,.broadcast_service.WithdrawSubmissionRequest\x1a-.broadcast_service.WithdrawSubmissionResponse\x12h\n" +
-	"\x0fCreateBroadcast\x12).broadcast_service.CreateBroadcastRequest\x1a*.broadcast_service.CreateBroadcastResponse\x12_\n" +
+	"\x0fCreateBroadcast\x12).broadcast_service.CreateBroadcastRequest\x1a*.broadcast_service.CreateBroadcastResponse\x12t\n" +
+	"\x13BroadcastTournament\x12-.broadcast_service.BroadcastTournamentRequest\x1a..broadcast_service.BroadcastTournamentResponse\x12q\n" +
+	"\x12GetTournamentLinks\x12,.broadcast_service.GetTournamentLinksRequest\x1a-.broadcast_service.GetTournamentLinksResponse\x12_\n" +
 	"\fGetBroadcast\x12&.broadcast_service.GetBroadcastRequest\x1a'.broadcast_service.GetBroadcastResponse\x12n\n" +
 	"\x11GetBroadcastGames\x12+.broadcast_service.GetBroadcastGamesRequest\x1a,.broadcast_service.GetBroadcastGamesResponse\x12h\n" +
 	"\x0fUpdateBroadcast\x12).broadcast_service.UpdateBroadcastRequest\x1a*.broadcast_service.UpdateBroadcastResponse\x12V\n" +
@@ -4779,7 +5039,7 @@ func file_proto_broadcast_service_broadcast_service_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_broadcast_service_broadcast_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_proto_broadcast_service_broadcast_service_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
+var file_proto_broadcast_service_broadcast_service_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_proto_broadcast_service_broadcast_service_proto_goTypes = []any{
 	(StreamSlotTargetKind)(0),                 // 0: broadcast_service.StreamSlotTargetKind
 	(*Broadcast)(nil),                         // 1: broadcast_service.Broadcast
@@ -4842,31 +5102,35 @@ var file_proto_broadcast_service_broadcast_service_proto_goTypes = []any{
 	(*GetBroadcastAllGamesResponse)(nil),      // 58: broadcast_service.GetBroadcastAllGamesResponse
 	(*SubmitGameRequest)(nil),                 // 59: broadcast_service.SubmitGameRequest
 	(*SubmitGameResponse)(nil),                // 60: broadcast_service.SubmitGameResponse
-	(*BroadcastSubmission)(nil),               // 61: broadcast_service.BroadcastSubmission
-	(*GetSubmissionOptionsRequest)(nil),       // 62: broadcast_service.GetSubmissionOptionsRequest
-	(*GetSubmissionOptionsResponse)(nil),      // 63: broadcast_service.GetSubmissionOptionsResponse
-	(*SubmissionBroadcast)(nil),               // 64: broadcast_service.SubmissionBroadcast
-	(*ListSubmissionsRequest)(nil),            // 65: broadcast_service.ListSubmissionsRequest
-	(*ListSubmissionsResponse)(nil),           // 66: broadcast_service.ListSubmissionsResponse
-	(*ReviewSubmissionRequest)(nil),           // 67: broadcast_service.ReviewSubmissionRequest
-	(*ReviewSubmissionResponse)(nil),          // 68: broadcast_service.ReviewSubmissionResponse
-	(*WithdrawSubmissionRequest)(nil),         // 69: broadcast_service.WithdrawSubmissionRequest
-	(*WithdrawSubmissionResponse)(nil),        // 70: broadcast_service.WithdrawSubmissionResponse
-	(*timestamppb.Timestamp)(nil),             // 71: google.protobuf.Timestamp
+	(*BroadcastTournamentRequest)(nil),        // 61: broadcast_service.BroadcastTournamentRequest
+	(*BroadcastTournamentResponse)(nil),       // 62: broadcast_service.BroadcastTournamentResponse
+	(*GetTournamentLinksRequest)(nil),         // 63: broadcast_service.GetTournamentLinksRequest
+	(*GetTournamentLinksResponse)(nil),        // 64: broadcast_service.GetTournamentLinksResponse
+	(*BroadcastSubmission)(nil),               // 65: broadcast_service.BroadcastSubmission
+	(*GetSubmissionOptionsRequest)(nil),       // 66: broadcast_service.GetSubmissionOptionsRequest
+	(*GetSubmissionOptionsResponse)(nil),      // 67: broadcast_service.GetSubmissionOptionsResponse
+	(*SubmissionBroadcast)(nil),               // 68: broadcast_service.SubmissionBroadcast
+	(*ListSubmissionsRequest)(nil),            // 69: broadcast_service.ListSubmissionsRequest
+	(*ListSubmissionsResponse)(nil),           // 70: broadcast_service.ListSubmissionsResponse
+	(*ReviewSubmissionRequest)(nil),           // 71: broadcast_service.ReviewSubmissionRequest
+	(*ReviewSubmissionResponse)(nil),          // 72: broadcast_service.ReviewSubmissionResponse
+	(*WithdrawSubmissionRequest)(nil),         // 73: broadcast_service.WithdrawSubmissionRequest
+	(*WithdrawSubmissionResponse)(nil),        // 74: broadcast_service.WithdrawSubmissionResponse
+	(*timestamppb.Timestamp)(nil),             // 75: google.protobuf.Timestamp
 }
 var file_proto_broadcast_service_broadcast_service_proto_depIdxs = []int32{
-	71, // 0: broadcast_service.Broadcast.poll_start_time:type_name -> google.protobuf.Timestamp
-	71, // 1: broadcast_service.Broadcast.poll_end_time:type_name -> google.protobuf.Timestamp
-	71, // 2: broadcast_service.Broadcast.created_at:type_name -> google.protobuf.Timestamp
-	71, // 3: broadcast_service.CreateBroadcastRequest.poll_start_time:type_name -> google.protobuf.Timestamp
-	71, // 4: broadcast_service.CreateBroadcastRequest.poll_end_time:type_name -> google.protobuf.Timestamp
+	75, // 0: broadcast_service.Broadcast.poll_start_time:type_name -> google.protobuf.Timestamp
+	75, // 1: broadcast_service.Broadcast.poll_end_time:type_name -> google.protobuf.Timestamp
+	75, // 2: broadcast_service.Broadcast.created_at:type_name -> google.protobuf.Timestamp
+	75, // 3: broadcast_service.CreateBroadcastRequest.poll_start_time:type_name -> google.protobuf.Timestamp
+	75, // 4: broadcast_service.CreateBroadcastRequest.poll_end_time:type_name -> google.protobuf.Timestamp
 	1,  // 5: broadcast_service.GetBroadcastResponse.broadcast:type_name -> broadcast_service.Broadcast
 	3,  // 6: broadcast_service.GetBroadcastResponse.players:type_name -> broadcast_service.BroadcastPlayer
-	71, // 7: broadcast_service.GetBroadcastResponse.feed_fetched_at:type_name -> google.protobuf.Timestamp
-	71, // 8: broadcast_service.GetBroadcastResponse.feed_error_at:type_name -> google.protobuf.Timestamp
+	75, // 7: broadcast_service.GetBroadcastResponse.feed_fetched_at:type_name -> google.protobuf.Timestamp
+	75, // 8: broadcast_service.GetBroadcastResponse.feed_error_at:type_name -> google.protobuf.Timestamp
 	2,  // 9: broadcast_service.GetBroadcastGamesResponse.games:type_name -> broadcast_service.BroadcastRoundGame
-	71, // 10: broadcast_service.UpdateBroadcastRequest.poll_start_time:type_name -> google.protobuf.Timestamp
-	71, // 11: broadcast_service.UpdateBroadcastRequest.poll_end_time:type_name -> google.protobuf.Timestamp
+	75, // 10: broadcast_service.UpdateBroadcastRequest.poll_start_time:type_name -> google.protobuf.Timestamp
+	75, // 11: broadcast_service.UpdateBroadcastRequest.poll_end_time:type_name -> google.protobuf.Timestamp
 	1,  // 12: broadcast_service.GetActiveBroadcastsResponse.broadcasts:type_name -> broadcast_service.Broadcast
 	1,  // 13: broadcast_service.GetAllBroadcastsResponse.broadcasts:type_name -> broadcast_service.Broadcast
 	2,  // 14: broadcast_service.GetMyClaimedGamesResponse.games:type_name -> broadcast_service.BroadcastRoundGame
@@ -4874,80 +5138,84 @@ var file_proto_broadcast_service_broadcast_service_proto_depIdxs = []int32{
 	35, // 16: broadcast_service.ListMyStreamSlotsResponse.slots:type_name -> broadcast_service.StreamSlot
 	0,  // 17: broadcast_service.PointStreamSlotRequest.target_kind:type_name -> broadcast_service.StreamSlotTargetKind
 	34, // 18: broadcast_service.ListSlotsResponse.slots:type_name -> broadcast_service.BroadcastSlot
-	71, // 19: broadcast_service.BroadcastGameStat.completed_at:type_name -> google.protobuf.Timestamp
+	75, // 19: broadcast_service.BroadcastGameStat.completed_at:type_name -> google.protobuf.Timestamp
 	54, // 20: broadcast_service.GetBroadcastGameStatsResponse.stats:type_name -> broadcast_service.BroadcastGameStat
 	54, // 21: broadcast_service.GetBroadcastAllGamesResponse.stats:type_name -> broadcast_service.BroadcastGameStat
-	71, // 22: broadcast_service.BroadcastSubmission.created_at:type_name -> google.protobuf.Timestamp
+	75, // 22: broadcast_service.BroadcastSubmission.created_at:type_name -> google.protobuf.Timestamp
 	2,  // 23: broadcast_service.BroadcastSubmission.table:type_name -> broadcast_service.BroadcastRoundGame
 	33, // 24: broadcast_service.GetSubmissionOptionsResponse.shown_in:type_name -> broadcast_service.GetBroadcastGameContextResponse
-	61, // 25: broadcast_service.GetSubmissionOptionsResponse.submission:type_name -> broadcast_service.BroadcastSubmission
-	64, // 26: broadcast_service.GetSubmissionOptionsResponse.broadcasts:type_name -> broadcast_service.SubmissionBroadcast
+	65, // 25: broadcast_service.GetSubmissionOptionsResponse.submission:type_name -> broadcast_service.BroadcastSubmission
+	68, // 26: broadcast_service.GetSubmissionOptionsResponse.broadcasts:type_name -> broadcast_service.SubmissionBroadcast
 	2,  // 27: broadcast_service.SubmissionBroadcast.matches:type_name -> broadcast_service.BroadcastRoundGame
-	61, // 28: broadcast_service.ListSubmissionsResponse.submissions:type_name -> broadcast_service.BroadcastSubmission
+	65, // 28: broadcast_service.ListSubmissionsResponse.submissions:type_name -> broadcast_service.BroadcastSubmission
 	59, // 29: broadcast_service.BroadcastService.SubmitGame:input_type -> broadcast_service.SubmitGameRequest
-	62, // 30: broadcast_service.BroadcastService.GetSubmissionOptions:input_type -> broadcast_service.GetSubmissionOptionsRequest
-	65, // 31: broadcast_service.BroadcastService.ListSubmissions:input_type -> broadcast_service.ListSubmissionsRequest
-	67, // 32: broadcast_service.BroadcastService.ReviewSubmission:input_type -> broadcast_service.ReviewSubmissionRequest
-	69, // 33: broadcast_service.BroadcastService.WithdrawSubmission:input_type -> broadcast_service.WithdrawSubmissionRequest
+	66, // 30: broadcast_service.BroadcastService.GetSubmissionOptions:input_type -> broadcast_service.GetSubmissionOptionsRequest
+	69, // 31: broadcast_service.BroadcastService.ListSubmissions:input_type -> broadcast_service.ListSubmissionsRequest
+	71, // 32: broadcast_service.BroadcastService.ReviewSubmission:input_type -> broadcast_service.ReviewSubmissionRequest
+	73, // 33: broadcast_service.BroadcastService.WithdrawSubmission:input_type -> broadcast_service.WithdrawSubmissionRequest
 	4,  // 34: broadcast_service.BroadcastService.CreateBroadcast:input_type -> broadcast_service.CreateBroadcastRequest
-	6,  // 35: broadcast_service.BroadcastService.GetBroadcast:input_type -> broadcast_service.GetBroadcastRequest
-	8,  // 36: broadcast_service.BroadcastService.GetBroadcastGames:input_type -> broadcast_service.GetBroadcastGamesRequest
-	10, // 37: broadcast_service.BroadcastService.UpdateBroadcast:input_type -> broadcast_service.UpdateBroadcastRequest
-	12, // 38: broadcast_service.BroadcastService.ClaimGame:input_type -> broadcast_service.ClaimGameRequest
-	14, // 39: broadcast_service.BroadcastService.UnclaimGame:input_type -> broadcast_service.UnclaimGameRequest
-	16, // 40: broadcast_service.BroadcastService.AddBroadcastDirectors:input_type -> broadcast_service.AddBroadcastDirectorsRequest
-	18, // 41: broadcast_service.BroadcastService.RemoveBroadcastDirectors:input_type -> broadcast_service.RemoveBroadcastDirectorsRequest
-	20, // 42: broadcast_service.BroadcastService.AddBroadcastAnnotators:input_type -> broadcast_service.AddBroadcastAnnotatorsRequest
-	22, // 43: broadcast_service.BroadcastService.RemoveBroadcastAnnotators:input_type -> broadcast_service.RemoveBroadcastAnnotatorsRequest
-	24, // 44: broadcast_service.BroadcastService.GetActiveBroadcasts:input_type -> broadcast_service.GetActiveBroadcastsRequest
-	26, // 45: broadcast_service.BroadcastService.GetAllBroadcasts:input_type -> broadcast_service.GetAllBroadcastsRequest
-	28, // 46: broadcast_service.BroadcastService.TriggerPoll:input_type -> broadcast_service.TriggerPollRequest
-	30, // 47: broadcast_service.BroadcastService.GetMyClaimedGames:input_type -> broadcast_service.GetMyClaimedGamesRequest
-	32, // 48: broadcast_service.BroadcastService.GetBroadcastGameContext:input_type -> broadcast_service.GetBroadcastGameContextRequest
-	44, // 49: broadcast_service.BroadcastService.ListSlots:input_type -> broadcast_service.ListSlotsRequest
-	50, // 50: broadcast_service.BroadcastService.GetSlotCurrentGame:input_type -> broadcast_service.GetSlotCurrentGameRequest
-	46, // 51: broadcast_service.BroadcastService.CreateSlot:input_type -> broadcast_service.CreateSlotRequest
-	48, // 52: broadcast_service.BroadcastService.AssignSlot:input_type -> broadcast_service.AssignSlotRequest
-	52, // 53: broadcast_service.BroadcastService.DeleteSlot:input_type -> broadcast_service.DeleteSlotRequest
-	55, // 54: broadcast_service.BroadcastService.GetBroadcastGameStats:input_type -> broadcast_service.GetBroadcastGameStatsRequest
-	57, // 55: broadcast_service.BroadcastService.GetBroadcastAllGames:input_type -> broadcast_service.GetBroadcastAllGamesRequest
-	36, // 56: broadcast_service.BroadcastService.ListMyStreamSlots:input_type -> broadcast_service.ListMyStreamSlotsRequest
-	38, // 57: broadcast_service.BroadcastService.CreateStreamSlot:input_type -> broadcast_service.CreateStreamSlotRequest
-	40, // 58: broadcast_service.BroadcastService.PointStreamSlot:input_type -> broadcast_service.PointStreamSlotRequest
-	42, // 59: broadcast_service.BroadcastService.DeleteStreamSlot:input_type -> broadcast_service.DeleteStreamSlotRequest
-	60, // 60: broadcast_service.BroadcastService.SubmitGame:output_type -> broadcast_service.SubmitGameResponse
-	63, // 61: broadcast_service.BroadcastService.GetSubmissionOptions:output_type -> broadcast_service.GetSubmissionOptionsResponse
-	66, // 62: broadcast_service.BroadcastService.ListSubmissions:output_type -> broadcast_service.ListSubmissionsResponse
-	68, // 63: broadcast_service.BroadcastService.ReviewSubmission:output_type -> broadcast_service.ReviewSubmissionResponse
-	70, // 64: broadcast_service.BroadcastService.WithdrawSubmission:output_type -> broadcast_service.WithdrawSubmissionResponse
-	5,  // 65: broadcast_service.BroadcastService.CreateBroadcast:output_type -> broadcast_service.CreateBroadcastResponse
-	7,  // 66: broadcast_service.BroadcastService.GetBroadcast:output_type -> broadcast_service.GetBroadcastResponse
-	9,  // 67: broadcast_service.BroadcastService.GetBroadcastGames:output_type -> broadcast_service.GetBroadcastGamesResponse
-	11, // 68: broadcast_service.BroadcastService.UpdateBroadcast:output_type -> broadcast_service.UpdateBroadcastResponse
-	13, // 69: broadcast_service.BroadcastService.ClaimGame:output_type -> broadcast_service.ClaimGameResponse
-	15, // 70: broadcast_service.BroadcastService.UnclaimGame:output_type -> broadcast_service.UnclaimGameResponse
-	17, // 71: broadcast_service.BroadcastService.AddBroadcastDirectors:output_type -> broadcast_service.AddBroadcastDirectorsResponse
-	19, // 72: broadcast_service.BroadcastService.RemoveBroadcastDirectors:output_type -> broadcast_service.RemoveBroadcastDirectorsResponse
-	21, // 73: broadcast_service.BroadcastService.AddBroadcastAnnotators:output_type -> broadcast_service.AddBroadcastAnnotatorsResponse
-	23, // 74: broadcast_service.BroadcastService.RemoveBroadcastAnnotators:output_type -> broadcast_service.RemoveBroadcastAnnotatorsResponse
-	25, // 75: broadcast_service.BroadcastService.GetActiveBroadcasts:output_type -> broadcast_service.GetActiveBroadcastsResponse
-	27, // 76: broadcast_service.BroadcastService.GetAllBroadcasts:output_type -> broadcast_service.GetAllBroadcastsResponse
-	29, // 77: broadcast_service.BroadcastService.TriggerPoll:output_type -> broadcast_service.TriggerPollResponse
-	31, // 78: broadcast_service.BroadcastService.GetMyClaimedGames:output_type -> broadcast_service.GetMyClaimedGamesResponse
-	33, // 79: broadcast_service.BroadcastService.GetBroadcastGameContext:output_type -> broadcast_service.GetBroadcastGameContextResponse
-	45, // 80: broadcast_service.BroadcastService.ListSlots:output_type -> broadcast_service.ListSlotsResponse
-	51, // 81: broadcast_service.BroadcastService.GetSlotCurrentGame:output_type -> broadcast_service.GetSlotCurrentGameResponse
-	47, // 82: broadcast_service.BroadcastService.CreateSlot:output_type -> broadcast_service.CreateSlotResponse
-	49, // 83: broadcast_service.BroadcastService.AssignSlot:output_type -> broadcast_service.AssignSlotResponse
-	53, // 84: broadcast_service.BroadcastService.DeleteSlot:output_type -> broadcast_service.DeleteSlotResponse
-	56, // 85: broadcast_service.BroadcastService.GetBroadcastGameStats:output_type -> broadcast_service.GetBroadcastGameStatsResponse
-	58, // 86: broadcast_service.BroadcastService.GetBroadcastAllGames:output_type -> broadcast_service.GetBroadcastAllGamesResponse
-	37, // 87: broadcast_service.BroadcastService.ListMyStreamSlots:output_type -> broadcast_service.ListMyStreamSlotsResponse
-	39, // 88: broadcast_service.BroadcastService.CreateStreamSlot:output_type -> broadcast_service.CreateStreamSlotResponse
-	41, // 89: broadcast_service.BroadcastService.PointStreamSlot:output_type -> broadcast_service.PointStreamSlotResponse
-	43, // 90: broadcast_service.BroadcastService.DeleteStreamSlot:output_type -> broadcast_service.DeleteStreamSlotResponse
-	60, // [60:91] is the sub-list for method output_type
-	29, // [29:60] is the sub-list for method input_type
+	61, // 35: broadcast_service.BroadcastService.BroadcastTournament:input_type -> broadcast_service.BroadcastTournamentRequest
+	63, // 36: broadcast_service.BroadcastService.GetTournamentLinks:input_type -> broadcast_service.GetTournamentLinksRequest
+	6,  // 37: broadcast_service.BroadcastService.GetBroadcast:input_type -> broadcast_service.GetBroadcastRequest
+	8,  // 38: broadcast_service.BroadcastService.GetBroadcastGames:input_type -> broadcast_service.GetBroadcastGamesRequest
+	10, // 39: broadcast_service.BroadcastService.UpdateBroadcast:input_type -> broadcast_service.UpdateBroadcastRequest
+	12, // 40: broadcast_service.BroadcastService.ClaimGame:input_type -> broadcast_service.ClaimGameRequest
+	14, // 41: broadcast_service.BroadcastService.UnclaimGame:input_type -> broadcast_service.UnclaimGameRequest
+	16, // 42: broadcast_service.BroadcastService.AddBroadcastDirectors:input_type -> broadcast_service.AddBroadcastDirectorsRequest
+	18, // 43: broadcast_service.BroadcastService.RemoveBroadcastDirectors:input_type -> broadcast_service.RemoveBroadcastDirectorsRequest
+	20, // 44: broadcast_service.BroadcastService.AddBroadcastAnnotators:input_type -> broadcast_service.AddBroadcastAnnotatorsRequest
+	22, // 45: broadcast_service.BroadcastService.RemoveBroadcastAnnotators:input_type -> broadcast_service.RemoveBroadcastAnnotatorsRequest
+	24, // 46: broadcast_service.BroadcastService.GetActiveBroadcasts:input_type -> broadcast_service.GetActiveBroadcastsRequest
+	26, // 47: broadcast_service.BroadcastService.GetAllBroadcasts:input_type -> broadcast_service.GetAllBroadcastsRequest
+	28, // 48: broadcast_service.BroadcastService.TriggerPoll:input_type -> broadcast_service.TriggerPollRequest
+	30, // 49: broadcast_service.BroadcastService.GetMyClaimedGames:input_type -> broadcast_service.GetMyClaimedGamesRequest
+	32, // 50: broadcast_service.BroadcastService.GetBroadcastGameContext:input_type -> broadcast_service.GetBroadcastGameContextRequest
+	44, // 51: broadcast_service.BroadcastService.ListSlots:input_type -> broadcast_service.ListSlotsRequest
+	50, // 52: broadcast_service.BroadcastService.GetSlotCurrentGame:input_type -> broadcast_service.GetSlotCurrentGameRequest
+	46, // 53: broadcast_service.BroadcastService.CreateSlot:input_type -> broadcast_service.CreateSlotRequest
+	48, // 54: broadcast_service.BroadcastService.AssignSlot:input_type -> broadcast_service.AssignSlotRequest
+	52, // 55: broadcast_service.BroadcastService.DeleteSlot:input_type -> broadcast_service.DeleteSlotRequest
+	55, // 56: broadcast_service.BroadcastService.GetBroadcastGameStats:input_type -> broadcast_service.GetBroadcastGameStatsRequest
+	57, // 57: broadcast_service.BroadcastService.GetBroadcastAllGames:input_type -> broadcast_service.GetBroadcastAllGamesRequest
+	36, // 58: broadcast_service.BroadcastService.ListMyStreamSlots:input_type -> broadcast_service.ListMyStreamSlotsRequest
+	38, // 59: broadcast_service.BroadcastService.CreateStreamSlot:input_type -> broadcast_service.CreateStreamSlotRequest
+	40, // 60: broadcast_service.BroadcastService.PointStreamSlot:input_type -> broadcast_service.PointStreamSlotRequest
+	42, // 61: broadcast_service.BroadcastService.DeleteStreamSlot:input_type -> broadcast_service.DeleteStreamSlotRequest
+	60, // 62: broadcast_service.BroadcastService.SubmitGame:output_type -> broadcast_service.SubmitGameResponse
+	67, // 63: broadcast_service.BroadcastService.GetSubmissionOptions:output_type -> broadcast_service.GetSubmissionOptionsResponse
+	70, // 64: broadcast_service.BroadcastService.ListSubmissions:output_type -> broadcast_service.ListSubmissionsResponse
+	72, // 65: broadcast_service.BroadcastService.ReviewSubmission:output_type -> broadcast_service.ReviewSubmissionResponse
+	74, // 66: broadcast_service.BroadcastService.WithdrawSubmission:output_type -> broadcast_service.WithdrawSubmissionResponse
+	5,  // 67: broadcast_service.BroadcastService.CreateBroadcast:output_type -> broadcast_service.CreateBroadcastResponse
+	62, // 68: broadcast_service.BroadcastService.BroadcastTournament:output_type -> broadcast_service.BroadcastTournamentResponse
+	64, // 69: broadcast_service.BroadcastService.GetTournamentLinks:output_type -> broadcast_service.GetTournamentLinksResponse
+	7,  // 70: broadcast_service.BroadcastService.GetBroadcast:output_type -> broadcast_service.GetBroadcastResponse
+	9,  // 71: broadcast_service.BroadcastService.GetBroadcastGames:output_type -> broadcast_service.GetBroadcastGamesResponse
+	11, // 72: broadcast_service.BroadcastService.UpdateBroadcast:output_type -> broadcast_service.UpdateBroadcastResponse
+	13, // 73: broadcast_service.BroadcastService.ClaimGame:output_type -> broadcast_service.ClaimGameResponse
+	15, // 74: broadcast_service.BroadcastService.UnclaimGame:output_type -> broadcast_service.UnclaimGameResponse
+	17, // 75: broadcast_service.BroadcastService.AddBroadcastDirectors:output_type -> broadcast_service.AddBroadcastDirectorsResponse
+	19, // 76: broadcast_service.BroadcastService.RemoveBroadcastDirectors:output_type -> broadcast_service.RemoveBroadcastDirectorsResponse
+	21, // 77: broadcast_service.BroadcastService.AddBroadcastAnnotators:output_type -> broadcast_service.AddBroadcastAnnotatorsResponse
+	23, // 78: broadcast_service.BroadcastService.RemoveBroadcastAnnotators:output_type -> broadcast_service.RemoveBroadcastAnnotatorsResponse
+	25, // 79: broadcast_service.BroadcastService.GetActiveBroadcasts:output_type -> broadcast_service.GetActiveBroadcastsResponse
+	27, // 80: broadcast_service.BroadcastService.GetAllBroadcasts:output_type -> broadcast_service.GetAllBroadcastsResponse
+	29, // 81: broadcast_service.BroadcastService.TriggerPoll:output_type -> broadcast_service.TriggerPollResponse
+	31, // 82: broadcast_service.BroadcastService.GetMyClaimedGames:output_type -> broadcast_service.GetMyClaimedGamesResponse
+	33, // 83: broadcast_service.BroadcastService.GetBroadcastGameContext:output_type -> broadcast_service.GetBroadcastGameContextResponse
+	45, // 84: broadcast_service.BroadcastService.ListSlots:output_type -> broadcast_service.ListSlotsResponse
+	51, // 85: broadcast_service.BroadcastService.GetSlotCurrentGame:output_type -> broadcast_service.GetSlotCurrentGameResponse
+	47, // 86: broadcast_service.BroadcastService.CreateSlot:output_type -> broadcast_service.CreateSlotResponse
+	49, // 87: broadcast_service.BroadcastService.AssignSlot:output_type -> broadcast_service.AssignSlotResponse
+	53, // 88: broadcast_service.BroadcastService.DeleteSlot:output_type -> broadcast_service.DeleteSlotResponse
+	56, // 89: broadcast_service.BroadcastService.GetBroadcastGameStats:output_type -> broadcast_service.GetBroadcastGameStatsResponse
+	58, // 90: broadcast_service.BroadcastService.GetBroadcastAllGames:output_type -> broadcast_service.GetBroadcastAllGamesResponse
+	37, // 91: broadcast_service.BroadcastService.ListMyStreamSlots:output_type -> broadcast_service.ListMyStreamSlotsResponse
+	39, // 92: broadcast_service.BroadcastService.CreateStreamSlot:output_type -> broadcast_service.CreateStreamSlotResponse
+	41, // 93: broadcast_service.BroadcastService.PointStreamSlot:output_type -> broadcast_service.PointStreamSlotResponse
+	43, // 94: broadcast_service.BroadcastService.DeleteStreamSlot:output_type -> broadcast_service.DeleteStreamSlotResponse
+	62, // [62:95] is the sub-list for method output_type
+	29, // [29:62] is the sub-list for method input_type
 	29, // [29:29] is the sub-list for extension type_name
 	29, // [29:29] is the sub-list for extension extendee
 	0,  // [0:29] is the sub-list for field type_name
@@ -4964,7 +5232,7 @@ func file_proto_broadcast_service_broadcast_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_broadcast_service_broadcast_service_proto_rawDesc), len(file_proto_broadcast_service_broadcast_service_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   70,
+			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

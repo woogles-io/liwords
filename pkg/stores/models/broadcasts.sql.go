@@ -137,6 +137,23 @@ func (q *Queries) ApproveBroadcastSubmission(ctx context.Context, arg ApproveBro
 	return result.RowsAffected(), nil
 }
 
+const broadcastEnded = `-- name: BroadcastEnded :one
+SELECT (NOT b.active OR COALESCE(b.poll_end_time < NOW(), FALSE)
+        OR EXISTS (SELECT 1 FROM tournaments t
+                   WHERE b.broadcast_url_format = 'woogles_tournament'
+                     AND t.uuid = b.broadcast_url AND t.is_finished))::boolean AS ended
+FROM broadcasts b
+WHERE b.id = $1
+`
+
+// Whether it was switched off, its time is up, or its tournament here finished.
+func (q *Queries) BroadcastEnded(ctx context.Context, id int32) (bool, error) {
+	row := q.db.QueryRow(ctx, broadcastEnded, id)
+	var ended bool
+	err := row.Scan(&ended)
+	return ended, err
+}
+
 const bumpBroadcastGamesVersion = `-- name: BumpBroadcastGamesVersion :exec
 UPDATE broadcasts SET games_version = games_version + 1 WHERE id = $1
 `
@@ -1066,6 +1083,25 @@ func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcas
 	return items, nil
 }
 
+const getBroadcastOfTournament = `-- name: GetBroadcastOfTournament :one
+SELECT id, slug FROM broadcasts
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
+ORDER BY id LIMIT 1
+`
+
+type GetBroadcastOfTournamentRow struct {
+	ID   int32
+	Slug string
+}
+
+// The broadcast fed by a tournament here.
+func (q *Queries) GetBroadcastOfTournament(ctx context.Context, tournamentID string) (GetBroadcastOfTournamentRow, error) {
+	row := q.db.QueryRow(ctx, getBroadcastOfTournament, tournamentID)
+	var i GetBroadcastOfTournamentRow
+	err := row.Scan(&i.ID, &i.Slug)
+	return i, err
+}
+
 const getBroadcastSlotGame = `-- name: GetBroadcastSlotGame :one
 SELECT
     bs.division,
@@ -1209,6 +1245,31 @@ func (q *Queries) GetBroadcastsForGame(ctx context.Context, gameUuid string) ([]
 		return nil, err
 	}
 	return items, nil
+}
+
+const getEventOfTournament = `-- name: GetEventOfTournament :one
+SELECT e.slug, (SELECT COUNT(*) FROM irl_event_games g WHERE g.event_id = e.id)::int AS games
+FROM irl_events e
+WHERE e.id = COALESCE(
+    (SELECT s.event_id FROM irl_event_sources s
+     WHERE s.source = 'woogles_tournament' AND s.external_id = $1),
+    (SELECT b.event_id FROM broadcasts b
+     WHERE b.broadcast_url_format = 'woogles_tournament' AND b.broadcast_url = $1
+       AND b.event_id IS NOT NULL
+     ORDER BY b.id LIMIT 1))
+`
+
+type GetEventOfTournamentRow struct {
+	Slug  string
+	Games int32
+}
+
+// The event of a tournament here, or else the one its broadcast is in.
+func (q *Queries) GetEventOfTournament(ctx context.Context, tournamentID string) (GetEventOfTournamentRow, error) {
+	row := q.db.QueryRow(ctx, getEventOfTournament, tournamentID)
+	var i GetEventOfTournamentRow
+	err := row.Scan(&i.Slug, &i.Games)
+	return i, err
 }
 
 const getLatestAnnotationForUser = `-- name: GetLatestAnnotationForUser :one
@@ -1775,6 +1836,18 @@ func (q *Queries) MarkBroadcastFeedUnchanged(ctx context.Context, arg MarkBroadc
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const pollBroadcastsOfTournament = `-- name: PollBroadcastsOfTournament :exec
+UPDATE broadcasts SET next_poll_at = NULL
+WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
+  AND next_poll_at IS NOT NULL
+`
+
+// Makes those fed by a tournament here due, now that it has changed.
+func (q *Queries) PollBroadcastsOfTournament(ctx context.Context, tournamentID string) error {
+	_, err := q.db.Exec(ctx, pollBroadcastsOfTournament, tournamentID)
+	return err
 }
 
 const recordBroadcastFeedError = `-- name: RecordBroadcastFeedError :exec

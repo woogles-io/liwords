@@ -31,6 +31,19 @@ type FeedPlayer struct {
 	Boards   []int // table number per round
 	// Going first (1) or second (2) per round; 0 if not available
 	P12 []int
+
+	// Only in feeds made from a tournament here: a key that stays the player's
+	// if they are renamed, and their record as the tournament has it.
+	Key    string      `json:",omitempty"`
+	Record *FeedRecord `json:",omitempty"`
+}
+
+// FeedRecord is a player's place in the standings, a draw counting as half a
+// win and half a loss.
+type FeedRecord struct {
+	Wins, Losses float64
+	Spread       int
+	Played       int
 }
 
 // RoundPairing describes a single game in a round, derived from feed data.

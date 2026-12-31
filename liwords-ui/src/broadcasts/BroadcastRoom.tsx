@@ -553,6 +553,7 @@ export const BroadcastRoom: React.FC = () => {
           <BroadcastEvent
             slug={broadcast.slug}
             canLink={isDirector || canManageBroadcast}
+            ended={broadcastData.ended}
           />
         </Space>
 

@@ -1,3 +1,4 @@
+import { useAnnotatedGames } from "./tournament_links";
 import { App, Button, Card, Select } from "antd";
 import { Modal } from "../utils/focus_modal";
 import React, {
@@ -90,6 +91,10 @@ export const ActionsPanel = React.memo((props: Props) => {
     [tournamentContext],
   );
   const { divisions } = tournamentContext;
+  const annotatedGames = useAnnotatedGames(
+    props.tournamentID,
+    tournamentContext.metadata.irlMode,
+  );
   const competitorState = useTournamentCompetitorState();
   const [competitorStatusLoaded, setCompetitorStatusLoaded] = useState(
     competitorState.isRegistered,
@@ -373,6 +378,7 @@ export const ActionsPanel = React.memo((props: Props) => {
           <Standings
             selectedDivision={selectedDivision}
             selectedRound={selectedRound}
+            annotatedGames={annotatedGames}
           />
         </div>
       );

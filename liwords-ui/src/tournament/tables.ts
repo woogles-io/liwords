@@ -17,6 +17,9 @@ import {
 //
 // A bye, a forfeit, or a round not played, which pairs a player with no one
 // else, takes no table.
+//
+// The server does the same for a tournament's broadcast: see tableOrder in
+// pkg/broadcasts/woogles_tournament.go. Both are tested on the same cases.
 export const tableNumbers = (
   division: Division,
   round: number,

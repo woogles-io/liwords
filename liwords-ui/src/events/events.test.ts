@@ -1,6 +1,11 @@
 import { create } from "@bufbuild/protobuf";
 import { EventGameSchema } from "../gen/api/proto/irl_event_service/irl_event_service_pb";
-import { eventDates, groupVersions, matchEffect } from "./events";
+import {
+  eventDates,
+  findAnnotation,
+  groupVersions,
+  matchEffect,
+} from "./events";
 
 const game = (
   gameUuid: string,
@@ -36,6 +41,24 @@ it("leaves games without a round apart", () => {
     ["a"],
     ["b"],
   ]);
+});
+
+it("finds the annotation of a tournament's game", () => {
+  const find = (
+    games: Parameters<typeof findAnnotation>[0],
+    round: number,
+    metOnce = true,
+  ) => findAnnotation(games, ["Bo Li", "Jose Diaz"], round, metOnce)?.gameUuid;
+  const games = [
+    game("a", "José Díaz", "Bo Li", 1),
+    game("b", "Li, Bo", "Jose Diaz", 1, true),
+    game("c", "Bo Li", "Al Ng", 2),
+  ];
+  expect(find(games, 1)).toBe("b"); // the broadcast's
+  expect(find(games, 2)).toBeUndefined();
+  const noRound = [game("d", "Bo Li", "José Díaz", 0)];
+  expect(find(noRound, 3)).toBe("d");
+  expect(find(noRound, 3, false)).toBeUndefined();
 });
 
 it("shows one date for a one-day event", () => {

@@ -231,6 +231,11 @@ func (l *lockedTournament) Save(ctx context.Context) error {
 		return err
 	}
 	span.SetAttributes(attribute.Int("tournament.divisions_bytes", size))
+	// Written with the change, so that the poller sees it.
+	if err := q.PollBroadcastsOfTournament(ctx, l.tm.UUID); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
 	// COP rounds the change left for a job are written with it, so the
 	// change and the promise to pair them commit together.
 	queued, err := tl.EnqueuePendingPairings(ctx, q, l.tm)
