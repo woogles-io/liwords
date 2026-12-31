@@ -27,3 +27,12 @@ export const gameSettings = (s: { lexicon: string; challengeRule: number }) =>
 // Every lexicon a listed broadcast uses.
 export const lexiconsOf = (b: Pick<Broadcast, "lexicon" | "lexicons">) =>
   b.lexicons.length > 0 ? b.lexicons : [b.lexicon].filter(Boolean);
+
+// A name for a feed after its divisions: "Division A", "Divisions A, B and C".
+// "" if it has none, such as when it hasn't been fetched.
+export const suggestedLabel = (divisions: string[]) => {
+  const names = divisions.filter(Boolean);
+  if (names.length < 2) return names.map((d) => `Division ${d}`).join("");
+  const last = names[names.length - 1];
+  return `Divisions ${names.slice(0, -1).join(", ")} and ${last}`.slice(0, 100);
+};

@@ -26,7 +26,7 @@ import { LexiconFormItem } from "../shared/lexicon_display";
 import { useLoginStateStoreContext } from "../store/store";
 import { flashError } from "../utils/hooks/connect";
 import { FeedForm } from "./FeedForm";
-import { gameSettings, isTournamentFeed } from "./feeds";
+import { gameSettings, isTournamentFeed, suggestedLabel } from "./feeds";
 
 // How current the stored feed is. Pages keep showing the last one fetched, so a
 // broken address is easy to miss without it.
@@ -322,7 +322,11 @@ export const FeedsSection: React.FC<{
               pollEndTime: last?.pollEndTime,
             }}
             named
-            nameFirst={feeds.length === 1 && !feeds[0].settings?.label}
+            firstLabel={
+              feeds.length === 1 && !feeds[0].settings?.label
+                ? suggestedLabel(feeds[0].divisions)
+                : undefined
+            }
             urlHelp={
               canSetUrl
                 ? "URL of a TSH tourney.js file, or of an in-person tournament on Woogles that you direct"

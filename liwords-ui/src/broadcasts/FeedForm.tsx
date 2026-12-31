@@ -49,8 +49,8 @@ export const FeedForm = (props: {
   initial?: Partial<FeedSettings>;
   // Whether to ask for its name, which only one of several feeds needs.
   named?: boolean;
-  // Whether to ask for the name of the feed there is already.
-  nameFirst?: boolean;
+  // Asks for the name of the feed there is already, starting from this one.
+  firstLabel?: string;
   // The feed is made from a tournament here, so it has no address to set.
   fromTournament?: boolean;
   urlDisabled?: boolean;
@@ -63,6 +63,7 @@ export const FeedForm = (props: {
   const { initial } = props;
   useEffect(() => {
     form.setFieldsValue({
+      firstLabel: props.firstLabel,
       label: initial?.label,
       url: initial?.url,
       pollIntervalSeconds: initial?.pollIntervalSeconds ?? 300,
@@ -97,22 +98,8 @@ export const FeedForm = (props: {
 
   return (
     <Form<Values> form={form} name="feed" layout="vertical" onFinish={onFinish}>
-      {props.nameFirst && (
-        <Form.Item
-          label="Name of the feed there is now"
-          name="firstLabel"
-          rules={nameRules}
-          extra="Shown wherever a feed is chosen, such as “Division A”"
-        >
-          <Input maxLength={100} />
-        </Form.Item>
-      )}
       {props.named && (
-        <Form.Item
-          label={props.nameFirst ? "Name of the new feed" : "Name"}
-          name="label"
-          rules={nameRules}
-        >
+        <Form.Item label="Name" name="label" rules={nameRules}>
           <Input maxLength={100} />
         </Form.Item>
       )}
@@ -151,6 +138,16 @@ export const FeedForm = (props: {
       {!props.fromTournament && (
         <Form.Item label="Poll interval (seconds)" name="pollIntervalSeconds">
           <InputNumber min={30} max={3600} />
+        </Form.Item>
+      )}
+      {props.firstLabel !== undefined && (
+        <Form.Item
+          label="Name for your current feed"
+          name="firstLabel"
+          rules={nameRules}
+          extra="With two feeds, each needs a name so people can tell them apart."
+        >
+          <Input maxLength={100} />
         </Form.Item>
       )}
       <Button type="primary" htmlType="submit" loading={props.pending}>
