@@ -87,12 +87,10 @@ Resources:
               OriginReadTimeout: 30
               OriginKeepaliveTimeout: 5
 
-        # A missing file is the app's page: its router shows the path.
-        CustomErrorResponses:
-          - ErrorCode: 404
-            ResponseCode: 200
-            ResponsePagePath: /index.html
-            ErrorCachingMinTTL: 60
+        # No CustomErrorResponses: they apply to every behavior, so one that
+        # answers a 404 with index.html hides the API's own 404s too. The
+        # app's pages are sent to index.html by path instead: AppPages below,
+        # and woogles-page-gate for the behaviors that use it.
 
         DefaultCacheBehavior:
           TargetOriginId: S3-woogles.io
@@ -108,6 +106,9 @@ Resources:
           MinTTL: 0
           DefaultTTL: 86400
           MaxTTL: 31536000
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt AppPages.FunctionMetadata.FunctionARN
 
         # In order: the first whose pattern matches serves the request.
         # Managed policies: 4135ea2d… CachingDisabled, 658327ea…
@@ -224,6 +225,30 @@ Resources:
             SmoothStreaming: false
             CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
             ResponseHeadersPolicyId: !Ref AnalysisBoardHeaders
+
+  # The app's pages (/broadcasts/x, /tournament/x, ...) aren't files: they all
+  # get index.html, and the app's router shows the path. A path that names a
+  # file is left alone, so a missing one is a real 404.
+  AppPages:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: woogles-app-pages
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Serves index.html for the app's pages
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        // The bucket's directories (a new one in liwords-ui/public goes here
+        // too), and files at the top, such as /robots.txt.
+        var FILE = /^\/(?:(?:static|wasm|fonts|analysis-board|_deploys|\.well-known)\/|[^\/]+\.[^\/]+$)/;
+
+        function handler(event) {
+          var request = event.request;
+          if (!FILE.test(request.uri)) {
+            request.uri = "/index.html";
+          }
+          return request;
+        }
 
   AnalysisBoardHeaders:
     Type: AWS::CloudFront::ResponseHeadersPolicy

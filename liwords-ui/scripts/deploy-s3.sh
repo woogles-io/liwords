@@ -70,6 +70,22 @@ run() {
 
 cd "$dist"
 [[ -f index.html ]] || { echo "no index.html in $dist" >&2; exit 1; }
+
+# CloudFront serves index.html for any path outside the directories that its
+# woogles-app-pages function lists, so each directory here must be listed.
+template="$ui/../aws/cfn/cloudfront.yaml"
+listed=$(sed -n 's/^ *var FILE = .*(?:(?:\([^)]*\)).*/\1/p' "$template")
+[[ -n "$listed" ]] || { echo "no directory list (var FILE) in $template" >&2; exit 1; }
+for d in */; do
+  d="${d%/}"
+  if [[ "|$listed|" != *"|$d|"* ]]; then
+    echo "$d/ is not in the list of directories (var FILE) in aws/cfn/cloudfront.yaml:" >&2
+    echo "CloudFront would serve index.html for its files. Add it there, update the" >&2
+    echo "woogles-cloudfront stack (aws/cfn/README-cloudfront.md), then deploy." >&2
+    exit 1
+  fi
+done
+
 find . -type f | sed 's|^\./||' | LC_ALL=C sort > "$work/deployed.txt"
 echo "Deploying $(wc -l < "$work/deployed.txt") files to s3://$BUCKET (ui hash $hash)"
 
