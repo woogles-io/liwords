@@ -51,11 +51,14 @@ aws cloudformation wait stack-update-complete --stack-name woogles-cloudfront
   the template (or undo it) before the next update.
 - After an update, every kind of request the site serves still answers as
   before: the home page and www, http's redirect, a page the app routes
-  (the 404 fallback), `/game/*` and `/profile/*` (the page gate), `/api/`,
+  (`/broadcasts/x`: index.html), `/game/*` and `/profile/*` (the page gate), `/api/`,
   `/ws`, `/wasm/2026/`.
-- Responses from the 404 fallback (`index.html` for a missing file) carry no
-  response headers policy's headers: check a behavior's headers on a file
-  that is there.
+- What is missing is a 404: `/static/nope.js` from the bucket, `/api/nope`
+  from the API, with the API's own message.
+- `/game/*`, `/profile/*` and `/anno/*` get index.html from
+  `woogles-page-gate`, the other pages from `woogles-app-pages` (in the
+  template). A page-gate that doesn't do so must never be published: those
+  pages would be 404s.
 
 ## Bringing in a resource made by hand
 
