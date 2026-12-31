@@ -1,6 +1,7 @@
 import React from "react";
 import type { Manual } from "../types";
 import { C, P, H } from "../prose";
+import { OBSAnalysisPreview } from "../../broadcasts/OBSAnalysisPreview";
 import { OBSFieldPreview } from "../../broadcasts/OBSFieldPreview";
 import type { OBSSuffix } from "../../broadcasts/constants";
 import { Tag } from "antd";
@@ -596,6 +597,39 @@ const Fields = () => (
       That covers broadcast slots, stream slots mirroring one, and a
       latest-annotation slot that happens to land on a claimed broadcast game.
     </P>
+
+    <H>Live analysis</H>
+    <P>
+      <b>Live Analysis (Macondo)</b> in the OBS Builder shows the best plays in
+      the annotated game's current position, and follows a slot as the fields
+      do. It simulates while there are three or more tiles in the bag, solves
+      the pre-endgame with one or two, and solves the endgame once the bag is
+      empty.
+    </P>
+    <OBSAnalysisPreview />
+    <ul className="doc-ul">
+      <li>
+        <b>It needs the whole rack.</b> Until the annotator has entered it, the
+        source says whose rack it is waiting for and keeps the last analysis up,
+        dimmed, with the move made marked.
+      </li>
+      <li>
+        <b>While the player thinks, or after.</b> The first analyzes the
+        position on the board, so it gives away the best play: delay your
+        stream. The second waits for the move, then shows how it ranked.
+      </li>
+      <li>
+        <b>The engine runs inside OBS,</b> on the streaming computer, using four
+        CPU threads unless you change it. Use a single browser source and share
+        it between scenes: each separate one runs an engine of its own. If your
+        stream drops frames, lower the threads.
+      </li>
+      <li>
+        <b>Sure wins,</b> in a pre-endgame, are the orders of the remaining
+        tiles in which the play wins even if the opponent knows what is left in
+        the bag.
+      </li>
+    </ul>
 
     <H>Two other endings</H>
     <P>

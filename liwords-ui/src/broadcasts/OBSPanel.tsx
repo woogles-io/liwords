@@ -15,6 +15,8 @@ import {
   OBS_USER_ONLY_SUFFIXES,
   type OBSSuffix,
 } from "./constants";
+import { LIVE_ANALYSIS_PATH } from "../analysis_board/analysis_board";
+import { OBSAnalysisPreview } from "./OBSAnalysisPreview";
 import { OBSHelpButton } from "./OBSHelp";
 import {
   OBSFieldPreview,
@@ -32,6 +34,13 @@ const FONT_OPTIONS = [
   { value: "inter", label: "Inter" },
   { value: "arial", label: "Arial" },
 ];
+
+// The live analysis is a page of its own (Macondo's), not a field the API
+// serves, but it is picked and styled as one.
+type OBSField = OBSSuffix | "analysis";
+
+const defaultSize = (field: OBSField) =>
+  field === "analysis" ? 24 : defaultSizeForSuffix(field);
 
 type OBSMode = "game" | "slot" | "streamSlot";
 
@@ -70,7 +79,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
 }) => {
   const { notification } = App.useApp();
   const [modalOpen, setModalOpen] = useState(false);
-  const [suffix, setSuffix] = useState<OBSSuffix>("score");
+  const [suffix, setSuffix] = useState<OBSField>("score");
   const [bg, setBg] = useState("#ffffff");
   const [transparentBg, setTransparentBg] = useState(true);
   const [textColor, setTextColor] = useState("#000000");
@@ -82,6 +91,12 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   const [speed, setSpeed] = useState(80);
   const [blankColor, setBlankColor] = useState("#d33300");
   const [wrap, setWrap] = useState(0);
+  // Live analysis only; the defaults are the page's own.
+  const [show, setShow] = useState<"live" | "after">("live");
+  const [rows, setRows] = useState(5);
+  const [time, setTime] = useState(60);
+  const [threads, setThreads] = useState(4);
+  const [showRack, setShowRack] = useState(true);
 
   // Determine which modes are available based on props.
   const hasSlot = !!(broadcastSlug && slotName);
@@ -123,7 +138,8 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   // slot modes have and plain game mode doesn't. opponent_name is the mirror
   // image: it needs a single tracked player, which only a stream slot
   // following its own owner's annotations has.
-  const isSuffixAvailable = (val: OBSSuffix, forMode: OBSMode) => {
+  const isSuffixAvailable = (val: OBSField, forMode: OBSMode) => {
+    if (val === "analysis") return true;
     if (OBS_FEED_SUFFIXES.includes(val))
       return forMode === "slot" || forMode === "streamSlot";
     if (OBS_USER_ONLY_SUFFIXES.includes(val))
@@ -144,13 +160,14 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
 
   // Which optional controls to show, and which query params buildURL emits.
   // The preview renders its own sample text from the same field name.
+  const isAnalysis = suffix === "analysis";
   const isMarquee = suffix === "last_play";
   const isBlankField = suffix === "blank1" || suffix === "blank2";
   const isWrappable = suffix === "unseen_tiles";
 
-  const handleSuffixChange = (val: OBSSuffix) => {
+  const handleSuffixChange = (val: OBSField) => {
     setSuffix(val);
-    setSize(defaultSizeForSuffix(val));
+    setSize(defaultSize(val));
   };
 
   const buildURL = () => {
@@ -158,8 +175,8 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     if (transparentBg) params.set("bg", "transparent");
     else if (bg !== "#ffffff") params.set("bg", bg);
     if (textColor !== "#000000") params.set("color", textColor);
-    if (align !== "center") params.set("align", align);
-    const defSize = defaultSizeForSuffix(suffix);
+    if (!isAnalysis && align !== "center") params.set("align", align);
+    const defSize = defaultSize(suffix);
     if (size !== defSize) params.set("size", String(size));
     if (font !== "mono") params.set("font", FONT_FAMILY_MAP[font]);
     if (!bold) params.set("bold", "0");
@@ -168,6 +185,22 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     if (isBlankField && blankColor !== "#d33300")
       params.set("blank", blankColor);
     if (isWrappable && wrap > 0) params.set("wrap", String(wrap));
+    if (isAnalysis) {
+      params.set(
+        "source",
+        mode === "slot"
+          ? `slot/${broadcastSlug}/${slotName}`
+          : mode === "streamSlot"
+            ? `user/${username}/${streamSlotName}`
+            : `game/${gameID}`,
+      );
+      if (show !== "live") params.set("show", show);
+      if (rows !== 5) params.set("rows", String(rows));
+      if (time !== 60) params.set("time", String(time));
+      if (threads !== 4) params.set("threads", String(threads));
+      if (!showRack) params.set("rack", "0");
+      return `${window.location.origin}${LIVE_ANALYSIS_PATH}?${params.toString()}`;
+    }
     const qs = params.toString();
     return `${window.location.origin}${urlBase}/${suffix}${qs ? "?" + qs : ""}`;
   };
@@ -234,15 +267,25 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
           <div>
             <Typography.Text strong>Field</Typography.Text>
             <br />
-            <Select<OBSSuffix>
+            <Select<OBSField>
               value={suffix}
               onChange={handleSuffixChange}
               style={{ width: "100%", marginTop: 4 }}
-              options={availableSuffixes.map((s) => ({
-                value: s,
-                label: OBS_SUFFIX_LABELS[s],
-              }))}
+              options={[
+                { value: "analysis", label: "Live Analysis (Macondo)" },
+                ...availableSuffixes.map((s) => ({
+                  value: s as OBSField,
+                  label: OBS_SUFFIX_LABELS[s],
+                })),
+              ]}
             />
+            {isAnalysis && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                The engine runs inside OBS, on this computer. Use one browser
+                source for it, shared between scenes. Showing it while the
+                player thinks gives away the best play, so delay your stream.
+              </Typography.Text>
+            )}
           </div>
 
           {/* Customization form */}
@@ -290,23 +333,25 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 style={{ width: 60, height: 32, cursor: "pointer", padding: 2 }}
               />
             </div>
-            <div>
-              <Typography.Text
-                style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-              >
-                Alignment
-              </Typography.Text>
-              <Select
-                value={align}
-                onChange={setAlign}
-                options={[
-                  { value: "left", label: "Left" },
-                  { value: "center", label: "Center" },
-                  { value: "right", label: "Right" },
-                ]}
-                style={{ width: 110 }}
-              />
-            </div>
+            {!isAnalysis && (
+              <div>
+                <Typography.Text
+                  style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                >
+                  Alignment
+                </Typography.Text>
+                <Select
+                  value={align}
+                  onChange={setAlign}
+                  options={[
+                    { value: "left", label: "Left" },
+                    { value: "center", label: "Center" },
+                    { value: "right", label: "Right" },
+                  ]}
+                  style={{ width: 110 }}
+                />
+              </div>
+            )}
             <div>
               <Typography.Text
                 style={{ fontSize: 12, display: "block", marginBottom: 4 }}
@@ -317,7 +362,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 value={size}
                 min={8}
                 max={200}
-                onChange={(v) => setSize(v ?? defaultSizeForSuffix(suffix))}
+                onChange={(v) => setSize(v ?? defaultSize(suffix))}
                 style={{ width: 80 }}
               />
             </div>
@@ -356,6 +401,76 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 style={{ width: 80 }}
               />
             </div>
+            {isAnalysis && (
+              <>
+                <div>
+                  <Typography.Text
+                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                  >
+                    Show
+                  </Typography.Text>
+                  <Select
+                    value={show}
+                    onChange={setShow}
+                    options={[
+                      { value: "live", label: "While the player thinks" },
+                      { value: "after", label: "After the move is made" },
+                    ]}
+                    style={{ width: 220 }}
+                  />
+                </div>
+                <div>
+                  <Typography.Text
+                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                  >
+                    Plays
+                  </Typography.Text>
+                  <InputNumber
+                    value={rows}
+                    min={1}
+                    max={20}
+                    onChange={(v) => setRows(v ?? 5)}
+                    style={{ width: 80 }}
+                  />
+                </div>
+                <div>
+                  <Typography.Text
+                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                  >
+                    Time limit (s)
+                  </Typography.Text>
+                  <InputNumber
+                    value={time}
+                    min={0}
+                    max={3600}
+                    onChange={(v) => setTime(v ?? 60)}
+                    style={{ width: 80 }}
+                  />
+                </div>
+                <div>
+                  <Typography.Text
+                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                  >
+                    CPU threads
+                  </Typography.Text>
+                  <InputNumber
+                    value={threads}
+                    min={1}
+                    max={16}
+                    onChange={(v) => setThreads(v ?? 4)}
+                    style={{ width: 80 }}
+                  />
+                </div>
+                <div>
+                  <Typography.Text
+                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+                  >
+                    Rack
+                  </Typography.Text>
+                  <Switch checked={showRack} onChange={setShowRack} />
+                </div>
+              </>
+            )}
             {isMarquee && (
               <div>
                 <Typography.Text
@@ -420,20 +535,35 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
             >
               (sample data, not live)
             </Typography.Text>
-            <OBSFieldPreview
-              field={suffix}
-              transparent={transparentBg}
-              bg={bg}
-              color={textColor}
-              align={align}
-              size={size}
-              font={font}
-              bold={bold}
-              padding={padding}
-              speed={speed}
-              blankColor={blankColor}
-              wrap={wrap}
-            />
+            {suffix === "analysis" ? (
+              <OBSAnalysisPreview
+                transparent={transparentBg}
+                bg={bg}
+                color={textColor}
+                size={size}
+                font={font}
+                bold={bold}
+                padding={padding}
+                rows={rows}
+                showRack={showRack}
+                played={show === "after"}
+              />
+            ) : (
+              <OBSFieldPreview
+                field={suffix}
+                transparent={transparentBg}
+                bg={bg}
+                color={textColor}
+                align={align}
+                size={size}
+                font={font}
+                bold={bold}
+                padding={padding}
+                speed={speed}
+                blankColor={blankColor}
+                wrap={wrap}
+              />
+            )}
           </div>
 
           {/* URL display */}
