@@ -23,10 +23,17 @@ import type {
   SubmissionBroadcast,
 } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { flashError } from "../utils/hooks/connect";
+import { FeedPicker } from "./FeedPicker";
+import { feedLabel } from "./feeds";
 import { tablePlace, tableResult } from "./submissions";
 import "./broadcasts.scss";
 
-type Place = { division: string; round: number; tableNumber: number };
+type Place = {
+  feedId: number;
+  division: string;
+  round: number;
+  tableNumber: number;
+};
 
 // Picks a table by hand, for when the players' names don't tell which it was.
 const TablePicker = (props: {
@@ -34,18 +41,32 @@ const TablePicker = (props: {
   pending: boolean;
   onPick: (place: Place) => void;
 }) => {
-  const { slug, divisions } = props.broadcast;
+  const { slug, feeds } = props.broadcast;
+  const [feedId, setFeedId] = useState(feeds[0]?.id ?? 0);
+  const divisions =
+    feeds.find((f) => f.id === feedId)?.divisions ?? props.broadcast.divisions;
   const [division, setDivision] = useState(divisions[0] ?? "");
   const [round, setRound] = useState(1);
   const [tableNumber, setTableNumber] = useState<number>();
   const { data, isFetching } = useQuery(getBroadcastGames, {
     slug,
+    feedId,
     division,
     round,
   });
   return (
     <div className="submit-table-picker">
       <Space wrap>
+        <FeedPicker
+          feeds={feeds}
+          value={feedId}
+          onChange={(id) => {
+            setFeedId(id);
+            setDivision(feeds.find((f) => f.id === id)?.divisions[0] ?? "");
+            setRound(1);
+            setTableNumber(undefined);
+          }}
+        />
         {divisions.length > 1 && (
           <Select
             aria-label="Division"
@@ -90,7 +111,8 @@ const TablePicker = (props: {
           loading={props.pending}
           disabled={!tableNumber}
           onClick={() =>
-            tableNumber && props.onPick({ division, round, tableNumber })
+            tableNumber &&
+            props.onPick({ feedId, division, round, tableNumber })
           }
         >
           Submit
@@ -106,6 +128,8 @@ const BroadcastChoice = (props: {
   onPick: (place: Place) => void;
 }) => {
   const { broadcast } = props;
+  const place = (m: BroadcastRoundGame) =>
+    tablePlace(m, feedLabel(broadcast.feeds, m.feedId));
   const [byHand, setByHand] = useState(broadcast.matches.length === 0);
   return (
     <div className="submit-broadcast">
@@ -118,9 +142,9 @@ const BroadcastChoice = (props: {
       ) : (
         <>
           {broadcast.matches.map((m: BroadcastRoundGame) => (
-            <div key={tablePlace(m)} className="submit-match">
+            <div key={place(m)} className="submit-match">
               <span>
-                {tablePlace(m)}
+                {place(m)}
                 <br />
                 {tableResult(m)}
               </span>
@@ -128,7 +152,7 @@ const BroadcastChoice = (props: {
                 size="small"
                 type="primary"
                 loading={props.pending}
-                aria-label={`Add at ${tablePlace(m)}`}
+                aria-label={`Add at ${place(m)}`}
                 onClick={() => props.onPick(m)}
               >
                 Add
@@ -209,7 +233,7 @@ export const SubmitToBroadcast: React.FC<{
           <Link to={`/broadcasts/${shownIn.broadcastSlug}`}>
             {shownIn.broadcastName}
           </Link>
-          , {tablePlace(shownIn)}.
+          , {tablePlace(shownIn, shownIn.feedLabel)}.
         </div>
         {data.scoreDifference && (
           <div>
@@ -224,6 +248,7 @@ export const SubmitToBroadcast: React.FC<{
           onConfirm={() =>
             remove.mutate({
               slug: shownIn.broadcastSlug,
+              feedId: shownIn.feedId,
               division: shownIn.division,
               round: shownIn.round,
               tableNumber: shownIn.tableNumber,
@@ -280,10 +305,11 @@ export const SubmitToBroadcast: React.FC<{
           key={b.slug}
           broadcast={b}
           pending={submit.isPending}
-          onPick={({ division, round, tableNumber }) =>
+          onPick={({ feedId, division, round, tableNumber }) =>
             submit.mutate({
               slug: b.slug,
               gameUuid,
+              feedId,
               division,
               round,
               tableNumber,

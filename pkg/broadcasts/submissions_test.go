@@ -280,7 +280,7 @@ func TestApproveInPlaceOfAnother(t *testing.T) {
 	e.game("claimed", "bo", "Ash, Alice", "Bell, Bob", 10, 0)
 	e.exec(`UPDATE annotated_game_metadata SET done = false WHERE game_uuid = 'claimed'`)
 	if _, err := e.svc.queries.CreateBroadcastGame(context.Background(), models.CreateBroadcastGameParams{
-		BroadcastID: e.b.id, GameUuid: "claimed", Round: 1, TableNumber: 2}); err != nil {
+		BroadcastID: e.b.id, FeedID: e.b.feed, GameUuid: "claimed", Round: 1, TableNumber: 2}); err != nil {
 		t.Fatal(err)
 	}
 	e.game("mine", "ann", "Alice Ash", "Bob Bell", 400, 380)
@@ -299,7 +299,7 @@ func TestUnclaimClaimedGame(t *testing.T) {
 	e := setupSubmissions(t)
 	e.game("claimed", "bo", "Ash, Alice", "Bell, Bob", 10, 0)
 	e.exec(`UPDATE annotated_game_metadata SET done = false WHERE game_uuid = 'claimed'`)
-	e.exec(`INSERT INTO broadcast_games (broadcast_id, game_uuid, round, table_number) VALUES ($1, 'claimed', 1, 2)`, e.b.id)
+	e.exec(`INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, round, table_number) VALUES ($1, $2, 'claimed', 1, 2)`, e.b.id, e.b.feed)
 	e.is.NoErr(e.unclaim("dir", 1, 2))
 	e.is.Equal(e.count(documentsOf, "claimed"), 0)
 }
@@ -347,7 +347,7 @@ func TestDeleteBroadcast(t *testing.T) {
 	e.is.True(r.Shown)
 	e.game("waiting", "ann", "Carol Cole", "Bob Bell", 1, 2)
 	e.waits("ann", "waiting", 3, 3, reasonNoResult)
-	e.exec(`INSERT INTO broadcast_slots (broadcast_id, slot_name, division) VALUES ($1, 'featured', '')`, e.b.id)
+	e.exec(`INSERT INTO broadcast_slots (broadcast_id, feed_id, slot_name, division) VALUES ($1, $2, 'featured', '')`, e.b.id, e.b.feed)
 
 	del := func(who string) error {
 		_, err := e.svc.DeleteBroadcast(asUser(who), connect.NewRequest(&pb.DeleteBroadcastRequest{Slug: "MAIN"}))
@@ -364,11 +364,11 @@ func TestDeleteBroadcast(t *testing.T) {
 
 	// Another can be made at its address, and nothing cached of the old one is
 	// shown there.
-	old, err := e.svc.version(context.Background(), "main")
+	old, _, err := e.svc.version(context.Background(), "main")
 	e.is.True(err != nil)
 	e.exec(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id, event_id)
 		SELECT 'main', 'Main', 'http://x', $1, id FROM irl_events WHERE uuid = $2`, e.b.creatorID, e.b.event)
-	again, err := e.svc.version(context.Background(), "main")
+	again, _, err := e.svc.version(context.Background(), "main")
 	e.is.NoErr(err)
 	e.is.True(again.id != e.b.id && again != old)
 	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_event_games WHERE game_uuid = 'mine' AND round = 1 AND table_number = 2`), 1)
@@ -378,7 +378,7 @@ func TestCreateBroadcastNeedsAnEvent(t *testing.T) {
 	e := setupSubmissions(t)
 	createFrom := func(url, event string) error {
 		_, err := e.svc.CreateBroadcast(asUser("dir"), connect.NewRequest(&pb.CreateBroadcastRequest{
-			BroadcastUrl: url, EventUuid: event}))
+			BroadcastUrl: url, EventUuid: event, ChallengeRule: 3}))
 		return err
 	}
 	create := func(event string) error { return createFrom("http://localhost", event) }
@@ -396,6 +396,11 @@ func TestCreateBroadcastNeedsAnEvent(t *testing.T) {
 		VALUES ('new', 'New', '2026-03-01', '2026-03-01') RETURNING uuid::text`).Scan(&event))
 	for _, url := range []string{"", "asasdasd", "localhost/tourney.js", "ftp://example.com/a.js", "https://"} {
 		e.is.Equal(connect.CodeOf(createFrom(url, event)), connect.CodeInvalidArgument)
+	}
+	for _, rule := range []int32{0, 6} { // Void, and none
+		_, err := e.svc.CreateBroadcast(asUser("dir"), connect.NewRequest(&pb.CreateBroadcastRequest{
+			BroadcastUrl: "http://localhost", EventUuid: event, ChallengeRule: rule}))
+		e.is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
 	}
 	// An event with a tournament here follows that, not an address.
 	e.exec(`INSERT INTO irl_event_sources (event_id, source, external_id) SELECT id, 'woogles_tournament', 'tid' FROM irl_events WHERE uuid = $1`, event)
@@ -425,7 +430,7 @@ func TestChangingTheFeedNeedsPermission(t *testing.T) {
 	e := setupSubmissions(t)
 	update := func(url string) error {
 		_, err := e.svc.UpdateBroadcast(asUser("dir"), connect.NewRequest(&pb.UpdateBroadcastRequest{Slug: "main", Name: "Renamed",
-			BroadcastUrl: url, BroadcastUrlFormat: "tsh_newt_json", PollIntervalSeconds: 60, Active: true}))
+			BroadcastUrl: url, BroadcastUrlFormat: "tsh_newt_json", PollIntervalSeconds: 60, Active: true, ChallengeRule: 3}))
 		return err
 	}
 	e.is.NoErr(update(e.b.url))

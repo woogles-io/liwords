@@ -27,18 +27,22 @@ func TestSlugIgnoresCase(t *testing.T) {
 		t.Fatalf("GetBroadcastVersion: %v", err)
 	}
 
+	var event uuid.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO irl_events (slug, name, start_date, end_date)
+		VALUES ('other', 'Other', '2026-10-16', '2026-10-16') RETURNING uuid`).Scan(&event); err != nil {
+		t.Fatal(err)
+	}
 	_, err := q.CreateBroadcast(ctx, models.CreateBroadcastParams{
 		Uuid:                uuid.New(),
 		Slug:                "satb-2026",
 		Name:                "duplicate",
-		BroadcastUrl:        "http://unused.invalid/",
-		BroadcastUrlFormat:  "tsh_newt_json",
+		Url:                 "http://unused.invalid/",
+		UrlFormat:           "tsh_newt_json",
 		PollIntervalSeconds: 60,
 		Lexicon:             "CSW24",
-		BoardLayout:         "CrosswordGame",
 		LetterDistribution:  "english",
 		CreatorID:           b.creatorID,
-		EventUuid:           b.event,
+		EventUuid:           event,
 	})
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {

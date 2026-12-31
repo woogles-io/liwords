@@ -8,6 +8,7 @@ import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_ser
 import { TopBar } from "../navigation/topbar";
 import { useLoginStateStoreContext } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
+import { lexiconsOf } from "./feeds";
 import type { Timestamp } from "@bufbuild/protobuf/wkt";
 
 const { Title, Text } = Typography;
@@ -74,7 +75,7 @@ const BroadcastCard: React.FC<{ b: Broadcast }> = ({ b }) => {
               </div>
             )}
           </div>
-          <Tag style={{ flexShrink: 0 }}>{b.lexicon}</Tag>
+          <Tag style={{ flexShrink: 0 }}>{lexiconsOf(b).join(", ")}</Tag>
         </Space>
       </Card>
     </Link>

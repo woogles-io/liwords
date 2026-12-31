@@ -7,6 +7,9 @@ it("says where a table is", () => {
   expect(tablePlace({ division: "", round: 3, tableNumber: 2 })).toBe(
     "Round 3, Table 2",
   );
+  expect(tablePlace({ division: "A", round: 3, tableNumber: 2 }, "Two")).toBe(
+    "Two, Division A, Round 3, Table 2",
+  );
 });
 
 it("gives a result only once the feed has it", () => {

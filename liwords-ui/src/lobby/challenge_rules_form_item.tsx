@@ -4,19 +4,34 @@ import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
 
 type Props = {
   disabled: boolean;
+  // For games played in person, where nothing checks words before they are
+  // played: no Void, and one must be chosen.
+  inPerson?: boolean;
   onDropdownVisibleChange?: (open: boolean) => void;
 };
 
 export const ChallengeRulesFormItem = (props: Props) => (
-  <Form.Item label="Challenge rule" name="challengerule">
+  <Form.Item
+    label="Challenge rule"
+    name="challengerule"
+    rules={
+      props.inPerson
+        ? [{ required: true, message: "Choose the challenge rule" }]
+        : undefined
+    }
+  >
     <Select
       disabled={props.disabled}
       onDropdownVisibleChange={props.onDropdownVisibleChange}
     >
-      <Select.Option value={ChallengeRule.VOID}>
-        Void{" "}
-        <span className="hover-help">(All words are checked before play)</span>
-      </Select.Option>
+      {!props.inPerson && (
+        <Select.Option value={ChallengeRule.VOID}>
+          Void{" "}
+          <span className="hover-help">
+            (All words are checked before play)
+          </span>
+        </Select.Option>
+      )}
       <Select.Option value={ChallengeRule.FIVE_POINT}>
         5 points{" "}
         <span className="hover-help">(Reward for winning a challenge)</span>

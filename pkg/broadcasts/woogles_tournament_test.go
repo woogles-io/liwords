@@ -150,7 +150,7 @@ func TestBroadcastTournament(t *testing.T) {
 
 	broadcast := func(who string) (string, error) {
 		r, err := svc.BroadcastTournament(asUser(who), connect.NewRequest(&pb.BroadcastTournamentRequest{
-			TournamentId: "tid", Lexicon: "NWL23", LetterDistribution: "english"}))
+			TournamentId: "tid", Lexicon: "NWL23", LetterDistribution: "english", ChallengeRule: 2}))
 		if err != nil {
 			return "", err
 		}
@@ -208,8 +208,10 @@ func TestBroadcastTournament(t *testing.T) {
 	is.Equal(b.Broadcast.CurrentRound, int32(1))
 	is.Equal(b.TotalRounds, int32(2))
 
+	var feedID int32
+	is.NoErr(pool.QueryRow(ctx, `SELECT id FROM broadcast_feeds`).Scan(&feedID))
 	games := func(round int) (out []string) {
-		for _, p := range GetRoundPairings(svc.feed(ctx, slug).division("A"), round) {
+		for _, p := range GetRoundPairings(svc.feed(ctx, feedID).division("A"), round) {
 			out = append(out, fmt.Sprintf("%d %s %d-%d %s", p.TableNumber, p.Player1Name, p.Player1Score, p.Player2Score, p.Player2Name))
 		}
 		return out
@@ -219,7 +221,7 @@ func TestBroadcastTournament(t *testing.T) {
 	// Each change makes the broadcast due at once.
 	change := func(f func(d *tl.ClassicDivision)) {
 		t.Helper()
-		exec(`UPDATE broadcasts SET next_poll_at = NOW() + INTERVAL '1 hour'`)
+		exec(`UPDATE broadcast_feeds SET next_poll_at = NOW() + INTERVAL '1 hour'`)
 		got, lk, err := ts.LockForChange(ctx, "tid")
 		is.NoErr(err)
 		defer lk.Release()
@@ -261,7 +263,7 @@ func TestBroadcastTournament(t *testing.T) {
 
 	// Editing the broadcast can't point it elsewhere.
 	_, err = svc.UpdateBroadcast(asUser("codir"), connect.NewRequest(&pb.UpdateBroadcastRequest{Slug: slug, Name: "New name",
-		BroadcastUrl: "http://example.com", BroadcastUrlFormat: "tsh_newt_json", PollIntervalSeconds: 60, Active: true}))
+		BroadcastUrl: "http://example.com", BroadcastUrlFormat: "tsh_newt_json", PollIntervalSeconds: 60, Active: true, ChallengeRule: 2}))
 	is.NoErr(err)
 	is.Equal(get().Broadcast.Name, "New name")
 	is.Equal(get().Broadcast.BroadcastUrl, "tid")
@@ -277,9 +279,13 @@ func TestBroadcastTournament(t *testing.T) {
 	exec(`UPDATE tournaments SET is_finished = true`)
 	ended(true)
 	exec(`UPDATE tournaments SET is_finished = false`)
-	exec(`UPDATE broadcasts SET poll_end_time = NOW() - INTERVAL '1 minute'`)
+	exec(`UPDATE broadcast_feeds SET poll_end_time = NOW() - INTERVAL '1 minute'`)
 	ended(true)
-	exec(`UPDATE broadcasts SET poll_end_time = NOW() + INTERVAL '1 hour'`)
+	exec(`UPDATE broadcast_feeds SET poll_end_time = NOW() + INTERVAL '1 hour'`)
+	ended(false)
+	// Not while another of its feeds goes on.
+	exec(`INSERT INTO broadcast_feeds (broadcast_id, label, url) SELECT broadcast_id, 'B', 'http://x' FROM broadcast_feeds`)
+	exec(`UPDATE tournaments SET is_finished = true`)
 	ended(false)
 	exec(`UPDATE broadcasts SET active = false`)
 	ended(true)

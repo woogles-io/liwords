@@ -50,6 +50,36 @@ export const broadcastTournament = BroadcastService.method.broadcastTournament;
 export const getTournamentLinks = BroadcastService.method.getTournamentLinks;
 
 /**
+ * @generated from rpc broadcast_service.BroadcastService.AddFeed
+ */
+export const addFeed = BroadcastService.method.addFeed;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.UpdateFeed
+ */
+export const updateFeed = BroadcastService.method.updateFeed;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.RemoveFeed
+ */
+export const removeFeed = BroadcastService.method.removeFeed;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.GetDivisionSettings
+ */
+export const getDivisionSettings = BroadcastService.method.getDivisionSettings;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.SetDivisionSettings
+ */
+export const setDivisionSettings = BroadcastService.method.setDivisionSettings;
+
+/**
+ * @generated from rpc broadcast_service.BroadcastService.GetTournamentGameSettings
+ */
+export const getTournamentGameSettings = BroadcastService.method.getTournamentGameSettings;
+
+/**
  * @generated from rpc broadcast_service.BroadcastService.GetBroadcast
  */
 export const getBroadcast = BroadcastService.method.getBroadcast;

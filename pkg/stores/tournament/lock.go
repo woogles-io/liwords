@@ -232,7 +232,7 @@ func (l *lockedTournament) Save(ctx context.Context) error {
 	}
 	span.SetAttributes(attribute.Int("tournament.divisions_bytes", size))
 	// Written with the change, so that the poller sees it.
-	if err := q.PollBroadcastsOfTournament(ctx, l.tm.UUID); err != nil {
+	if err := q.PollFeedOfTournament(ctx, l.tm.UUID); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return err
 	}

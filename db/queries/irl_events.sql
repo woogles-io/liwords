@@ -131,8 +131,8 @@ WHERE event_id = @from_id;
 -- name: MoveIRLEventGames :exec
 UPDATE irl_event_games SET event_id = @to_id WHERE event_id = @from_id;
 
--- name: MoveIRLEventBroadcasts :exec
-UPDATE broadcasts SET event_id = @to_id WHERE event_id = @from_id;
+-- name: GetBroadcastIDOfEvent :one
+SELECT id FROM broadcasts WHERE event_id = @event_id;
 
 -- name: MoveIRLEventCollections :exec
 UPDATE collections SET event_id = @to_id WHERE event_id = @from_id;
@@ -152,12 +152,12 @@ WHERE game_uuid = ANY(@game_uuids::text[]) AND creator_uuid = @creator_uuid;
 SELECT COUNT(*) FROM broadcast_games bg
 JOIN broadcasts b ON b.id = bg.broadcast_id
 WHERE bg.game_uuid = ANY(@game_uuids::text[])
-  AND b.event_id IS NOT NULL AND b.event_id <> @event_id::bigint;
+  AND b.event_id <> @event_id::bigint;
 
 -- name: IsGameInEventBroadcast :one
 SELECT EXISTS (
     SELECT 1 FROM broadcast_games bg JOIN broadcasts b ON b.id = bg.broadcast_id
-    WHERE bg.game_uuid = @game_uuid AND b.event_id IS NOT NULL
+    WHERE bg.game_uuid = @game_uuid
 );
 
 -- name: PutIRLEventGame :exec
@@ -171,12 +171,12 @@ SET event_id = EXCLUDED.event_id, division = EXCLUDED.division,
 DELETE FROM irl_event_games WHERE game_uuid = @game_uuid;
 
 -- name: AddBroadcastGamesToEvent :exec
--- Puts a broadcast games in its event, if it has one.
+-- Puts a broadcast's games in its event.
 INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
 SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
 FROM broadcast_games bg
 JOIN broadcasts b ON b.id = bg.broadcast_id
-WHERE b.id = @broadcast_id AND b.event_id IS NOT NULL
+WHERE b.id = @broadcast_id
 ON CONFLICT (game_uuid) DO UPDATE
 SET event_id = EXCLUDED.event_id, division = EXCLUDED.division,
     round = EXCLUDED.round, table_number = EXCLUDED.table_number;
@@ -195,7 +195,7 @@ WITH empty AS (
 DELETE FROM irl_events x USING empty WHERE x.id = empty.id OR x.merged_into = empty.id;
 
 -- name: CountOtherBroadcastsOfEvent :one
-SELECT COUNT(*) FROM broadcasts WHERE event_id = @event_id::bigint AND id <> @broadcast_id;
+SELECT COUNT(*) FROM broadcasts WHERE event_id = @event_id AND id <> @broadcast_id;
 
 -- name: SetBroadcastEvent :exec
 UPDATE broadcasts SET event_id = @event_id, updated_at = NOW() WHERE id = @id;

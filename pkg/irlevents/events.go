@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -46,8 +45,9 @@ const (
 )
 
 var (
-	errNoEvent = errors.New("event not found")
-	errSynced  = errors.New("this event's details come from another site, so they can't be edited here")
+	errNoEvent       = errors.New("event not found")
+	errSynced        = errors.New("this event's details come from another site, so they can't be edited here")
+	errTwoBroadcasts = errors.New("both events have a broadcast, and an event can have only one: delete one of the broadcasts first")
 	// Those played online aren't real-life events.
 	errNotInPerson = errors.New("there is no in-person tournament on Woogles at that link")
 )
@@ -161,29 +161,11 @@ func (s *Service) fetch(ctx context.Context, source, id string) (*sources.Listin
 	return &l, nil
 }
 
-// wooglesSlug is the slug of the tournament here that a link leads to, or ""
-// if it doesn't lead to one.
-func wooglesSlug(link string) string {
-	link = strings.TrimSpace(link)
-	if !strings.Contains(link, "://") {
-		link = "https://" + link
-	}
-	u, err := url.Parse(link)
-	if err != nil || strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") != "woogles.io" {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || (parts[0] != "tournament" && parts[0] != "club") {
-		return ""
-	}
-	return "/" + parts[0] + "/" + parts[1]
-}
-
 // byLink is what a link leads to: a tournament here or of another site, or
 // the event it has already.
 func (s *Service) byLink(ctx context.Context, link string) (c candidate, err error) {
 	var l *sources.Listing
-	if slug := wooglesSlug(link); slug != "" {
+	if slug := sources.WooglesSlug(link); slug != "" {
 		id, err := s.queries.GetIRLTournamentUUIDBySlug(ctx, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, errNotInPerson
@@ -349,7 +331,8 @@ func addSource(ctx context.Context, q *models.Queries, id int64, l sources.Listi
 }
 
 // merge moves everything of one event into another, whose slug its own then
-// leads to. The better primary source of the two owns the result.
+// leads to. The better primary source of the two owns the result. It refuses if
+// both have a broadcast.
 func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if from == into {
 		return errors.New("that is this same event: pick another one")
@@ -386,13 +369,31 @@ func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if err := q.MoveIRLEventGames(ctx, models.MoveIRLEventGamesParams{FromID: from, ToID: into}); err != nil {
 		return err
 	}
-	if err := q.MoveIRLEventBroadcasts(ctx, models.MoveIRLEventBroadcastsParams{FromID: eventID(from), ToID: eventID(into)}); err != nil {
+	if err := moveBroadcast(ctx, q, from, into); err != nil {
 		return err
 	}
 	if err := q.MoveIRLEventCollections(ctx, models.MoveIRLEventCollectionsParams{FromID: eventID(from), ToID: eventID(into)}); err != nil {
 		return err
 	}
 	return q.MarkIRLEventMerged(ctx, models.MarkIRLEventMergedParams{FromID: from, ToID: eventID(into)})
+}
+
+// moveBroadcast gives the broadcast of one event, if any, to another. An event
+// has one at most, so somebody has to choose between two.
+func moveBroadcast(ctx context.Context, q *models.Queries, from, into int64) error {
+	theirs, err := q.GetBroadcastIDOfEvent(ctx, from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := q.GetBroadcastIDOfEvent(ctx, into); err == nil {
+		return errTwoBroadcasts
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	return q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: theirs, EventID: into})
 }
 
 // find lists what an event of these dates can be picked from: events here,

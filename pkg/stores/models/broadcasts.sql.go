@@ -14,10 +14,10 @@ import (
 
 const acceptSubmittedGame = `-- name: AcceptSubmittedGame :one
 WITH shown AS (
-    INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number,
+    INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, division, round, table_number,
         annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
-    VALUES ($1, $2, $3, $4, $5,
-        $6::int, NOW(), 'submitted', $7, $8)
+    VALUES ($1, $2, $3, $4, $5, $6,
+        $7::int, NOW(), 'submitted', $8, $9)
     ON CONFLICT DO NOTHING
     RETURNING game_uuid
 ), gone AS (
@@ -28,6 +28,7 @@ SELECT COUNT(*) FROM shown
 
 type AcceptSubmittedGameParams struct {
 	BroadcastID int32
+	FeedID      int32
 	GameUuid    string
 	Division    string
 	Round       int32
@@ -41,6 +42,7 @@ type AcceptSubmittedGameParams struct {
 func (q *Queries) AcceptSubmittedGame(ctx context.Context, arg AcceptSubmittedGameParams) (int64, error) {
 	row := q.db.QueryRow(ctx, acceptSubmittedGame,
 		arg.BroadcastID,
+		arg.FeedID,
 		arg.GameUuid,
 		arg.Division,
 		arg.Round,
@@ -86,21 +88,60 @@ func (q *Queries) AddBroadcastDirector(ctx context.Context, arg AddBroadcastDire
 	return err
 }
 
+const addBroadcastFeed = `-- name: AddBroadcastFeed :one
+INSERT INTO broadcast_feeds (broadcast_id, label, url, url_format, poll_interval_seconds,
+    poll_start_time, poll_end_time, lexicon, letter_distribution, challenge_rule)
+VALUES ($1, $2, $3, $4, $5,
+    $6, $7, $8, $9, $10)
+RETURNING id
+`
+
+type AddBroadcastFeedParams struct {
+	BroadcastID         int32
+	Label               string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
+}
+
+func (q *Queries) AddBroadcastFeed(ctx context.Context, arg AddBroadcastFeedParams) (int32, error) {
+	row := q.db.QueryRow(ctx, addBroadcastFeed,
+		arg.BroadcastID,
+		arg.Label,
+		arg.Url,
+		arg.UrlFormat,
+		arg.PollIntervalSeconds,
+		arg.PollStartTime,
+		arg.PollEndTime,
+		arg.Lexicon,
+		arg.LetterDistribution,
+		arg.ChallengeRule,
+	)
+	var id int32
+	err := row.Scan(&id)
+	return id, err
+}
+
 const approveBroadcastSubmission = `-- name: ApproveBroadcastSubmission :execrows
 WITH shown AS (
-    INSERT INTO broadcast_games AS bg (broadcast_id, game_uuid, division, round, table_number,
+    INSERT INTO broadcast_games AS bg (broadcast_id, feed_id, game_uuid, division, round, table_number,
         annotator_user_id, claimed_at, origin, feed_player1, feed_player2)
-    SELECT s.broadcast_id, s.game_uuid, s.division, s.round, s.table_number,
+    SELECT s.broadcast_id, s.feed_id, s.game_uuid, s.division, s.round, s.table_number,
         s.submitted_by, NOW(), 'submitted', $1::text, $2::text
     FROM broadcast_submissions s
-    WHERE s.game_uuid = $3 AND s.broadcast_id = $4 AND s.division = $5
-      AND s.round = $6 AND s.table_number = $7 AND NOT s.declined
-    ON CONFLICT (broadcast_id, division, round, table_number) DO UPDATE
+    WHERE s.game_uuid = $3 AND s.broadcast_id = $4 AND s.feed_id = $5 AND s.division = $6
+      AND s.round = $7 AND s.table_number = $8 AND NOT s.declined
+    ON CONFLICT (feed_id, division, round, table_number) DO UPDATE
     SET game_uuid = EXCLUDED.game_uuid, annotator_user_id = EXCLUDED.annotator_user_id,
         claimed_at = NOW(), origin = EXCLUDED.origin,
         feed_player1 = EXCLUDED.feed_player1, feed_player2 = EXCLUDED.feed_player2,
         stats = NULL, stats_computed_at = NULL, completed_at = NULL
-    WHERE bg.game_uuid = $8::text
+    WHERE bg.game_uuid = $9::text
     RETURNING bg.game_uuid
 )
 DELETE FROM broadcast_submissions d USING shown WHERE d.game_uuid = shown.game_uuid
@@ -111,6 +152,7 @@ type ApproveBroadcastSubmissionParams struct {
 	FeedPlayer2 string
 	GameUuid    string
 	BroadcastID int32
+	FeedID      int32
 	Division    string
 	Round       int32
 	TableNumber int32
@@ -126,6 +168,7 @@ func (q *Queries) ApproveBroadcastSubmission(ctx context.Context, arg ApproveBro
 		arg.FeedPlayer2,
 		arg.GameUuid,
 		arg.BroadcastID,
+		arg.FeedID,
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
@@ -138,15 +181,20 @@ func (q *Queries) ApproveBroadcastSubmission(ctx context.Context, arg ApproveBro
 }
 
 const broadcastEnded = `-- name: BroadcastEnded :one
-SELECT (NOT b.active OR COALESCE(b.poll_end_time < NOW(), FALSE)
+SELECT (NOT b.active OR NOT EXISTS (
+    SELECT 1 FROM broadcast_feeds f
+    WHERE f.broadcast_id = b.id AND NOT (
+        COALESCE(f.poll_end_time < NOW(), FALSE)
         OR EXISTS (SELECT 1 FROM tournaments t
-                   WHERE b.broadcast_url_format = 'woogles_tournament'
-                     AND t.uuid = b.broadcast_url AND t.is_finished))::boolean AS ended
+                   WHERE f.url_format = 'woogles_tournament'
+                     AND t.uuid = f.url AND t.is_finished))
+))::boolean AS ended
 FROM broadcasts b
 WHERE b.id = $1
 `
 
-// Whether it was switched off, its time is up, or its tournament here finished.
+// Whether it was switched off, or all its feeds are over (see
+// ListBroadcastFeeds).
 func (q *Queries) BroadcastEnded(ctx context.Context, id int32) (bool, error) {
 	row := q.db.QueryRow(ctx, broadcastEnded, id)
 	var ended bool
@@ -163,42 +211,44 @@ func (q *Queries) BumpBroadcastGamesVersion(ctx context.Context, id int32) error
 	return err
 }
 
-const claimBroadcastForPolling = `-- name: ClaimBroadcastForPolling :one
-UPDATE broadcasts
-SET next_poll_at = NOW() + make_interval(secs => GREATEST(poll_interval_seconds, 30))
-WHERE id = (
-    SELECT id FROM broadcasts
-    WHERE active
-      AND (poll_start_time IS NULL OR poll_start_time <= NOW())
-      AND (poll_end_time IS NULL OR poll_end_time >= NOW())
-      AND (next_poll_at IS NULL OR next_poll_at <= NOW())
-    ORDER BY next_poll_at NULLS FIRST
+const claimFeedForPolling = `-- name: ClaimFeedForPolling :one
+UPDATE broadcast_feeds f
+SET next_poll_at = NOW() + make_interval(secs => GREATEST(f.poll_interval_seconds, 30))
+FROM broadcasts b
+WHERE b.id = f.broadcast_id AND f.id = (
+    SELECT due.id FROM broadcast_feeds due
+    JOIN broadcasts of_b ON of_b.id = due.broadcast_id
+    WHERE of_b.active
+      AND (due.poll_start_time IS NULL OR due.poll_start_time <= NOW())
+      AND (due.poll_end_time IS NULL OR due.poll_end_time >= NOW())
+      AND (due.next_poll_at IS NULL OR due.next_poll_at <= NOW())
+    ORDER BY due.next_poll_at NULLS FIRST
     LIMIT 1
-    FOR UPDATE SKIP LOCKED
+    FOR UPDATE OF due SKIP LOCKED
 )
-RETURNING id, uuid, slug, broadcast_url, broadcast_url_format
+RETURNING f.id, f.url, f.url_format, b.uuid AS broadcast_uuid, b.slug
 `
 
-type ClaimBroadcastForPollingRow struct {
-	ID                 int32
-	Uuid               uuid.UUID
-	Slug               string
-	BroadcastUrl       string
-	BroadcastUrlFormat string
+type ClaimFeedForPollingRow struct {
+	ID            int32
+	Url           string
+	UrlFormat     string
+	BroadcastUuid uuid.UUID
+	Slug          string
 }
 
-// Claims the broadcast most overdue for a poll, moving its next_poll_at on, so
-// that with several servers each feed is polled once per interval. Returns no
-// rows when nothing is due.
-func (q *Queries) ClaimBroadcastForPolling(ctx context.Context) (ClaimBroadcastForPollingRow, error) {
-	row := q.db.QueryRow(ctx, claimBroadcastForPolling)
-	var i ClaimBroadcastForPollingRow
+// Claims the feed most overdue for a poll, moving its next_poll_at on, so that
+// with several servers each feed is polled once per interval. Returns no rows
+// when nothing is due.
+func (q *Queries) ClaimFeedForPolling(ctx context.Context) (ClaimFeedForPollingRow, error) {
+	row := q.db.QueryRow(ctx, claimFeedForPolling)
+	var i ClaimFeedForPollingRow
 	err := row.Scan(
 		&i.ID,
-		&i.Uuid,
+		&i.Url,
+		&i.UrlFormat,
+		&i.BroadcastUuid,
 		&i.Slug,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
 	)
 	return i, err
 }
@@ -220,18 +270,21 @@ WITH e AS (
     WHERE irl_events.uuid = $1 AND merged_into IS NULL
     FOR SHARE
 ), b AS (
-    INSERT INTO broadcasts (uuid, slug, name, description, broadcast_url, broadcast_url_format,
-        poll_interval_seconds, poll_start_time, poll_end_time,
-        lexicon, board_layout, letter_distribution, challenge_rule, creator_id, event_id)
-    SELECT $2, $3, $4, $5, $6, $7,
-        $8, $9, $10,
-        $11, $12, $13, $14, $15::int, e.id
+    INSERT INTO broadcasts (uuid, slug, name, description, creator_id, event_id)
+    SELECT $2, $3, $4, $5, $6::int, e.id
     FROM e
     RETURNING id, uuid, created_at, creator_id
 ), d AS (
     INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT b.id, b.creator_id FROM b
+), f AS (
+    INSERT INTO broadcast_feeds (broadcast_id, url, url_format, poll_interval_seconds,
+        poll_start_time, poll_end_time, lexicon, letter_distribution, challenge_rule)
+    SELECT b.id, $7, $8, $9,
+        $10, $11, $12, $13, $14
+    FROM b
+    RETURNING id
 )
-SELECT b.id, b.uuid, b.created_at FROM b
+SELECT b.id, b.uuid, b.created_at, f.id AS feed_id FROM b, f
 `
 
 type CreateBroadcastParams struct {
@@ -240,26 +293,26 @@ type CreateBroadcastParams struct {
 	Slug                string
 	Name                string
 	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
+	CreatorID           int32
+	Url                 string
+	UrlFormat           string
 	PollIntervalSeconds int32
 	PollStartTime       pgtype.Timestamptz
 	PollEndTime         pgtype.Timestamptz
 	Lexicon             string
-	BoardLayout         string
 	LetterDistribution  string
 	ChallengeRule       int32
-	CreatorID           int32
 }
 
 type CreateBroadcastRow struct {
 	ID        int32
 	Uuid      uuid.UUID
 	CreatedAt pgtype.Timestamptz
+	FeedID    int32
 }
 
-// Makes a broadcast of an event, with its creator as a director. Returns no rows
-// if there is no such event.
+// Makes a broadcast of an event, with its first feed, and its creator as a
+// director. Returns no rows if there is no such event.
 func (q *Queries) CreateBroadcast(ctx context.Context, arg CreateBroadcastParams) (CreateBroadcastRow, error) {
 	row := q.db.QueryRow(ctx, createBroadcast,
 		arg.EventUuid,
@@ -267,26 +320,30 @@ func (q *Queries) CreateBroadcast(ctx context.Context, arg CreateBroadcastParams
 		arg.Slug,
 		arg.Name,
 		arg.Description,
-		arg.BroadcastUrl,
-		arg.BroadcastUrlFormat,
+		arg.CreatorID,
+		arg.Url,
+		arg.UrlFormat,
 		arg.PollIntervalSeconds,
 		arg.PollStartTime,
 		arg.PollEndTime,
 		arg.Lexicon,
-		arg.BoardLayout,
 		arg.LetterDistribution,
 		arg.ChallengeRule,
-		arg.CreatorID,
 	)
 	var i CreateBroadcastRow
-	err := row.Scan(&i.ID, &i.Uuid, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Uuid,
+		&i.CreatedAt,
+		&i.FeedID,
+	)
 	return i, err
 }
 
 const createBroadcastGame = `-- name: CreateBroadcastGame :one
 INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number,
-    annotator_user_id, claimed_at)
-VALUES ($1, $2, $3, $4, $5, $6, NOW())
+    annotator_user_id, claimed_at, feed_id)
+VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7)
 RETURNING id
 `
 
@@ -297,6 +354,7 @@ type CreateBroadcastGameParams struct {
 	Round           int32
 	TableNumber     int32
 	AnnotatorUserID pgtype.Int4
+	FeedID          int32
 }
 
 func (q *Queries) CreateBroadcastGame(ctx context.Context, arg CreateBroadcastGameParams) (int32, error) {
@@ -307,6 +365,7 @@ func (q *Queries) CreateBroadcastGame(ctx context.Context, arg CreateBroadcastGa
 		arg.Round,
 		arg.TableNumber,
 		arg.AnnotatorUserID,
+		arg.FeedID,
 	)
 	var id int32
 	err := row.Scan(&id)
@@ -314,8 +373,8 @@ func (q *Queries) CreateBroadcastGame(ctx context.Context, arg CreateBroadcastGa
 }
 
 const createBroadcastSlot = `-- name: CreateBroadcastSlot :exec
-INSERT INTO broadcast_slots (broadcast_id, slot_name, division, round, table_number)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO broadcast_slots (broadcast_id, slot_name, division, round, table_number, feed_id)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT DO NOTHING
 `
 
@@ -325,6 +384,7 @@ type CreateBroadcastSlotParams struct {
 	Division    string
 	Round       int32
 	TableNumber int32
+	FeedID      int32
 }
 
 func (q *Queries) CreateBroadcastSlot(ctx context.Context, arg CreateBroadcastSlotParams) error {
@@ -334,6 +394,7 @@ func (q *Queries) CreateBroadcastSlot(ctx context.Context, arg CreateBroadcastSl
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
+		arg.FeedID,
 	)
 	return err
 }
@@ -402,6 +463,20 @@ func (q *Queries) DeleteBroadcastSlot(ctx context.Context, arg DeleteBroadcastSl
 	return err
 }
 
+const deleteDivisionSettings = `-- name: DeleteDivisionSettings :exec
+DELETE FROM broadcast_division_settings WHERE feed_id = $1 AND division = $2
+`
+
+type DeleteDivisionSettingsParams struct {
+	FeedID   int32
+	Division string
+}
+
+func (q *Queries) DeleteDivisionSettings(ctx context.Context, arg DeleteDivisionSettingsParams) error {
+	_, err := q.db.Exec(ctx, deleteDivisionSettings, arg.FeedID, arg.Division)
+	return err
+}
+
 const deleteUserObsSlot = `-- name: DeleteUserObsSlot :execrows
 DELETE FROM user_obs_slots
 WHERE user_id = $1 AND slot_name = $2
@@ -421,12 +496,18 @@ func (q *Queries) DeleteUserObsSlot(ctx context.Context, arg DeleteUserObsSlotPa
 }
 
 const getActiveBroadcasts = `-- name: GetActiveBroadcasts :many
-SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast_url_format,
-       b.poll_interval_seconds, b.poll_start_time, b.poll_end_time,
-       b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
-       b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
+SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
+       b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       f.url, f.url_format, f.poll_interval_seconds, f.poll_start_time, f.poll_end_time,
+       f.lexicon, f.letter_distribution, f.challenge_rule,
+       f.current_round AS feed_current_round,
+       ARRAY(SELECT x.lexicon FROM (
+                 SELECT o.lexicon FROM broadcast_feeds o WHERE o.broadcast_id = b.id
+                 UNION
+                 SELECT d.lexicon FROM broadcast_division_settings d
+                 JOIN broadcast_feeds o ON o.id = d.feed_id WHERE o.broadcast_id = b.id
+             ) x ORDER BY x.lexicon)::text[] AS lexicons,
        EXISTS (SELECT 1 FROM user_roles ur
                JOIN role_permissions rp ON rp.role_id = ur.role_id
                JOIN permissions p ON p.id = rp.permission_id
@@ -434,7 +515,8 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
                  AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
-LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
+JOIN broadcast_feeds f
+    ON f.id = (SELECT MIN(o.id) FROM broadcast_feeds o WHERE o.broadcast_id = b.id)
 WHERE b.active = true
 ORDER BY b.created_at DESC
 `
@@ -445,25 +527,26 @@ type GetActiveBroadcastsRow struct {
 	Slug                string
 	Name                string
 	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
-	PollIntervalSeconds int32
-	PollStartTime       pgtype.Timestamptz
-	PollEndTime         pgtype.Timestamptz
-	Lexicon             string
 	BoardLayout         string
-	LetterDistribution  string
-	ChallengeRule       int32
-	LastPolledAt        pgtype.Timestamptz
 	CreatorID           int32
 	Active              bool
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	CreatorUsername     string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
 	FeedCurrentRound    int32
+	Lexicons            []string
 	Announced           bool
 }
 
+// With what the listings show of its first feed, and every lexicon in use.
 func (q *Queries) GetActiveBroadcasts(ctx context.Context) ([]GetActiveBroadcastsRow, error) {
 	rows, err := q.db.Query(ctx, getActiveBroadcasts)
 	if err != nil {
@@ -479,22 +562,22 @@ func (q *Queries) GetActiveBroadcasts(ctx context.Context) ([]GetActiveBroadcast
 			&i.Slug,
 			&i.Name,
 			&i.Description,
-			&i.BroadcastUrl,
-			&i.BroadcastUrlFormat,
-			&i.PollIntervalSeconds,
-			&i.PollStartTime,
-			&i.PollEndTime,
-			&i.Lexicon,
 			&i.BoardLayout,
-			&i.LetterDistribution,
-			&i.ChallengeRule,
-			&i.LastPolledAt,
 			&i.CreatorID,
 			&i.Active,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CreatorUsername,
+			&i.Url,
+			&i.UrlFormat,
+			&i.PollIntervalSeconds,
+			&i.PollStartTime,
+			&i.PollEndTime,
+			&i.Lexicon,
+			&i.LetterDistribution,
+			&i.ChallengeRule,
 			&i.FeedCurrentRound,
+			&i.Lexicons,
 			&i.Announced,
 		); err != nil {
 			return nil, err
@@ -508,12 +591,18 @@ func (q *Queries) GetActiveBroadcasts(ctx context.Context) ([]GetActiveBroadcast
 }
 
 const getAllBroadcasts = `-- name: GetAllBroadcasts :many
-SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast_url_format,
-       b.poll_interval_seconds, b.poll_start_time, b.poll_end_time,
-       b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
-       b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
+SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
+       b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username,
-       COALESCE(f.current_round, 0)::int AS feed_current_round,
+       f.url, f.url_format, f.poll_interval_seconds, f.poll_start_time, f.poll_end_time,
+       f.lexicon, f.letter_distribution, f.challenge_rule,
+       f.current_round AS feed_current_round,
+       ARRAY(SELECT x.lexicon FROM (
+                 SELECT o.lexicon FROM broadcast_feeds o WHERE o.broadcast_id = b.id
+                 UNION
+                 SELECT d.lexicon FROM broadcast_division_settings d
+                 JOIN broadcast_feeds o ON o.id = d.feed_id WHERE o.broadcast_id = b.id
+             ) x ORDER BY x.lexicon)::text[] AS lexicons,
        EXISTS (SELECT 1 FROM user_roles ur
                JOIN role_permissions rp ON rp.role_id = ur.role_id
                JOIN permissions p ON p.id = rp.permission_id
@@ -521,7 +610,8 @@ SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast
                  AND p.code IN ('can_create_broadcasts', 'admin_all_access')) AS announced
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
-LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
+JOIN broadcast_feeds f
+    ON f.id = (SELECT MIN(o.id) FROM broadcast_feeds o WHERE o.broadcast_id = b.id)
 ORDER BY b.active DESC, b.created_at DESC
 `
 
@@ -531,25 +621,26 @@ type GetAllBroadcastsRow struct {
 	Slug                string
 	Name                string
 	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
-	PollIntervalSeconds int32
-	PollStartTime       pgtype.Timestamptz
-	PollEndTime         pgtype.Timestamptz
-	Lexicon             string
 	BoardLayout         string
-	LetterDistribution  string
-	ChallengeRule       int32
-	LastPolledAt        pgtype.Timestamptz
 	CreatorID           int32
 	Active              bool
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
 	CreatorUsername     string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
 	FeedCurrentRound    int32
+	Lexicons            []string
 	Announced           bool
 }
 
+// With what the listings show of its first feed, and every lexicon in use.
 func (q *Queries) GetAllBroadcasts(ctx context.Context) ([]GetAllBroadcastsRow, error) {
 	rows, err := q.db.Query(ctx, getAllBroadcasts)
 	if err != nil {
@@ -565,22 +656,22 @@ func (q *Queries) GetAllBroadcasts(ctx context.Context) ([]GetAllBroadcastsRow, 
 			&i.Slug,
 			&i.Name,
 			&i.Description,
-			&i.BroadcastUrl,
-			&i.BroadcastUrlFormat,
-			&i.PollIntervalSeconds,
-			&i.PollStartTime,
-			&i.PollEndTime,
-			&i.Lexicon,
 			&i.BoardLayout,
-			&i.LetterDistribution,
-			&i.ChallengeRule,
-			&i.LastPolledAt,
 			&i.CreatorID,
 			&i.Active,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CreatorUsername,
+			&i.Url,
+			&i.UrlFormat,
+			&i.PollIntervalSeconds,
+			&i.PollStartTime,
+			&i.PollEndTime,
+			&i.Lexicon,
+			&i.LetterDistribution,
+			&i.ChallengeRule,
 			&i.FeedCurrentRound,
+			&i.Lexicons,
 			&i.Announced,
 		); err != nil {
 			return nil, err
@@ -626,10 +717,8 @@ func (q *Queries) GetBroadcastAnnotators(ctx context.Context, broadcastID int32)
 }
 
 const getBroadcastBySlug = `-- name: GetBroadcastBySlug :one
-SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast_url_format,
-       b.poll_interval_seconds, b.poll_start_time, b.poll_end_time,
-       b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
-       b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
+SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
+       b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
@@ -637,28 +726,20 @@ WHERE lower(b.slug) = lower($1)
 `
 
 type GetBroadcastBySlugRow struct {
-	ID                  int32
-	Uuid                uuid.UUID
-	Slug                string
-	Name                string
-	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
-	PollIntervalSeconds int32
-	PollStartTime       pgtype.Timestamptz
-	PollEndTime         pgtype.Timestamptz
-	Lexicon             string
-	BoardLayout         string
-	LetterDistribution  string
-	ChallengeRule       int32
-	LastPolledAt        pgtype.Timestamptz
-	CreatorID           int32
-	Active              bool
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	CreatorUsername     string
+	ID              int32
+	Uuid            uuid.UUID
+	Slug            string
+	Name            string
+	Description     pgtype.Text
+	BoardLayout     string
+	CreatorID       int32
+	Active          bool
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	CreatorUsername string
 }
 
+// Also by the slug of a broadcast since combined into it.
 func (q *Queries) GetBroadcastBySlug(ctx context.Context, slug string) (GetBroadcastBySlugRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastBySlug, slug)
 	var i GetBroadcastBySlugRow
@@ -668,16 +749,7 @@ func (q *Queries) GetBroadcastBySlug(ctx context.Context, slug string) (GetBroad
 		&i.Slug,
 		&i.Name,
 		&i.Description,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
-		&i.PollIntervalSeconds,
-		&i.PollStartTime,
-		&i.PollEndTime,
-		&i.Lexicon,
 		&i.BoardLayout,
-		&i.LetterDistribution,
-		&i.ChallengeRule,
-		&i.LastPolledAt,
 		&i.CreatorID,
 		&i.Active,
 		&i.CreatedAt,
@@ -688,10 +760,8 @@ func (q *Queries) GetBroadcastBySlug(ctx context.Context, slug string) (GetBroad
 }
 
 const getBroadcastByUUID = `-- name: GetBroadcastByUUID :one
-SELECT b.id, b.uuid, b.slug, b.name, b.description, b.broadcast_url, b.broadcast_url_format,
-       b.poll_interval_seconds, b.poll_start_time, b.poll_end_time,
-       b.lexicon, b.board_layout, b.letter_distribution, b.challenge_rule,
-       b.last_polled_at, b.creator_id, b.active, b.created_at, b.updated_at,
+SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
+       b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username
 FROM broadcasts b
 JOIN users u ON b.creator_id = u.id
@@ -699,26 +769,17 @@ WHERE b.uuid = $1
 `
 
 type GetBroadcastByUUIDRow struct {
-	ID                  int32
-	Uuid                uuid.UUID
-	Slug                string
-	Name                string
-	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
-	PollIntervalSeconds int32
-	PollStartTime       pgtype.Timestamptz
-	PollEndTime         pgtype.Timestamptz
-	Lexicon             string
-	BoardLayout         string
-	LetterDistribution  string
-	ChallengeRule       int32
-	LastPolledAt        pgtype.Timestamptz
-	CreatorID           int32
-	Active              bool
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	CreatorUsername     string
+	ID              int32
+	Uuid            uuid.UUID
+	Slug            string
+	Name            string
+	Description     pgtype.Text
+	BoardLayout     string
+	CreatorID       int32
+	Active          bool
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	CreatorUsername string
 }
 
 func (q *Queries) GetBroadcastByUUID(ctx context.Context, argUuid uuid.UUID) (GetBroadcastByUUIDRow, error) {
@@ -730,16 +791,7 @@ func (q *Queries) GetBroadcastByUUID(ctx context.Context, argUuid uuid.UUID) (Ge
 		&i.Slug,
 		&i.Name,
 		&i.Description,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
-		&i.PollIntervalSeconds,
-		&i.PollStartTime,
-		&i.PollEndTime,
-		&i.Lexicon,
 		&i.BoardLayout,
-		&i.LetterDistribution,
-		&i.ChallengeRule,
-		&i.LastPolledAt,
 		&i.CreatorID,
 		&i.Active,
 		&i.CreatedAt,
@@ -754,10 +806,10 @@ SELECT u.username, bool_or(d.of_tournament)::boolean AS of_tournament
 FROM (
     SELECT bd.user_id, false AS of_tournament FROM broadcast_directors bd WHERE bd.broadcast_id = $1
     UNION ALL
-    SELECT td.user_id, true FROM broadcasts b
-    JOIN tournaments t ON t.uuid = b.broadcast_url
+    SELECT td.user_id, true FROM broadcast_feeds f
+    JOIN tournaments t ON t.uuid = f.url
     JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
-    WHERE b.id = $1 AND b.broadcast_url_format = 'woogles_tournament'
+    WHERE f.broadcast_id = $1 AND f.url_format = 'woogles_tournament'
 ) d
 JOIN users u ON u.id = d.user_id
 GROUP BY u.id, u.username
@@ -769,8 +821,8 @@ type GetBroadcastDirectorsRow struct {
 	OfTournament bool
 }
 
-// Its own directors, and the full directors of its tournament here, if it has
-// one.
+// Its own directors, and the full directors of the tournaments here that feed
+// it.
 func (q *Queries) GetBroadcastDirectors(ctx context.Context, broadcastID int32) ([]GetBroadcastDirectorsRow, error) {
 	rows, err := q.db.Query(ctx, getBroadcastDirectors, broadcastID)
 	if err != nil {
@@ -791,61 +843,14 @@ func (q *Queries) GetBroadcastDirectors(ctx context.Context, broadcastID int32) 
 	return items, nil
 }
 
-const getBroadcastFeedBySlug = `-- name: GetBroadcastFeedBySlug :one
-SELECT f.format, f.raw_gz, f.content_hash
-FROM broadcast_feeds f
-JOIN broadcasts b ON b.id = f.broadcast_id
-WHERE lower(b.slug) = lower($1) AND f.raw_gz IS NOT NULL
-`
-
-type GetBroadcastFeedBySlugRow struct {
-	Format      string
-	RawGz       []byte
-	ContentHash string
-}
-
-func (q *Queries) GetBroadcastFeedBySlug(ctx context.Context, slug string) (GetBroadcastFeedBySlugRow, error) {
-	row := q.db.QueryRow(ctx, getBroadcastFeedBySlug, slug)
-	var i GetBroadcastFeedBySlugRow
-	err := row.Scan(&i.Format, &i.RawGz, &i.ContentHash)
-	return i, err
-}
-
-const getBroadcastFeedStatus = `-- name: GetBroadcastFeedStatus :one
-SELECT fetched_at, changed_at, last_error, last_error_at, consecutive_failures
-FROM broadcast_feeds
-WHERE broadcast_id = $1
-`
-
-type GetBroadcastFeedStatusRow struct {
-	FetchedAt           pgtype.Timestamptz
-	ChangedAt           pgtype.Timestamptz
-	LastError           string
-	LastErrorAt         pgtype.Timestamptz
-	ConsecutiveFailures int32
-}
-
-func (q *Queries) GetBroadcastFeedStatus(ctx context.Context, broadcastID int32) (GetBroadcastFeedStatusRow, error) {
-	row := q.db.QueryRow(ctx, getBroadcastFeedStatus, broadcastID)
-	var i GetBroadcastFeedStatusRow
-	err := row.Scan(
-		&i.FetchedAt,
-		&i.ChangedAt,
-		&i.LastError,
-		&i.LastErrorAt,
-		&i.ConsecutiveFailures,
-	)
-	return i, err
-}
-
 const getBroadcastGameAnnotatorInfo = `-- name: GetBroadcastGameAnnotatorInfo :one
 SELECT annotator_user_id, game_uuid, origin
 FROM broadcast_games
-WHERE broadcast_id = $1 AND division = $2 AND round = $3 AND table_number = $4
+WHERE feed_id = $1 AND division = $2 AND round = $3 AND table_number = $4
 `
 
 type GetBroadcastGameAnnotatorInfoParams struct {
-	BroadcastID int32
+	FeedID      int32
 	Division    string
 	Round       int32
 	TableNumber int32
@@ -859,7 +864,7 @@ type GetBroadcastGameAnnotatorInfoRow struct {
 
 func (q *Queries) GetBroadcastGameAnnotatorInfo(ctx context.Context, arg GetBroadcastGameAnnotatorInfoParams) (GetBroadcastGameAnnotatorInfoRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastGameAnnotatorInfo,
-		arg.BroadcastID,
+		arg.FeedID,
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
@@ -870,17 +875,17 @@ func (q *Queries) GetBroadcastGameAnnotatorInfo(ctx context.Context, arg GetBroa
 }
 
 const getBroadcastGameByTableRound = `-- name: GetBroadcastGameByTableRound :one
-SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
+SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        u.username as annotator_username
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
-WHERE bg.broadcast_id = $1 AND bg.division = $2 AND bg.round = $3 AND bg.table_number = $4
+WHERE bg.feed_id = $1 AND bg.division = $2 AND bg.round = $3 AND bg.table_number = $4
 `
 
 type GetBroadcastGameByTableRoundParams struct {
-	BroadcastID int32
+	FeedID      int32
 	Division    string
 	Round       int32
 	TableNumber int32
@@ -889,6 +894,7 @@ type GetBroadcastGameByTableRoundParams struct {
 type GetBroadcastGameByTableRoundRow struct {
 	ID                int32
 	BroadcastID       int32
+	FeedID            int32
 	GameUuid          string
 	Division          string
 	Round             int32
@@ -904,7 +910,7 @@ type GetBroadcastGameByTableRoundRow struct {
 
 func (q *Queries) GetBroadcastGameByTableRound(ctx context.Context, arg GetBroadcastGameByTableRoundParams) (GetBroadcastGameByTableRoundRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastGameByTableRound,
-		arg.BroadcastID,
+		arg.FeedID,
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
@@ -913,6 +919,7 @@ func (q *Queries) GetBroadcastGameByTableRound(ctx context.Context, arg GetBroad
 	err := row.Scan(
 		&i.ID,
 		&i.BroadcastID,
+		&i.FeedID,
 		&i.GameUuid,
 		&i.Division,
 		&i.Round,
@@ -929,11 +936,11 @@ func (q *Queries) GetBroadcastGameByTableRound(ctx context.Context, arg GetBroad
 }
 
 const getBroadcastGameByUUID = `-- name: GetBroadcastGameByUUID :one
-SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
+SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        b.uuid as broadcast_uuid, b.slug as broadcast_slug, b.name as broadcast_name,
-       b.broadcast_url, b.broadcast_url_format,
+       (SELECT f.label FROM broadcast_feeds f WHERE f.id = bg.feed_id) AS feed_label,
        bg.origin, bg.feed_player1, bg.feed_player2
 FROM broadcast_games bg
 JOIN broadcasts b ON bg.broadcast_id = b.id
@@ -941,26 +948,26 @@ WHERE bg.game_uuid = $1
 `
 
 type GetBroadcastGameByUUIDRow struct {
-	ID                 int32
-	BroadcastID        int32
-	GameUuid           string
-	Division           string
-	Round              int32
-	TableNumber        int32
-	AnnotatorUserID    pgtype.Int4
-	ClaimedAt          pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	Stats              []byte
-	StatsComputedAt    pgtype.Timestamptz
-	CompletedAt        pgtype.Timestamptz
-	BroadcastUuid      uuid.UUID
-	BroadcastSlug      string
-	BroadcastName      string
-	BroadcastUrl       string
-	BroadcastUrlFormat string
-	Origin             string
-	FeedPlayer1        string
-	FeedPlayer2        string
+	ID              int32
+	BroadcastID     int32
+	FeedID          int32
+	GameUuid        string
+	Division        string
+	Round           int32
+	TableNumber     int32
+	AnnotatorUserID pgtype.Int4
+	ClaimedAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	Stats           []byte
+	StatsComputedAt pgtype.Timestamptz
+	CompletedAt     pgtype.Timestamptz
+	BroadcastUuid   uuid.UUID
+	BroadcastSlug   string
+	BroadcastName   string
+	FeedLabel       string
+	Origin          string
+	FeedPlayer1     string
+	FeedPlayer2     string
 }
 
 func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (GetBroadcastGameByUUIDRow, error) {
@@ -969,6 +976,7 @@ func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (
 	err := row.Scan(
 		&i.ID,
 		&i.BroadcastID,
+		&i.FeedID,
 		&i.GameUuid,
 		&i.Division,
 		&i.Round,
@@ -982,8 +990,7 @@ func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (
 		&i.BroadcastUuid,
 		&i.BroadcastSlug,
 		&i.BroadcastName,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
+		&i.FeedLabel,
 		&i.Origin,
 		&i.FeedPlayer1,
 		&i.FeedPlayer2,
@@ -992,7 +999,7 @@ func (q *Queries) GetBroadcastGameByUUID(ctx context.Context, gameUuid string) (
 }
 
 const getBroadcastGameStatsBySlug = `-- name: GetBroadcastGameStatsBySlug :many
-SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
+SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        COALESCE(NULLIF(bg.feed_player1, ''), gd.document->'players'->0->>'realName', '')::text AS player1_name,
@@ -1007,6 +1014,7 @@ ORDER BY bg.completed_at DESC NULLS LAST
 type GetBroadcastGameStatsBySlugRow struct {
 	ID              int32
 	BroadcastID     int32
+	FeedID          int32
 	GameUuid        string
 	Division        string
 	Round           int32
@@ -1035,6 +1043,7 @@ func (q *Queries) GetBroadcastGameStatsBySlug(ctx context.Context, slug string) 
 		if err := rows.Scan(
 			&i.ID,
 			&i.BroadcastID,
+			&i.FeedID,
 			&i.GameUuid,
 			&i.Division,
 			&i.Round,
@@ -1059,7 +1068,7 @@ func (q *Queries) GetBroadcastGameStatsBySlug(ctx context.Context, slug string) 
 }
 
 const getBroadcastGamesForRound = `-- name: GetBroadcastGamesForRound :many
-SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
+SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        u.username AS annotator_username, bg.origin,
@@ -1068,19 +1077,20 @@ SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_num
 FROM broadcast_games bg
 LEFT JOIN users u ON bg.annotator_user_id = u.id
 LEFT JOIN game_documents gd ON gd.game_id = bg.game_uuid
-WHERE bg.broadcast_id = $1 AND bg.division = $2 AND bg.round = $3
+WHERE bg.feed_id = $1 AND bg.division = $2 AND bg.round = $3
 ORDER BY bg.table_number
 `
 
 type GetBroadcastGamesForRoundParams struct {
-	BroadcastID int32
-	Division    string
-	Round       int32
+	FeedID   int32
+	Division string
+	Round    int32
 }
 
 type GetBroadcastGamesForRoundRow struct {
 	ID                int32
 	BroadcastID       int32
+	FeedID            int32
 	GameUuid          string
 	Division          string
 	Round             int32
@@ -1098,7 +1108,7 @@ type GetBroadcastGamesForRoundRow struct {
 }
 
 func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcastGamesForRoundParams) ([]GetBroadcastGamesForRoundRow, error) {
-	rows, err := q.db.Query(ctx, getBroadcastGamesForRound, arg.BroadcastID, arg.Division, arg.Round)
+	rows, err := q.db.Query(ctx, getBroadcastGamesForRound, arg.FeedID, arg.Division, arg.Round)
 	if err != nil {
 		return nil, err
 	}
@@ -1109,6 +1119,7 @@ func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcas
 		if err := rows.Scan(
 			&i.ID,
 			&i.BroadcastID,
+			&i.FeedID,
 			&i.GameUuid,
 			&i.Division,
 			&i.Round,
@@ -1135,9 +1146,9 @@ func (q *Queries) GetBroadcastGamesForRound(ctx context.Context, arg GetBroadcas
 }
 
 const getBroadcastOfTournament = `-- name: GetBroadcastOfTournament :one
-SELECT id, slug FROM broadcasts
-WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
-ORDER BY id LIMIT 1
+SELECT b.id, b.slug
+FROM broadcast_feeds f JOIN broadcasts b ON b.id = f.broadcast_id
+WHERE f.url_format = 'woogles_tournament' AND f.url = $1
 `
 
 type GetBroadcastOfTournamentRow struct {
@@ -1145,7 +1156,7 @@ type GetBroadcastOfTournamentRow struct {
 	Slug string
 }
 
-// The broadcast fed by a tournament here.
+// The broadcast that a tournament here feeds.
 func (q *Queries) GetBroadcastOfTournament(ctx context.Context, tournamentID string) (GetBroadcastOfTournamentRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastOfTournament, tournamentID)
 	var i GetBroadcastOfTournamentRow
@@ -1155,16 +1166,18 @@ func (q *Queries) GetBroadcastOfTournament(ctx context.Context, tournamentID str
 
 const getBroadcastSlotGame = `-- name: GetBroadcastSlotGame :one
 SELECT
+    bs.feed_id,
     bs.division,
     bs.round,
     bs.table_number,
     bg.game_uuid,
     b.uuid  AS broadcast_uuid,
-    b.id    AS broadcast_id
+    b.id    AS broadcast_id,
+    b.name  AS broadcast_name
 FROM broadcast_slots bs
 JOIN broadcasts b ON bs.broadcast_id = b.id
 LEFT JOIN broadcast_games bg
-    ON  bg.broadcast_id  = bs.broadcast_id
+    ON  bg.feed_id       = bs.feed_id
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
@@ -1177,12 +1190,14 @@ type GetBroadcastSlotGameParams struct {
 }
 
 type GetBroadcastSlotGameRow struct {
+	FeedID        int32
 	Division      string
 	Round         int32
 	TableNumber   int32
 	GameUuid      pgtype.Text
 	BroadcastUuid uuid.UUID
 	BroadcastID   int32
+	BroadcastName string
 }
 
 // Resolves (slug, slot_name) → current game at that (div, round, table), if any.
@@ -1190,18 +1205,20 @@ func (q *Queries) GetBroadcastSlotGame(ctx context.Context, arg GetBroadcastSlot
 	row := q.db.QueryRow(ctx, getBroadcastSlotGame, arg.Slug, arg.SlotName)
 	var i GetBroadcastSlotGameRow
 	err := row.Scan(
+		&i.FeedID,
 		&i.Division,
 		&i.Round,
 		&i.TableNumber,
 		&i.GameUuid,
 		&i.BroadcastUuid,
 		&i.BroadcastID,
+		&i.BroadcastName,
 	)
 	return i, err
 }
 
 const getBroadcastSubmission = `-- name: GetBroadcastSubmission :one
-SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, b.slug AS broadcast_slug, b.name AS broadcast_name
+SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, s.feed_id, b.slug AS broadcast_slug, b.name AS broadcast_name
 FROM broadcast_submissions s JOIN broadcasts b ON b.id = s.broadcast_id
 WHERE s.game_uuid = $1
 `
@@ -1216,6 +1233,7 @@ type GetBroadcastSubmissionRow struct {
 	Reason        string
 	Declined      bool
 	CreatedAt     pgtype.Timestamptz
+	FeedID        int32
 	BroadcastSlug string
 	BroadcastName string
 }
@@ -1233,6 +1251,7 @@ func (q *Queries) GetBroadcastSubmission(ctx context.Context, gameUuid string) (
 		&i.Reason,
 		&i.Declined,
 		&i.CreatedAt,
+		&i.FeedID,
 		&i.BroadcastSlug,
 		&i.BroadcastName,
 	)
@@ -1240,25 +1259,32 @@ func (q *Queries) GetBroadcastSubmission(ctx context.Context, gameUuid string) (
 }
 
 const getBroadcastVersion = `-- name: GetBroadcastVersion :one
-SELECT b.id, b.games_version, COALESCE(f.content_hash, '')::text AS feed_hash
+SELECT b.id, b.games_version,
+       ARRAY(SELECT f.id FROM broadcast_feeds f WHERE f.broadcast_id = b.id ORDER BY f.id)::int[] AS feed_ids,
+       ARRAY(SELECT f.content_hash FROM broadcast_feeds f WHERE f.broadcast_id = b.id ORDER BY f.id)::text[] AS feed_hashes
 FROM broadcasts b
-LEFT JOIN broadcast_feeds f ON f.broadcast_id = b.id
 WHERE lower(b.slug) = lower($1)
 `
 
 type GetBroadcastVersionRow struct {
 	ID           int32
 	GamesVersion int64
-	FeedHash     string
+	FeedIds      []int32
+	FeedHashes   []string
 }
 
-// What a broadcast's cached responses depend on: the stored feed, and the
+// What a broadcast's cached responses depend on: the stored feeds, and the
 // claims, slots and annotations (games_version). The id tells a broadcast from
 // a deleted one that had its slug.
 func (q *Queries) GetBroadcastVersion(ctx context.Context, slug string) (GetBroadcastVersionRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastVersion, slug)
 	var i GetBroadcastVersionRow
-	err := row.Scan(&i.ID, &i.GamesVersion, &i.FeedHash)
+	err := row.Scan(
+		&i.ID,
+		&i.GamesVersion,
+		&i.FeedIds,
+		&i.FeedHashes,
+	)
 	return i, err
 }
 
@@ -1306,10 +1332,8 @@ FROM irl_events e
 WHERE e.id = COALESCE(
     (SELECT s.event_id FROM irl_event_sources s
      WHERE s.source = 'woogles_tournament' AND s.external_id = $1),
-    (SELECT b.event_id FROM broadcasts b
-     WHERE b.broadcast_url_format = 'woogles_tournament' AND b.broadcast_url = $1
-       AND b.event_id IS NOT NULL
-     ORDER BY b.id LIMIT 1))
+    (SELECT b.event_id FROM broadcast_feeds f JOIN broadcasts b ON b.id = f.broadcast_id
+     WHERE f.url_format = 'woogles_tournament' AND f.url = $1))
 `
 
 type GetEventOfTournamentRow struct {
@@ -1352,14 +1376,24 @@ func (q *Queries) GetEventToBroadcast(ctx context.Context, argUuid uuid.UUID) (G
 	return i, err
 }
 
+const getFeedHash = `-- name: GetFeedHash :one
+SELECT content_hash FROM broadcast_feeds WHERE id = $1
+`
+
+func (q *Queries) GetFeedHash(ctx context.Context, id int32) (string, error) {
+	row := q.db.QueryRow(ctx, getFeedHash, id)
+	var content_hash string
+	err := row.Scan(&content_hash)
+	return content_hash, err
+}
+
 const getLatestAnnotationForUser = `-- name: GetLatestAnnotationForUser :one
 SELECT
     COALESCE(agm.game_uuid, '')                           AS game_uuid,
     COALESCE(b.uuid::text, '')::text                      AS broadcast_uuid,
     COALESCE(b.slug, '')                                  AS broadcast_slug,
     COALESCE(b.name, '')                                  AS broadcast_name,
-    COALESCE(b.broadcast_url, '')                         AS broadcast_url,
-    COALESCE(b.broadcast_url_format, '')                  AS broadcast_url_format,
+    COALESCE(bg.feed_id, 0)::int                          AS feed_id,
     COALESCE(bg.division, '')                             AS division,
     COALESCE(bg.round, 0)::int                            AS round,
     COALESCE(bg.table_number, 0)::int                     AS table_number
@@ -1373,15 +1407,14 @@ LIMIT 1
 `
 
 type GetLatestAnnotationForUserRow struct {
-	GameUuid           string
-	BroadcastUuid      string
-	BroadcastSlug      string
-	BroadcastName      string
-	BroadcastUrl       string
-	BroadcastUrlFormat string
-	Division           string
-	Round              int32
-	TableNumber        int32
+	GameUuid      string
+	BroadcastUuid string
+	BroadcastSlug string
+	BroadcastName string
+	FeedID        int32
+	Division      string
+	Round         int32
+	TableNumber   int32
 }
 
 // Resolution for target_kind = 'latest_annotation': the user's most recently
@@ -1405,8 +1438,7 @@ func (q *Queries) GetLatestAnnotationForUser(ctx context.Context, username strin
 		&i.BroadcastUuid,
 		&i.BroadcastSlug,
 		&i.BroadcastName,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
+		&i.FeedID,
 		&i.Division,
 		&i.Round,
 		&i.TableNumber,
@@ -1415,7 +1447,7 @@ func (q *Queries) GetLatestAnnotationForUser(ctx context.Context, username strin
 }
 
 const getMyClaimedGames = `-- name: GetMyClaimedGames :many
-SELECT bg.id, bg.broadcast_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
+SELECT bg.id, bg.broadcast_id, bg.feed_id, bg.game_uuid, bg.division, bg.round, bg.table_number,
        bg.annotator_user_id, bg.claimed_at, bg.created_at,
        bg.stats, bg.stats_computed_at, bg.completed_at,
        u.username AS annotator_username,
@@ -1438,6 +1470,7 @@ type GetMyClaimedGamesParams struct {
 type GetMyClaimedGamesRow struct {
 	ID                int32
 	BroadcastID       int32
+	FeedID            int32
 	GameUuid          string
 	Division          string
 	Round             int32
@@ -1465,6 +1498,7 @@ func (q *Queries) GetMyClaimedGames(ctx context.Context, arg GetMyClaimedGamesPa
 		if err := rows.Scan(
 			&i.ID,
 			&i.BroadcastID,
+			&i.FeedID,
 			&i.GameUuid,
 			&i.Division,
 			&i.Round,
@@ -1491,6 +1525,7 @@ func (q *Queries) GetMyClaimedGames(ctx context.Context, arg GetMyClaimedGamesPa
 
 const getSlotCurrentGame = `-- name: GetSlotCurrentGame :one
 SELECT
+    bs.feed_id,
     bs.division,
     bs.round,
     bs.table_number,
@@ -1500,7 +1535,7 @@ SELECT
 FROM broadcast_slots bs
 JOIN broadcasts b ON bs.broadcast_id = b.id
 LEFT JOIN broadcast_games bg
-    ON  bg.broadcast_id  = bs.broadcast_id
+    ON  bg.feed_id       = bs.feed_id
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
@@ -1514,6 +1549,7 @@ type GetSlotCurrentGameParams struct {
 }
 
 type GetSlotCurrentGameRow struct {
+	FeedID      int32
 	Division    string
 	Round       int32
 	TableNumber int32
@@ -1528,6 +1564,7 @@ func (q *Queries) GetSlotCurrentGame(ctx context.Context, arg GetSlotCurrentGame
 	row := q.db.QueryRow(ctx, getSlotCurrentGame, arg.Slug, arg.SlotName)
 	var i GetSlotCurrentGameRow
 	err := row.Scan(
+		&i.FeedID,
 		&i.Division,
 		&i.Round,
 		&i.TableNumber,
@@ -1543,7 +1580,7 @@ SELECT bs.slot_name, b.slug, b.uuid AS broadcast_uuid
 FROM broadcast_slots bs
 JOIN broadcasts b ON bs.broadcast_id = b.id
 JOIN broadcast_games bg
-    ON  bg.broadcast_id  = bs.broadcast_id
+    ON  bg.feed_id       = bs.feed_id
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
@@ -1577,6 +1614,24 @@ func (q *Queries) GetSlotsByGame(ctx context.Context, gameUuid string) ([]GetSlo
 	return items, nil
 }
 
+const getStoredFeed = `-- name: GetStoredFeed :one
+SELECT format, raw_gz, content_hash FROM broadcast_feeds
+WHERE id = $1 AND raw_gz IS NOT NULL
+`
+
+type GetStoredFeedRow struct {
+	Format      string
+	RawGz       []byte
+	ContentHash string
+}
+
+func (q *Queries) GetStoredFeed(ctx context.Context, id int32) (GetStoredFeedRow, error) {
+	row := q.db.QueryRow(ctx, getStoredFeed, id)
+	var i GetStoredFeedRow
+	err := row.Scan(&i.Format, &i.RawGz, &i.ContentHash)
+	return i, err
+}
+
 const getUserSlotGame = `-- name: GetUserSlotGame :one
 
 SELECT
@@ -1585,8 +1640,7 @@ SELECT
     COALESCE(b.uuid::text, '')::text                      AS broadcast_uuid,
     COALESCE(b.slug, '')                                  AS broadcast_slug,
     COALESCE(b.name, '')                                  AS broadcast_name,
-    COALESCE(b.broadcast_url, '')                         AS broadcast_url,
-    COALESCE(b.broadcast_url_format, '')                  AS broadcast_url_format,
+    COALESCE(bs.feed_id, 0)::int                          AS feed_id,
     COALESCE(us.target_slot_name, '')                     AS target_slot_name,
     COALESCE(bs.division, '')                             AS division,
     COALESCE(bs.round, 0)::int                            AS round,
@@ -1599,7 +1653,7 @@ LEFT JOIN broadcast_slots bs
     ON  bs.broadcast_id = us.target_broadcast_id
     AND bs.slot_name    = us.target_slot_name
 LEFT JOIN broadcast_games bg
-    ON  bg.broadcast_id  = bs.broadcast_id
+    ON  bg.feed_id       = bs.feed_id
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
@@ -1612,18 +1666,17 @@ type GetUserSlotGameParams struct {
 }
 
 type GetUserSlotGameRow struct {
-	UserUuid           string
-	TargetKind         string
-	BroadcastUuid      string
-	BroadcastSlug      string
-	BroadcastName      string
-	BroadcastUrl       string
-	BroadcastUrlFormat string
-	TargetSlotName     string
-	Division           string
-	Round              int32
-	TableNumber        int32
-	GameUuid           string
+	UserUuid       string
+	TargetKind     string
+	BroadcastUuid  string
+	BroadcastSlug  string
+	BroadcastName  string
+	FeedID         int32
+	TargetSlotName string
+	Division       string
+	Round          int32
+	TableNumber    int32
+	GameUuid       string
 }
 
 // ---------------------------------------------------------------------------
@@ -1645,8 +1698,7 @@ func (q *Queries) GetUserSlotGame(ctx context.Context, arg GetUserSlotGameParams
 		&i.BroadcastUuid,
 		&i.BroadcastSlug,
 		&i.BroadcastName,
-		&i.BroadcastUrl,
-		&i.BroadcastUrlFormat,
+		&i.FeedID,
 		&i.TargetSlotName,
 		&i.Division,
 		&i.Round,
@@ -1680,10 +1732,10 @@ SELECT (EXISTS(
     SELECT 1 FROM broadcast_directors bd
     WHERE bd.broadcast_id = $1 AND bd.user_id = $2
 ) OR EXISTS(
-    SELECT 1 FROM broadcasts b
-    JOIN tournaments t ON t.uuid = b.broadcast_url
+    SELECT 1 FROM broadcast_feeds f
+    JOIN tournaments t ON t.uuid = f.url
     JOIN tournament_directors td ON td.tournament_id = t.id AND td.role = 'director'
-    WHERE b.id = $1 AND b.broadcast_url_format = 'woogles_tournament'
+    WHERE f.broadcast_id = $1 AND f.url_format = 'woogles_tournament'
       AND td.user_id = $2
 ))::boolean AS is_director
 `
@@ -1701,8 +1753,99 @@ func (q *Queries) IsBroadcastDirector(ctx context.Context, arg IsBroadcastDirect
 	return is_director, err
 }
 
+const labelBroadcastFeed = `-- name: LabelBroadcastFeed :exec
+UPDATE broadcast_feeds SET label = $1 WHERE id = $2
+`
+
+type LabelBroadcastFeedParams struct {
+	Label string
+	ID    int32
+}
+
+func (q *Queries) LabelBroadcastFeed(ctx context.Context, arg LabelBroadcastFeedParams) error {
+	_, err := q.db.Exec(ctx, labelBroadcastFeed, arg.Label, arg.ID)
+	return err
+}
+
+const listBroadcastFeeds = `-- name: ListBroadcastFeeds :many
+SELECT f.id, f.broadcast_id, f.label, f.url, f.url_format,
+       f.poll_interval_seconds, f.poll_start_time, f.poll_end_time,
+       f.lexicon, f.letter_distribution, f.challenge_rule,
+       f.content_hash, f.current_round, f.fetched_at,
+       f.last_error, f.last_error_at, f.consecutive_failures,
+       (COALESCE(f.poll_end_time < NOW(), FALSE)
+        OR EXISTS (SELECT 1 FROM tournaments t
+                   WHERE f.url_format = 'woogles_tournament'
+                     AND t.uuid = f.url AND t.is_finished))::boolean AS is_over
+FROM broadcast_feeds f
+WHERE f.broadcast_id = $1
+ORDER BY f.id
+`
+
+type ListBroadcastFeedsRow struct {
+	ID                  int32
+	BroadcastID         int32
+	Label               string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
+	ContentHash         string
+	CurrentRound        int32
+	FetchedAt           pgtype.Timestamptz
+	LastError           string
+	LastErrorAt         pgtype.Timestamptz
+	ConsecutiveFailures int32
+	IsOver              bool
+}
+
+// A broadcast's feeds, the first one first. One is over if its time is up or
+// its tournament here has finished.
+func (q *Queries) ListBroadcastFeeds(ctx context.Context, broadcastID int32) ([]ListBroadcastFeedsRow, error) {
+	rows, err := q.db.Query(ctx, listBroadcastFeeds, broadcastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBroadcastFeedsRow
+	for rows.Next() {
+		var i ListBroadcastFeedsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BroadcastID,
+			&i.Label,
+			&i.Url,
+			&i.UrlFormat,
+			&i.PollIntervalSeconds,
+			&i.PollStartTime,
+			&i.PollEndTime,
+			&i.Lexicon,
+			&i.LetterDistribution,
+			&i.ChallengeRule,
+			&i.ContentHash,
+			&i.CurrentRound,
+			&i.FetchedAt,
+			&i.LastError,
+			&i.LastErrorAt,
+			&i.ConsecutiveFailures,
+			&i.IsOver,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBroadcastSlots = `-- name: ListBroadcastSlots :many
-SELECT bs.slot_name, bs.division, bs.round, bs.table_number, bs.updated_at,
+SELECT bs.slot_name, bs.feed_id, bs.division, bs.round, bs.table_number, bs.updated_at,
        (SELECT COUNT(*) FROM user_obs_slots us
          WHERE us.target_broadcast_id = bs.broadcast_id
            AND us.target_slot_name    = bs.slot_name) AS stream_slot_count
@@ -1713,6 +1856,7 @@ ORDER BY bs.slot_name
 
 type ListBroadcastSlotsRow struct {
 	SlotName        string
+	FeedID          int32
 	Division        string
 	Round           int32
 	TableNumber     int32
@@ -1733,6 +1877,7 @@ func (q *Queries) ListBroadcastSlots(ctx context.Context, broadcastID int64) ([]
 		var i ListBroadcastSlotsRow
 		if err := rows.Scan(
 			&i.SlotName,
+			&i.FeedID,
 			&i.Division,
 			&i.Round,
 			&i.TableNumber,
@@ -1750,7 +1895,7 @@ func (q *Queries) ListBroadcastSlots(ctx context.Context, broadcastID int64) ([]
 }
 
 const listBroadcastSubmissions = `-- name: ListBroadcastSubmissions :many
-SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, u.username AS submitter,
+SELECT s.game_uuid, s.broadcast_id, s.division, s.round, s.table_number, s.submitted_by, s.reason, s.declined, s.created_at, s.feed_id, u.username AS submitter,
        COALESCE(gd.document->'players'->0->>'realName', gd.document->'players'->0->>'nickname', '')::text AS player1_name,
        COALESCE(gd.document->'players'->1->>'realName', gd.document->'players'->1->>'nickname', '')::text AS player2_name,
        COALESCE((gd.document->'currentScores'->>0)::int, 0)::int AS player1_score,
@@ -1761,7 +1906,7 @@ FROM broadcast_submissions s
 JOIN users u ON u.id = s.submitted_by
 JOIN game_documents gd ON gd.game_id = s.game_uuid
 LEFT JOIN broadcast_games bg
-    ON  bg.broadcast_id = s.broadcast_id
+    ON  bg.feed_id      = s.feed_id
     AND bg.division     = s.division
     AND bg.round        = s.round
     AND bg.table_number = s.table_number
@@ -1780,6 +1925,7 @@ type ListBroadcastSubmissionsRow struct {
 	Reason         string
 	Declined       bool
 	CreatedAt      pgtype.Timestamptz
+	FeedID         int32
 	Submitter      string
 	Player1Name    string
 	Player2Name    string
@@ -1810,6 +1956,7 @@ func (q *Queries) ListBroadcastSubmissions(ctx context.Context, broadcastID int3
 			&i.Reason,
 			&i.Declined,
 			&i.CreatedAt,
+			&i.FeedID,
 			&i.Submitter,
 			&i.Player1Name,
 			&i.Player2Name,
@@ -1817,6 +1964,39 @@ func (q *Queries) ListBroadcastSubmissions(ctx context.Context, broadcastID int3
 			&i.Player2Score,
 			&i.ShownGameUuid,
 			&i.ShownAnnotator,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDivisionSettings = `-- name: ListDivisionSettings :many
+SELECT d.feed_id, d.division, d.lexicon, d.letter_distribution, d.challenge_rule FROM broadcast_division_settings d
+JOIN broadcast_feeds f ON f.id = d.feed_id
+WHERE f.broadcast_id = $1
+ORDER BY d.feed_id, d.division
+`
+
+func (q *Queries) ListDivisionSettings(ctx context.Context, broadcastID int32) ([]BroadcastDivisionSetting, error) {
+	rows, err := q.db.Query(ctx, listDivisionSettings, broadcastID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BroadcastDivisionSetting
+	for rows.Next() {
+		var i BroadcastDivisionSetting
+		if err := rows.Scan(
+			&i.FeedID,
+			&i.Division,
+			&i.Lexicon,
+			&i.LetterDistribution,
+			&i.ChallengeRule,
 		); err != nil {
 			return nil, err
 		}
@@ -1847,7 +2027,7 @@ LEFT JOIN broadcast_slots bs
     ON  bs.broadcast_id = us.target_broadcast_id
     AND bs.slot_name    = us.target_slot_name
 LEFT JOIN broadcast_games bg
-    ON  bg.broadcast_id  = bs.broadcast_id
+    ON  bg.feed_id       = bs.feed_id
     AND bg.division      = bs.division
     AND bg.round         = bs.round
     AND bg.table_number  = bs.table_number
@@ -1904,56 +2084,54 @@ func (q *Queries) ListUserObsSlots(ctx context.Context, userID int64) ([]ListUse
 	return items, nil
 }
 
-const markBroadcastFeedUnchanged = `-- name: MarkBroadcastFeedUnchanged :execrows
+const markFeedUnchanged = `-- name: MarkFeedUnchanged :execrows
 UPDATE broadcast_feeds
 SET fetched_at = NOW(), last_error = '', consecutive_failures = 0
-WHERE broadcast_id = $1 AND content_hash = $2
+WHERE id = $1 AND content_hash = $2
 `
 
-type MarkBroadcastFeedUnchangedParams struct {
-	BroadcastID int32
+type MarkFeedUnchangedParams struct {
+	ID          int32
 	ContentHash string
 }
 
 // Records a successful poll that fetched what is already stored. Returns 0
 // rows when the stored feed differs (or there is none), and the caller saves.
-func (q *Queries) MarkBroadcastFeedUnchanged(ctx context.Context, arg MarkBroadcastFeedUnchangedParams) (int64, error) {
-	result, err := q.db.Exec(ctx, markBroadcastFeedUnchanged, arg.BroadcastID, arg.ContentHash)
+func (q *Queries) MarkFeedUnchanged(ctx context.Context, arg MarkFeedUnchangedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markFeedUnchanged, arg.ID, arg.ContentHash)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const pollBroadcastsOfTournament = `-- name: PollBroadcastsOfTournament :exec
-UPDATE broadcasts SET next_poll_at = NULL
-WHERE broadcast_url_format = 'woogles_tournament' AND broadcast_url = $1
+const pollFeedOfTournament = `-- name: PollFeedOfTournament :exec
+UPDATE broadcast_feeds SET next_poll_at = NULL
+WHERE url_format = 'woogles_tournament' AND url = $1
   AND next_poll_at IS NOT NULL
 `
 
-// Makes those fed by a tournament here due, now that it has changed.
-func (q *Queries) PollBroadcastsOfTournament(ctx context.Context, tournamentID string) error {
-	_, err := q.db.Exec(ctx, pollBroadcastsOfTournament, tournamentID)
+// Makes the feed of a tournament here due, now that it has changed.
+func (q *Queries) PollFeedOfTournament(ctx context.Context, tournamentID string) error {
+	_, err := q.db.Exec(ctx, pollFeedOfTournament, tournamentID)
 	return err
 }
 
-const recordBroadcastFeedError = `-- name: RecordBroadcastFeedError :exec
-INSERT INTO broadcast_feeds (broadcast_id, last_error, last_error_at, consecutive_failures)
-VALUES ($1, $2, NOW(), 1)
-ON CONFLICT (broadcast_id) DO UPDATE
-SET last_error = EXCLUDED.last_error,
-    last_error_at = NOW(),
-    consecutive_failures = broadcast_feeds.consecutive_failures + 1
+const recordFeedError = `-- name: RecordFeedError :exec
+UPDATE broadcast_feeds
+SET last_error = $1, last_error_at = NOW(),
+    consecutive_failures = consecutive_failures + 1
+WHERE id = $2
 `
 
-type RecordBroadcastFeedErrorParams struct {
-	BroadcastID int32
-	LastError   string
+type RecordFeedErrorParams struct {
+	LastError string
+	ID        int32
 }
 
 // Keeps the stored feed: pages go on serving it.
-func (q *Queries) RecordBroadcastFeedError(ctx context.Context, arg RecordBroadcastFeedErrorParams) error {
-	_, err := q.db.Exec(ctx, recordBroadcastFeedError, arg.BroadcastID, arg.LastError)
+func (q *Queries) RecordFeedError(ctx context.Context, arg RecordFeedErrorParams) error {
+	_, err := q.db.Exec(ctx, recordFeedError, arg.LastError, arg.ID)
 	return err
 }
 
@@ -1987,46 +2165,31 @@ func (q *Queries) RemoveBroadcastDirector(ctx context.Context, arg RemoveBroadca
 	return err
 }
 
-const saveBroadcastFeed = `-- name: SaveBroadcastFeed :exec
-INSERT INTO broadcast_feeds (broadcast_id, format, raw_gz, content_hash, current_round,
-    fetched_at, changed_at)
-VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
-ON CONFLICT (broadcast_id) DO UPDATE
-SET format = EXCLUDED.format,
-    raw_gz = EXCLUDED.raw_gz,
-    content_hash = EXCLUDED.content_hash,
-    current_round = EXCLUDED.current_round,
-    fetched_at = NOW(),
-    changed_at = NOW(),
-    last_error = '',
-    consecutive_failures = 0
+const removeBroadcastFeed = `-- name: RemoveBroadcastFeed :execrows
+DELETE FROM broadcast_feeds f
+WHERE f.id = $1
+  AND EXISTS (SELECT 1 FROM broadcast_feeds o WHERE o.broadcast_id = f.broadcast_id AND o.id <> f.id)
+  AND NOT EXISTS (SELECT 1 FROM broadcast_games g WHERE g.feed_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM broadcast_slots s WHERE s.feed_id = f.id)
+  AND NOT EXISTS (SELECT 1 FROM broadcast_submissions m WHERE m.feed_id = f.id AND NOT m.declined)
 `
 
-type SaveBroadcastFeedParams struct {
-	BroadcastID  int32
-	Format       string
-	RawGz        []byte
-	ContentHash  string
-	CurrentRound int32
-}
-
-func (q *Queries) SaveBroadcastFeed(ctx context.Context, arg SaveBroadcastFeedParams) error {
-	_, err := q.db.Exec(ctx, saveBroadcastFeed,
-		arg.BroadcastID,
-		arg.Format,
-		arg.RawGz,
-		arg.ContentHash,
-		arg.CurrentRound,
-	)
-	return err
+// Returns 0 rows if it has games, slots or submissions waiting, or is the
+// broadcast's only one.
+func (q *Queries) RemoveBroadcastFeed(ctx context.Context, id int32) (int64, error) {
+	result, err := q.db.Exec(ctx, removeBroadcastFeed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const saveBroadcastSubmission = `-- name: SaveBroadcastSubmission :execrows
-INSERT INTO broadcast_submissions (game_uuid, broadcast_id, division, round, table_number, submitted_by, reason)
-SELECT $1::text, $2::int, $3::text, $4::int, $5::int, $6::int, $7::text
+INSERT INTO broadcast_submissions (game_uuid, broadcast_id, feed_id, division, round, table_number, submitted_by, reason)
+SELECT $1::text, $2::int, $3::int, $4::text, $5::int, $6::int, $7::int, $8::text
 WHERE NOT EXISTS (SELECT 1 FROM broadcast_games bg WHERE bg.game_uuid = $1::text)
 ON CONFLICT (game_uuid) DO UPDATE
-SET broadcast_id = EXCLUDED.broadcast_id, division = EXCLUDED.division, round = EXCLUDED.round,
+SET broadcast_id = EXCLUDED.broadcast_id, feed_id = EXCLUDED.feed_id, division = EXCLUDED.division, round = EXCLUDED.round,
     table_number = EXCLUDED.table_number, submitted_by = EXCLUDED.submitted_by,
     reason = EXCLUDED.reason, declined = FALSE, created_at = NOW()
 `
@@ -2034,6 +2197,7 @@ SET broadcast_id = EXCLUDED.broadcast_id, division = EXCLUDED.division, round = 
 type SaveBroadcastSubmissionParams struct {
 	GameUuid    string
 	BroadcastID int32
+	FeedID      int32
 	Division    string
 	Round       int32
 	TableNumber int32
@@ -2046,11 +2210,73 @@ func (q *Queries) SaveBroadcastSubmission(ctx context.Context, arg SaveBroadcast
 	result, err := q.db.Exec(ctx, saveBroadcastSubmission,
 		arg.GameUuid,
 		arg.BroadcastID,
+		arg.FeedID,
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
 		arg.SubmittedBy,
 		arg.Reason,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const saveDivisionSettings = `-- name: SaveDivisionSettings :exec
+INSERT INTO broadcast_division_settings (feed_id, division, lexicon, letter_distribution, challenge_rule)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (feed_id, division) DO UPDATE
+SET lexicon = EXCLUDED.lexicon, letter_distribution = EXCLUDED.letter_distribution,
+    challenge_rule = EXCLUDED.challenge_rule
+`
+
+type SaveDivisionSettingsParams struct {
+	FeedID             int32
+	Division           string
+	Lexicon            string
+	LetterDistribution string
+	ChallengeRule      int32
+}
+
+func (q *Queries) SaveDivisionSettings(ctx context.Context, arg SaveDivisionSettingsParams) error {
+	_, err := q.db.Exec(ctx, saveDivisionSettings,
+		arg.FeedID,
+		arg.Division,
+		arg.Lexicon,
+		arg.LetterDistribution,
+		arg.ChallengeRule,
+	)
+	return err
+}
+
+const saveFeed = `-- name: SaveFeed :execrows
+UPDATE broadcast_feeds
+SET format = $1, raw_gz = $2, content_hash = $3,
+    current_round = $4,
+    fetched_at = NOW(), changed_at = NOW(),
+    last_error = '', consecutive_failures = 0
+WHERE id = $5 AND url = $6 AND url_format = $1
+`
+
+type SaveFeedParams struct {
+	Format       string
+	RawGz        []byte
+	ContentHash  string
+	CurrentRound int32
+	ID           int32
+	Url          string
+}
+
+// Returns 0 rows if its address was changed while it was being fetched.
+func (q *Queries) SaveFeed(ctx context.Context, arg SaveFeedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveFeed,
+		arg.Format,
+		arg.RawGz,
+		arg.ContentHash,
+		arg.CurrentRound,
+		arg.ID,
+		arg.Url,
 	)
 	if err != nil {
 		return 0, err
@@ -2078,59 +2304,67 @@ func (q *Queries) TakeGameOffBroadcast(ctx context.Context, arg TakeGameOffBroad
 
 const updateBroadcast = `-- name: UpdateBroadcast :exec
 UPDATE broadcasts
-SET name = $2,
-    description = $3,
-    broadcast_url = $4,
-    broadcast_url_format = $5,
-    poll_interval_seconds = $6,
-    poll_start_time = $7,
-    poll_end_time = $8,
-    lexicon = $9,
-    board_layout = $10,
-    letter_distribution = $11,
-    challenge_rule = $12,
-    active = $13,
-    -- Poll a new feed URL, format or interval within the poller's next tick.
-    next_poll_at = CASE
-        WHEN broadcast_url IS DISTINCT FROM $4
-          OR broadcast_url_format IS DISTINCT FROM $5
-          OR poll_interval_seconds IS DISTINCT FROM $6
-        THEN NULL ELSE next_poll_at END,
-    updated_at = NOW()
-WHERE slug = $1
+SET name = $1, description = $2, active = $3, updated_at = NOW()
+WHERE id = $4
 `
 
 type UpdateBroadcastParams struct {
-	Slug                string
-	Name                string
-	Description         pgtype.Text
-	BroadcastUrl        string
-	BroadcastUrlFormat  string
-	PollIntervalSeconds int32
-	PollStartTime       pgtype.Timestamptz
-	PollEndTime         pgtype.Timestamptz
-	Lexicon             string
-	BoardLayout         string
-	LetterDistribution  string
-	ChallengeRule       int32
-	Active              bool
+	Name        string
+	Description pgtype.Text
+	Active      bool
+	ID          int32
 }
 
 func (q *Queries) UpdateBroadcast(ctx context.Context, arg UpdateBroadcastParams) error {
 	_, err := q.db.Exec(ctx, updateBroadcast,
-		arg.Slug,
 		arg.Name,
 		arg.Description,
-		arg.BroadcastUrl,
-		arg.BroadcastUrlFormat,
+		arg.Active,
+		arg.ID,
+	)
+	return err
+}
+
+const updateBroadcastFeed = `-- name: UpdateBroadcastFeed :exec
+UPDATE broadcast_feeds
+SET label = $1, url = $2, url_format = $3,
+    poll_interval_seconds = $4,
+    poll_start_time = $5, poll_end_time = $6,
+    lexicon = $7, letter_distribution = $8,
+    challenge_rule = $9,
+    -- Poll a new address, format or interval within the poller's next tick.
+    next_poll_at = CASE
+        WHEN url <> $2 OR url_format <> $3
+          OR poll_interval_seconds <> $4
+        THEN NULL ELSE next_poll_at END
+WHERE id = $10
+`
+
+type UpdateBroadcastFeedParams struct {
+	Label               string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
+	ID                  int32
+}
+
+func (q *Queries) UpdateBroadcastFeed(ctx context.Context, arg UpdateBroadcastFeedParams) error {
+	_, err := q.db.Exec(ctx, updateBroadcastFeed,
+		arg.Label,
+		arg.Url,
+		arg.UrlFormat,
 		arg.PollIntervalSeconds,
 		arg.PollStartTime,
 		arg.PollEndTime,
 		arg.Lexicon,
-		arg.BoardLayout,
 		arg.LetterDistribution,
 		arg.ChallengeRule,
-		arg.Active,
+		arg.ID,
 	)
 	return err
 }
@@ -2154,20 +2388,9 @@ func (q *Queries) UpdateBroadcastGameStats(ctx context.Context, arg UpdateBroadc
 	return err
 }
 
-const updateBroadcastLastPolled = `-- name: UpdateBroadcastLastPolled :exec
-UPDATE broadcasts
-SET last_polled_at = NOW()
-WHERE id = $1
-`
-
-func (q *Queries) UpdateBroadcastLastPolled(ctx context.Context, id int32) error {
-	_, err := q.db.Exec(ctx, updateBroadcastLastPolled, id)
-	return err
-}
-
 const updateBroadcastSlotTarget = `-- name: UpdateBroadcastSlotTarget :exec
 UPDATE broadcast_slots
-SET division = $3, round = $4, table_number = $5, updated_at = NOW()
+SET division = $3, round = $4, table_number = $5, feed_id = $6, updated_at = NOW()
 WHERE broadcast_id = $1 AND slot_name = $2
 `
 
@@ -2177,6 +2400,7 @@ type UpdateBroadcastSlotTargetParams struct {
 	Division    string
 	Round       int32
 	TableNumber int32
+	FeedID      int32
 }
 
 func (q *Queries) UpdateBroadcastSlotTarget(ctx context.Context, arg UpdateBroadcastSlotTargetParams) error {
@@ -2186,6 +2410,7 @@ func (q *Queries) UpdateBroadcastSlotTarget(ctx context.Context, arg UpdateBroad
 		arg.Division,
 		arg.Round,
 		arg.TableNumber,
+		arg.FeedID,
 	)
 	return err
 }

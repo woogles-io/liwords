@@ -76,7 +76,7 @@ func connectErr(err error) error {
 		return apiserver.NotFound(errNoEvent.Error())
 	case errors.Is(err, sources.ErrNotFound), errors.Is(err, errNotInPerson):
 		return apiserver.NotFound(err.Error())
-	case errors.Is(err, sources.ErrUnrecognized):
+	case errors.Is(err, sources.ErrUnrecognized), errors.Is(err, errTwoBroadcasts):
 		return apiserver.InvalidArg(err.Error())
 	case errors.Is(err, errSynced):
 		return apiserver.PermissionDenied(err.Error())
@@ -762,7 +762,7 @@ func (s *Service) LinkBroadcast(ctx context.Context, req *connect.Request[pb.Lin
 		} else if others > 0 {
 			return connect.NewError(connect.CodeAlreadyExists, errors.New("that event already has a broadcast"))
 		}
-		if err := q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: b.ID, EventID: eventID(e.ID)}); err != nil {
+		if err := q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: b.ID, EventID: e.ID}); err != nil {
 			return err
 		}
 		return q.AddBroadcastGamesToEvent(ctx, b.ID)

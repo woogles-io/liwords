@@ -352,6 +352,35 @@ func TestMatchingToAnEventHereMerges(t *testing.T) {
 	e.is.Equal(len(merged.Collections), 1)
 }
 
+// An event has one broadcast, so two of merged events become one: the feeds they
+// share too, and each table shows one game. Nothing that led to the one that
+// goes stops working.
+func TestMergingEventsWithBroadcasts(t *testing.T) {
+	e := setup(t)
+	a, b := e.handmade("ann", "Here", "2026-03-01"), e.handmade("ann", "There", "2026-06-01")
+	bo := e.count(`SELECT id FROM users WHERE username = 'bo'`)
+	for _, ev := range []*pb.IRLEvent{a, b} {
+		e.exec(`INSERT INTO broadcasts (slug, name, creator_id, event_id)
+			SELECT slug, name, $1, id FROM irl_events WHERE uuid = $2`, bo, ev.Uuid)
+	}
+	merge := func(from, into *pb.IRLEvent) error {
+		_, err := e.svc.MergeEvents(as("mod"), connect.NewRequest(&pb.MergeEventsRequest{FromUuid: from.Uuid, IntoUuid: into.Uuid}))
+		return err
+	}
+	e.is.Equal(connect.CodeOf(merge(b, a)), connect.CodeInvalidArgument)
+	e.is.Equal(e.get(b.Slug).Event.Uuid, b.Uuid) // nothing was moved
+	e.is.Equal(len(e.get(a.Slug).Broadcasts), 1)
+	e.is.Equal(len(e.get(b.Slug).Broadcasts), 1)
+
+	// An event without one takes the other's.
+	c := e.handmade("ann", "Third", "2026-09-01")
+	e.is.NoErr(merge(a, c))
+	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)
+	d := e.handmade("ann", "Fourth", "2026-11-01")
+	e.is.NoErr(merge(d, c))
+	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)
+}
+
 func TestMergeKeepsTheBetterSource(t *testing.T) {
 	e := setup(t)
 	a := e.handmade("ann", "One", "2026-01-05")
@@ -407,10 +436,12 @@ func TestLinkBroadcast(t *testing.T) {
 	e := setup(t)
 	ev := e.pick("ann", "xt_tourney:1")
 	bo := e.count(`SELECT id FROM users WHERE username = 'bo'`)
-	e.exec(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id) VALUES ('lg', 'LG', 'http://x', $1)`, bo)
+	e.exec(`INSERT INTO irl_events (slug, name, start_date, end_date) VALUES ('was', 'Was', '2026-10-16', '2026-10-16')`)
+	e.exec(`INSERT INTO broadcasts (slug, name, creator_id, event_id) SELECT 'lg', 'LG', $1, id FROM irl_events WHERE slug = 'was'`, bo)
 	e.exec(`INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT id, $1 FROM broadcasts`, bo)
 	e.game("g1", "bo")
-	e.exec(`INSERT INTO broadcast_games (broadcast_id, game_uuid, division, round, table_number) SELECT id, 'g1', 'A', 4, 2 FROM broadcasts`)
+	e.exec(`INSERT INTO broadcast_feeds (broadcast_id, url) SELECT id, 'http://x' FROM broadcasts`)
+	e.exec(`INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, division, round, table_number) SELECT broadcast_id, id, 'g1', 'A', 4, 2 FROM broadcast_feeds`)
 	link := func(who string, to *pb.IRLEvent) error {
 		_, err := e.svc.LinkBroadcast(as(who), connect.NewRequest(&pb.LinkBroadcastRequest{BroadcastSlug: "lg", EventUuid: to.Uuid}))
 		return err
@@ -536,7 +567,7 @@ func TestWooglesSlug(t *testing.T) {
 		"https://woogles.io/tournament/":            "",
 		"https://example.com/tournament/bethel":     "",
 	} {
-		if got := wooglesSlug(link); got != want {
+		if got := sources.WooglesSlug(link); got != want {
 			t.Errorf("%q: got %q", link, got)
 		}
 	}

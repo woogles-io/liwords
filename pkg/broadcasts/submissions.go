@@ -180,7 +180,15 @@ func (bs *BroadcastService) SubmitGame(ctx context.Context, req *connect.Request
 		return nil, apiserver.InvalidArg("this game is already in " + in.BroadcastName)
 	}
 
-	feed := bs.feed(ctx, broadcast.Slug)
+	feeds, err := bs.queries.ListBroadcastFeeds(ctx, broadcast.ID)
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
+	of, err := pickFeed(feeds, m.FeedId)
+	if err != nil {
+		return nil, err
+	}
+	feed := bs.feedAt(ctx, refOf(of))
 	division := m.Division
 	if division == "" && feed != nil {
 		division = feed.firstDivision()
@@ -192,12 +200,12 @@ func (bs *BroadcastService) SubmitGame(ctx context.Context, req *connect.Request
 
 	f := compareGame(doc, pairing)
 	reason := f.reason
-	if reason == "" && f.scoreDiff != "" && tablesFitting(doc, feed) > 1 {
+	if reason == "" && f.scoreDiff != "" && bs.tablesFitting(ctx, doc, feeds) > 1 {
 		reason = f.scoreDiff + " These players had a similar result at another table."
 	}
 	if reason == "" {
 		n, err := bs.queries.AcceptSubmittedGame(ctx, models.AcceptSubmittedGameParams{
-			BroadcastID: broadcast.ID, GameUuid: m.GameUuid,
+			BroadcastID: broadcast.ID, FeedID: of.ID, GameUuid: m.GameUuid,
 			Division: division, Round: m.Round, TableNumber: m.TableNumber,
 			SubmittedBy: int32(u.ID), FeedPlayer1: f.player1, FeedPlayer2: f.player2,
 		})
@@ -212,7 +220,7 @@ func (bs *BroadcastService) SubmitGame(ctx context.Context, req *connect.Request
 	}
 
 	n, err := bs.queries.SaveBroadcastSubmission(ctx, models.SaveBroadcastSubmissionParams{
-		GameUuid: m.GameUuid, BroadcastID: broadcast.ID,
+		GameUuid: m.GameUuid, BroadcastID: broadcast.ID, FeedID: of.ID,
 		Division: division, Round: m.Round, TableNumber: m.TableNumber,
 		SubmittedBy: int32(u.ID), Reason: reason,
 	})
@@ -255,10 +263,10 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 		resp.ShownIn = &pb.GetBroadcastGameContextResponse{
 			BroadcastSlug: in.BroadcastSlug, BroadcastName: in.BroadcastName,
 			Division: in.Division, Round: in.Round, TableNumber: in.TableNumber,
-			AnnotationDone: finished,
+			AnnotationDone: finished, FeedId: in.FeedID, FeedLabel: in.FeedLabel,
 		}
 		resp.ShownBySubmission = in.Origin == originSubmitted
-		if feed := bs.feed(ctx, in.BroadcastSlug); feed != nil && resp.ShownBySubmission {
+		if feed := bs.feed(ctx, in.FeedID); feed != nil && resp.ShownBySubmission {
 			if p, err := pairingAt(feed, in.Division, in.Round, in.TableNumber); err == nil {
 				resp.ScoreDifference = compareGame(doc, p).scoreDiff
 			}
@@ -272,7 +280,7 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 			GameUuid: gid, BroadcastSlug: s.BroadcastSlug, BroadcastName: s.BroadcastName,
 			Reason: s.Reason, Declined: s.Declined, SubmitterUsername: u.Username,
 			CreatedAt: timestamppb.New(s.CreatedAt.Time),
-			Table:     &pb.BroadcastRoundGame{Division: s.Division, Round: s.Round, TableNumber: s.TableNumber},
+			Table:     &pb.BroadcastRoundGame{FeedId: s.FeedID, Division: s.Division, Round: s.Round, TableNumber: s.TableNumber},
 		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, apiserver.InternalErr(err)
@@ -284,13 +292,21 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 	}
 	for _, b := range broadcasts {
 		o := &pb.SubmissionBroadcast{Slug: b.Slug, Name: b.Name}
-		if feed := bs.feed(ctx, b.Slug); feed != nil {
-			for name := range feed.divisions {
-				o.Divisions = append(o.Divisions, name)
-			}
-			slices.Sort(o.Divisions)
-			o.Matches = tablesOf(doc, feed, o.Divisions)
+		feeds, err := bs.queries.ListBroadcastFeeds(ctx, b.ID)
+		if err != nil {
+			return nil, apiserver.InternalErr(err)
 		}
+		var found matches
+		for _, f := range feeds {
+			if stored := bs.feedAt(ctx, refOf(f)); stored != nil {
+				o.Feeds = append(o.Feeds, feedToProto(f, stored))
+				found.add(doc, f.ID, stored)
+			}
+		}
+		if len(o.Feeds) > 0 {
+			o.Divisions = o.Feeds[0].Divisions
+		}
+		o.Matches = slices.Concat(found.same, found.near, found.others)
 		resp.Broadcasts = append(resp.Broadcasts, o)
 	}
 	return connect.NewResponse(resp), nil
@@ -298,12 +314,18 @@ func (bs *BroadcastService) GetSubmissionOptions(ctx context.Context, req *conne
 
 // tablesFitting counts the tables an annotation could be of without a director
 // having to look.
-func tablesFitting(doc *ipc.GameDocument, feed *parsedFeed) (n int) {
-	for _, fd := range feed.divisions {
-		for round := 1; round <= fd.TotalRounds; round++ {
-			for _, p := range GetRoundPairings(fd, round) {
-				if compareGame(doc, p).reason == "" {
-					n++
+func (bs *BroadcastService) tablesFitting(ctx context.Context, doc *ipc.GameDocument, feeds []models.ListBroadcastFeedsRow) (n int) {
+	for _, f := range feeds {
+		stored := bs.feedAt(ctx, refOf(f))
+		if stored == nil {
+			continue
+		}
+		for _, fd := range stored.divisions {
+			for round := 1; round <= fd.TotalRounds; round++ {
+				for _, p := range GetRoundPairings(fd, round) {
+					if compareGame(doc, p).reason == "" {
+						n++
+					}
 				}
 			}
 		}
@@ -311,11 +333,12 @@ func tablesFitting(doc *ipc.GameDocument, feed *parsedFeed) (n int) {
 	return n
 }
 
-// tablesOf finds where the two players of an annotation met: those with its
-// result first, then those with about its result.
-func tablesOf(doc *ipc.GameDocument, feed *parsedFeed, divisions []string) []*pb.BroadcastRoundGame {
-	var same, near, others []*pb.BroadcastRoundGame
-	for _, name := range divisions {
+// matches are the tables where the two players of an annotation met: those with
+// its result, those with about its result, and the others.
+type matches struct{ same, near, others []*pb.BroadcastRoundGame }
+
+func (m *matches) add(doc *ipc.GameDocument, feedID int32, feed *parsedFeed) {
+	for _, name := range feed.names {
 		fd := feed.divisions[name]
 		for round := 1; round <= fd.TotalRounds; round++ {
 			for _, p := range GetRoundPairings(fd, round) {
@@ -323,23 +346,22 @@ func tablesOf(doc *ipc.GameDocument, feed *parsedFeed, divisions []string) []*pb
 				if !f.samePlayers {
 					continue
 				}
-				switch t := feedTable(name, p); {
+				switch t := feedTable(feedID, name, p); {
 				case f.reason != "":
-					others = append(others, t)
+					m.others = append(m.others, t)
 				case f.scoreDiff != "":
-					near = append(near, t)
+					m.near = append(m.near, t)
 				default:
-					same = append(same, t)
+					m.same = append(m.same, t)
 				}
 			}
 		}
 	}
-	return slices.Concat(same, near, others)
 }
 
-func feedTable(division string, p RoundPairing) *pb.BroadcastRoundGame {
+func feedTable(feedID int32, division string, p RoundPairing) *pb.BroadcastRoundGame {
 	return &pb.BroadcastRoundGame{
-		Division: division, Round: int32(p.Round), TableNumber: int32(p.TableNumber),
+		FeedId: feedID, Division: division, Round: int32(p.Round), TableNumber: int32(p.TableNumber),
 		Player1Name: p.Player1Name, Player2Name: p.Player2Name,
 		Player1Score: int32(p.Player1Score), Player2Score: int32(p.Player2Score),
 		ScoresFinalized: p.Finalized,
@@ -360,12 +382,17 @@ func (bs *BroadcastService) ListSubmissions(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	feed := bs.feed(ctx, broadcast.Slug)
+	stored := map[int32]*parsedFeed{}
 	resp := &pb.ListSubmissionsResponse{}
 	for _, s := range rows {
-		table := &pb.BroadcastRoundGame{Division: s.Division, Round: s.Round, TableNumber: s.TableNumber}
+		feed, ok := stored[s.FeedID]
+		if !ok {
+			feed = bs.feed(ctx, s.FeedID)
+			stored[s.FeedID] = feed
+		}
+		table := &pb.BroadcastRoundGame{FeedId: s.FeedID, Division: s.Division, Round: s.Round, TableNumber: s.TableNumber}
 		if p, err := pairingAt(feed, s.Division, s.Round, s.TableNumber); err == nil {
-			table = feedTable(s.Division, p)
+			table = feedTable(s.FeedID, s.Division, p)
 		}
 		table.GameUuid, table.AnnotatorUsername = s.ShownGameUuid, s.ShownAnnotator
 		resp.Submissions = append(resp.Submissions, &pb.BroadcastSubmission{
@@ -415,13 +442,13 @@ func (bs *BroadcastService) ReviewSubmission(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	pairing, err := pairingAt(bs.feed(ctx, broadcast.Slug), s.Division, s.Round, s.TableNumber)
+	pairing, err := pairingAt(bs.feed(ctx, s.FeedID), s.Division, s.Round, s.TableNumber)
 	if err != nil {
 		return nil, err
 	}
 	f := compareGame(doc, pairing)
 	n, err := bs.queries.ApproveBroadcastSubmission(ctx, models.ApproveBroadcastSubmissionParams{
-		GameUuid: m.GameUuid, BroadcastID: broadcast.ID,
+		GameUuid: m.GameUuid, BroadcastID: broadcast.ID, FeedID: s.FeedID,
 		Division: s.Division, Round: s.Round, TableNumber: s.TableNumber,
 		FeedPlayer1: f.player1, FeedPlayer2: f.player2, Replaces: m.ReplacesGameUuid,
 	})

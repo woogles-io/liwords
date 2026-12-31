@@ -214,3 +214,29 @@
   gap: 12px;
   width: 100%;
 }
+
+.feed-block + .feed-block {
+  margin-top: 16px;
+}
+
+.feed-details {
+  padding: 6px 10px 0;
+}
+
+.feed-url {
+  overflow-wrap: anywhere;
+}
+
+.feed-divisions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+  }
+}

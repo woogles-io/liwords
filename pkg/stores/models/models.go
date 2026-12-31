@@ -120,7 +120,7 @@ type Broadcast struct {
 	UpdatedAt           pgtype.Timestamptz
 	NextPollAt          pgtype.Timestamptz
 	GamesVersion        int64
-	EventID             pgtype.Int8
+	EventID             int64
 }
 
 type BroadcastAnnotator struct {
@@ -131,6 +131,14 @@ type BroadcastAnnotator struct {
 type BroadcastDirector struct {
 	BroadcastID int32
 	UserID      int32
+}
+
+type BroadcastDivisionSetting struct {
+	FeedID             int32
+	Division           string
+	Lexicon            string
+	LetterDistribution string
+	ChallengeRule      int32
 }
 
 type BroadcastFeed struct {
@@ -144,6 +152,17 @@ type BroadcastFeed struct {
 	LastError           string
 	LastErrorAt         pgtype.Timestamptz
 	ConsecutiveFailures int32
+	ID                  int32
+	Label               string
+	Url                 string
+	UrlFormat           string
+	PollIntervalSeconds int32
+	PollStartTime       pgtype.Timestamptz
+	PollEndTime         pgtype.Timestamptz
+	NextPollAt          pgtype.Timestamptz
+	Lexicon             string
+	LetterDistribution  string
+	ChallengeRule       int32
 }
 
 type BroadcastGame struct {
@@ -162,6 +181,7 @@ type BroadcastGame struct {
 	Origin          string
 	FeedPlayer1     string
 	FeedPlayer2     string
+	FeedID          int32
 }
 
 type BroadcastSlot struct {
@@ -171,6 +191,7 @@ type BroadcastSlot struct {
 	Round       int32
 	TableNumber int32
 	UpdatedAt   pgtype.Timestamptz
+	FeedID      int32
 }
 
 type BroadcastSubmission struct {
@@ -183,6 +204,7 @@ type BroadcastSubmission struct {
 	Reason      string
 	Declined    bool
 	CreatedAt   pgtype.Timestamptz
+	FeedID      int32
 }
 
 type ChatMessage struct {
