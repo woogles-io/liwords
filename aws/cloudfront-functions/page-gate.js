@@ -9,6 +9,7 @@
 //   get a small page with a Cloudflare Turnstile check; passing it calls
 //   /api/human-check, which sets the cookie, and the page reloads. Phones,
 //   tablets and self-identified crawlers are not gated.
+// - What passes gets index.html, the app, whose router shows the path.
 //
 // wg_ok is "<unix expiry>.<hex HMAC-SHA256(expiry)>", signed by the API with
 // the same key as below (HUMAN_CHECK_COOKIE_KEY).
@@ -114,5 +115,7 @@ function handler(event) {
     };
   }
 
+  // These paths are all pages of the app, never files.
+  request.uri = "/index.html";
   return request;
 }
