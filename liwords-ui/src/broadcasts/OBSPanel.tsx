@@ -17,6 +17,7 @@ import {
 } from "./constants";
 import { LIVE_ANALYSIS_PATH } from "../analysis_board/analysis_board";
 import { OBSAnalysisPreview } from "./OBSAnalysisPreview";
+import { OBSWinPreview, WIN_COLORS } from "./OBSWinPreview";
 import { OBSHelpButton } from "./OBSHelp";
 import {
   OBSFieldPreview,
@@ -35,12 +36,17 @@ const FONT_OPTIONS = [
   { value: "arial", label: "Arial" },
 ];
 
-// The live analysis is a page of its own (Macondo's), not a field the API
-// serves, but it is picked and styled as one.
-type OBSField = OBSSuffix | "analysis";
+// The live analysis and win % are a page of their own (Macondo's), not fields
+// the API serves, but they are picked and styled as such.
+type OBSField = OBSSuffix | "analysis" | "live_win_pct";
+
+const isEngineField = (field: OBSField) =>
+  field === "analysis" || field === "live_win_pct";
 
 const defaultSize = (field: OBSField) =>
-  field === "analysis" ? 24 : defaultSizeForSuffix(field);
+  field === "analysis" || field === "live_win_pct"
+    ? 24
+    : defaultSizeForSuffix(field);
 
 type OBSMode = "game" | "slot" | "streamSlot";
 
@@ -91,12 +97,15 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   const [speed, setSpeed] = useState(80);
   const [blankColor, setBlankColor] = useState("#d33300");
   const [wrap, setWrap] = useState(0);
-  // Live analysis only; the defaults are the page's own.
+  // Live analysis and win % only; the defaults are the page's own.
   const [show, setShow] = useState<"live" | "after">("live");
   const [rows, setRows] = useState(5);
   const [time, setTime] = useState(60);
   const [threads, setThreads] = useState(4);
   const [showRack, setShowRack] = useState(true);
+  const [winBar, setWinBar] = useState(false);
+  const [layout, setLayout] = useState<"vertical" | "horizontal">("vertical");
+  const [colors, setColors] = useState(WIN_COLORS);
 
   // Determine which modes are available based on props.
   const hasSlot = !!(broadcastSlug && slotName);
@@ -139,7 +148,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   // image: it needs a single tracked player, which only a stream slot
   // following its own owner's annotations has.
   const isSuffixAvailable = (val: OBSField, forMode: OBSMode) => {
-    if (val === "analysis") return true;
+    if (val === "analysis" || val === "live_win_pct") return true;
     if (OBS_FEED_SUFFIXES.includes(val))
       return forMode === "slot" || forMode === "streamSlot";
     if (OBS_USER_ONLY_SUFFIXES.includes(val))
@@ -160,7 +169,9 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
 
   // Which optional controls to show, and which query params buildURL emits.
   // The preview renders its own sample text from the same field name.
+  const isEngine = isEngineField(suffix);
   const isAnalysis = suffix === "analysis";
+  const hasWinBar = suffix === "live_win_pct" || (isAnalysis && winBar);
   const isMarquee = suffix === "last_play";
   const isBlankField = suffix === "blank1" || suffix === "blank2";
   const isWrappable = suffix === "unseen_tiles";
@@ -175,7 +186,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     if (transparentBg) params.set("bg", "transparent");
     else if (bg !== "#ffffff") params.set("bg", bg);
     if (textColor !== "#000000") params.set("color", textColor);
-    if (!isAnalysis && align !== "center") params.set("align", align);
+    if (!isEngine && align !== "center") params.set("align", align);
     const defSize = defaultSize(suffix);
     if (size !== defSize) params.set("size", String(size));
     if (font !== "mono") params.set("font", FONT_FAMILY_MAP[font]);
@@ -185,7 +196,8 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     if (isBlankField && blankColor !== "#d33300")
       params.set("blank", blankColor);
     if (isWrappable && wrap > 0) params.set("wrap", String(wrap));
-    if (isAnalysis) {
+    if (isEngine) {
+      if (!isAnalysis) params.set("view", "live_win_pct");
       params.set(
         "source",
         mode === "slot"
@@ -195,10 +207,16 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
             : `game/${gameID}`,
       );
       if (show !== "live") params.set("show", show);
-      if (rows !== 5) params.set("rows", String(rows));
+      if (isAnalysis && rows !== 5) params.set("rows", String(rows));
       if (time !== 60) params.set("time", String(time));
       if (threads !== 4) params.set("threads", String(threads));
-      if (!showRack) params.set("rack", "0");
+      if (isAnalysis && !showRack) params.set("rack", "0");
+      if (isAnalysis && winBar) params.set("win", "1");
+      if (!isAnalysis && layout !== "vertical") params.set("layout", layout);
+      if (hasWinBar)
+        colors.forEach((c, i) => {
+          if (c !== WIN_COLORS[i]) params.set(`color${i + 1}`, c);
+        });
       return `${window.location.origin}${LIVE_ANALYSIS_PATH}?${params.toString()}`;
     }
     const qs = params.toString();
@@ -273,17 +291,20 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
               style={{ width: "100%", marginTop: 4 }}
               options={[
                 { value: "analysis", label: "Live Analysis (Macondo)" },
+                { value: "live_win_pct", label: "Live Win % (Macondo)" },
                 ...availableSuffixes.map((s) => ({
                   value: s as OBSField,
                   label: OBS_SUFFIX_LABELS[s],
                 })),
               ]}
             />
-            {isAnalysis && (
+            {isEngine && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 The engine runs inside OBS, on this computer. Use one browser
-                source for it, shared between scenes. Showing it while the
-                player thinks gives away the best play, so delay your stream.
+                source for it, shared between scenes.{" "}
+                {isAnalysis
+                  ? "Showing it while the player thinks gives away the best play, so delay your stream."
+                  : "To have the plays too, use Live Analysis with its win bar on, rather than both."}
               </Typography.Text>
             )}
           </div>
@@ -333,7 +354,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 style={{ width: 60, height: 32, cursor: "pointer", padding: 2 }}
               />
             </div>
-            {!isAnalysis && (
+            {!isEngine && (
               <div>
                 <Typography.Text
                   style={{ fontSize: 12, display: "block", marginBottom: 4 }}
@@ -401,7 +422,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 style={{ width: 80 }}
               />
             </div>
-            {isAnalysis && (
+            {isEngine && (
               <>
                 <div>
                   <Typography.Text
@@ -419,20 +440,26 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                     style={{ width: 220 }}
                   />
                 </div>
-                <div>
-                  <Typography.Text
-                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-                  >
-                    Plays
-                  </Typography.Text>
-                  <InputNumber
-                    value={rows}
-                    min={1}
-                    max={20}
-                    onChange={(v) => setRows(v ?? 5)}
-                    style={{ width: 80 }}
-                  />
-                </div>
+                {isAnalysis && (
+                  <div>
+                    <Typography.Text
+                      style={{
+                        fontSize: 12,
+                        display: "block",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Plays
+                    </Typography.Text>
+                    <InputNumber
+                      value={rows}
+                      min={1}
+                      max={20}
+                      onChange={(v) => setRows(v ?? 5)}
+                      style={{ width: 80 }}
+                    />
+                  </div>
+                )}
                 <div>
                   <Typography.Text
                     style={{ fontSize: 12, display: "block", marginBottom: 4 }}
@@ -461,14 +488,92 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                     style={{ width: 80 }}
                   />
                 </div>
-                <div>
-                  <Typography.Text
-                    style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-                  >
-                    Rack
-                  </Typography.Text>
-                  <Switch checked={showRack} onChange={setShowRack} />
-                </div>
+                {isAnalysis && (
+                  <>
+                    <div>
+                      <Typography.Text
+                        style={{
+                          fontSize: 12,
+                          display: "block",
+                          marginBottom: 4,
+                        }}
+                      >
+                        Rack
+                      </Typography.Text>
+                      <Switch checked={showRack} onChange={setShowRack} />
+                    </div>
+                    <div>
+                      <Typography.Text
+                        style={{
+                          fontSize: 12,
+                          display: "block",
+                          marginBottom: 4,
+                        }}
+                      >
+                        Win bar
+                      </Typography.Text>
+                      <Switch checked={winBar} onChange={setWinBar} />
+                    </div>
+                  </>
+                )}
+                {!isAnalysis && (
+                  <div>
+                    <Typography.Text
+                      style={{
+                        fontSize: 12,
+                        display: "block",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Layout
+                    </Typography.Text>
+                    <Select
+                      value={layout}
+                      onChange={setLayout}
+                      options={[
+                        { value: "vertical", label: "Vertical" },
+                        { value: "horizontal", label: "Horizontal" },
+                      ]}
+                      style={{ width: 120 }}
+                    />
+                  </div>
+                )}
+                {hasWinBar && (
+                  <div>
+                    <Typography.Text
+                      style={{
+                        fontSize: 12,
+                        display: "block",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Player colors
+                    </Typography.Text>
+                    <Space>
+                      {colors.map((c, i) => (
+                        <input
+                          key={i}
+                          type="color"
+                          aria-label={`Player ${i + 1} color`}
+                          value={c}
+                          onChange={(e) =>
+                            setColors(
+                              colors.map((old, j) =>
+                                j === i ? e.target.value : old,
+                              ),
+                            )
+                          }
+                          style={{
+                            width: 60,
+                            height: 32,
+                            cursor: "pointer",
+                            padding: 2,
+                          }}
+                        />
+                      ))}
+                    </Space>
+                  </div>
+                )}
               </>
             )}
             {isMarquee && (
@@ -535,7 +640,19 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
             >
               (sample data, not live)
             </Typography.Text>
-            {suffix === "analysis" ? (
+            {suffix === "live_win_pct" ? (
+              <OBSWinPreview
+                transparent={transparentBg}
+                bg={bg}
+                color={textColor}
+                size={size}
+                font={font}
+                bold={bold}
+                padding={padding}
+                vertical={layout === "vertical"}
+                colors={colors}
+              />
+            ) : suffix === "analysis" ? (
               <OBSAnalysisPreview
                 transparent={transparentBg}
                 bg={bg}
@@ -547,6 +664,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 rows={rows}
                 showRack={showRack}
                 played={show === "after"}
+                winColors={winBar ? colors : undefined}
               />
             ) : (
               <OBSFieldPreview

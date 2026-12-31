@@ -32,6 +32,19 @@ it.each([
   expect([...url().searchParams.keys()].sort()).toEqual(["bg", "source"]);
 });
 
+it("points the win % at the same page", () => {
+  open({ gameID: "abc" });
+  pick("Live Win % (Macondo)");
+  expect(url().pathname).toBe("/analysis-board/obs.html");
+  expect(url().searchParams.get("view")).toBe("live_win_pct");
+  expect(url().searchParams.get("source")).toBe("game/abc");
+  expect([...url().searchParams.keys()].sort()).toEqual([
+    "bg",
+    "source",
+    "view",
+  ]);
+});
+
 it("still points a field at the API", () => {
   open({ gameID: "abc" });
   expect(url().pathname).toBe("/api/annotations/obs/game/abc/score");

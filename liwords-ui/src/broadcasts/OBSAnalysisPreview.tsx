@@ -1,5 +1,6 @@
 import React from "react";
 import { FONT_FAMILY_MAP } from "./OBSFieldPreview";
+import { WinBar } from "./OBSWinPreview";
 
 /**
  * Sample of the live analysis source (Macondo's /analysis-board/obs.html),
@@ -26,6 +27,8 @@ type Props = {
   showRack?: boolean;
   /** Mark the move made, as the source does once it has been. */
   played?: boolean;
+  /** The players' colors, to have the win bar over the plays. */
+  winColors?: string[];
 };
 
 export const OBSAnalysisPreview: React.FC<Props> = ({
@@ -39,6 +42,7 @@ export const OBSAnalysisPreview: React.FC<Props> = ({
   rows = 5,
   showRack = true,
   played = false,
+  winColors,
 }) => {
   const small: React.CSSProperties = { fontSize: "0.75em", opacity: 0.75 };
   const right: React.CSSProperties = {
@@ -63,6 +67,11 @@ export const OBSAnalysisPreview: React.FC<Props> = ({
         whiteSpace: "nowrap",
       }}
     >
+      {winColors && (
+        <div style={{ marginBottom: "0.4em" }}>
+          <WinBar vertical={false} colors={winColors} />
+        </div>
+      )}
       <div style={{ display: "flex", justifyContent: "space-between" }}>
         <span>Alice Smith{showRack ? " DINNVWY" : ""}</span>
         <span style={small}>Sim · 20,048 rollouts</span>

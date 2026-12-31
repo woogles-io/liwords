@@ -2,6 +2,7 @@ import React from "react";
 import type { Manual } from "../types";
 import { C, P, H } from "../prose";
 import { OBSAnalysisPreview } from "../../broadcasts/OBSAnalysisPreview";
+import { OBSWinPreview } from "../../broadcasts/OBSWinPreview";
 import { OBSFieldPreview } from "../../broadcasts/OBSFieldPreview";
 import type { OBSSuffix } from "../../broadcasts/constants";
 import { Tag } from "antd";
@@ -628,6 +629,29 @@ const Fields = () => (
         <b>Sure wins,</b> in a pre-endgame, are the orders of the remaining
         tiles in which the play wins even if the opponent knows what is left in
         the bag.
+      </li>
+    </ul>
+
+    <H>Live win %</H>
+    <P>
+      <b>Live Win % (Macondo)</b> is a bar between the two players that leans
+      toward whoever is favored, with each one&apos;s chances at their end.
+    </P>
+    <OBSWinPreview />
+    <ul className="doc-ul">
+      <li>
+        <b>What the number is.</b> The chance to win with the best play, as soon
+        as the whole rack is in. Once the move is made, it becomes that
+        move&apos;s, if the engine looked at it.
+      </li>
+      <li>
+        <b>Near the end</b> it can jump. With one or two tiles in the bag it is
+        the share of the possible draws that win against best play, and once the
+        endgame is solved it is 100%, 0%, or 50% for a tie.
+      </li>
+      <li>
+        <b>With the plays.</b> Turn on <b>Win bar</b> in Live Analysis instead
+        of adding both sources, which would run the engine twice.
       </li>
     </ul>
 
