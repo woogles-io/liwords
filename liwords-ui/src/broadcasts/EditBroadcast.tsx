@@ -28,6 +28,7 @@ import {
   protobufTimestampToDayjsIgnoringNanos,
 } from "../utils/datetime";
 import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
+import { feedUrlRules } from "./AddBroadcast";
 import { flashError } from "../utils/hooks/connect";
 
 const { TextArea } = Input;
@@ -114,7 +115,9 @@ export const EditBroadcast: React.FC = () => {
       slug: slug ?? "",
       name: vals.name as string,
       description: (vals.description as string) ?? "",
-      broadcastUrl: (vals.broadcastUrl as string) ?? broadcast.broadcastUrl,
+      broadcastUrl:
+        (vals.broadcastUrl as string | undefined)?.trim() ??
+        broadcast.broadcastUrl,
       broadcastUrlFormat:
         (vals.broadcastUrlFormat as string) ?? broadcast.broadcastUrlFormat,
       pollIntervalSeconds:
@@ -166,7 +169,7 @@ export const EditBroadcast: React.FC = () => {
                 <Form.Item
                   label="Feed URL"
                   name="broadcastUrl"
-                  rules={[{ required: true }]}
+                  rules={canSetFeed ? feedUrlRules : []}
                   extra={
                     canSetFeed
                       ? "URL of the TSH tourney.js file"

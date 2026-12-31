@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"time"
 
@@ -138,8 +139,8 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 	if !allowed {
 		return nil, apiserver.PermissionDenied("not permitted to create broadcasts")
 	}
-	if req.Msg.BroadcastUrl == "" {
-		return nil, apiserver.InvalidArg("broadcast_url is required")
+	if err := checkFeedURL(req.Msg.BroadcastUrl); err != nil {
+		return nil, err
 	}
 	format := req.Msg.BroadcastUrlFormat
 	if format == "" {
@@ -206,6 +207,9 @@ func (bs *BroadcastService) addBroadcast(ctx context.Context, u *entity.User, p 
 		if e.HasBroadcast {
 			return made, "", connect.NewError(connect.CodeAlreadyExists, errors.New("this event already has a broadcast"))
 		}
+		if e.HasTournament && p.BroadcastUrlFormat != formatWooglesTournament {
+			return made, "", apiserver.InvalidArg("this event's tournament is run on Woogles, so its broadcast follows that and not a feed address")
+		}
 		p.Uuid, p.Name, p.Slug = uuid.New(), e.Name, e.Slug
 		if n > 1 {
 			p.Slug = fmt.Sprintf("%s-%d", e.Slug, n)
@@ -224,6 +228,16 @@ func (bs *BroadcastService) addBroadcast(ctx context.Context, u *entity.User, p 
 		log.Info().Str("slug", p.Slug).Str("by", u.Username).Str("format", p.BroadcastUrlFormat).Msg("broadcast-created")
 		return made, p.Slug, nil
 	}
+}
+
+// checkFeedURL checks that an outside feed's address is one. There may be
+// nothing there yet: a feed often appears only when its tournament starts.
+func checkFeedURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return apiserver.InvalidArg("the feed URL must be a web address, starting with https:// or http://")
+	}
+	return nil
 }
 
 var errEventGone = apiserver.InvalidArg("that event isn't here any more. Choose it again")
@@ -1364,6 +1378,9 @@ func (bs *BroadcastService) UpdateBroadcast(ctx context.Context, req *connect.Re
 		}
 		if !allowed {
 			return nil, apiserver.PermissionDenied("not permitted to change where the feed comes from")
+		}
+		if err := checkFeedURL(feedURL); err != nil {
+			return nil, err
 		}
 	}
 

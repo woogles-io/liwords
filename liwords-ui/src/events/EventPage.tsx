@@ -33,7 +33,6 @@ import {
   sourceName,
 } from "./events";
 import { LinkYourCollection } from "./LinkCollection";
-import { hasPermission, Perm } from "../mod/perms";
 import { useLoginStateStoreContext } from "../store/store";
 import "./events.scss";
 
@@ -262,10 +261,7 @@ export const EventPage = () => {
     );
   }
 
-  const canBroadcast =
-    loginState.loggedIn &&
-    data.broadcasts.length === 0 &&
-    hasPermission(loginState.permissions, Perm.CanCreateBroadcasts);
+  const canBroadcast = loginState.loggedIn && data.canBroadcast;
   const kind = eventKinds.find((k) => k.value === event.kind)?.label;
   return (
     <div>
@@ -397,9 +393,7 @@ export const EventPage = () => {
       />
       <AddBroadcast
         event={event}
-        tournamentUrl={
-          data.sources.find((s) => s.source === "woogles_tournament")?.url
-        }
+        tournamentId={data.tournamentId}
         open={dialog === "broadcast"}
         onClose={() => setDialog(undefined)}
       />

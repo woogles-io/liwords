@@ -1326,21 +1326,29 @@ func (q *Queries) GetEventOfTournament(ctx context.Context, tournamentID string)
 }
 
 const getEventToBroadcast = `-- name: GetEventToBroadcast :one
-SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast
+SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast,
+       EXISTS (SELECT 1 FROM irl_event_sources s
+               WHERE s.event_id = e.id AND s.source = 'woogles_tournament') AS has_tournament
 FROM irl_events e
 WHERE e.uuid = $1 AND e.merged_into IS NULL
 `
 
 type GetEventToBroadcastRow struct {
-	Slug         string
-	Name         string
-	HasBroadcast bool
+	Slug          string
+	Name          string
+	HasBroadcast  bool
+	HasTournament bool
 }
 
 func (q *Queries) GetEventToBroadcast(ctx context.Context, argUuid uuid.UUID) (GetEventToBroadcastRow, error) {
 	row := q.db.QueryRow(ctx, getEventToBroadcast, argUuid)
 	var i GetEventToBroadcastRow
-	err := row.Scan(&i.Slug, &i.Name, &i.HasBroadcast)
+	err := row.Scan(
+		&i.Slug,
+		&i.Name,
+		&i.HasBroadcast,
+		&i.HasTournament,
+	)
 	return i, err
 }
 

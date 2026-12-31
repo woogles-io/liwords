@@ -376,11 +376,12 @@ func TestDeleteBroadcast(t *testing.T) {
 
 func TestCreateBroadcastNeedsAnEvent(t *testing.T) {
 	e := setupSubmissions(t)
-	create := func(event string) error {
+	createFrom := func(url, event string) error {
 		_, err := e.svc.CreateBroadcast(asUser("dir"), connect.NewRequest(&pb.CreateBroadcastRequest{
-			BroadcastUrl: "http://localhost", EventUuid: event}))
+			BroadcastUrl: url, EventUuid: event}))
 		return err
 	}
+	create := func(event string) error { return createFrom("http://localhost", event) }
 	e.is.Equal(connect.CodeOf(create(e.b.event.String())), connect.CodePermissionDenied)
 	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r
 		WHERE u.username = 'dir' AND r.name = 'Broadcast Creator'`)
@@ -393,6 +394,13 @@ func TestCreateBroadcastNeedsAnEvent(t *testing.T) {
 	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcasts`), 1)
 	e.is.NoErr(e.pool.QueryRow(context.Background(), `INSERT INTO irl_events (slug, name, start_date, end_date)
 		VALUES ('new', 'New', '2026-03-01', '2026-03-01') RETURNING uuid::text`).Scan(&event))
+	for _, url := range []string{"", "asasdasd", "localhost/tourney.js", "ftp://example.com/a.js", "https://"} {
+		e.is.Equal(connect.CodeOf(createFrom(url, event)), connect.CodeInvalidArgument)
+	}
+	// An event with a tournament here follows that, not an address.
+	e.exec(`INSERT INTO irl_event_sources (event_id, source, external_id) SELECT id, 'woogles_tournament', 'tid' FROM irl_events WHERE uuid = $1`, event)
+	e.is.Equal(connect.CodeOf(create(event)), connect.CodeInvalidArgument)
+	e.exec(`DELETE FROM irl_event_sources`)
 	e.is.NoErr(create(event))
 	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcasts b JOIN irl_events v ON v.id = b.event_id
 		JOIN broadcast_directors d ON d.broadcast_id = b.id JOIN users u ON u.id = d.user_id
@@ -424,5 +432,6 @@ func TestChangingTheFeedNeedsPermission(t *testing.T) {
 	e.is.Equal(connect.CodeOf(update("http://10.0.0.1")), connect.CodePermissionDenied)
 	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r
 		WHERE u.username = 'dir' AND r.name = 'Broadcast Creator'`)
+	e.is.Equal(connect.CodeOf(update("asasdasd")), connect.CodeInvalidArgument)
 	e.is.NoErr(update("http://localhost/other"))
 }

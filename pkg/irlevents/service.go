@@ -461,6 +461,9 @@ func (s *Service) GetEvent(ctx context.Context, req *connect.Request[pb.GetEvent
 	}
 	for _, src := range srcs {
 		resp.Sources = append(resp.Sources, &pb.EventSource{Source: src.Source, Url: src.Url, Primary: src.IsPrimary})
+		if src.Source == sources.WooglesTournament && resp.TournamentId == "" {
+			resp.TournamentId = src.ExternalID
+		}
 	}
 	games, err := s.queries.GetIRLEventGames(ctx, e.ID)
 	if err != nil {
@@ -497,10 +500,32 @@ func (s *Service) GetEvent(ctx context.Context, req *connect.Request[pb.GetEvent
 		mine := e.AddedBy.Valid && e.AddedBy.Int64 == int64(u.ID)
 		resp.CanEdit = handmade && (mine || resp.CanMerge)
 		resp.CanMatch = resp.CanEdit || resp.CanMerge
+		if len(resp.Broadcasts) == 0 {
+			if resp.CanBroadcast, err = s.canBroadcast(ctx, u, resp.TournamentId); err != nil {
+				return nil, connectErr(err)
+			}
+		}
 		// Private collections aren't listed, so deleting can still be refused.
 		resp.CanDelete = resp.CanEdit && len(resp.Games)+len(resp.Broadcasts)+len(resp.Collections) == 0
 	}
 	return connect.NewResponse(resp), nil
+}
+
+// canBroadcast tells if a user can add the broadcast of an event: of its
+// tournament here, or if it has none, of an outside feed.
+func (s *Service) canBroadcast(ctx context.Context, u *entity.User, tournamentID string) (bool, error) {
+	if tournamentID == "" {
+		return rbac.HasPermission(ctx, s.queries, u.ID, rbac.CanCreateBroadcasts)
+	}
+	role, err := s.queries.GetTournamentDirectorByUUID(ctx, models.GetTournamentDirectorByUUIDParams{
+		Uuid: pgtype.Text{String: tournamentID, Valid: true}, UserID: int32(u.ID)})
+	if err == nil && role == models.TournamentDirectorRoleDirector {
+		return true, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	return rbac.HasPermission(ctx, s.queries, u.ID, rbac.CanManageTournaments)
 }
 
 func (s *Service) AttachGames(ctx context.Context, req *connect.Request[pb.AttachGamesRequest]) (*connect.Response[pb.AttachGamesResponse], error) {
