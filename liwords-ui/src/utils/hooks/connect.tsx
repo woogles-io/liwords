@@ -11,6 +11,20 @@ const apiEndpoint = window.RUNTIME_CONFIGURATION?.apiEndpoint || loc.host;
 
 export const baseURL = `${loc.protocol}//${apiEndpoint}`;
 
+// Calls the API. CloudFront answers what it can't find, the API's 404s too, with
+// the app's page and a 200 (see CustomErrorResponses in aws/cfn/cloudfront.yaml),
+// so that is made a 404 again here. The API's own message is lost.
+export const apiFetch: typeof fetch = async (input, init) => {
+  const res = await fetch(input, { ...init, credentials: "include" });
+  if (res.ok && res.headers.get("content-type")?.startsWith("text/html")) {
+    return new Response(
+      JSON.stringify({ code: "not_found", message: "not found" }),
+      { status: 404, headers: { "content-type": "application/json" } },
+    );
+  }
+  return res;
+};
+
 // useHttpGet makes the transport issue GET instead of POST for methods marked
 // `option idempotency_level = NO_SIDE_EFFECTS` in the protos. Without it the
 // annotation is inert: connect-web requires both
@@ -30,14 +44,14 @@ export const transport = createConnectTransport({
   baseUrl: `${baseURL}/api/`,
   useHttpGet: true,
   //   interceptors: [errorTranslator],
-  fetch: (input, init) => fetch(input, { ...init, credentials: "include" }),
+  fetch: apiFetch,
 });
 
 export const binaryTransport = createConnectTransport({
   baseUrl: `${loc.protocol}//${apiEndpoint}/api/`,
   useBinaryFormat: true,
   useHttpGet: true,
-  fetch: (input, init) => fetch(input, { ...init, credentials: "include" }),
+  fetch: apiFetch,
 });
 
 export function useClient<T extends DescService>(

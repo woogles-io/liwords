@@ -15,6 +15,7 @@ import (
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
@@ -568,6 +569,15 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 			}
 			realm := "broadcasts-" + b.Uuid.String()
 			resp.Realms = append(resp.Realms, realm)
+		} else if strings.HasPrefix(path, "/events/") {
+			// The page of a real-life event hears of its broadcast, if any.
+			slug := strings.TrimPrefix(path, "/events/")
+			id, err := b.stores.Queries.GetBroadcastUUIDOfEvent(ctx, slug)
+			if err == nil {
+				resp.Realms = append(resp.Realms, "broadcasts-"+id.String())
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		} else {
 			log.Debug().Str("path", path).Msg("realm-req-not-handled")
 		}

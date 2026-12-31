@@ -10,6 +10,12 @@ RETURNING id, uuid, slug;
 SELECT * FROM irl_events
 WHERE id = (SELECT COALESCE(s.merged_into, s.id) FROM irl_events s WHERE lower(s.slug) = lower(sqlc.arg(slug)));
 
+-- name: GetBroadcastUUIDOfEvent :one
+-- That of the event at a slug, which can have been merged into another.
+SELECT b.uuid FROM irl_events e
+JOIN broadcasts b ON b.event_id = COALESCE(e.merged_into, e.id)
+WHERE lower(e.slug) = lower(@slug);
+
 -- name: LockIRLEventByUUID :one
 SELECT * FROM irl_events WHERE uuid = @uuid AND merged_into IS NULL FOR UPDATE;
 

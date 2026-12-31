@@ -35,7 +35,6 @@ WHERE e.uuid = @uuid AND e.merged_into IS NULL;
 DELETE FROM broadcasts WHERE id = @id;
 
 -- name: GetBroadcastBySlug :one
--- Also by the slug of a broadcast since combined into it.
 SELECT b.id, b.uuid, b.slug, b.name, b.description, b.board_layout,
        b.creator_id, b.active, b.created_at, b.updated_at,
        u.username as creator_username

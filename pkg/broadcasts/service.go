@@ -257,8 +257,11 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 	*connect.Response[pb.GetBroadcastResponse], error) {
 
 	row, err := bs.queries.GetBroadcastBySlug(ctx, req.Msg.Slug)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apiserver.NotFound("broadcast not found")
+	}
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
 	}
 
 	feeds, err := bs.queries.ListBroadcastFeeds(ctx, row.ID)
@@ -804,11 +807,20 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		AnnotatorUserID: pgtype.Int4{Int32: int32(u.ID), Valid: true},
 		FeedID:          feed.ID,
 	}); err != nil {
-		// Best effort: game was created, log the error but still return the game ID.
-		log.Err(err).Str("gameID", gameID).Msg("record-broadcast-game-failed")
-	} else {
-		bs.addGamesToEvent(ctx, broadcast.ID, gameID)
+		// Nothing would show the game. The request may be what was cut short.
+		bs.deleteAnnotatedGame(context.WithoutCancel(ctx), gameID)
+		if pgErr := (*pgconn.PgError)(nil); !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			return nil, apiserver.InternalErr(err)
+		}
+		// The table was claimed meanwhile, perhaps by a second click.
+		now, err := bs.queries.GetBroadcastGameByTableRound(ctx, models.GetBroadcastGameByTableRoundParams{
+			FeedID: feed.ID, Division: req.Msg.Division, Round: req.Msg.Round, TableNumber: req.Msg.TableNumber})
+		if err == nil && now.AnnotatorUserID.Int32 == int32(u.ID) {
+			return connect.NewResponse(&pb.ClaimGameResponse{GameId: now.GameUuid}), nil
+		}
+		return nil, apiserver.InvalidArg("somebody else has just claimed this table")
 	}
+	bs.addGamesToEvent(ctx, broadcast.ID, gameID)
 
 	bs.gamesChanged(ctx, broadcast.ID)
 	bs.notifyBroadcastGamesUpdated(broadcast.Uuid.String(), broadcast.Slug)
@@ -820,6 +832,19 @@ func (bs *BroadcastService) addGamesToEvent(ctx context.Context, broadcastID int
 	if err := bs.queries.AddBroadcastGamesToEvent(ctx, broadcastID); err != nil {
 		// The next game added puts it there.
 		log.Err(err).Str("gameID", gameID).Msg("add-broadcast-game-to-event-failed")
+	}
+}
+
+// deleteAnnotatedGame deletes a game that was made by claiming a table.
+func (bs *BroadcastService) deleteAnnotatedGame(ctx context.Context, gameUUID string) {
+	if err := bs.metadataStore.DeleteAnnotatedGame(ctx, gameUUID); err != nil {
+		log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to delete annotated game metadata")
+	}
+	if err := bs.metadataStore.RemoveGameFromAllCollections(ctx, gameUUID); err != nil {
+		log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to remove game from collections")
+	}
+	if err := bs.gameStore.DeleteDocument(ctx, gameUUID); err != nil {
+		log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to delete game document")
 	}
 }
 
@@ -888,15 +913,7 @@ func (bs *BroadcastService) UnclaimGame(ctx context.Context, req *connect.Reques
 
 	// Clean up the game document if one was created.
 	if gameUUID != "" && !submitted {
-		if err := bs.metadataStore.DeleteAnnotatedGame(ctx, gameUUID); err != nil {
-			log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to delete annotated game metadata")
-		}
-		if err := bs.metadataStore.RemoveGameFromAllCollections(ctx, gameUUID); err != nil {
-			log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to remove game from collections")
-		}
-		if err := bs.gameStore.DeleteDocument(ctx, gameUUID); err != nil {
-			log.Err(err).Str("gameUUID", gameUUID).Msg("unclaim: failed to delete game document")
-		}
+		bs.deleteAnnotatedGame(ctx, gameUUID)
 	}
 
 	bs.gamesChanged(ctx, broadcast.ID)

@@ -739,7 +739,6 @@ type GetBroadcastBySlugRow struct {
 	CreatorUsername string
 }
 
-// Also by the slug of a broadcast since combined into it.
 func (q *Queries) GetBroadcastBySlug(ctx context.Context, slug string) (GetBroadcastBySlugRow, error) {
 	row := q.db.QueryRow(ctx, getBroadcastBySlug, slug)
 	var i GetBroadcastBySlugRow

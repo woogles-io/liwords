@@ -269,6 +269,20 @@ func (q *Queries) GetBroadcastIDOfEvent(ctx context.Context, eventID int64) (int
 	return id, err
 }
 
+const getBroadcastUUIDOfEvent = `-- name: GetBroadcastUUIDOfEvent :one
+SELECT b.uuid FROM irl_events e
+JOIN broadcasts b ON b.event_id = COALESCE(e.merged_into, e.id)
+WHERE lower(e.slug) = lower($1)
+`
+
+// That of the event at a slug, which can have been merged into another.
+func (q *Queries) GetBroadcastUUIDOfEvent(ctx context.Context, slug string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getBroadcastUUIDOfEvent, slug)
+	var uuid uuid.UUID
+	err := row.Scan(&uuid)
+	return uuid, err
+}
+
 const getIRLEvent = `-- name: GetIRLEvent :one
 SELECT id, uuid, slug, name, kind, start_date, end_date, location, lexicon, added_by, merged_into, created_at, updated_at, description FROM irl_events WHERE id = $1
 `
