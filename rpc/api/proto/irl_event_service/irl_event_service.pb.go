@@ -1377,7 +1377,11 @@ type GetEventResponse struct {
 	CanMatch bool `protobuf:"varint,7,opt,name=can_match,json=canMatch,proto3" json:"can_match,omitempty"`
 	CanMerge bool `protobuf:"varint,8,opt,name=can_merge,json=canMerge,proto3" json:"can_merge,omitempty"`
 	// Only a handmade event with nothing in it can be deleted.
-	CanDelete     bool `protobuf:"varint,9,opt,name=can_delete,json=canDelete,proto3" json:"can_delete,omitempty"`
+	CanDelete bool `protobuf:"varint,9,opt,name=can_delete,json=canDelete,proto3" json:"can_delete,omitempty"`
+	// Whether the user can add its broadcast, if it has none.
+	CanBroadcast bool `protobuf:"varint,10,opt,name=can_broadcast,json=canBroadcast,proto3" json:"can_broadcast,omitempty"`
+	// Its tournament run on Woogles, if any, which its broadcast then follows.
+	TournamentId  string `protobuf:"bytes,11,opt,name=tournament_id,json=tournamentId,proto3" json:"tournament_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1473,6 +1477,20 @@ func (x *GetEventResponse) GetCanDelete() bool {
 		return x.CanDelete
 	}
 	return false
+}
+
+func (x *GetEventResponse) GetCanBroadcast() bool {
+	if x != nil {
+		return x.CanBroadcast
+	}
+	return false
+}
+
+func (x *GetEventResponse) GetTournamentId() string {
+	if x != nil {
+		return x.TournamentId
+	}
+	return ""
 }
 
 type DeleteEventRequest struct {
@@ -2635,7 +2653,7 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12)\n" +
 	"\x10creator_username\x18\x03 \x01(\tR\x0fcreatorUsername\"%\n" +
 	"\x0fGetEventRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xb0\x03\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xfa\x03\n" +
 	"\x10GetEventResponse\x121\n" +
 	"\x05event\x18\x01 \x01(\v2\x1b.irl_event_service.IRLEventR\x05event\x128\n" +
 	"\asources\x18\x02 \x03(\v2\x1e.irl_event_service.EventSourceR\asources\x122\n" +
@@ -2648,7 +2666,10 @@ const file_proto_irl_event_service_irl_event_service_proto_rawDesc = "" +
 	"\tcan_match\x18\a \x01(\bR\bcanMatch\x12\x1b\n" +
 	"\tcan_merge\x18\b \x01(\bR\bcanMerge\x12\x1d\n" +
 	"\n" +
-	"can_delete\x18\t \x01(\bR\tcanDelete\"3\n" +
+	"can_delete\x18\t \x01(\bR\tcanDelete\x12#\n" +
+	"\rcan_broadcast\x18\n" +
+	" \x01(\bR\fcanBroadcast\x12#\n" +
+	"\rtournament_id\x18\v \x01(\tR\ftournamentId\"3\n" +
 	"\x12DeleteEventRequest\x12\x1d\n" +
 	"\n" +
 	"event_uuid\x18\x01 \x01(\tR\teventUuid\"\x15\n" +

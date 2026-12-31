@@ -20,7 +20,9 @@ WITH e AS (
 SELECT b.id, b.uuid, b.created_at FROM b;
 
 -- name: GetEventToBroadcast :one
-SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast
+SELECT e.slug, e.name, EXISTS (SELECT 1 FROM broadcasts b WHERE b.event_id = e.id) AS has_broadcast,
+       EXISTS (SELECT 1 FROM irl_event_sources s
+               WHERE s.event_id = e.id AND s.source = 'woogles_tournament') AS has_tournament
 FROM irl_events e
 WHERE e.uuid = @uuid AND e.merged_into IS NULL;
 

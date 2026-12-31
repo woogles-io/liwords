@@ -1,6 +1,6 @@
 import { Button, DatePicker, Form, Input, InputNumber, Modal } from "antd";
 import type { Dayjs } from "dayjs";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 import { useMutation } from "@connectrpc/connect-query";
 import { createBroadcast } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
@@ -10,6 +10,7 @@ import { LexiconFormItem } from "../shared/lexicon_display";
 import { dayjsToProtobufTimestampIgnoringNanos } from "../utils/datetime";
 import { flashError } from "../utils/hooks/connect";
 import type { PickedEvent } from "../events/events";
+import { BroadcastTournamentForm } from "./BroadcastTournamentForm";
 
 type Settings = {
   broadcastUrl: string;
@@ -23,11 +24,20 @@ type Settings = {
 const timestamp = (t?: Dayjs | null) =>
   t ? dayjsToProtobufTimestampIgnoringNanos(t) : undefined;
 
+// As the server asks (checkFeedURL).
+export const feedUrlRules = [
+  { required: true, whitespace: true, message: "Give its address" },
+  {
+    pattern: /^\s*https?:\/\/[^\s/]+/i,
+    message: "This must be a web address, starting with https://",
+  },
+];
+
 // Adds the broadcast of an event, which is named after it.
 export const AddBroadcast = (props: {
   event: PickedEvent;
-  // The page of its tournament on Woogles, if it is one.
-  tournamentUrl?: string;
+  // Its tournament run on Woogles, if any, which the broadcast then follows.
+  tournamentId: string;
   open: boolean;
   onClose: () => void;
 }) => {
@@ -58,62 +68,58 @@ export const AddBroadcast = (props: {
       footer={null}
       destroyOnHidden
     >
-      {props.tournamentUrl && (
-        <p>
-          This tournament is run on Woogles. To use its own pairings and scores,
-          choose “Broadcast this tournament” on{" "}
-          <Link to={props.tournamentUrl}>its page</Link> instead.
-        </p>
+      {props.tournamentId ? (
+        <BroadcastTournamentForm tournamentId={props.tournamentId} />
+      ) : (
+        <Form<Settings>
+          name="broadcast"
+          layout="vertical"
+          onFinish={onFinish}
+          initialValues={{
+            pollIntervalSeconds: 300,
+            lexicon: "CSW24",
+            challengerule: ChallengeRule.VOID,
+          }}
+        >
+          <Form.Item
+            label="Feed URL"
+            name="broadcastUrl"
+            rules={feedUrlRules}
+            extra="URL of the TSH tourney.js file"
+          >
+            <Input />
+          </Form.Item>
+          <LexiconFormItem />
+          <ChallengeRulesFormItem disabled={false} />
+          <Form.Item label="Poll start time" name="pollStartTime">
+            <DatePicker showTime />
+          </Form.Item>
+          <Form.Item
+            label="Poll end time"
+            name="pollEndTime"
+            dependencies={["pollStartTime"]}
+            rules={[
+              ({ getFieldValue }) => ({
+                validator: async (_, end?: Dayjs | null) => {
+                  const start: Dayjs | undefined =
+                    getFieldValue("pollStartTime");
+                  if (start && end && !end.isAfter(start)) {
+                    throw new Error("End time must be after start time");
+                  }
+                },
+              }),
+            ]}
+          >
+            <DatePicker showTime />
+          </Form.Item>
+          <Form.Item label="Poll interval (seconds)" name="pollIntervalSeconds">
+            <InputNumber min={30} max={3600} />
+          </Form.Item>
+          <Button type="primary" htmlType="submit" loading={create.isPending}>
+            Add broadcast
+          </Button>
+        </Form>
       )}
-      <Form<Settings>
-        name="broadcast"
-        layout="vertical"
-        onFinish={onFinish}
-        initialValues={{
-          pollIntervalSeconds: 300,
-          lexicon: "CSW24",
-          challengerule: ChallengeRule.VOID,
-        }}
-      >
-        <Form.Item
-          label="Feed URL"
-          name="broadcastUrl"
-          rules={[
-            { required: true, whitespace: true, message: "Give its address" },
-          ]}
-          extra="URL of the TSH tourney.js file"
-        >
-          <Input />
-        </Form.Item>
-        <LexiconFormItem />
-        <ChallengeRulesFormItem disabled={false} />
-        <Form.Item label="Poll start time" name="pollStartTime">
-          <DatePicker showTime />
-        </Form.Item>
-        <Form.Item
-          label="Poll end time"
-          name="pollEndTime"
-          dependencies={["pollStartTime"]}
-          rules={[
-            ({ getFieldValue }) => ({
-              validator: async (_, end?: Dayjs | null) => {
-                const start: Dayjs | undefined = getFieldValue("pollStartTime");
-                if (start && end && !end.isAfter(start)) {
-                  throw new Error("End time must be after start time");
-                }
-              },
-            }),
-          ]}
-        >
-          <DatePicker showTime />
-        </Form.Item>
-        <Form.Item label="Poll interval (seconds)" name="pollIntervalSeconds">
-          <InputNumber min={30} max={3600} />
-        </Form.Item>
-        <Button type="primary" htmlType="submit" loading={create.isPending}>
-          Add broadcast
-        </Button>
-      </Form>
     </Modal>
   );
 };

@@ -158,6 +158,10 @@ message GetEventResponse {
   bool can_merge = 8;
   // Only a handmade event with nothing in it can be deleted.
   bool can_delete = 9;
+  // Whether the user can add its broadcast, if it has none.
+  bool can_broadcast = 10;
+  // Its tournament run on Woogles, if any, which its broadcast then follows.
+  string tournament_id = 11;
 }
 
 message DeleteEventRequest { string event_uuid = 1; }

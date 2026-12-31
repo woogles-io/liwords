@@ -657,3 +657,26 @@ func TestDeleteEvent(t *testing.T) {
 	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_events WHERE slug = 'old' OR uuid = $1`, ev.Uuid), 0)
 	e.is.Equal(del("ann", ev), connect.CodeNotFound)
 }
+
+// An event linked to a tournament here is broadcast by its full directors, and
+// any other by those who can add outside feeds.
+func TestWhoCanBroadcast(t *testing.T) {
+	e := setup(t)
+	ev := e.pick("ann", "xt_tourney:1")
+	can := func(who string) bool {
+		e.Helper()
+		r, err := e.svc.GetEvent(as(who), connect.NewRequest(&pb.GetEventRequest{Slug: ev.Slug}))
+		e.is.NoErr(err)
+		return r.Msg.CanBroadcast
+	}
+	e.exec(`INSERT INTO user_roles (user_id, role_id) SELECT u.id, r.id FROM users u, roles r WHERE u.username = 'bo' AND r.name = 'Broadcast Creator'`)
+	e.is.True(can("bo") && !can("ann"))
+
+	e.exec(`INSERT INTO tournaments (uuid, name, slug) VALUES ('tid', 'LG', '/tournament/lg')`)
+	e.exec(`INSERT INTO irl_event_sources (event_id, source, external_id) SELECT id, 'woogles_tournament', 'tid' FROM irl_events`)
+	e.exec(`INSERT INTO tournament_directors (tournament_id, user_id) SELECT t.id, u.id FROM tournaments t, users u WHERE u.username = 'ann'`)
+	e.is.Equal(e.get(ev.Slug).TournamentId, "tid")
+	e.is.True(can("ann") && !can("bo"))
+	e.exec(`UPDATE tournament_directors SET role = 'readonly_director'`)
+	e.is.True(!can("ann"))
+}

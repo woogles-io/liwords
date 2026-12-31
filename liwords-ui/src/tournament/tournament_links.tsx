@@ -1,22 +1,15 @@
 import React, { useState } from "react";
-import { Button, Form, Modal } from "antd";
-import { Link, useNavigate } from "react-router";
-import { useMutation, useQuery } from "@connectrpc/connect-query";
-import {
-  broadcastTournament,
-  getTournamentLinks,
-} from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
+import { BroadcastTournamentForm } from "../broadcasts/BroadcastTournamentForm";
+import { Button, Modal } from "antd";
+import { Link } from "react-router";
+import { useQuery } from "@connectrpc/connect-query";
+import { getTournamentLinks } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import { getEvent } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
-import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
-import { ChallengeRulesFormItem } from "../lobby/challenge_rules_form_item";
-import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import { hasPermission, Perm } from "../mod/perms";
-import { LexiconFormItem } from "../shared/lexicon_display";
 import {
   useLoginStateStoreContext,
   useTournamentStoreContext,
 } from "../store/store";
-import { flashError } from "../utils/hooks/connect";
 
 // The annotated games of an in-person tournament's event.
 export const useAnnotatedGames = (tournamentId: string, irlMode: boolean) => {
@@ -33,20 +26,16 @@ export const useAnnotatedGames = (tournamentId: string, irlMode: boolean) => {
   return data?.games;
 };
 
-type BroadcastSettings = { lexicon: string; challengerule: ChallengeRule };
-
 // Links from an in-person tournament to its event and, while it is live, its
 // broadcast. If it has no broadcast, its directors get a button that makes one.
 export const TournamentLinks = (props: { tournamentID: string }) => {
   const { tournamentID } = props;
   const { loginState } = useLoginStateStoreContext();
   const { tournamentContext } = useTournamentStoreContext();
-  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const { data } = useQuery(getTournamentLinks, {
     tournamentId: tournamentID,
   });
-  const make = useMutation(broadcastTournament);
 
   if (!data) return null;
   const { broadcastSlug, broadcastEnded, eventSlug, eventGames } = data;
@@ -75,20 +64,6 @@ export const TournamentLinks = (props: { tournamentID: string }) => {
     return links || null;
   }
 
-  const onFinish = async (vals: BroadcastSettings) => {
-    try {
-      const { slug } = await make.mutateAsync({
-        tournamentId: tournamentID,
-        lexicon: vals.lexicon,
-        letterDistribution: defaultLetterDistribution(vals.lexicon),
-        challengeRule: vals.challengerule,
-      });
-      navigate(`/broadcasts/${slug}`);
-    } catch (e) {
-      flashError(e);
-    }
-  };
-
   return (
     <>
       {links}
@@ -102,22 +77,7 @@ export const TournamentLinks = (props: { tournamentID: string }) => {
         footer={null}
         destroyOnHidden
       >
-        <p>
-          This makes a public page where games can be annotated live. Pairings,
-          scores and standings come from this tournament, and its directors
-          direct the broadcast too.
-        </p>
-        <Form
-          layout="vertical"
-          onFinish={onFinish}
-          initialValues={{ challengerule: ChallengeRule.VOID }}
-        >
-          <LexiconFormItem />
-          <ChallengeRulesFormItem disabled={false} />
-          <Button type="primary" htmlType="submit" loading={make.isPending}>
-            Create broadcast
-          </Button>
-        </Form>
+        <BroadcastTournamentForm tournamentId={tournamentID} />
       </Modal>
     </>
   );
