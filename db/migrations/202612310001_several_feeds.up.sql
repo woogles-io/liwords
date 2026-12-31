@@ -221,27 +221,6 @@ JOIN (SELECT event_id, MIN(id) AS id FROM broadcasts GROUP BY event_id) first
   ON first.event_id = b.event_id AND first.id <> b.id
 ORDER BY b.id;
 
--- Lekki Classics 2026. LSC2026's address was changed during the event from the
--- file of division A and the kiddies to that of division B, so most of its games
--- are of the feed that was lekkiclassics2026a's. One was claimed before the
--- event, is blank, and is of no pairing.
-DELETE FROM broadcast_games WHERE game_uuid = '7Gfst7exdyWjWq7RAYgims';
-WITH feeds AS (
-    SELECT a.id AS a, b.id AS b
-    FROM broadcasts c
-    JOIN broadcast_feeds a ON a.broadcast_id = c.id AND a.url LIKE '%/lekkiclassics2026a/html/tourney.js'
-    JOIN broadcast_feeds b ON b.broadcast_id = c.id AND b.url LIKE '%/lekkiclassics2026b/html/tourney.js'
-    WHERE c.slug = 'LSC2026'
-), labels AS (
-    UPDATE broadcast_feeds f
-    SET label = CASE WHEN f.id = feeds.a THEN 'Div A and Kiddies' ELSE 'Div B' END,
-        challenge_rule = CASE WHEN f.challenge_rule = 0 THEN 4 ELSE f.challenge_rule END
-    FROM feeds WHERE f.id IN (feeds.a, feeds.b)
-)
-UPDATE broadcast_games g SET feed_id = feeds.a
-FROM feeds
-WHERE g.feed_id = feeds.b AND (g.round, g.table_number) NOT IN ((12, 2), (13, 9), (18, 1));
-
 DROP INDEX broadcasts_event_idx;
 ALTER TABLE broadcasts
     ALTER COLUMN event_id SET NOT NULL,
