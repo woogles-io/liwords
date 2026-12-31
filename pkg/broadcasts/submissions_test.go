@@ -87,7 +87,7 @@ func (e *submitEnv) game(gid, owner, p1, p2 string, s1, s2 int32) {
 	ctx := context.Background()
 	e.exec(`INSERT INTO games (uuid, created_at, updated_at) VALUES ($1, NOW(), NOW())`, gid)
 	e.exec(`INSERT INTO annotated_game_metadata (game_uuid, creator_uuid, done) VALUES ($1, $2, true)`, gid, owner)
-	if err := e.svc.gameStore.SetDocument(ctx, &ipc.GameDocument{Uid: gid, PlayState: ipc.PlayState_GAME_OVER,
+	if err := e.svc.gameStore.UpdateDocument(ctx, &ipc.GameDocument{Uid: gid, PlayState: ipc.PlayState_GAME_OVER,
 		Players:       []*ipc.GameDocument_MinimalPlayerInfo{{RealName: p1}, {RealName: p2}},
 		CurrentScores: []int32{s1, s2}}); err != nil {
 		e.Fatal(err)
@@ -326,6 +326,32 @@ func TestClaimingATableAtOnce(t *testing.T) {
 			e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_games WHERE game_uuid = $1`, id), 1)
 		}
 	}
+}
+
+// A claim that can't be saved leaves nothing behind.
+func TestClaimThatFails(t *testing.T) {
+	e := setupSubmissions(t)
+	e.svc.cfg = config.DefaultConfig()
+	events := make(chan *entity.EventWrapper, 100)
+	e.svc.SetEventChannel(events)
+	claim := func() error {
+		_, err := e.svc.ClaimGame(asUser("dir"), connect.NewRequest(&pb.ClaimGameRequest{
+			Slug: "main", Round: 1, TableNumber: 2}))
+		return err
+	}
+	// The last thing saved is the game's place in the event.
+	e.exec(`ALTER TABLE irl_event_games ADD CONSTRAINT no_more CHECK (table_number <> 2) NOT VALID`)
+	before := e.count(`SELECT COUNT(*) FROM games`)
+	e.is.Equal(connect.CodeOf(claim()), connect.CodeInternal)
+	for _, table := range []string{"broadcast_games", "annotated_game_metadata", "game_documents"} {
+		e.is.Equal(e.count(`SELECT COUNT(*) FROM `+table), 0)
+	}
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM games`), before)
+	e.is.Equal(len(events), 0) // nobody was told of a game
+
+	e.exec(`ALTER TABLE irl_event_games DROP CONSTRAINT no_more`)
+	e.is.NoErr(claim())
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_event_games WHERE table_number = 2`), 1)
 }
 
 // Unclaiming a claimed game still deletes it.

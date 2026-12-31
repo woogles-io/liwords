@@ -187,6 +187,14 @@ ON CONFLICT (game_uuid) DO UPDATE
 SET event_id = EXCLUDED.event_id, division = EXCLUDED.division,
     round = EXCLUDED.round, table_number = EXCLUDED.table_number;
 
+-- name: AddBroadcastGameToEvent :exec
+-- Puts a game just claimed on a broadcast in its event.
+INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
+SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
+FROM broadcast_games bg
+JOIN broadcasts b ON b.id = bg.broadcast_id
+WHERE bg.game_uuid = @game_uuid;
+
 -- name: DeleteEmptyIRLEvent :execrows
 -- Deletes a locked handmade event that nothing is in, and the slugs that lead to
 -- it. Returns 0 rows if something is.

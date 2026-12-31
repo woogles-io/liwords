@@ -25,6 +25,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/entity/utilities"
 	"github.com/woogles-io/liwords/pkg/omgwords/stores"
+	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/omgwords_service"
@@ -150,12 +151,13 @@ func (gs *OMGWordsService) createGDoc(ctx context.Context, u *entity.User, req *
 	return createAnnotatedGameDoc(ctx, u.UUID, req.PlayersInfo, req.Lexicon,
 		req.Rules.BoardLayoutName, req.Rules.LetterDistributionName,
 		ipc.ChallengeRule(req.ChallengeRule), cwgame.Variant(req.Rules.VariantName),
-		gs.cfg, gs.gameStore, gs.metadataStore, gs.gameEventChan)
+		gs.cfg, gs.metadataStore, gs.gameEventChan, nil)
 }
 
 // CreateAnnotatedGameDocForBroadcast creates an annotated game document for a live
 // broadcast, bypassing the outstanding-games check. Used by the broadcasts service
-// so annotators can claim games freely.
+// so annotators can claim games freely. alongside saves the claim in the same
+// transaction: if it fails, no game is made.
 func CreateAnnotatedGameDocForBroadcast(
 	ctx context.Context,
 	creatorUUID string,
@@ -163,13 +165,13 @@ func CreateAnnotatedGameDocForBroadcast(
 	lexicon, boardLayoutName, letterDistributionName string,
 	challengeRule ipc.ChallengeRule,
 	cfg *config.Config,
-	gameStore *stores.GameDocumentStore,
 	metadataStore *stores.DBStore,
 	gameEventChan chan *entity.EventWrapper,
+	alongside func(q *models.Queries, gameUUID string) error,
 ) (string, error) {
 	g, err := createAnnotatedGameDoc(ctx, creatorUUID, playersInfo, lexicon,
 		boardLayoutName, letterDistributionName, challengeRule, "",
-		cfg, gameStore, metadataStore, gameEventChan)
+		cfg, metadataStore, gameEventChan, alongside)
 	if err != nil {
 		return "", err
 	}
@@ -185,9 +187,9 @@ func createAnnotatedGameDoc(
 	challengeRule ipc.ChallengeRule,
 	variant cwgame.Variant,
 	cfg *config.Config,
-	gameStore *stores.GameDocumentStore,
 	metadataStore *stores.DBStore,
 	gameEventChan chan *entity.EventWrapper,
+	alongside func(q *models.Queries, gameUUID string) error,
 ) (*ipc.GameDocument, error) {
 	// A distribution whose alphabet doesn't match the lexicon's crashes
 	// anything that later walks the lexicon for this game (the bot, the
@@ -245,16 +247,11 @@ func createAnnotatedGameDoc(
 		OriginalRequestId:  "dummy",
 	}
 
-	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g.Uid, true, greq); err != nil {
-		return nil, err
+	var with func(q *models.Queries) error
+	if alongside != nil {
+		with = func(q *models.Queries) error { return alongside(q, g.Uid) }
 	}
-	if err = gameStore.SetDocument(ctx, g); err != nil {
-		// If we can't add the document to the game store, delete
-		// the annotated game we just created. Not the best pattern, but
-		// we have different data stores.
-		if derr := metadataStore.DeleteAnnotatedGame(ctx, g.Uid); derr != nil {
-			log.Err(derr).Str("gid", g.Uid).Msg("deleting-annotated-game")
-		}
+	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g, true, greq, with); err != nil {
 		return nil, err
 	}
 

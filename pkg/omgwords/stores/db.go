@@ -55,8 +55,11 @@ func (s *DBStore) Disconnect() {
 	s.dbPool.Close()
 }
 
-func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, gameUUID string,
-	private bool, req *ipc.GameRequest) error {
+// CreateAnnotatedGame saves a new annotated game and its document. alongside,
+// which may be nil, saves what has to be saved with it: if it fails, nothing is.
+func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, gdoc *ipc.GameDocument,
+	private bool, req *ipc.GameRequest, alongside func(q *models.Queries) error) error {
+	gameUUID := gdoc.Uid
 	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
@@ -86,6 +89,15 @@ func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, g
 		return err
 	}
 	// All other fields are blank: the players are in the game's document.
+	q := s.queries.WithTx(tx)
+	if err := saveDocument(ctx, q, gdoc); err != nil {
+		return err
+	}
+	if alongside != nil {
+		if err := alongside(q); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}

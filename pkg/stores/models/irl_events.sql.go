@@ -12,6 +12,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addBroadcastGameToEvent = `-- name: AddBroadcastGameToEvent :exec
+INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
+SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
+FROM broadcast_games bg
+JOIN broadcasts b ON b.id = bg.broadcast_id
+WHERE bg.game_uuid = $1
+`
+
+// Puts a game just claimed on a broadcast in its event.
+func (q *Queries) AddBroadcastGameToEvent(ctx context.Context, gameUuid string) error {
+	_, err := q.db.Exec(ctx, addBroadcastGameToEvent, gameUuid)
+	return err
+}
+
 const addBroadcastGamesToEvent = `-- name: AddBroadcastGamesToEvent :exec
 INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
 SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id

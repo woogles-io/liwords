@@ -70,23 +70,18 @@ func (gs *GameDocumentStore) getFromDatabase(ctx context.Context, uuid string) (
 	return gdoc, nil
 }
 
-// SetDocument writes the initial document to PostgreSQL.
-func (gs *GameDocumentStore) SetDocument(ctx context.Context, gdoc *ipc.GameDocument) error {
-	return gs.saveToDatabase(ctx, gdoc)
-}
-
-// UpdateDocument updates a document in PostgreSQL.
+// UpdateDocument saves a document to PostgreSQL.
 func (gs *GameDocumentStore) UpdateDocument(ctx context.Context, gdoc *ipc.GameDocument) error {
-	return gs.saveToDatabase(ctx, gdoc)
+	return saveDocument(ctx, gs.queries, gdoc)
 }
 
-func (gs *GameDocumentStore) saveToDatabase(ctx context.Context, gdoc *ipc.GameDocument) error {
+func saveDocument(ctx context.Context, q *models.Queries, gdoc *ipc.GameDocument) error {
 	// save as protojson
 	data, err := protojson.Marshal(gdoc)
 	if err != nil {
 		return err
 	}
-	return gs.queries.UpsertGameDocument(ctx, models.UpsertGameDocumentParams{
+	return q.UpsertGameDocument(ctx, models.UpsertGameDocumentParams{
 		GameID:   gdoc.Uid,
 		Document: data,
 	})
