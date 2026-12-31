@@ -8,13 +8,16 @@ import {
   getMyClaimedGames,
   unclaimGame,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
+import type { BroadcastFeed } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
+import { feedLabel } from "./feeds";
 import { flashError } from "../utils/hooks/connect";
 
 type Props = {
   slug: string;
+  feeds: BroadcastFeed[];
 };
 
-export const BroadcastAnnotatorPanel: React.FC<Props> = ({ slug }) => {
+export const BroadcastAnnotatorPanel: React.FC<Props> = ({ slug, feeds }) => {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
 
@@ -70,6 +73,7 @@ export const BroadcastAnnotatorPanel: React.FC<Props> = ({ slug }) => {
                         round: game.round,
                         tableNumber: game.tableNumber,
                         division: game.division,
+                        feedId: game.feedId,
                       })
                     }
                   >
@@ -78,6 +82,7 @@ export const BroadcastAnnotatorPanel: React.FC<Props> = ({ slug }) => {
                       danger
                       loading={
                         unclaimMutation.isPending &&
+                        unclaimMutation.variables?.feedId === game.feedId &&
                         unclaimMutation.variables?.round === game.round &&
                         unclaimMutation.variables?.tableNumber ===
                           game.tableNumber
@@ -91,6 +96,9 @@ export const BroadcastAnnotatorPanel: React.FC<Props> = ({ slug }) => {
             >
               <Space>
                 <span>
+                  {feedLabel(feeds, game.feedId) && (
+                    <strong>{feedLabel(feeds, game.feedId)} / </strong>
+                  )}
                   {game.division && <strong>Div {game.division} / </strong>}
                   <strong>
                     R{game.round} / T{game.tableNumber}

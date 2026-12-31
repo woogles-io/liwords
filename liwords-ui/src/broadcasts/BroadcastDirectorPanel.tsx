@@ -13,16 +13,18 @@ import {
   listSlots,
   listSubmissions,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
-import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
-import { timestampDate } from "@bufbuild/protobuf/wkt";
-import moment from "moment";
+import type {
+  Broadcast,
+  BroadcastFeed,
+} from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { flashError } from "../utils/hooks/connect";
 import { StreamSlotsPanel } from "./StreamSlotsPanel";
 import { BroadcastSlotsSection } from "./BroadcastSlotsSection";
+import { FeedsSection, FeedStatus } from "./FeedsSection";
 import { SubmissionsSection } from "./SubmissionsSection";
 import { DeleteBroadcast } from "./DeleteBroadcast";
 import { UserListSection } from "./UserListSection";
+import { feedLabel } from "./feeds";
 import { useLoginStateStoreContext } from "../store/store";
 
 type Props = {
@@ -31,40 +33,10 @@ type Props = {
   directorUsernames: string[];
   // Those of them who direct its tournament here, so always direct it.
   tournamentDirectorUsernames: string[];
-  divisions?: string[];
+  feeds: BroadcastFeed[];
+  activeFeed: number;
   activeDivision?: string;
   activeRound?: number;
-  feedFetchedAt?: Timestamp;
-  feedError?: string;
-  feedErrorAt?: Timestamp;
-};
-
-// FeedStatus says how current the stored feed is. Pages keep showing the last
-// feed fetched, so a broken feed URL is easy to miss without it.
-const FeedStatus: React.FC<{
-  fetchedAt?: Timestamp;
-  error?: string;
-  errorAt?: Timestamp;
-}> = ({ fetchedAt, error, errorAt }) => {
-  const fetched = fetchedAt
-    ? moment(timestampDate(fetchedAt)).fromNow()
-    : undefined;
-  if (error && errorAt) {
-    return (
-      <p className="feed-status" role="status">
-        Feed fetch failing since {moment(timestampDate(errorAt)).fromNow()}:{" "}
-        {error}.{" "}
-        {fetched
-          ? `Showing the feed fetched ${fetched}.`
-          : "No feed has been fetched yet."}
-      </p>
-    );
-  }
-  return (
-    <p className="feed-status">
-      {fetched ? `Feed last fetched ${fetched}.` : "Feed not fetched yet."}
-    </p>
-  );
 };
 
 export const BroadcastDirectorPanel: React.FC<Props> = ({
@@ -72,12 +44,10 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
   annotatorUsernames,
   directorUsernames,
   tournamentDirectorUsernames,
-  divisions = [],
+  feeds,
+  activeFeed,
   activeDivision = "",
   activeRound = 1,
-  feedFetchedAt,
-  feedError,
-  feedErrorAt,
 }) => {
   const { notification } = App.useApp();
   const queryClient = useQueryClient();
@@ -147,7 +117,8 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
         <BroadcastSlotsSection
           slug={broadcast.slug}
           slots={slots}
-          divisions={divisions}
+          feeds={feeds}
+          activeFeed={activeFeed}
           activeDivision={activeDivision}
           activeRound={activeRound}
         />
@@ -157,8 +128,17 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
       key: "submissions",
       label: `Submissions (${submissions.length})`,
       children: (
-        <SubmissionsSection slug={broadcast.slug} submissions={submissions} />
+        <SubmissionsSection
+          slug={broadcast.slug}
+          submissions={submissions}
+          feeds={feeds}
+        />
       ),
+    },
+    {
+      key: "feeds",
+      label: `Feeds (${feeds.length})`,
+      children: <FeedsSection slug={broadcast.slug} feeds={feeds} />,
     },
     // Stream slots belong to the viewer, not the broadcast, so this tab is only
     // meaningful for a signed-in user.
@@ -242,14 +222,17 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
       styles={{ header: { paddingBlock: 10 } }}
       extra={
         <Space>
-          <Button
-            icon={<ReloadOutlined />}
-            size="small"
-            loading={pollMutation.isPending}
-            onClick={() => pollMutation.mutate({ slug: broadcast.slug })}
-          >
-            Force poll
-          </Button>
+          {/* With several, each has its own in the Feeds tab. */}
+          {feeds.length <= 1 && (
+            <Button
+              icon={<ReloadOutlined />}
+              size="small"
+              loading={pollMutation.isPending}
+              onClick={() => pollMutation.mutate({ slug: broadcast.slug })}
+            >
+              Force poll
+            </Button>
+          )}
           <DeleteBroadcast
             slug={broadcast.slug}
             name={broadcast.name}
@@ -258,11 +241,9 @@ export const BroadcastDirectorPanel: React.FC<Props> = ({
         </Space>
       }
     >
-      <FeedStatus
-        fetchedAt={feedFetchedAt}
-        error={feedError}
-        errorAt={feedErrorAt}
-      />
+      {feeds.map((f) => (
+        <FeedStatus key={f.id} feed={f} name={feedLabel(feeds, f.id)} />
+      ))}
       {/* The global tabs mixin hides antd's overflow arrows, so tabs that don't
           fit would be unreachable. Below sm, swap the bar for a select — the
           same fallback BroadcastRoom uses for its own tabs. */}

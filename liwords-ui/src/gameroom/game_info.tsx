@@ -140,6 +140,7 @@ export const GameInfo = React.memo((props: Props) => {
             <Link to={`/broadcasts/${broadcastCtx.broadcastSlug}`}>
               {broadcastCtx.broadcastName}
             </Link>
+            {broadcastCtx.feedLabel && ` · ${broadcastCtx.feedLabel}`}
             {broadcastCtx.division && ` · Div ${broadcastCtx.division}`}
             {` · R${broadcastCtx.round} T${broadcastCtx.tableNumber}`}
           </p>

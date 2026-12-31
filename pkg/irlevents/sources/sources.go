@@ -159,6 +159,24 @@ func (c *Client) Results(ctx context.Context, source, id string) (*Results, erro
 	return res, nil
 }
 
+// WooglesSlug is the slug of the tournament here that a link leads to, or ""
+// if it doesn't lead to one.
+func WooglesSlug(link string) string {
+	link = strings.TrimSpace(link)
+	if !strings.Contains(link, "://") {
+		link = "https://" + link
+	}
+	u, err := url.Parse(link)
+	if err != nil || strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") != "woogles.io" {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) < 2 || (parts[0] != "tournament" && parts[0] != "club") {
+		return ""
+	}
+	return "/" + parts[0] + "/" + parts[1]
+}
+
 // ByLink reads the tournament a link leads to.
 func (c *Client) ByLink(ctx context.Context, link string) (*Listing, error) {
 	link = strings.TrimSpace(link)

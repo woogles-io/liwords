@@ -3,7 +3,7 @@ package broadcasts
 // Broadcasts of in-person tournaments that are run on Woogles.
 //
 // Such a broadcast's feed is made from the tournament here instead of being
-// fetched from a site: broadcast_url holds the tournament's ID. From there on
+// fetched from a site: its url is the tournament's ID. From there on
 // it is a feed like any other, stored and served the same way.
 
 import (
@@ -32,7 +32,7 @@ import (
 const formatWooglesTournament = "woogles_tournament"
 
 // tournamentPollSeconds is how often the feed is made again. Saving the
-// tournament also makes its broadcast due (PollBroadcastsOfTournament), so this
+// tournament also makes its broadcast due (PollFeedOfTournament), so this
 // is only a fallback.
 const tournamentPollSeconds = 300
 
@@ -56,7 +56,7 @@ func (bs *BroadcastService) SetTournamentEvents(e TournamentEvents) {
 	bs.events = e
 }
 
-// tournamentFeed makes the feed of a tournament. prev is the broadcast's
+// tournamentFeed makes the feed of a tournament. prev is the
 // stored feed, if any, whose tables it keeps to.
 func (bs *BroadcastService) tournamentFeed(ctx context.Context, id string, prev *parsedFeed) ([]byte, error) {
 	if bs.tournaments == nil {
@@ -362,6 +362,9 @@ func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connec
 	if m.Lexicon == "" || m.LetterDistribution == "" {
 		return nil, apiserver.InvalidArg("lexicon and letter_distribution are required")
 	}
+	if err := checkChallengeRule(m.ChallengeRule); err != nil {
+		return nil, err
+	}
 	t, err := bs.tournamentToBroadcast(ctx, u, m.TournamentId)
 	if err != nil {
 		return nil, err
@@ -378,9 +381,9 @@ func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connec
 	}
 
 	made, slug, err := bs.addBroadcast(ctx, u, models.CreateBroadcastParams{
-		BroadcastUrl: t.UUID, BroadcastUrlFormat: formatWooglesTournament,
+		Url: t.UUID, UrlFormat: formatWooglesTournament,
 		PollIntervalSeconds: tournamentPollSeconds,
-		Lexicon:             m.Lexicon, BoardLayout: "CrosswordGame", LetterDistribution: m.LetterDistribution,
+		Lexicon:             m.Lexicon, LetterDistribution: m.LetterDistribution,
 		ChallengeRule: m.ChallengeRule, EventUuid: event,
 	})
 	if connect.CodeOf(err) == connect.CodeAlreadyExists {
@@ -396,7 +399,8 @@ func (bs *BroadcastService) BroadcastTournament(ctx context.Context, req *connec
 	}
 	// So that its page has the pairings when they get there. If this fails, the
 	// poller does it.
-	if _, err := bs.pollBroadcast(ctx, made.ID, made.Uuid.String(), slug, t.UUID, formatWooglesTournament); err != nil {
+	if _, err := bs.pollFeed(ctx, feedToPoll{ID: made.FeedID, Url: t.UUID, UrlFormat: formatWooglesTournament,
+		BroadcastUuid: made.Uuid, Slug: slug}); err != nil {
 		log.Err(err).Str("slug", slug).Msg("broadcast-poll-failed")
 	}
 	return connect.NewResponse(&pb.BroadcastTournamentResponse{Slug: slug}), nil

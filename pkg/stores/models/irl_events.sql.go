@@ -17,13 +17,13 @@ INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number,
 SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
 FROM broadcast_games bg
 JOIN broadcasts b ON b.id = bg.broadcast_id
-WHERE b.id = $1 AND b.event_id IS NOT NULL
+WHERE b.id = $1
 ON CONFLICT (game_uuid) DO UPDATE
 SET event_id = EXCLUDED.event_id, division = EXCLUDED.division,
     round = EXCLUDED.round, table_number = EXCLUDED.table_number
 `
 
-// Puts a broadcast games in its event, if it has one.
+// Puts a broadcast's games in its event.
 func (q *Queries) AddBroadcastGamesToEvent(ctx context.Context, broadcastID int32) error {
 	_, err := q.db.Exec(ctx, addBroadcastGamesToEvent, broadcastID)
 	return err
@@ -35,6 +35,21 @@ UPDATE irl_event_sources SET is_primary = FALSE WHERE event_id = $1 AND is_prima
 
 func (q *Queries) ClearIRLEventPrimarySource(ctx context.Context, eventID int64) error {
 	_, err := q.db.Exec(ctx, clearIRLEventPrimarySource, eventID)
+	return err
+}
+
+const combineBroadcasts = `-- name: CombineBroadcasts :exec
+SELECT combine_broadcasts($1::int, $2::int)
+`
+
+type CombineBroadcastsParams struct {
+	FromID int32
+	IntoID int32
+}
+
+// Moves all of one broadcast into another, and deletes it.
+func (q *Queries) CombineBroadcasts(ctx context.Context, arg CombineBroadcastsParams) error {
+	_, err := q.db.Exec(ctx, combineBroadcasts, arg.FromID, arg.IntoID)
 	return err
 }
 
@@ -59,7 +74,7 @@ const countGamesInOtherEventsBroadcasts = `-- name: CountGamesInOtherEventsBroad
 SELECT COUNT(*) FROM broadcast_games bg
 JOIN broadcasts b ON b.id = bg.broadcast_id
 WHERE bg.game_uuid = ANY($1::text[])
-  AND b.event_id IS NOT NULL AND b.event_id <> $2::bigint
+  AND b.event_id <> $2::bigint
 `
 
 type CountGamesInOtherEventsBroadcastsParams struct {
@@ -76,7 +91,7 @@ func (q *Queries) CountGamesInOtherEventsBroadcasts(ctx context.Context, arg Cou
 }
 
 const countOtherBroadcastsOfEvent = `-- name: CountOtherBroadcastsOfEvent :one
-SELECT COUNT(*) FROM broadcasts WHERE event_id = $1::bigint AND id <> $2
+SELECT COUNT(*) FROM broadcasts WHERE event_id = $1 AND id <> $2
 `
 
 type CountOtherBroadcastsOfEventParams struct {
@@ -256,6 +271,17 @@ func (q *Queries) FindIRLTournamentsByDate(ctx context.Context, arg FindIRLTourn
 		return nil, err
 	}
 	return items, nil
+}
+
+const getBroadcastIDOfEvent = `-- name: GetBroadcastIDOfEvent :one
+SELECT id FROM broadcasts WHERE event_id = $1
+`
+
+func (q *Queries) GetBroadcastIDOfEvent(ctx context.Context, eventID int64) (int32, error) {
+	row := q.db.QueryRow(ctx, getBroadcastIDOfEvent, eventID)
+	var id int32
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getIRLEvent = `-- name: GetIRLEvent :one
@@ -493,7 +519,7 @@ func (q *Queries) GetIRLEventIDsBySources(ctx context.Context, keys []string) ([
 const getIRLEventOfBroadcast = `-- name: GetIRLEventOfBroadcast :one
 SELECT e.uuid, e.slug, e.name
 FROM broadcasts b JOIN irl_events e ON e.id = b.event_id
-WHERE lower(b.slug) = lower($1)
+WHERE b.id = broadcast_id_of_slug($1)
 `
 
 type GetIRLEventOfBroadcastRow struct {
@@ -829,7 +855,7 @@ func (q *Queries) InsertIRLEventSource(ctx context.Context, arg InsertIRLEventSo
 const isGameInEventBroadcast = `-- name: IsGameInEventBroadcast :one
 SELECT EXISTS (
     SELECT 1 FROM broadcast_games bg JOIN broadcasts b ON b.id = bg.broadcast_id
-    WHERE bg.game_uuid = $1 AND b.event_id IS NOT NULL
+    WHERE bg.game_uuid = $1
 )
 `
 
@@ -994,20 +1020,6 @@ func (q *Queries) MarkIRLEventMerged(ctx context.Context, arg MarkIRLEventMerged
 	return err
 }
 
-const moveIRLEventBroadcasts = `-- name: MoveIRLEventBroadcasts :exec
-UPDATE broadcasts SET event_id = $1 WHERE event_id = $2
-`
-
-type MoveIRLEventBroadcastsParams struct {
-	ToID   pgtype.Int8
-	FromID pgtype.Int8
-}
-
-func (q *Queries) MoveIRLEventBroadcasts(ctx context.Context, arg MoveIRLEventBroadcastsParams) error {
-	_, err := q.db.Exec(ctx, moveIRLEventBroadcasts, arg.ToID, arg.FromID)
-	return err
-}
-
 const moveIRLEventCollections = `-- name: MoveIRLEventCollections :exec
 UPDATE collections SET event_id = $1 WHERE event_id = $2
 `
@@ -1132,7 +1144,7 @@ UPDATE broadcasts SET event_id = $1, updated_at = NOW() WHERE id = $2
 `
 
 type SetBroadcastEventParams struct {
-	EventID pgtype.Int8
+	EventID int64
 	ID      int32
 }
 

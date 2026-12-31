@@ -115,20 +115,17 @@ type obsStream struct {
 	// opponent_name. Always read under mu.
 	//
 	// How much of this is mutable depends on the mode. In slot mode only
-	// division/round/table move (on slot reassignment). In user-slot mode the
-	// whole block moves, including slug — which doubles as the feed cache key
-	// in augmentSlotFields — because re-pointing a stream slot can land it on
-	// an entirely different broadcast. See applyUserSlotRow.
-	mode               obsStreamMode
-	slug               string
-	division           string
-	round              int32
-	table              int32
-	broadcastName      string
-	broadcastURL       string
-	broadcastURLFormat string
-	trackedUserUUID    string
-	trackedUsername    string
+	// feed/division/round/table move (on slot reassignment). In user-slot mode
+	// the whole block moves, because re-pointing a stream slot can land it on an
+	// entirely different broadcast. See applyUserSlotRow.
+	mode            obsStreamMode
+	division        string
+	round           int32
+	table           int32
+	broadcastName   string
+	feedID          int32
+	trackedUserUUID string
+	trackedUsername string
 }
 
 // OBSHandler serves browser-source HTML pages and SSE streams for OBS.
@@ -225,14 +222,8 @@ func (h *OBSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			value = obsPlaceholder
 		} else {
-			// Broadcast-row lookup is best-effort: on failure the
-			// tournament-standings fields simply fall back to placeholders.
-			broadcastRow, berr := h.queries.GetBroadcastBySlug(ctx, slug)
-			if berr != nil {
-				log.Err(berr).Str("slug", slug).Msg("obs-slot-broadcast-lookup-error")
-			}
-			h.augmentSlotFields(ctx, &data, slug, slotRow.Division, slotRow.Round, slotRow.TableNumber,
-				broadcastRow.Name)
+			h.augmentSlotFields(ctx, &data, slotRow.FeedID, slotRow.Division, slotRow.Round, slotRow.TableNumber,
+				slotRow.BroadcastName)
 			value = obsFieldValue(data, suffix)
 		}
 	}
@@ -304,10 +295,10 @@ func (h *OBSHandler) loadGameOBSData(ctx context.Context, gameUUID string) (OBSD
 // broadcast slot. division/round/tableNumber and tournamentName are always
 // applied; the feed lookup (record/place/spread/rating) is best-effort and
 // falls back to placeholders when there's no broadcast or no stored feed.
-func (h *OBSHandler) augmentSlotFields(ctx context.Context, data *OBSData, slug, division string, round, table int32, tournamentName string) {
+func (h *OBSHandler) augmentSlotFields(ctx context.Context, data *OBSData, feedID int32, division string, round, table int32, tournamentName string) {
 	var fd *FeedData
-	if slug != "" {
-		fd = h.broadcastSvc.feed(ctx, slug).division(division)
+	if feedID != 0 {
+		fd = h.broadcastSvc.feed(ctx, feedID).division(division)
 	}
 	applyTournamentFields(data, fd, division, round, table, tournamentName, data.P1Name, data.P2Name)
 }
@@ -396,12 +387,6 @@ func (h *OBSHandler) serveSlotSSE(w http.ResponseWriter, r *http.Request, stream
 		http.Error(w, "slot not found", http.StatusNotFound)
 		return
 	}
-	// Best-effort: on failure, tournament-standings fields fall back to
-	// placeholders but the stream still serves the game-doc fields fine.
-	broadcastRow, err := h.queries.GetBroadcastBySlug(ctx, slug)
-	if err != nil {
-		log.Err(err).Str("slug", slug).Msg("obs-slot-broadcast-lookup-error")
-	}
 
 	flusher, ok := sseSetup(w)
 	if !ok {
@@ -417,7 +402,7 @@ func (h *OBSHandler) serveSlotSSE(w http.ResponseWriter, r *http.Request, stream
 		gameUUID = slotRow.GameUuid.String
 	}
 
-	h.ensureSlotNATSSubs(stream, streamKey, slug, slotName, slotRow, broadcastRow)
+	h.ensureSlotNATSSubs(stream, streamKey, slug, slotName, slotRow)
 
 	h.serveSSELoop(w, ctx, stream, ch, flusher, gameUUID)
 }
@@ -581,22 +566,20 @@ func (h *OBSHandler) reloadDoc(stream *obsStream, gameUUID string) (OBSData, boo
 	stream.mu.Lock()
 	mode := stream.mode
 	target := streamSlotTarget{
-		targetKind:         stream.targetKind,
-		userUUID:           stream.trackedUserUUID,
-		broadcastSlug:      stream.slug,
-		broadcastName:      stream.broadcastName,
-		broadcastURL:       stream.broadcastURL,
-		broadcastURLFormat: stream.broadcastURLFormat,
-		division:           stream.division,
-		round:              stream.round,
-		table:              stream.table,
+		targetKind:    stream.targetKind,
+		userUUID:      stream.trackedUserUUID,
+		broadcastName: stream.broadcastName,
+		feedID:        stream.feedID,
+		division:      stream.division,
+		round:         stream.round,
+		table:         stream.table,
 	}
 	trackedUsername := stream.trackedUsername
 	stream.mu.Unlock()
 
 	switch mode {
 	case obsStreamModeSlot:
-		h.augmentSlotFields(ctx, &data, target.broadcastSlug, target.division, target.round, target.table,
+		h.augmentSlotFields(ctx, &data, target.feedID, target.division, target.round, target.table,
 			target.broadcastName)
 	case obsStreamModeUserSlot:
 		h.applyTargetFields(ctx, &data, doc, target, trackedUsername)
@@ -648,7 +631,7 @@ func (h *OBSHandler) ensureGameNATSSub(stream *obsStream, key, gameUUID string) 
 // ensureSlotNATSSubs subscribes once to:
 //  1. channel.anno<gameUUID>      — per-turn events for the current game
 //  2. broadcasts.<broadcastUUID>  — slot reassignment events
-func (h *OBSHandler) ensureSlotNATSSubs(stream *obsStream, key, slug, slotName string, slotRow models.GetBroadcastSlotGameRow, broadcastRow models.GetBroadcastBySlugRow) {
+func (h *OBSHandler) ensureSlotNATSSubs(stream *obsStream, key, slug, slotName string, slotRow models.GetBroadcastSlotGameRow) {
 	gameUUID := ""
 	if slotRow.GameUuid.Valid {
 		gameUUID = slotRow.GameUuid.String
@@ -663,13 +646,11 @@ func (h *OBSHandler) ensureSlotNATSSubs(stream *obsStream, key, slug, slotName s
 	stream.initialized = true
 	stream.currentGameID = gameUUID
 	stream.mode = obsStreamModeSlot
-	stream.slug = slug
+	stream.feedID = slotRow.FeedID
 	stream.division = slotRow.Division
 	stream.round = slotRow.Round
 	stream.table = slotRow.TableNumber
-	stream.broadcastName = broadcastRow.Name
-	stream.broadcastURL = broadcastRow.BroadcastUrl
-	stream.broadcastURLFormat = broadcastRow.BroadcastUrlFormat
+	stream.broadcastName = slotRow.BroadcastName
 	stream.mu.Unlock()
 
 	// Per-turn game subscription (only if a game is currently assigned).
@@ -710,8 +691,9 @@ func (h *OBSHandler) ensureSlotNATSSubs(stream *obsStream, key, slug, slotName s
 
 		stream.mu.Lock()
 		currentGameID := stream.currentGameID
-		// Slot metadata (division/round/table) can change on reassignment;
+		// Slot metadata (feed/division/round/table) can change on reassignment;
 		// refresh it so subsequent pushes reflect the new target.
+		stream.feedID = row.FeedID
 		stream.division = row.Division
 		stream.round = row.Round
 		stream.table = row.TableNumber
@@ -958,17 +940,15 @@ const (
 // 'latest_annotation' slot picks it up whenever the game it lands on happens to
 // belong to a broadcast — so everything downstream treats them identically.
 type streamSlotTarget struct {
-	userUUID           string
-	targetKind         string
-	gameUUID           string
-	broadcastUUID      string
-	broadcastSlug      string
-	broadcastName      string
-	broadcastURL       string
-	broadcastURLFormat string
-	division           string
-	round              int32
-	table              int32
+	userUUID      string
+	targetKind    string
+	gameUUID      string
+	broadcastUUID string
+	broadcastName string
+	feedID        int32
+	division      string
+	round         int32
+	table         int32
 }
 
 // resolveStreamSlot resolves (username, slotName) through whichever target kind
@@ -991,10 +971,8 @@ func (h *OBSHandler) resolveStreamSlot(ctx context.Context, username, slotName s
 	case targetKindBroadcastSlot:
 		t.gameUUID = row.GameUuid
 		t.broadcastUUID = row.BroadcastUuid
-		t.broadcastSlug = row.BroadcastSlug
 		t.broadcastName = row.BroadcastName
-		t.broadcastURL = row.BroadcastUrl
-		t.broadcastURLFormat = row.BroadcastUrlFormat
+		t.feedID = row.FeedID
 		t.division = row.Division
 		t.round = row.Round
 		t.table = row.TableNumber
@@ -1008,10 +986,8 @@ func (h *OBSHandler) resolveStreamSlot(ctx context.Context, username, slotName s
 		}
 		t.gameUUID = la.GameUuid
 		t.broadcastUUID = la.BroadcastUuid
-		t.broadcastSlug = la.BroadcastSlug
 		t.broadcastName = la.BroadcastName
-		t.broadcastURL = la.BroadcastUrl
-		t.broadcastURLFormat = la.BroadcastUrlFormat
+		t.feedID = la.FeedID
 		t.division = la.Division
 		t.round = la.Round
 		t.table = la.TableNumber
@@ -1073,7 +1049,7 @@ func (h *OBSHandler) serveUserSlot(w http.ResponseWriter, r *http.Request, usern
 // opponent_name for a slot following its owner's own annotations (the only
 // case where "the tracked player" is well defined).
 func (h *OBSHandler) applyTargetFields(ctx context.Context, data *OBSData, doc *ipc.GameDocument, t streamSlotTarget, username string) {
-	h.augmentSlotFields(ctx, data, t.broadcastSlug, t.division, t.round, t.table, t.broadcastName)
+	h.augmentSlotFields(ctx, data, t.feedID, t.division, t.round, t.table, t.broadcastName)
 	if t.targetKind == targetKindLatestAnnotation {
 		data.OpponentName = opponentName(doc, t.userUUID, username)
 	}
@@ -1105,19 +1081,16 @@ func (h *OBSHandler) serveUserSlotSSE(w http.ResponseWriter, r *http.Request, st
 }
 
 // applyStreamSlotTarget copies a resolved target onto the stream. Unlike a
-// broadcast slot — where only division/round/table can change — re-pointing a
-// stream slot changes the broadcast too, and stream.slug doubles as the feed
-// cache key in augmentSlotFields. So all of it has to be refreshed together.
+// broadcast slot — where only feed/division/round/table can change —
+// re-pointing a stream slot changes the broadcast too. So all of it has to be refreshed together.
 // Caller holds stream.mu.
 func applyStreamSlotTarget(stream *obsStream, t streamSlotTarget) {
 	stream.targetKind = t.targetKind
-	stream.slug = t.broadcastSlug
 	stream.division = t.division
 	stream.round = t.round
 	stream.table = t.table
 	stream.broadcastName = t.broadcastName
-	stream.broadcastURL = t.broadcastURL
-	stream.broadcastURLFormat = t.broadcastURLFormat
+	stream.feedID = t.feedID
 	stream.trackedUserUUID = t.userUUID
 }
 

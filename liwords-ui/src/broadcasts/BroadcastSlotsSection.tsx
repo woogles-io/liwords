@@ -15,37 +15,47 @@ import {
   createSlot,
   deleteSlot,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
-import type { BroadcastSlot } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
+import type {
+  BroadcastFeed,
+  BroadcastSlot,
+} from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { flashError } from "../utils/hooks/connect";
+import { FeedPicker } from "./FeedPicker";
+import { feedLabel } from "./feeds";
 import { OBSPanel } from "./OBSPanel";
 import { OBSHelpButton } from "./OBSHelp";
 
 type Props = {
   slug: string;
   slots: BroadcastSlot[];
-  divisions: string[];
+  feeds: BroadcastFeed[];
+  activeFeed: number;
   activeDivision: string;
   activeRound: number;
 };
 
 /**
- * The broadcast's own slots: named pointers at a (division, round, table) that
+ * The broadcast's own slots: named pointers at a (feed, division, round, table) that
  * the event's directors move as rounds progress. Reassignment happens in the
  * pairings table above, so this section is only create, delete and grab-the-URL.
  */
 export const BroadcastSlotsSection: React.FC<Props> = ({
   slug,
   slots,
-  divisions,
+  feeds,
+  activeFeed,
   activeDivision,
   activeRound,
 }) => {
   const queryClient = useQueryClient();
   const [showAddForm, setShowAddForm] = useState(false);
   const [newSlotName, setNewSlotName] = useState("");
+  const [newSlotFeed, setNewSlotFeed] = useState(activeFeed);
   const [newSlotDivision, setNewSlotDivision] = useState(activeDivision);
   const [newSlotRound, setNewSlotRound] = useState(activeRound);
   const [newSlotTable, setNewSlotTable] = useState(1);
+
+  const divisions = feeds.find((f) => f.id === newSlotFeed)?.divisions ?? [];
 
   const invalidateSlots = () =>
     queryClient.invalidateQueries({
@@ -69,7 +79,12 @@ export const BroadcastSlotsSection: React.FC<Props> = ({
   // Next free table for the current div/round, as a convenience default.
   const nextTableForCurrentTarget = () => {
     const matching = slots
-      .filter((s) => s.division === newSlotDivision && s.round === newSlotRound)
+      .filter(
+        (s) =>
+          s.feedId === newSlotFeed &&
+          s.division === newSlotDivision &&
+          s.round === newSlotRound,
+      )
       .map((s) => s.tableNumber);
     return matching.length > 0 ? Math.max(...matching) + 1 : 1;
   };
@@ -79,6 +94,7 @@ export const BroadcastSlotsSection: React.FC<Props> = ({
     createSlotMutation.mutate({
       slug,
       slotName: newSlotName.trim(),
+      feedId: newSlotFeed,
       division: newSlotDivision,
       round: newSlotRound,
       tableNumber: newSlotTable,
@@ -117,6 +133,8 @@ export const BroadcastSlotsSection: React.FC<Props> = ({
           <div className="slot-row-main">
             <span className="slot-row-name">{slot.slotName}</span>
             <span className="slot-row-detail">
+              {feedLabel(feeds, slot.feedId) &&
+                `${feedLabel(feeds, slot.feedId)} · `}
               {slot.division ? `Div ${slot.division} · ` : ""}R{slot.round} · T
               {slot.tableNumber}
             </span>
@@ -171,6 +189,23 @@ export const BroadcastSlotsSection: React.FC<Props> = ({
               style={{ width: 130 }}
             />
           </div>
+          {feeds.length > 1 && (
+            <div className="add-form-field">
+              <span className="add-form-label">Feed</span>
+              <FeedPicker
+                feeds={feeds}
+                value={newSlotFeed}
+                size="small"
+                hideLabel
+                onChange={(id) => {
+                  setNewSlotFeed(id);
+                  setNewSlotDivision(
+                    feeds.find((f) => f.id === id)?.divisions[0] ?? "",
+                  );
+                }}
+              />
+            </div>
+          )}
           <div className="add-form-field">
             <span className="add-form-label">Division</span>
             {divisions.length > 1 ? (

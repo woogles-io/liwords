@@ -52,7 +52,8 @@ func (fs *feedServer) set(body string, dead bool) {
 // testBroadcast is a broadcast row for the tests to poll.
 type testBroadcast struct {
 	id        int32
-	uuid      string
+	feed      int32
+	uuid      uuid.UUID
 	slug      string
 	url       string
 	creatorID int32
@@ -94,24 +95,24 @@ func createTestBroadcast(t *testing.T, pool *pgxpool.Pool, q *models.Queries, sl
 		Uuid:                u,
 		Slug:                slug,
 		Name:                slug,
-		BroadcastUrl:        url,
-		BroadcastUrlFormat:  "tsh_newt_json",
+		Url:                 url,
+		UrlFormat:           "tsh_newt_json",
 		PollIntervalSeconds: 60,
 		Lexicon:             "CSW24",
-		BoardLayout:         "CrosswordGame",
 		LetterDistribution:  "english",
+		ChallengeRule:       2,
 		CreatorID:           userID,
 		EventUuid:           event,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testBroadcast{id: row.ID, uuid: u.String(), slug: slug, url: url, creatorID: userID, event: event}
+	return testBroadcast{id: row.ID, feed: row.FeedID, uuid: u, slug: slug, url: url, creatorID: userID, event: event}
 }
 
 func (bs *BroadcastService) pollTest(t *testing.T, b testBroadcast) (bool, error) {
 	t.Helper()
-	return bs.pollBroadcast(context.Background(), b.id, b.uuid, b.slug, b.url, "tsh_newt_json")
+	return bs.pollFeed(context.Background(), feedToPoll{ID: b.feed, Url: b.url, UrlFormat: "tsh_newt_json", BroadcastUuid: b.uuid, Slug: b.slug})
 }
 
 func newTestService(q *models.Queries) *BroadcastService {
@@ -141,7 +142,7 @@ func TestStoredFeedOutlivesItsURL(t *testing.T) {
 	}
 
 	other := newTestService(q)
-	f := other.feed(ctx, b.slug)
+	f := other.feed(ctx, b.feed)
 	if f == nil || len(f.division("").Players) != 3 {
 		t.Fatalf("other server: want the stored feed with 3 players, got %+v", f)
 	}
@@ -158,16 +159,21 @@ func TestStoredFeedOutlivesItsURL(t *testing.T) {
 	if _, err := poller.pollTest(t, b); err == nil {
 		t.Fatal("poll of a dead URL succeeded")
 	}
-	st, err := q.GetBroadcastFeedStatus(ctx, b.id)
-	if err != nil {
-		t.Fatal(err)
+	status := func() models.ListBroadcastFeedsRow {
+		t.Helper()
+		feeds, err := q.ListBroadcastFeeds(ctx, b.id)
+		if err != nil || len(feeds) != 1 {
+			t.Fatalf("feeds=%+v err=%v", feeds, err)
+		}
+		return feeds[0]
 	}
+	st := status()
 	if st.ConsecutiveFailures != 1 || st.LastError == "" {
 		t.Fatalf("failure not recorded: %+v", st)
 	}
 
 	// A fresh server, after a restart say, still has the stored feed.
-	if f := newTestService(q).feed(ctx, b.slug); f == nil || len(f.division("").Players) != 3 {
+	if f := newTestService(q).feed(ctx, b.feed); f == nil || len(f.division("").Players) != 3 {
 		t.Fatalf("after the URL died: want the stored feed, got %+v", f)
 	}
 
@@ -176,7 +182,7 @@ func TestStoredFeedOutlivesItsURL(t *testing.T) {
 	if _, err := poller.pollTest(t, b); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := q.GetBroadcastFeedStatus(ctx, b.id); st.ConsecutiveFailures != 0 || st.LastError != "" {
+	if st := status(); st.ConsecutiveFailures != 0 || st.LastError != "" {
 		t.Fatalf("error not cleared after a good poll: %+v", st)
 	}
 }
@@ -192,7 +198,7 @@ func TestFeedChangeReachesOtherServers(t *testing.T) {
 	if _, err := poller.pollTest(t, b); err != nil {
 		t.Fatal(err)
 	}
-	if got := playerNames(viewer.feed(ctx, b.slug)); len(got) != 3 {
+	if got := playerNames(viewer.feed(ctx, b.feed)); len(got) != 3 {
 		t.Fatalf("before: %v", got)
 	}
 
@@ -200,7 +206,7 @@ func TestFeedChangeReachesOtherServers(t *testing.T) {
 	if changed, err := poller.pollTest(t, b); err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)
 	}
-	if got := playerNames(viewer.feed(ctx, b.slug)); len(got) != 2 {
+	if got := playerNames(viewer.feed(ctx, b.feed)); len(got) != 2 {
 		t.Fatalf("viewer still has the old feed: %v", got)
 	}
 }
@@ -221,14 +227,14 @@ func TestUnparseableFeedKeepsStoredFeed(t *testing.T) {
 	if _, err := bs.pollTest(t, b); err == nil {
 		t.Fatal("unparseable feed accepted")
 	}
-	if f := newTestService(q).feed(ctx, b.slug); f == nil || len(f.division("").Players) != 3 {
+	if f := newTestService(q).feed(ctx, b.feed); f == nil || len(f.division("").Players) != 3 {
 		t.Fatalf("stored feed replaced: %+v", f)
 	}
 }
 
-// Each due broadcast is claimed by one poller, and isn't due again until its
+// Each due feed is claimed by one poller, and isn't due again until its
 // interval has passed.
-func TestClaimBroadcastForPolling(t *testing.T) {
+func TestClaimFeedForPolling(t *testing.T) {
 	pool, q := setupFeedDB(t)
 	ctx := context.Background()
 	b := createTestBroadcast(t, pool, q, "claimed", "http://unused.invalid/")
@@ -239,7 +245,7 @@ func TestClaimBroadcastForPolling(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if row, err := q.ClaimBroadcastForPolling(ctx); err == nil && row.ID == b.id {
+			if row, err := q.ClaimFeedForPolling(ctx); err == nil && row.ID == b.feed {
 				claimed.Add(1)
 			}
 		}()
@@ -250,21 +256,18 @@ func TestClaimBroadcastForPolling(t *testing.T) {
 	}
 
 	// Changing the URL makes it due again.
-	if err := q.UpdateBroadcast(ctx, models.UpdateBroadcastParams{
-		Slug:                b.slug,
-		Name:                b.slug,
-		BroadcastUrl:        "http://other.invalid/",
-		BroadcastUrlFormat:  "tsh_newt_json",
+	if err := q.UpdateBroadcastFeed(ctx, models.UpdateBroadcastFeedParams{
+		ID:                  b.feed,
+		Url:                 "http://other.invalid/",
+		UrlFormat:           "tsh_newt_json",
 		PollIntervalSeconds: 60,
 		Lexicon:             "CSW24",
-		BoardLayout:         "CrosswordGame",
 		LetterDistribution:  "english",
-		Active:              true,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	row, err := q.ClaimBroadcastForPolling(ctx)
-	if err != nil || row.ID != b.id {
+	row, err := q.ClaimFeedForPolling(ctx)
+	if err != nil || row.ID != b.feed {
 		t.Fatalf("after a URL change: row=%+v err=%v, want it due", row, err)
 	}
 }
@@ -277,12 +280,12 @@ func TestGamesChangedChangesVersion(t *testing.T) {
 	b := createTestBroadcast(t, pool, q, "versioned", "http://unused.invalid/")
 
 	bs := newTestService(q)
-	before, err := bs.version(ctx, b.slug)
+	before, _, err := bs.version(ctx, b.slug)
 	if err != nil {
 		t.Fatal(err)
 	}
 	bs.gamesChanged(ctx, b.id)
-	after, err := newTestService(q).version(ctx, b.slug)
+	after, _, err := newTestService(q).version(ctx, b.slug)
 	if err != nil {
 		t.Fatal(err)
 	}

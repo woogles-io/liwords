@@ -34,7 +34,7 @@ const (
 	NatsUserSlotSubjectPrefix = "obs.userslot."
 )
 
-// PollDue polls the broadcasts that are due. A job; its schedule is in
+// PollDue polls the feeds that are due. A job; its schedule is in
 // cmd/liwords-api/jobs.go.
 func (bs *BroadcastService) PollDue(ctx context.Context) error {
 	return bs.runPollerCycle(ctx)
@@ -44,73 +44,73 @@ func (bs *BroadcastService) PollDue(ctx context.Context) error {
 // say) is spread over a few cycles.
 const maxPollsPerCycle = 20
 
-// runPollerCycle polls every broadcast that is due, claiming each one so that
-// no other server polls it in the same interval. A failed feed fetch is
-// recorded on its broadcast; the error returned is a failure to claim one,
-// or the cycle being cut off.
+// runPollerCycle polls every feed that is due, claiming each one so that no
+// other server polls it in the same interval. A failed fetch is recorded on its
+// feed, and doesn't keep the others from being polled; the error returned is a
+// failure to claim one, or the cycle being cut off.
 func (bs *BroadcastService) runPollerCycle(ctx context.Context) error {
 	for range maxPollsPerCycle {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		b, err := bs.queries.ClaimBroadcastForPolling(ctx)
+		f, err := bs.queries.ClaimFeedForPolling(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("claim broadcast to poll: %w", err)
+			return fmt.Errorf("claim feed to poll: %w", err)
 		}
-		if _, err := bs.pollBroadcast(ctx, b.ID, b.Uuid.String(), b.Slug, b.BroadcastUrl, b.BroadcastUrlFormat); err != nil {
-			log.Err(err).Str("slug", b.Slug).Msg("broadcast-poll-failed")
+		if _, err := bs.pollFeed(ctx, f); err != nil {
+			log.Err(err).Str("slug", f.Slug).Int32("feed", f.ID).Msg("broadcast-poll-failed")
 		}
 	}
 	return nil
 }
 
-// pollBroadcast fetches one broadcast's feed and stores it. When it changed,
-// viewers are told over NATS. A failed fetch is recorded and leaves the
-// stored feed in place. Also used by the TriggerPoll RPC.
-func (bs *BroadcastService) pollBroadcast(ctx context.Context, id int32, broadcastUUID, slug, url, format string) (changed bool, err error) {
+// feedToPoll says what a feed is and whose.
+type feedToPoll = models.ClaimFeedForPollingRow
+
+// pollFeed fetches one feed and stores it. When it changed, viewers of its
+// broadcast are told over NATS. A failed fetch is recorded and leaves the stored
+// feed in place. Also used by the TriggerPoll RPC.
+func (bs *BroadcastService) pollFeed(ctx context.Context, f feedToPoll) (changed bool, err error) {
 	ctx, span := otel.Tracer("broadcast-poller").Start(ctx, "broadcast.poll",
-		trace.WithAttributes(attribute.String("broadcast.slug", slug)))
+		trace.WithAttributes(attribute.String("broadcast.slug", f.Slug), attribute.Int("broadcast.feed_id", int(f.ID))))
 	defer func() {
 		span.SetAttributes(attribute.Bool("feed.changed", changed))
 		if err != nil {
 			span.RecordError(err)
 			span.SetStatus(codes.Error, err.Error())
-			if rerr := bs.queries.RecordBroadcastFeedError(ctx, models.RecordBroadcastFeedErrorParams{
-				BroadcastID: id,
-				LastError:   err.Error(),
+			if rerr := bs.queries.RecordFeedError(ctx, models.RecordFeedErrorParams{
+				ID:        f.ID,
+				LastError: err.Error(),
 			}); rerr != nil {
-				log.Err(rerr).Str("slug", slug).Msg("broadcast-record-feed-error-failed")
+				log.Err(rerr).Str("slug", f.Slug).Msg("broadcast-record-feed-error-failed")
 			}
 		}
 		span.End()
 	}()
 
 	var raw []byte
-	if format == formatWooglesTournament {
-		raw, err = bs.tournamentFeed(ctx, url, bs.feed(ctx, slug))
+	if f.UrlFormat == formatWooglesTournament {
+		raw, err = bs.tournamentFeed(ctx, f.Url, bs.feed(ctx, f.ID))
 	} else {
-		raw, err = fetchURL(ctx, url)
+		raw, err = fetchURL(ctx, f.Url)
 	}
 	if err != nil {
 		return false, err
 	}
 	span.SetAttributes(attribute.Int("feed.bytes", len(raw)))
-	hash := feedHash(format, raw)
+	hash := feedHash(f.UrlFormat, raw)
 
-	n, err := bs.queries.MarkBroadcastFeedUnchanged(ctx, models.MarkBroadcastFeedUnchangedParams{
-		BroadcastID: id,
-		ContentHash: hash,
-	})
+	n, err := bs.queries.MarkFeedUnchanged(ctx, models.MarkFeedUnchangedParams{ID: f.ID, ContentHash: hash})
 	if err != nil {
 		return false, err
 	}
 	if n == 0 {
 		// Parse before storing, so a feed we can't read never replaces one
 		// we can.
-		divs, err := parseFeed(raw, format)
+		divs, err := parseFeed(raw, f.UrlFormat)
 		if err != nil {
 			return false, fmt.Errorf("parse feed: %w", err)
 		}
@@ -118,33 +118,30 @@ func (bs *BroadcastService) pollBroadcast(ctx context.Context, id int32, broadca
 		if err != nil {
 			return false, err
 		}
-		f := newParsedFeed(hash, divs)
+		parsed := newParsedFeed(hash, divs)
 		currentRound := 0
-		if fd := f.division(""); fd != nil {
+		if fd := parsed.division(""); fd != nil {
 			currentRound = fd.CurrentRound
 		}
-		if err := bs.queries.SaveBroadcastFeed(ctx, models.SaveBroadcastFeedParams{
-			BroadcastID:  id,
-			Format:       format,
+		saved, err := bs.queries.SaveFeed(ctx, models.SaveFeedParams{
+			ID:           f.ID,
+			Url:          f.Url,
+			Format:       f.UrlFormat,
 			RawGz:        gz,
 			ContentHash:  hash,
 			CurrentRound: int32(currentRound),
-		}); err != nil {
+		})
+		if err != nil || saved == 0 {
 			return false, err
 		}
 		span.SetAttributes(attribute.Int("feed.gz_bytes", len(gz)))
-		bs.parsedFeeds.Add(slug, f)
+		bs.parsedFeeds.Add(f.ID, parsed)
 		changed = true
 		if bs.natsConn != nil {
-			publishBroadcastUpdate(bs.natsConn, broadcastUUID, slug, int32(currentRound))
+			publishBroadcastUpdate(bs.natsConn, f.BroadcastUuid.String(), f.Slug, int32(currentRound))
 		}
 	}
-
-	// Older servers schedule polls from last_polled_at.
-	if err := bs.queries.UpdateBroadcastLastPolled(ctx, id); err != nil {
-		log.Err(err).Str("slug", slug).Msg("broadcast-update-last-polled-failed")
-	}
-	log.Debug().Str("slug", slug).Bool("changed", changed).Msg("broadcast-polled")
+	log.Debug().Str("slug", f.Slug).Int32("feed", f.ID).Bool("changed", changed).Msg("broadcast-polled")
 	return changed, nil
 }
 

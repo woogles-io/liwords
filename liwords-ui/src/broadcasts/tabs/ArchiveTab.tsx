@@ -1,17 +1,22 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { Input, Select, Space, Table, Typography } from "antd";
-import type { BroadcastGameStat } from "../../gen/api/proto/broadcast_service/broadcast_service_pb";
+import type {
+  BroadcastFeed,
+  BroadcastGameStat,
+} from "../../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { AlignedScorePair } from "../../shared/score_pair";
+import { feedLabel } from "../feeds";
 import { GameLink } from "./GameLink";
 
 const { Text } = Typography;
 
 type Props = {
   stats: BroadcastGameStat[];
-  totalRounds: number;
+  totalRounds: number; // of the feed shown
+  feeds: BroadcastFeed[];
 };
 
-export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
+export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds, feeds }) => {
   const [roundFilter, setRoundFilter] = useState<number>(0);
   const [playerFilter, setPlayerFilter] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -34,9 +39,11 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
     return rows;
   }, [stats, roundFilter, playerFilter]);
 
+  // Another feed can have had more.
+  const rounds = stats.reduce((n, s) => Math.max(n, s.round), totalRounds);
   const roundOptions = [
     { value: 0, label: "All rounds" },
-    ...Array.from({ length: totalRounds }, (_, i) => ({
+    ...Array.from({ length: rounds }, (_, i) => ({
       value: i + 1,
       label: `Round ${i + 1}`,
     })),
@@ -62,7 +69,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
         <Text type="secondary">{filtered.length} games</Text>
       </Space>
       <Table
-        rowKey={(r) => `${r.division}-${r.round}-${r.tableNumber}`}
+        rowKey={(r) => `${r.feedId}-${r.division}-${r.round}-${r.tableNumber}`}
         dataSource={filtered}
         pagination={{
           pageSize: 50,
@@ -73,6 +80,22 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
         }}
         size="small"
         columns={[
+          ...(feeds.length > 1
+            ? [
+                {
+                  title: "Feed",
+                  key: "feed",
+                  filters: feeds.map((f) => ({
+                    text: feedLabel(feeds, f.id),
+                    value: f.id,
+                  })),
+                  onFilter: (id: unknown, r: BroadcastGameStat) =>
+                    r.feedId === id,
+                  render: (_: unknown, r: BroadcastGameStat) =>
+                    feedLabel(feeds, r.feedId),
+                },
+              ]
+            : []),
           {
             title: "Rd",
             dataIndex: "round",

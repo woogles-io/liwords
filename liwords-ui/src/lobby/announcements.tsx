@@ -18,6 +18,7 @@ import type { TournamentMetadata } from "../gen/api/proto/tournament_service/tou
 import { LeagueService } from "../gen/api/proto/league_service/league_service_pb";
 import type { League, Season } from "../gen/api/proto/ipc/league_pb";
 import { useQuery } from "@connectrpc/connect-query";
+import { lexiconsOf } from "../broadcasts/feeds";
 import { getAllBroadcasts } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { MatchLexiconDisplay } from "../shared/lexicon_display";
@@ -101,12 +102,12 @@ const BroadcastCard = ({ broadcast }: { broadcast: Broadcast }) => {
           ) : (
             <span className="registration-badge closed">Ended</span>
           )}
-          {broadcast.lexicon && (
-            <span className="tournament-lexicon">
-              <BookOutlined className="lexicon-icon" />
-              <MatchLexiconDisplay lexiconCode={broadcast.lexicon} />
+          {lexiconsOf(broadcast).map((lexicon, i) => (
+            <span className="tournament-lexicon" key={lexicon}>
+              {i === 0 && <BookOutlined className="lexicon-icon" />}
+              <MatchLexiconDisplay lexiconCode={lexicon} />
             </span>
-          )}
+          ))}
         </div>
         {isUpcoming && startDate && (
           <div className="tournament-time">

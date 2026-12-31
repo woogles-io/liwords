@@ -52,8 +52,8 @@ type BroadcastService struct {
 	gameEventChan chan *entity.EventWrapper
 	natsConn      *nats.Conn
 
-	// Parsed stored feeds, by slug (feed_store.go).
-	parsedFeeds *lru.Cache[string, *parsedFeed]
+	// Parsed stored feeds, by ID (feed_store.go).
+	parsedFeeds *lru.Cache[int32, *parsedFeed]
 	feedSF      singleflight.Group
 
 	// Short-TTL response caches: absorb viewer fan-out on polled read endpoints.
@@ -139,47 +139,29 @@ func (bs *BroadcastService) CreateBroadcast(ctx context.Context, req *connect.Re
 	if !allowed {
 		return nil, apiserver.PermissionDenied("not permitted to create broadcasts")
 	}
-	if err := checkFeedURL(req.Msg.BroadcastUrl); err != nil {
-		return nil, err
-	}
-	format := req.Msg.BroadcastUrlFormat
-	if format == "" {
-		format = "tsh_newt_json"
-	}
-	if _, err := NewFeedParser(format); err != nil {
-		return nil, apiserver.InvalidArg(err.Error())
-	}
 	eventUUID, err := uuid.Parse(req.Msg.EventUuid)
 	if err != nil {
 		return nil, apiserver.InvalidArg("choose the event it broadcasts")
 	}
-	interval := req.Msg.PollIntervalSeconds
-	if interval <= 0 {
-		interval = 300
+	f, err := checkFeed(&pb.FeedSettings{
+		Url: req.Msg.BroadcastUrl, UrlFormat: req.Msg.BroadcastUrlFormat,
+		PollIntervalSeconds: req.Msg.PollIntervalSeconds,
+		PollStartTime:       req.Msg.PollStartTime, PollEndTime: req.Msg.PollEndTime,
+		Lexicon: req.Msg.Lexicon, LetterDistribution: req.Msg.LetterDistribution,
+		ChallengeRule: req.Msg.ChallengeRule,
+	})
+	if err != nil {
+		return nil, err
 	}
-	lexicon := req.Msg.Lexicon
-	if lexicon == "" {
-		lexicon = "CSW24"
-	}
-	boardLayout := req.Msg.BoardLayout
-	if boardLayout == "" {
-		boardLayout = "CrosswordGame"
-	}
-	letterDist := req.Msg.LetterDistribution
-	if letterDist == "" {
-		letterDist = "english"
-	}
-
 	made, slug, err := bs.addBroadcast(ctx, u, models.CreateBroadcastParams{
-		BroadcastUrl:        req.Msg.BroadcastUrl,
-		BroadcastUrlFormat:  format,
-		PollIntervalSeconds: interval,
-		PollStartTime:       pgTimestamptz(req.Msg.PollStartTime),
-		PollEndTime:         pgTimestamptz(req.Msg.PollEndTime),
-		Lexicon:             lexicon,
-		BoardLayout:         boardLayout,
-		LetterDistribution:  letterDist,
-		ChallengeRule:       req.Msg.ChallengeRule,
+		Url:                 f.Url,
+		UrlFormat:           f.UrlFormat,
+		PollIntervalSeconds: f.PollIntervalSeconds,
+		PollStartTime:       pgTimestamptz(f.PollStartTime),
+		PollEndTime:         pgTimestamptz(f.PollEndTime),
+		Lexicon:             f.Lexicon,
+		LetterDistribution:  f.LetterDistribution,
+		ChallengeRule:       f.ChallengeRule,
 		EventUuid:           eventUUID,
 	})
 	if err != nil {
@@ -207,7 +189,7 @@ func (bs *BroadcastService) addBroadcast(ctx context.Context, u *entity.User, p 
 		if e.HasBroadcast {
 			return made, "", connect.NewError(connect.CodeAlreadyExists, errors.New("this event already has a broadcast"))
 		}
-		if e.HasTournament && p.BroadcastUrlFormat != formatWooglesTournament {
+		if e.HasTournament && p.UrlFormat != formatWooglesTournament {
 			return made, "", apiserver.InvalidArg("this event's tournament is run on Woogles, so its broadcast follows that and not a feed address")
 		}
 		p.Uuid, p.Name, p.Slug = uuid.New(), e.Name, e.Slug
@@ -225,9 +207,18 @@ func (bs *BroadcastService) addBroadcast(ctx context.Context, u *entity.User, p 
 			log.Err(err).Str("slug", p.Slug).Msg("create-broadcast-failed")
 			return made, "", apiserver.InternalErr(err)
 		}
-		log.Info().Str("slug", p.Slug).Str("by", u.Username).Str("format", p.BroadcastUrlFormat).Msg("broadcast-created")
+		log.Info().Str("slug", p.Slug).Str("by", u.Username).Str("format", p.UrlFormat).Msg("broadcast-created")
 		return made, p.Slug, nil
 	}
+}
+
+// checkChallengeRule refuses VOID: in person, nothing checks words before they
+// are played.
+func checkChallengeRule(r int32) error {
+	if _, ok := ipc.ChallengeRule_name[r]; !ok || r == int32(ipc.ChallengeRule_ChallengeRule_VOID) {
+		return apiserver.InvalidArg("choose the challenge rule: in-person games can't be Void")
+	}
+	return nil
 }
 
 // checkFeedURL checks that an outside feed's address is one. There may be
@@ -270,25 +261,27 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 		return nil, apiserver.NotFound("broadcast not found")
 	}
 
-	broadcast := broadcastRowToProto(row.ID, row.Uuid, row.Slug, row.Name,
-		row.Description, row.BroadcastUrl, row.BroadcastUrlFormat,
-		row.PollIntervalSeconds, row.PollStartTime, row.PollEndTime,
-		row.Lexicon, row.BoardLayout, row.LetterDistribution, row.ChallengeRule,
-		row.Active, row.CreatedAt, row.CreatorUsername)
-
-	feed := bs.feed(ctx, row.Slug)
-	division := req.Msg.Division
-	// Default to first division if not specified.
-	if division == "" {
-		division = feed.firstDivision()
+	feeds, err := bs.queries.ListBroadcastFeeds(ctx, row.ID)
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
 	}
-	fd := feed.division(division)
+	shown, err := pickFeed(feeds, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
+	broadcast := broadcastToProto(row, feeds[0])
+
+	var fd *FeedData
+	pbFeeds := make([]*pb.BroadcastFeed, len(feeds))
+	for i, f := range feeds {
+		stored := bs.feedAt(ctx, refOf(f))
+		pbFeeds[i] = feedToProto(f, stored)
+		if f.ID == shown.ID {
+			fd = stored.division(req.Msg.Division) // the first if not specified
+		}
+	}
 	if fd != nil {
 		broadcast.CurrentRound = int32(fd.CurrentRound)
-	}
-	var divisionNames []string
-	if feed != nil {
-		divisionNames = feed.names
 	}
 
 	directors, err := bs.queries.GetBroadcastDirectors(ctx, row.ID)
@@ -326,24 +319,18 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 		DirectorUsernames:  dirUsernames,
 		AnnotatorUsernames: annUsernames,
 		TotalRounds:        totalRounds,
-		Divisions:          divisionNames,
+		Feeds:              pbFeeds,
 
 		TournamentDirectorUsernames: tournamentDirs,
 	}
 	if resp.Ended, err = bs.queries.BroadcastEnded(ctx, row.ID); err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	if st, err := bs.queries.GetBroadcastFeedStatus(ctx, row.ID); err == nil {
-		if st.FetchedAt.Valid {
-			resp.FeedFetchedAt = timestamppb.New(st.FetchedAt.Time)
+	for _, f := range pbFeeds {
+		if f.Id == shown.ID {
+			resp.Divisions = f.Divisions
+			resp.FeedFetchedAt, resp.FeedError, resp.FeedErrorAt = f.FetchedAt, f.Error, f.ErrorAt
 		}
-		// Only an error since the last successful fetch is news.
-		if st.ConsecutiveFailures > 0 && st.LastErrorAt.Valid {
-			resp.FeedError = st.LastError
-			resp.FeedErrorAt = timestamppb.New(st.LastErrorAt.Time)
-		}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		log.Err(err).Str("slug", row.Slug).Msg("broadcast-feed-status-failed")
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -356,11 +343,15 @@ func (bs *BroadcastService) GetBroadcastGames(ctx context.Context, req *connect.
 		return nil, apiserver.NotFound("broadcast not found")
 	}
 
-	v, err := bs.version(ctx, row.Slug)
+	v, refs, err := bs.version(ctx, row.Slug)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	feed := bs.feedAt(ctx, row.Slug, v.feedHash)
+	ref, err := pickRef(refs, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
+	feed := bs.feedAt(ctx, ref)
 	division := req.Msg.Division
 	if division == "" {
 		division = feed.firstDivision()
@@ -378,11 +369,11 @@ func (bs *BroadcastService) GetBroadcastGames(ctx context.Context, req *connect.
 		round = int32(fd.TotalRounds)
 	}
 
-	key := rpcCacheKey{slug: row.Slug, division: division, round: round, version: v}
+	key := rpcCacheKey{slug: row.Slug, feed: ref.id, division: division, round: round, version: v}
 	resp, err := cachedFetch(ctx, bs.gamesCache, &bs.cacheSF, key, "games:"+key.String(),
 		"games",
 		func(ctx context.Context) (*pb.GetBroadcastGamesResponse, error) {
-			return bs.computeGetBroadcastGames(ctx, row, fd, division, round)
+			return bs.computeGetBroadcastGames(ctx, ref.id, fd, division, round)
 		})
 	if err != nil {
 		return nil, err
@@ -391,7 +382,7 @@ func (bs *BroadcastService) GetBroadcastGames(ctx context.Context, req *connect.
 }
 
 func (bs *BroadcastService) computeGetBroadcastGames(
-	ctx context.Context, row models.GetBroadcastBySlugRow, fd *FeedData, division string, round int32,
+	ctx context.Context, feedID int32, fd *FeedData, division string, round int32,
 ) (*pb.GetBroadcastGamesResponse, error) {
 	var totalRounds int32
 	if fd != nil {
@@ -399,9 +390,9 @@ func (bs *BroadcastService) computeGetBroadcastGames(
 	}
 
 	dbGames, err := bs.queries.GetBroadcastGamesForRound(ctx, models.GetBroadcastGamesForRoundParams{
-		BroadcastID: row.ID,
-		Division:    division,
-		Round:       round,
+		FeedID:   feedID,
+		Division: division,
+		Round:    round,
 	})
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
@@ -425,6 +416,7 @@ func (bs *BroadcastService) computeGetBroadcastGames(
 				Player2Score:    int32(p.Player2Score),
 				ScoresFinalized: p.Finalized,
 				Division:        division,
+				FeedId:          feedID,
 			}
 			if claimed, ok := claimedByTable[int32(p.TableNumber)]; ok {
 				g.GameUuid = claimed.GameUuid
@@ -449,6 +441,7 @@ func (bs *BroadcastService) computeGetBroadcastGames(
 				Player2Name: asStr(g.Player2Name),
 				GameUuid:    g.GameUuid,
 				Division:    g.Division,
+				FeedId:      feedID,
 			}
 			if g.AnnotatorUsername.Valid {
 				game.AnnotatorUsername = g.AnnotatorUsername.String
@@ -471,7 +464,7 @@ func (bs *BroadcastService) GetBroadcastGameStats(ctx context.Context, req *conn
 	*connect.Response[pb.GetBroadcastGameStatsResponse], error) {
 
 	slug := req.Msg.Slug
-	v, err := bs.version(ctx, slug)
+	v, refs, err := bs.version(ctx, slug)
 	if err != nil {
 		return nil, apiserver.NotFound("broadcast not found")
 	}
@@ -479,7 +472,7 @@ func (bs *BroadcastService) GetBroadcastGameStats(ctx context.Context, req *conn
 	resp, err := cachedFetch(ctx, bs.statsCache, &bs.cacheSF, key, "stats:"+key.String(),
 		"stats",
 		func(ctx context.Context) (*pb.GetBroadcastGameStatsResponse, error) {
-			return bs.computeGetBroadcastGameStats(ctx, slug, v.feedHash)
+			return bs.computeGetBroadcastGameStats(ctx, slug, refs)
 		})
 	if err != nil {
 		return nil, err
@@ -487,16 +480,12 @@ func (bs *BroadcastService) GetBroadcastGameStats(ctx context.Context, req *conn
 	return connect.NewResponse(resp), nil
 }
 
-func (bs *BroadcastService) computeGetBroadcastGameStats(ctx context.Context, slug, feedHash string) (*pb.GetBroadcastGameStatsResponse, error) {
-	broadcast, err := bs.queries.GetBroadcastBySlug(ctx, slug)
-	if err != nil {
-		return nil, apiserver.NotFound("broadcast not found")
-	}
+func (bs *BroadcastService) computeGetBroadcastGameStats(ctx context.Context, slug string, refs []feedRef) (*pb.GetBroadcastGameStatsResponse, error) {
 	rows, err := bs.queries.GetBroadcastGameStatsBySlug(ctx, slug)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	liveScores := bs.hydrateLiveScores(ctx, broadcast, feedHash, rows)
+	liveScores := bs.hydrateLiveScores(ctx, refs, rows)
 	stats := make([]*pb.BroadcastGameStat, 0, len(rows))
 	for _, row := range rows {
 		stats = append(stats, buildAnnotatedStat(row, liveScores))
@@ -511,7 +500,7 @@ func (bs *BroadcastService) GetBroadcastAllGames(ctx context.Context, req *conne
 	*connect.Response[pb.GetBroadcastAllGamesResponse], error) {
 
 	slug := req.Msg.Slug
-	v, err := bs.version(ctx, slug)
+	v, refs, err := bs.version(ctx, slug)
 	if err != nil {
 		return nil, apiserver.NotFound("broadcast not found")
 	}
@@ -519,7 +508,7 @@ func (bs *BroadcastService) GetBroadcastAllGames(ctx context.Context, req *conne
 	resp, err := cachedFetch(ctx, bs.allGamesCache, &bs.cacheSF, key, "allgames:"+key.String(),
 		"allgames",
 		func(ctx context.Context) (*pb.GetBroadcastAllGamesResponse, error) {
-			return bs.computeGetBroadcastAllGames(ctx, slug, v.feedHash)
+			return bs.computeGetBroadcastAllGames(ctx, slug, refs)
 		})
 	if err != nil {
 		return nil, err
@@ -527,28 +516,28 @@ func (bs *BroadcastService) GetBroadcastAllGames(ctx context.Context, req *conne
 	return connect.NewResponse(resp), nil
 }
 
-func (bs *BroadcastService) computeGetBroadcastAllGames(ctx context.Context, slug, feedHash string) (*pb.GetBroadcastAllGamesResponse, error) {
-	broadcast, err := bs.queries.GetBroadcastBySlug(ctx, slug)
-	if err != nil {
-		return nil, apiserver.NotFound("broadcast not found")
-	}
+func (bs *BroadcastService) computeGetBroadcastAllGames(ctx context.Context, slug string, refs []feedRef) (*pb.GetBroadcastAllGamesResponse, error) {
 	rows, err := bs.queries.GetBroadcastGameStatsBySlug(ctx, slug)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	liveScores := bs.hydrateLiveScores(ctx, broadcast, feedHash, rows)
+	liveScores := bs.hydrateLiveScores(ctx, refs, rows)
 
-	// Index broadcast_games rows by (division|round|table) for merge with feed.
+	// Index broadcast_games rows by (feed|division|round|table) for merge with feed.
 	claimedRows := make(map[string]models.GetBroadcastGameStatsBySlugRow, len(rows))
 	for _, row := range rows {
-		claimedRows[feedKey(row.Division, int(row.Round), int(row.TableNumber))] = row
+		claimedRows[feedKey(row.FeedID, row.Division, int(row.Round), int(row.TableNumber))] = row
 	}
 
 	matchedKeys := make(map[string]bool)
 	var stats []*pb.BroadcastGameStat
 
-	// Primary source: TSH feed — walk every division × every round.
-	if feed := bs.feedAt(ctx, broadcast.Slug, feedHash); feed != nil {
+	// Primary source: the feeds — walk every division × every round.
+	for _, ref := range refs {
+		feed := bs.feedAt(ctx, ref)
+		if feed == nil {
+			continue
+		}
 		for divName, fd := range feed.divisions {
 			for round := 1; round <= fd.TotalRounds; round++ {
 				for _, p := range GetAllRoundPairings(fd, round) {
@@ -556,13 +545,14 @@ func (bs *BroadcastService) computeGetBroadcastAllGames(ctx context.Context, slu
 						// Pairings without scores are future rounds — skip for archive.
 						continue
 					}
-					tableKey := feedKey(divName, round, p.TableNumber)
+					tableKey := feedKey(ref.id, divName, round, p.TableNumber)
 					matchedKeys[tableKey] = true
 					var s *pb.BroadcastGameStat
 					if claimed, ok := claimedRows[tableKey]; ok {
 						s = buildAnnotatedStat(claimed, liveScores)
 					} else {
 						s = &pb.BroadcastGameStat{
+							FeedId:      ref.id,
 							Division:    divName,
 							Round:       int32(round),
 							TableNumber: int32(p.TableNumber),
@@ -593,7 +583,7 @@ func (bs *BroadcastService) computeGetBroadcastAllGames(ctx context.Context, slu
 	// feed-unavailable fallback and the edge case where TSH removed a pairing
 	// that was already annotated.
 	for _, row := range rows {
-		key := feedKey(row.Division, int(row.Round), int(row.TableNumber))
+		key := feedKey(row.FeedID, row.Division, int(row.Round), int(row.TableNumber))
 		if !matchedKeys[key] {
 			stats = append(stats, buildAnnotatedStat(row, liveScores))
 		}
@@ -605,7 +595,7 @@ func (bs *BroadcastService) computeGetBroadcastAllGames(ctx context.Context, slu
 // hydrateLiveScores fetches current scores for in-progress annotated games and
 // lazy-fills the materialized stats column for any game that finished without
 // triggering the normal write hook.
-func (bs *BroadcastService) hydrateLiveScores(ctx context.Context, broadcast models.GetBroadcastBySlugRow, feedHash string, rows []models.GetBroadcastGameStatsBySlugRow) map[string][2]int32 {
+func (bs *BroadcastService) hydrateLiveScores(ctx context.Context, refs []feedRef, rows []models.GetBroadcastGameStatsBySlugRow) map[string][2]int32 {
 	liveScores := make(map[string][2]int32)
 	for _, row := range rows {
 		if row.Stats != nil || row.GameUuid == "" {
@@ -620,7 +610,8 @@ func (bs *BroadcastService) hydrateLiveScores(ctx context.Context, broadcast mod
 			if n1, n2 := asStr(row.Player1Name), asStr(row.Player2Name); n1 != "" && n2 != "" {
 				p1Name, p2Name = n1, n2 // the feed's, for a submitted game
 			}
-			p1Rating, p2Rating := playerRatings(bs.feedAt(ctx, broadcast.Slug, feedHash), p1Name, p2Name)
+			ref, _ := pickRef(refs, row.FeedID)
+			p1Rating, p2Rating := playerRatings(bs.feedAt(ctx, ref), p1Name, p2Name)
 			stat := ComputeGameStat(doc, p1Rating, p2Rating)
 			statBytes, _ := MarshalGameStat(stat)
 			if statBytes != nil {
@@ -641,9 +632,9 @@ func (bs *BroadcastService) hydrateLiveScores(ctx context.Context, broadcast mod
 	return liveScores
 }
 
-// feedKey produces a dedup key for a (division, round, table) tuple.
-func feedKey(division string, round, table int) string {
-	return fmt.Sprintf("%s|%d|%d", division, round, table)
+// feedKey produces a dedup key for a (feed, division, round, table) tuple.
+func feedKey(feedID int32, division string, round, table int) string {
+	return fmt.Sprintf("%d|%s|%d|%d", feedID, division, round, table)
 }
 
 // asStr safely converts a JSONB-extracted interface{} to string (COALESCE ensures
@@ -673,6 +664,7 @@ func docPlayerNames(doc *ipc.GameDocument) (p1, p2 string) {
 func buildAnnotatedStat(row models.GetBroadcastGameStatsBySlugRow, liveScores map[string][2]int32) *pb.BroadcastGameStat {
 	s := &pb.BroadcastGameStat{
 		GameUuid:    row.GameUuid,
+		FeedId:      row.FeedID,
 		Division:    row.Division,
 		Round:       row.Round,
 		TableNumber: row.TableNumber,
@@ -746,31 +738,17 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		return nil, apiserver.NotFound("broadcast not found")
 	}
 
-	// Verify user is an annotator.
-	isAnnotator, err := bs.queries.IsBroadcastAnnotator(ctx, models.IsBroadcastAnnotatorParams{
-		BroadcastID: broadcast.ID,
-		UserID:      int32(u.ID),
-	})
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
+	if err := bs.requireAnnotator(ctx, u, broadcast.ID); err != nil {
+		return nil, err
 	}
-	// Also allow directors to claim games.
-	if !isAnnotator {
-		isDir, err := bs.queries.IsBroadcastDirector(ctx, models.IsBroadcastDirectorParams{
-			BroadcastID: broadcast.ID,
-			UserID:      int32(u.ID),
-		})
-		if err != nil {
-			return nil, apiserver.InternalErr(err)
-		}
-		if !isDir {
-			return nil, apiserver.PermissionDenied("not an annotator or director of this broadcast")
-		}
+	feed, err := bs.feedOf(ctx, broadcast.ID, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
 	}
 
-	// Check this table/round/division isn't already claimed.
+	// Check this feed/table/round/division isn't already claimed.
 	existing, err := bs.queries.GetBroadcastGameByTableRound(ctx, models.GetBroadcastGameByTableRoundParams{
-		BroadcastID: broadcast.ID,
+		FeedID:      feed.ID,
 		Division:    req.Msg.Division,
 		Round:       req.Msg.Round,
 		TableNumber: req.Msg.TableNumber,
@@ -781,10 +759,15 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 	}
 
 	// Find the pairing from the feed to get player names.
-	player1Name, player2Name, err := playerNamesForTable(bs.feed(ctx, broadcast.Slug), req.Msg.Division,
+	player1Name, player2Name, err := playerNamesForTable(bs.feedAt(ctx, refOf(feed)), req.Msg.Division,
 		int(req.Msg.Round), int(req.Msg.TableNumber))
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
+	}
+
+	settings, err := bs.settingsFor(ctx, feed, req.Msg.Division)
+	if err != nil {
+		return nil, err
 	}
 
 	// Build PlayerInfo for game creation.
@@ -798,10 +781,10 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		ctx,
 		u.UUID,
 		playersInfo,
-		broadcast.Lexicon,
+		settings.Lexicon,
 		broadcast.BoardLayout,
-		broadcast.LetterDistribution,
-		ipc.ChallengeRule(broadcast.ChallengeRule),
+		settings.LetterDistribution,
+		ipc.ChallengeRule(settings.ChallengeRule),
 		bs.cfg,
 		bs.gameStore,
 		bs.metadataStore,
@@ -819,6 +802,7 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		Round:           req.Msg.Round,
 		TableNumber:     req.Msg.TableNumber,
 		AnnotatorUserID: pgtype.Int4{Int32: int32(u.ID), Valid: true},
+		FeedID:          feed.ID,
 	}); err != nil {
 		// Best effort: game was created, log the error but still return the game ID.
 		log.Err(err).Str("gameID", gameID).Msg("record-broadcast-game-failed")
@@ -854,10 +838,15 @@ func (bs *BroadcastService) UnclaimGame(ctx context.Context, req *connect.Reques
 		return nil, apiserver.NotFound("broadcast not found")
 	}
 
+	feed, err := bs.feedOf(ctx, broadcast.ID, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
+
 	// Always fetch game info first — we need the UUID for the done-check and
 	// also for the annotator permission check below.
 	gameInfo, err := bs.queries.GetBroadcastGameAnnotatorInfo(ctx, models.GetBroadcastGameAnnotatorInfoParams{
-		BroadcastID: broadcast.ID,
+		FeedID:      feed.ID,
 		Division:    req.Msg.Division,
 		Round:       req.Msg.Round,
 		TableNumber: req.Msg.TableNumber,
@@ -951,6 +940,7 @@ func (bs *BroadcastService) GetMyClaimedGames(ctx context.Context, req *connect.
 			Player1Name:       asStr(row.Player1Name),
 			Player2Name:       asStr(row.Player2Name),
 			GameUuid:          row.GameUuid,
+			FeedId:            row.FeedID,
 			Division:          row.Division,
 			AnnotatorUsername: u.Username,
 			AnnotationDone:    annotationDone,
@@ -982,6 +972,8 @@ func (bs *BroadcastService) GetBroadcastGameContext(ctx context.Context, req *co
 		TableNumber:    row.TableNumber,
 		Division:       row.Division,
 		SlotName:       slotName,
+		FeedId:         row.FeedID,
+		FeedLabel:      row.FeedLabel,
 		AnnotationDone: bs.isAnnotatedGameDone(ctx, row.GameUuid),
 	}), nil
 }
@@ -1009,6 +1001,7 @@ func (bs *BroadcastService) GetSlotCurrentGame(ctx context.Context, req *connect
 		GameUuid:    row.GameUuid,
 		Player1Name: asStr(row.Player1Name),
 		Player2Name: asStr(row.Player2Name),
+		FeedId:      row.FeedID,
 		Division:    row.Division,
 		Round:       row.Round,
 		TableNumber: row.TableNumber,
@@ -1023,7 +1016,7 @@ func (bs *BroadcastService) ListSlots(ctx context.Context, req *connect.Request[
 	*connect.Response[pb.ListSlotsResponse], error) {
 
 	slug := req.Msg.Slug
-	v, err := bs.version(ctx, slug)
+	v, _, err := bs.version(ctx, slug)
 	if err != nil {
 		return nil, apiserver.NotFound("broadcast not found")
 	}
@@ -1052,6 +1045,7 @@ func (bs *BroadcastService) computeListSlots(ctx context.Context, slug string) (
 	for _, row := range rows {
 		slots = append(slots, &pb.BroadcastSlot{
 			SlotName:        row.SlotName,
+			FeedId:          row.FeedID,
 			Division:        row.Division,
 			Round:           row.Round,
 			TableNumber:     row.TableNumber,
@@ -1084,12 +1078,17 @@ func (bs *BroadcastService) CreateSlot(ctx context.Context, req *connect.Request
 		return nil, apiserver.InvalidArg("table_number must be positive")
 	}
 
+	feed, err := bs.feedOf(ctx, broadcast.ID, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
 	if err := bs.queries.CreateBroadcastSlot(ctx, models.CreateBroadcastSlotParams{
 		BroadcastID: int64(broadcast.ID),
 		SlotName:    req.Msg.SlotName,
 		Division:    req.Msg.Division,
 		Round:       req.Msg.Round,
 		TableNumber: req.Msg.TableNumber,
+		FeedID:      feed.ID,
 	}); err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -1111,12 +1110,17 @@ func (bs *BroadcastService) AssignSlot(ctx context.Context, req *connect.Request
 		return nil, apiserver.InvalidArg("slot_name is required")
 	}
 
+	feed, err := bs.feedOf(ctx, broadcast.ID, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
 	if err := bs.queries.UpdateBroadcastSlotTarget(ctx, models.UpdateBroadcastSlotTargetParams{
 		BroadcastID: int64(broadcast.ID),
 		SlotName:    req.Msg.SlotName,
 		Division:    req.Msg.Division,
 		Round:       req.Msg.Round,
 		TableNumber: req.Msg.TableNumber,
+		FeedID:      feed.ID,
 	}); err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -1362,42 +1366,31 @@ func (bs *BroadcastService) UpdateBroadcast(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, err
 	}
-
-	feedURL, format := req.Msg.BroadcastUrl, req.Msg.BroadcastUrlFormat
-	if broadcast.BroadcastUrlFormat == formatWooglesTournament {
-		// It stays its tournament's.
-		feedURL, format = broadcast.BroadcastUrl, broadcast.BroadcastUrlFormat
-	} else if _, err := NewFeedParser(format); err != nil {
-		return nil, apiserver.InvalidArg(err.Error())
-	} else if feedURL != broadcast.BroadcastUrl || format != broadcast.BroadcastUrlFormat {
-		// Our server reads whatever address this is, so directing the
-		// broadcast isn't enough.
-		allowed, err := rbac.HasPermission(ctx, bs.queries, u.ID, rbac.CanCreateBroadcasts)
+	m := req.Msg
+	if m.BroadcastUrl != "" {
+		// From a page of before broadcasts had several feeds.
+		feeds, err := bs.queries.ListBroadcastFeeds(ctx, broadcast.ID)
 		if err != nil {
 			return nil, apiserver.InternalErr(err)
 		}
-		if !allowed {
-			return nil, apiserver.PermissionDenied("not permitted to change where the feed comes from")
+		first, err := pickFeed(feeds, 0)
+		if err != nil {
+			return nil, err
 		}
-		if err := checkFeedURL(feedURL); err != nil {
+		if err := bs.updateFeed(ctx, u, feeds, first, &pb.FeedSettings{
+			Label: first.Label, Url: m.BroadcastUrl, UrlFormat: m.BroadcastUrlFormat,
+			PollIntervalSeconds: m.PollIntervalSeconds,
+			PollStartTime:       m.PollStartTime, PollEndTime: m.PollEndTime,
+			Lexicon: m.Lexicon, LetterDistribution: m.LetterDistribution, ChallengeRule: m.ChallengeRule,
+		}); err != nil {
 			return nil, err
 		}
 	}
-
 	if err := bs.queries.UpdateBroadcast(ctx, models.UpdateBroadcastParams{
-		Slug:                broadcast.Slug, // as stored; the request's may differ in case
-		Name:                req.Msg.Name,
-		Description:         pgtype.Text{String: req.Msg.Description, Valid: req.Msg.Description != ""},
-		BroadcastUrl:        feedURL,
-		BroadcastUrlFormat:  format,
-		PollIntervalSeconds: req.Msg.PollIntervalSeconds,
-		PollStartTime:       pgTimestamptz(req.Msg.PollStartTime),
-		PollEndTime:         pgTimestamptz(req.Msg.PollEndTime),
-		Lexicon:             req.Msg.Lexicon,
-		BoardLayout:         req.Msg.BoardLayout,
-		LetterDistribution:  req.Msg.LetterDistribution,
-		ChallengeRule:       req.Msg.ChallengeRule,
-		Active:              req.Msg.Active,
+		ID:          broadcast.ID,
+		Name:        m.Name,
+		Description: pgtype.Text{String: m.Description, Valid: m.Description != ""},
+		Active:      m.Active,
 	}); err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -1515,16 +1508,7 @@ func (bs *BroadcastService) GetActiveBroadcasts(ctx context.Context, req *connec
 
 	broadcasts := make([]*pb.Broadcast, 0, len(rows))
 	for _, row := range rows {
-		b := broadcastRowToProto(
-			row.ID, row.Uuid, row.Slug, row.Name,
-			row.Description, row.BroadcastUrl, row.BroadcastUrlFormat,
-			row.PollIntervalSeconds, row.PollStartTime, row.PollEndTime,
-			row.Lexicon, row.BoardLayout, row.LetterDistribution, row.ChallengeRule,
-			row.Active, row.CreatedAt, row.CreatorUsername,
-		)
-		b.CurrentRound = row.FeedCurrentRound
-		b.Announced = row.Announced
-		broadcasts = append(broadcasts, b)
+		broadcasts = append(broadcasts, listingToProto(models.GetAllBroadcastsRow(row)))
 	}
 
 	return connect.NewResponse(&pb.GetActiveBroadcastsResponse{Broadcasts: broadcasts}), nil
@@ -1540,16 +1524,7 @@ func (bs *BroadcastService) GetAllBroadcasts(ctx context.Context, req *connect.R
 
 	broadcasts := make([]*pb.Broadcast, 0, len(rows))
 	for _, row := range rows {
-		b := broadcastRowToProto(
-			row.ID, row.Uuid, row.Slug, row.Name,
-			row.Description, row.BroadcastUrl, row.BroadcastUrlFormat,
-			row.PollIntervalSeconds, row.PollStartTime, row.PollEndTime,
-			row.Lexicon, row.BoardLayout, row.LetterDistribution, row.ChallengeRule,
-			row.Active, row.CreatedAt, row.CreatorUsername,
-		)
-		b.CurrentRound = row.FeedCurrentRound
-		b.Announced = row.Announced
-		broadcasts = append(broadcasts, b)
+		broadcasts = append(broadcasts, listingToProto(row))
 	}
 
 	return connect.NewResponse(&pb.GetAllBroadcastsResponse{Broadcasts: broadcasts}), nil
@@ -1566,7 +1541,12 @@ func (bs *BroadcastService) TriggerPoll(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 
-	changed, err := bs.pollBroadcast(ctx, broadcast.ID, broadcast.Uuid.String(), broadcast.Slug, broadcast.BroadcastUrl, broadcast.BroadcastUrlFormat)
+	feed, err := bs.feedOf(ctx, broadcast.ID, req.Msg.FeedId)
+	if err != nil {
+		return nil, err
+	}
+	changed, err := bs.pollFeed(ctx, feedToPoll{ID: feed.ID, Url: feed.Url, UrlFormat: feed.UrlFormat,
+		BroadcastUuid: broadcast.Uuid, Slug: broadcast.Slug})
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -1629,7 +1609,7 @@ func (bs *BroadcastService) HandleAnnotatedGameDone(ctx context.Context, gameUUI
 	if row.FeedPlayer1 != "" {
 		p1Name, p2Name = row.FeedPlayer1, row.FeedPlayer2
 	}
-	p1Rating, p2Rating := playerRatings(bs.feed(ctx, row.BroadcastSlug), p1Name, p2Name)
+	p1Rating, p2Rating := playerRatings(bs.feed(ctx, row.FeedID), p1Name, p2Name)
 
 	stat := ComputeGameStat(doc, p1Rating, p2Rating)
 	statBytes, err := MarshalGameStat(stat)
@@ -1732,47 +1712,48 @@ func computePlayerStats(p FeedPlayer, allPlayers []FeedPlayer) playerStats {
 	return s
 }
 
-func broadcastRowToProto(
-	_ int32, uid uuid.UUID, slug, name string,
-	description pgtype.Text,
-	broadcastURL, broadcastURLFormat string,
-	pollInterval int32,
-	pollStart, pollEnd pgtype.Timestamptz,
-	lexicon, boardLayout, letterDist string,
-	challengeRule int32,
-	active bool,
-	createdAt pgtype.Timestamptz,
-	creatorUsername string,
-) *pb.Broadcast {
-	b := &pb.Broadcast{
-		Uuid:                uid.String(),
-		Slug:                slug,
-		Name:                name,
-		BroadcastUrl:        broadcastURL,
-		BroadcastUrlFormat:  broadcastURLFormat,
-		PollIntervalSeconds: pollInterval,
-		Lexicon:             lexicon,
-		BoardLayout:         boardLayout,
-		LetterDistribution:  letterDist,
-		ChallengeRule:       challengeRule,
-		Active:              active,
+// broadcastToProto fills in the feed fields from its first feed.
+func broadcastToProto(row models.GetBroadcastBySlugRow, first models.ListBroadcastFeedsRow) *pb.Broadcast {
+	return listingToProto(models.GetAllBroadcastsRow{
+		Uuid: row.Uuid, Slug: row.Slug, Name: row.Name, Description: row.Description,
+		BoardLayout: row.BoardLayout, Active: row.Active, CreatedAt: row.CreatedAt,
+		CreatorUsername: row.CreatorUsername,
+		Url:             first.Url, UrlFormat: first.UrlFormat, PollIntervalSeconds: first.PollIntervalSeconds,
+		PollStartTime: first.PollStartTime, PollEndTime: first.PollEndTime,
+		Lexicon: first.Lexicon, LetterDistribution: first.LetterDistribution, ChallengeRule: first.ChallengeRule,
+		FeedCurrentRound: first.CurrentRound,
+	})
+}
+
+func listingToProto(row models.GetAllBroadcastsRow) *pb.Broadcast {
+	return &pb.Broadcast{
+		Uuid:                row.Uuid.String(),
+		Slug:                row.Slug,
+		Name:                row.Name,
+		Description:         row.Description.String,
+		BroadcastUrl:        row.Url,
+		BroadcastUrlFormat:  row.UrlFormat,
+		PollIntervalSeconds: row.PollIntervalSeconds,
+		PollStartTime:       protoTime(row.PollStartTime),
+		PollEndTime:         protoTime(row.PollEndTime),
+		Lexicon:             row.Lexicon,
+		Lexicons:            row.Lexicons,
+		BoardLayout:         row.BoardLayout,
+		LetterDistribution:  row.LetterDistribution,
+		ChallengeRule:       row.ChallengeRule,
+		CurrentRound:        row.FeedCurrentRound,
+		Active:              row.Active,
+		CreatorUsername:     row.CreatorUsername,
+		CreatedAt:           protoTime(row.CreatedAt),
+		Announced:           row.Announced,
 	}
-	if description.Valid {
-		b.Description = description.String
+}
+
+func protoTime(t pgtype.Timestamptz) *timestamppb.Timestamp {
+	if !t.Valid {
+		return nil
 	}
-	if creatorUsername != "" {
-		b.CreatorUsername = creatorUsername
-	}
-	if pollStart.Valid {
-		b.PollStartTime = timestamppb.New(pollStart.Time)
-	}
-	if pollEnd.Valid {
-		b.PollEndTime = timestamppb.New(pollEnd.Time)
-	}
-	if createdAt.Valid {
-		b.CreatedAt = timestamppb.New(createdAt.Time)
-	}
-	return b
+	return timestamppb.New(t.Time)
 }
 
 func pgTimestamptz(ts *timestamppb.Timestamp) pgtype.Timestamptz {

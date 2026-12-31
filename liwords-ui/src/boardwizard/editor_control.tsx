@@ -286,6 +286,7 @@ export const EditorControl = (props: Props) => {
                 round: broadcastCtx.round,
                 tableNumber: broadcastCtx.tableNumber,
                 division: broadcastCtx.division,
+                feedId: broadcastCtx.feedId,
               })
             }
             okText="Unclaim"

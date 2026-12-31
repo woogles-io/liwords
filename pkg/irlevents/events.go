@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -161,29 +160,11 @@ func (s *Service) fetch(ctx context.Context, source, id string) (*sources.Listin
 	return &l, nil
 }
 
-// wooglesSlug is the slug of the tournament here that a link leads to, or ""
-// if it doesn't lead to one.
-func wooglesSlug(link string) string {
-	link = strings.TrimSpace(link)
-	if !strings.Contains(link, "://") {
-		link = "https://" + link
-	}
-	u, err := url.Parse(link)
-	if err != nil || strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") != "woogles.io" {
-		return ""
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || (parts[0] != "tournament" && parts[0] != "club") {
-		return ""
-	}
-	return "/" + parts[0] + "/" + parts[1]
-}
-
 // byLink is what a link leads to: a tournament here or of another site, or
 // the event it has already.
 func (s *Service) byLink(ctx context.Context, link string) (c candidate, err error) {
 	var l *sources.Listing
-	if slug := wooglesSlug(link); slug != "" {
+	if slug := sources.WooglesSlug(link); slug != "" {
 		id, err := s.queries.GetIRLTournamentUUIDBySlug(ctx, slug)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return c, errNotInPerson
@@ -386,13 +367,33 @@ func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if err := q.MoveIRLEventGames(ctx, models.MoveIRLEventGamesParams{FromID: from, ToID: into}); err != nil {
 		return err
 	}
-	if err := q.MoveIRLEventBroadcasts(ctx, models.MoveIRLEventBroadcastsParams{FromID: eventID(from), ToID: eventID(into)}); err != nil {
+	if err := mergeBroadcasts(ctx, q, from, into); err != nil {
 		return err
 	}
 	if err := q.MoveIRLEventCollections(ctx, models.MoveIRLEventCollectionsParams{FromID: eventID(from), ToID: eventID(into)}); err != nil {
 		return err
 	}
 	return q.MarkIRLEventMerged(ctx, models.MarkIRLEventMergedParams{FromID: from, ToID: eventID(into)})
+}
+
+// mergeBroadcasts makes the broadcast of one event that of another, or part of
+// the one that has, as an event has one at most.
+func mergeBroadcasts(ctx context.Context, q *models.Queries, from, into int64) error {
+	theirs, err := q.GetBroadcastIDOfEvent(ctx, from)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	ours, err := q.GetBroadcastIDOfEvent(ctx, into)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: theirs, EventID: into})
+	}
+	if err != nil {
+		return err
+	}
+	return q.CombineBroadcasts(ctx, models.CombineBroadcastsParams{FromID: theirs, IntoID: ours})
 }
 
 // find lists what an event of these dates can be picked from: events here,

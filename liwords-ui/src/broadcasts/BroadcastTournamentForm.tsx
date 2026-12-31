@@ -1,7 +1,10 @@
-import { Button, Form } from "antd";
+import { Button, Form, Spin } from "antd";
 import { useNavigate } from "react-router";
-import { useMutation } from "@connectrpc/connect-query";
-import { broadcastTournament } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
+import { useMutation, useQuery } from "@connectrpc/connect-query";
+import {
+  broadcastTournament,
+  getTournamentGameSettings,
+} from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { ChallengeRulesFormItem } from "../lobby/challenge_rules_form_item";
 import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
@@ -18,6 +21,12 @@ export const BroadcastTournamentForm = (props: { tournamentId: string }) => {
     onSuccess: ({ slug }) => navigate(`/broadcasts/${slug}`),
     onError: (e) => flashError(e),
   });
+  // What its divisions play, if they say so and agree.
+  const { data: theirs, isLoading } = useQuery(
+    getTournamentGameSettings,
+    { tournamentId: props.tournamentId },
+    { retry: false },
+  );
   const onFinish = (vals: Settings) =>
     make.mutate({
       tournamentId: props.tournamentId,
@@ -25,6 +34,7 @@ export const BroadcastTournamentForm = (props: { tournamentId: string }) => {
       letterDistribution: defaultLetterDistribution(vals.lexicon),
       challengeRule: vals.challengerule,
     });
+  if (isLoading) return <Spin />;
   return (
     <>
       <p>
@@ -35,10 +45,13 @@ export const BroadcastTournamentForm = (props: { tournamentId: string }) => {
       <Form<Settings>
         layout="vertical"
         onFinish={onFinish}
-        initialValues={{ challengerule: ChallengeRule.VOID }}
+        initialValues={{
+          lexicon: theirs?.lexicon || undefined,
+          challengerule: theirs?.challengeRule || undefined, // not Void
+        }}
       >
         <LexiconFormItem />
-        <ChallengeRulesFormItem disabled={false} />
+        <ChallengeRulesFormItem disabled={false} inPerson />
         <Button type="primary" htmlType="submit" loading={make.isPending}>
           Add broadcast
         </Button>

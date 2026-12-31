@@ -2,19 +2,19 @@ package broadcasts
 
 // Broadcast feeds, stored.
 //
-// A broadcast's pairings, standings and ratings come from a feed the
-// director's site serves (TSH's tourney.js, for instance). The poller is the
-// only thing that fetches it: it claims each due broadcast in the database
-// (ClaimBroadcastForPolling), so with several servers each feed is fetched
+// A broadcast's pairings, standings and ratings come from one or more feeds
+// the director's site serves (TSH's tourney.js, for instance). The poller is the
+// only thing that fetches them: it claims each due feed in the database
+// (ClaimFeedForPolling), so with several servers each feed is fetched
 // once per interval, and stores the feed in broadcast_feeds, gzipped, under a
 // hash of its content.
 //
 // Everything else reads the stored copy. Each server keeps parsed feeds in
 // memory under that hash, and checks it against the database before using
 // one, so a server never serves a feed another server has since replaced. A
-// broadcast whose feed URL has gone away keeps serving its last stored feed.
+// feed whose URL has gone away keeps serving its last stored copy.
 //
-// The short-lived RPC response caches are keyed by the same hash and by
+// The short-lived RPC response caches are keyed by the same hashes and by
 // broadcasts.games_version, which goes up on every claim, unclaim, slot
 // change and finished annotation, so they are correct on every server too.
 // Their TTLs only bound how stale live scores of games in progress get.
@@ -72,76 +72,89 @@ func (f *parsedFeed) division(division string) *FeedData {
 
 // broadcastVersion is what a broadcast's cached responses depend on.
 type broadcastVersion struct {
-	id       int32  // a deleted broadcast's slug can be used again
-	feedHash string // "" when nothing is stored yet
-	games    int64
+	id    int32  // a deleted broadcast's slug can be used again
+	feeds string // the feeds' IDs and hashes
+	games int64
 }
 
-// rpcCacheKey keys the response caches. division and round are empty for
+// feedRef names the stored copy of a feed.
+type feedRef struct {
+	id   int32
+	hash string // "" when nothing is stored yet
+}
+
+// rpcCacheKey keys the response caches. feed, division and round are empty for
 // the responses that cover the whole broadcast.
 type rpcCacheKey struct {
 	slug     string
+	feed     int32
 	division string
 	round    int32
 	version  broadcastVersion
 }
 
 func (k rpcCacheKey) String() string {
-	return fmt.Sprintf("%s|%d|%s|%d|%s|%d", k.slug, k.version.id, k.division, k.round, k.version.feedHash, k.version.games)
+	return fmt.Sprintf("%s|%d|%d|%s|%d|%s|%d", k.slug, k.version.id, k.feed, k.division, k.round, k.version.feeds, k.version.games)
 }
 
-func newParsedFeedCache() *lru.Cache[string, *parsedFeed] {
-	c, err := lru.New[string, *parsedFeed](parsedFeedCacheSize)
+func newParsedFeedCache() *lru.Cache[int32, *parsedFeed] {
+	c, err := lru.New[int32, *parsedFeed](parsedFeedCacheSize)
 	if err != nil {
 		panic(err) // only for a size <= 0
 	}
 	return c
 }
 
-// version reads what the broadcast's cached responses depend on.
-func (bs *BroadcastService) version(ctx context.Context, slug string) (broadcastVersion, error) {
+// version reads what the broadcast's cached responses depend on, and its feeds,
+// the first one first.
+func (bs *BroadcastService) version(ctx context.Context, slug string) (broadcastVersion, []feedRef, error) {
 	row, err := bs.queries.GetBroadcastVersion(ctx, slug)
 	if err != nil {
-		return broadcastVersion{}, err
+		return broadcastVersion{}, nil, err
 	}
-	return broadcastVersion{id: row.ID, feedHash: row.FeedHash, games: row.GamesVersion}, nil
+	refs := make([]feedRef, len(row.FeedIds))
+	for i, id := range row.FeedIds {
+		refs[i] = feedRef{id: id, hash: row.FeedHashes[i]}
+	}
+	return broadcastVersion{id: row.ID, feeds: fmt.Sprint(refs), games: row.GamesVersion}, refs, nil
 }
 
-// feed returns the broadcast's stored feed, parsed, or nil if none is stored
-// or it can't be read.
-func (bs *BroadcastService) feed(ctx context.Context, slug string) *parsedFeed {
-	v, err := bs.version(ctx, slug)
+// feed returns a stored feed, parsed, or nil if none is stored or it can't be
+// read.
+func (bs *BroadcastService) feed(ctx context.Context, id int32) *parsedFeed {
+	hash, err := bs.queries.GetFeedHash(ctx, id)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Err(err).Str("slug", slug).Msg("broadcast-feed-version-failed")
+			log.Err(err).Int32("feed", id).Msg("broadcast-feed-version-failed")
 		}
 		return nil
 	}
-	return bs.feedAt(ctx, slug, v.feedHash)
+	return bs.feedAt(ctx, feedRef{id: id, hash: hash})
 }
 
 // feedAt returns the stored feed with the given hash, parsed. It uses this
 // server's parsed copy when that has the same hash, and otherwise loads and
 // parses the stored feed once, whatever the number of concurrent callers.
-func (bs *BroadcastService) feedAt(ctx context.Context, slug, hash string) *parsedFeed {
+func (bs *BroadcastService) feedAt(ctx context.Context, ref feedRef) *parsedFeed {
+	id, hash := ref.id, ref.hash
 	if hash == "" {
 		return nil
 	}
 	ctx, span := otel.Tracer("broadcast-feed").Start(ctx, "broadcast.feed.load")
 	defer span.End()
-	span.SetAttributes(attribute.String("broadcast.slug", slug))
+	span.SetAttributes(attribute.Int("broadcast.feed_id", int(id)))
 
-	if f, ok := bs.parsedFeeds.Get(slug); ok && f.hash == hash {
+	if f, ok := bs.parsedFeeds.Get(id); ok && f.hash == hash {
 		span.SetAttributes(attribute.Bool("cache.hit", true))
 		return f
 	}
 	span.SetAttributes(attribute.Bool("cache.hit", false))
 
-	v, err, _ := bs.feedSF.Do(slug+"|"+hash, func() (any, error) {
-		if f, ok := bs.parsedFeeds.Get(slug); ok && f.hash == hash {
+	v, err, _ := bs.feedSF.Do(fmt.Sprintf("%d|%s", id, hash), func() (any, error) {
+		if f, ok := bs.parsedFeeds.Get(id); ok && f.hash == hash {
 			return f, nil
 		}
-		row, err := bs.queries.GetBroadcastFeedBySlug(ctx, slug)
+		row, err := bs.queries.GetStoredFeed(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -159,14 +172,14 @@ func (bs *BroadcastService) feedAt(ctx context.Context, slug, hash string) *pars
 		// The stored feed may be newer than the hash asked for; cache it
 		// under its own.
 		f := newParsedFeed(row.ContentHash, divs)
-		bs.parsedFeeds.Add(slug, f)
+		bs.parsedFeeds.Add(id, f)
 		return f, nil
 	})
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Err(err).Str("slug", slug).Msg("broadcast-feed-load-failed")
+			log.Err(err).Int32("feed", id).Msg("broadcast-feed-load-failed")
 		}
 		return nil
 	}

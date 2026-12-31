@@ -4,15 +4,20 @@ import { Link } from "react-router";
 import { useMutation } from "@connectrpc/connect-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { reviewSubmission } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
-import type { BroadcastSubmission } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
+import type {
+  BroadcastFeed,
+  BroadcastSubmission,
+} from "../gen/api/proto/broadcast_service/broadcast_service_pb";
 import { flashError } from "../utils/hooks/connect";
+import { feedLabel } from "./feeds";
 import { tablePlace, tableResult } from "./submissions";
 
 // The games players submitted that need a director to look at them.
 export const SubmissionsSection: React.FC<{
   slug: string;
   submissions: BroadcastSubmission[];
-}> = ({ slug, submissions }) => {
+  feeds: BroadcastFeed[];
+}> = ({ slug, submissions, feeds }) => {
   const { message } = App.useApp();
   const queryClient = useQueryClient();
   const review = useMutation(reviewSubmission, {
@@ -55,7 +60,8 @@ export const SubmissionsSection: React.FC<{
           <li key={s.gameUuid} className="submission-row">
             <div>
               <div className="slot-row-name">
-                {tablePlace(t)}, from {s.submitterUsername}
+                {tablePlace(t, feedLabel(feeds, t.feedId))}, from{" "}
+                {s.submitterUsername}
               </div>
               <div>{s.reason}</div>
               <div className="slot-row-detail">
