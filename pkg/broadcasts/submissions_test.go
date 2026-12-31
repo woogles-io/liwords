@@ -12,6 +12,7 @@ import (
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
+	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	omgstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 	"github.com/woogles-io/liwords/pkg/stores/models"
@@ -86,7 +87,7 @@ func (e *submitEnv) game(gid, owner, p1, p2 string, s1, s2 int32) {
 	ctx := context.Background()
 	e.exec(`INSERT INTO games (uuid, created_at, updated_at) VALUES ($1, NOW(), NOW())`, gid)
 	e.exec(`INSERT INTO annotated_game_metadata (game_uuid, creator_uuid, done) VALUES ($1, $2, true)`, gid, owner)
-	if err := e.svc.gameStore.SetDocument(ctx, &ipc.GameDocument{Uid: gid, PlayState: ipc.PlayState_GAME_OVER,
+	if err := e.svc.gameStore.UpdateDocument(ctx, &ipc.GameDocument{Uid: gid, PlayState: ipc.PlayState_GAME_OVER,
 		Players:       []*ipc.GameDocument_MinimalPlayerInfo{{RealName: p1}, {RealName: p2}},
 		CurrentScores: []int32{s1, s2}}); err != nil {
 		e.Fatal(err)
@@ -292,6 +293,65 @@ func TestApproveInPlaceOfAnother(t *testing.T) {
 	e.is.Equal(e.stat("mine").Player1Score, int32(400))
 	e.is.True(e.stat("claimed") == nil)
 	e.is.Equal(e.count(documentsOf, "claimed"), 1)
+}
+
+// However many claim a table at once, one game is made of it, and nobody is
+// given another.
+func TestClaimingATableAtOnce(t *testing.T) {
+	e := setupSubmissions(t)
+	e.svc.cfg = config.DefaultConfig()
+	e.svc.SetEventChannel(make(chan *entity.EventWrapper, 100))
+	e.exec(`INSERT INTO broadcast_directors (broadcast_id, user_id) SELECT $1, id FROM users WHERE username = 'bo'`, e.b.id)
+	ids, errs := make([]string, 8), make([]error, 8)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := e.svc.ClaimGame(asUser([]string{"dir", "bo"}[i%2]), connect.NewRequest(&pb.ClaimGameRequest{
+				Slug: "main", Round: 1, TableNumber: 2}))
+			if errs[i] = err; err == nil {
+				ids[i] = r.Msg.GameId
+			}
+		}()
+	}
+	wg.Wait()
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_games`), 1)
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM annotated_game_metadata`), 1)
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM game_documents`), 1)
+	for i, id := range ids {
+		if errs[i] != nil {
+			e.is.Equal(connect.CodeOf(errs[i]), connect.CodeInvalidArgument)
+		} else {
+			e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_games WHERE game_uuid = $1`, id), 1)
+		}
+	}
+}
+
+// A claim that can't be saved leaves nothing behind.
+func TestClaimThatFails(t *testing.T) {
+	e := setupSubmissions(t)
+	e.svc.cfg = config.DefaultConfig()
+	events := make(chan *entity.EventWrapper, 100)
+	e.svc.SetEventChannel(events)
+	claim := func() error {
+		_, err := e.svc.ClaimGame(asUser("dir"), connect.NewRequest(&pb.ClaimGameRequest{
+			Slug: "main", Round: 1, TableNumber: 2}))
+		return err
+	}
+	// The last thing saved is the game's place in the event.
+	e.exec(`ALTER TABLE irl_event_games ADD CONSTRAINT no_more CHECK (table_number <> 2) NOT VALID`)
+	before := e.count(`SELECT COUNT(*) FROM games`)
+	e.is.Equal(connect.CodeOf(claim()), connect.CodeInternal)
+	for _, table := range []string{"broadcast_games", "annotated_game_metadata", "game_documents"} {
+		e.is.Equal(e.count(`SELECT COUNT(*) FROM `+table), 0)
+	}
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM games`), before)
+	e.is.Equal(len(events), 0) // nobody was told of a game
+
+	e.exec(`ALTER TABLE irl_event_games DROP CONSTRAINT no_more`)
+	e.is.NoErr(claim())
+	e.is.Equal(e.count(`SELECT COUNT(*) FROM irl_event_games WHERE table_number = 2`), 1)
 }
 
 // Unclaiming a claimed game still deletes it.

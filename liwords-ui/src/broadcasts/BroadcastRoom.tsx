@@ -49,6 +49,7 @@ import { BroadcastEvent } from "../events/BroadcastEvent";
 import { BroadcastAnnotatorPanel } from "./BroadcastAnnotatorPanel";
 import { FeedPicker } from "./FeedPicker";
 import { feedLabel, gameSettings } from "./feeds";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { AlignedScorePair } from "../shared/score_pair";
 import { flashError } from "../utils/hooks/connect";
 import { useQueryClient } from "@tanstack/react-query";
@@ -77,6 +78,8 @@ export const BroadcastRoom: React.FC = () => {
     data: broadcastData,
     isLoading: broadcastLoading,
     error: broadcastError,
+    refetch: refetchBroadcast,
+    isFetching: broadcastFetching,
   } = useQuery(
     getBroadcast,
     { slug: slug ?? "", division: selectedDivision, feedId: selectedFeed },
@@ -182,12 +185,28 @@ export const BroadcastRoom: React.FC = () => {
     );
   }
 
-  if (broadcastError || !broadcastData?.broadcast) {
+  // A refetch that fails leaves what was read before.
+  if (!broadcastData?.broadcast) {
+    const missing =
+      !broadcastError ||
+      ConnectError.from(broadcastError).code === Code.NotFound;
     return (
       <div className="broadcast-room">
         <TopBar />
         <div style={{ textAlign: "center", marginTop: 80 }}>
-          <Text type="danger">Broadcast not found.</Text>
+          {missing ? (
+            <Text type="danger">Broadcast not found.</Text>
+          ) : (
+            <Space direction="vertical">
+              <Text type="danger">Couldn&apos;t load this broadcast.</Text>
+              <Button
+                loading={broadcastFetching}
+                onClick={() => refetchBroadcast()}
+              >
+                Try again
+              </Button>
+            </Space>
+          )}
         </div>
       </div>
     );

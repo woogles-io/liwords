@@ -12,6 +12,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addBroadcastGameToEvent = `-- name: AddBroadcastGameToEvent :exec
+INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
+SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
+FROM broadcast_games bg
+JOIN broadcasts b ON b.id = bg.broadcast_id
+WHERE bg.game_uuid = $1
+`
+
+// Puts a game just claimed on a broadcast in its event.
+func (q *Queries) AddBroadcastGameToEvent(ctx context.Context, gameUuid string) error {
+	_, err := q.db.Exec(ctx, addBroadcastGameToEvent, gameUuid)
+	return err
+}
+
 const addBroadcastGamesToEvent = `-- name: AddBroadcastGamesToEvent :exec
 INSERT INTO irl_event_games (game_uuid, event_id, division, round, table_number, added_by)
 SELECT bg.game_uuid, b.event_id, bg.division, bg.round, bg.table_number, bg.annotator_user_id
@@ -267,6 +281,20 @@ func (q *Queries) GetBroadcastIDOfEvent(ctx context.Context, eventID int64) (int
 	var id int32
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getBroadcastUUIDOfEvent = `-- name: GetBroadcastUUIDOfEvent :one
+SELECT b.uuid FROM irl_events e
+JOIN broadcasts b ON b.event_id = COALESCE(e.merged_into, e.id)
+WHERE lower(e.slug) = lower($1)
+`
+
+// That of the event at a slug, which can have been merged into another.
+func (q *Queries) GetBroadcastUUIDOfEvent(ctx context.Context, slug string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getBroadcastUUIDOfEvent, slug)
+	var uuid uuid.UUID
+	err := row.Scan(&uuid)
+	return uuid, err
 }
 
 const getIRLEvent = `-- name: GetIRLEvent :one

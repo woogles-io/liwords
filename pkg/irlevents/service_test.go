@@ -372,10 +372,21 @@ func TestMergingEventsWithBroadcasts(t *testing.T) {
 	e.is.Equal(len(e.get(a.Slug).Broadcasts), 1)
 	e.is.Equal(len(e.get(b.Slug).Broadcasts), 1)
 
+	// Live updates of an event's page are those of its broadcast.
+	hears := func(slug string) string {
+		e.Helper()
+		id, err := e.svc.queries.GetBroadcastUUIDOfEvent(context.Background(), slug)
+		e.is.NoErr(err)
+		return id.String()
+	}
+	was := hears(a.Slug)
+
 	// An event without one takes the other's.
 	c := e.handmade("ann", "Third", "2026-09-01")
 	e.is.NoErr(merge(a, c))
 	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)
+	e.is.Equal(hears(a.Slug), was)
+	e.is.Equal(hears(c.Slug), was)
 	d := e.handmade("ann", "Fourth", "2026-11-01")
 	e.is.NoErr(merge(d, c))
 	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)

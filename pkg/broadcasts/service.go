@@ -257,8 +257,11 @@ func (bs *BroadcastService) GetBroadcast(ctx context.Context, req *connect.Reque
 	*connect.Response[pb.GetBroadcastResponse], error) {
 
 	row, err := bs.queries.GetBroadcastBySlug(ctx, req.Msg.Slug)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apiserver.NotFound("broadcast not found")
+	}
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
 	}
 
 	feeds, err := bs.queries.ListBroadcastFeeds(ctx, row.ID)
@@ -747,12 +750,13 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 	}
 
 	// Check this feed/table/round/division isn't already claimed.
-	existing, err := bs.queries.GetBroadcastGameByTableRound(ctx, models.GetBroadcastGameByTableRoundParams{
+	table := models.GetBroadcastGameByTableRoundParams{
 		FeedID:      feed.ID,
 		Division:    req.Msg.Division,
 		Round:       req.Msg.Round,
 		TableNumber: req.Msg.TableNumber,
-	})
+	}
+	existing, err := bs.queries.GetBroadcastGameByTableRound(ctx, table)
 	if err == nil && existing.GameUuid != "" {
 		// Already claimed — return existing game ID so the annotator can continue.
 		return connect.NewResponse(&pb.ClaimGameResponse{GameId: existing.GameUuid}), nil
@@ -776,7 +780,8 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		{Nickname: player2Name, FullName: player2Name, First: false},
 	}
 
-	// Create the annotated game document, bypassing the outstanding-games check.
+	// Create the annotated game document, bypassing the outstanding-games check,
+	// and record the claim with it.
 	gameID, err := omgwords.CreateAnnotatedGameDocForBroadcast(
 		ctx,
 		u.UUID,
@@ -786,28 +791,33 @@ func (bs *BroadcastService) ClaimGame(ctx context.Context, req *connect.Request[
 		settings.LetterDistribution,
 		ipc.ChallengeRule(settings.ChallengeRule),
 		bs.cfg,
-		bs.gameStore,
 		bs.metadataStore,
 		bs.gameEventChan,
+		func(q *models.Queries, gameID string) error {
+			if _, err := q.CreateBroadcastGame(ctx, models.CreateBroadcastGameParams{
+				BroadcastID:     broadcast.ID,
+				GameUuid:        gameID,
+				Division:        table.Division,
+				Round:           table.Round,
+				TableNumber:     table.TableNumber,
+				AnnotatorUserID: pgtype.Int4{Int32: int32(u.ID), Valid: true},
+				FeedID:          feed.ID,
+			}); err != nil {
+				return err
+			}
+			return q.AddBroadcastGameToEvent(ctx, gameID)
+		},
 	)
+	if pgErr := (*pgconn.PgError)(nil); errors.As(err, &pgErr) && pgErr.ConstraintName == "broadcast_games_table_key" {
+		// The table was claimed meanwhile, perhaps by a second click.
+		now, err := bs.queries.GetBroadcastGameByTableRound(ctx, table)
+		if err == nil && now.AnnotatorUserID.Int32 == int32(u.ID) {
+			return connect.NewResponse(&pb.ClaimGameResponse{GameId: now.GameUuid}), nil
+		}
+		return nil, apiserver.InvalidArg("somebody else has just claimed this table")
+	}
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
-	}
-
-	// Record the claim in broadcast_games.
-	if _, err := bs.queries.CreateBroadcastGame(ctx, models.CreateBroadcastGameParams{
-		BroadcastID:     broadcast.ID,
-		GameUuid:        gameID,
-		Division:        req.Msg.Division,
-		Round:           req.Msg.Round,
-		TableNumber:     req.Msg.TableNumber,
-		AnnotatorUserID: pgtype.Int4{Int32: int32(u.ID), Valid: true},
-		FeedID:          feed.ID,
-	}); err != nil {
-		// Best effort: game was created, log the error but still return the game ID.
-		log.Err(err).Str("gameID", gameID).Msg("record-broadcast-game-failed")
-	} else {
-		bs.addGamesToEvent(ctx, broadcast.ID, gameID)
 	}
 
 	bs.gamesChanged(ctx, broadcast.ID)
