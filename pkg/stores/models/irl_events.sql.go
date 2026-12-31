@@ -38,21 +38,6 @@ func (q *Queries) ClearIRLEventPrimarySource(ctx context.Context, eventID int64)
 	return err
 }
 
-const combineBroadcasts = `-- name: CombineBroadcasts :exec
-SELECT combine_broadcasts($1::int, $2::int)
-`
-
-type CombineBroadcastsParams struct {
-	FromID int32
-	IntoID int32
-}
-
-// Moves all of one broadcast into another, and deletes it.
-func (q *Queries) CombineBroadcasts(ctx context.Context, arg CombineBroadcastsParams) error {
-	_, err := q.db.Exec(ctx, combineBroadcasts, arg.FromID, arg.IntoID)
-	return err
-}
-
 const countAnnotatedGamesOwned = `-- name: CountAnnotatedGamesOwned :one
 SELECT COUNT(*) FROM annotated_game_metadata
 WHERE game_uuid = ANY($1::text[]) AND creator_uuid = $2

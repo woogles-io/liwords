@@ -113,8 +113,8 @@ END $$;
 CREATE TRIGGER broadcasts_add_first_feed AFTER INSERT ON broadcasts
     FOR EACH ROW WHEN (NEW.broadcast_url <> '') EXECUTE FUNCTION broadcast_add_first_feed();
 
--- The slugs, in lower case, of broadcasts that were combined into another, so
--- that links and overlays with them keep working.
+-- The slugs, in lower case, of broadcasts that were combined into another by
+-- hand, so that links and overlays with them keep working.
 CREATE TABLE broadcast_old_slugs (
     slug         TEXT PRIMARY KEY,
     broadcast_id INTEGER NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE
@@ -127,85 +127,6 @@ CREATE FUNCTION broadcast_id_of_slug(of_slug TEXT) RETURNS INTEGER LANGUAGE sql 
         (SELECT o.broadcast_id FROM broadcast_old_slugs o WHERE o.slug = lower(of_slug)))
 $$;
 
--- Moves everything of one broadcast into another and deletes it, for when their
--- events turn out to be the same one. Feeds of the same address become one. If
--- both show a game of the same table, the finished one is shown, or else that
--- of the broadcast that stays; the other is still in the event. A slot whose
--- name is taken gets a number.
-CREATE FUNCTION combine_broadcasts(from_id INTEGER, into_id INTEGER) RETURNS VOID LANGUAGE plpgsql AS $$
-DECLARE
-    f         RECORD;
-    s         RECORD;
-    same      INTEGER;
-    n         INTEGER;
-    from_name TEXT;
-    into_name TEXT;
-BEGIN
-    PERFORM 1 FROM broadcasts WHERE id IN (from_id, into_id) ORDER BY id FOR UPDATE;
-    SELECT name INTO STRICT from_name FROM broadcasts WHERE id = from_id;
-    SELECT name INTO STRICT into_name FROM broadcasts WHERE id = into_id;
-
-    FOR s IN SELECT a.slot_name FROM broadcast_slots a
-             JOIN broadcast_slots b ON b.broadcast_id = into_id AND b.slot_name = a.slot_name
-             WHERE a.broadcast_id = from_id LOOP
-        n := 2;
-        WHILE EXISTS (SELECT 1 FROM broadcast_slots
-                      WHERE broadcast_id IN (from_id, into_id) AND slot_name = s.slot_name || '-' || n) LOOP
-            n := n + 1;
-        END LOOP;
-        UPDATE broadcast_slots SET slot_name = s.slot_name || '-' || n
-        WHERE broadcast_id = from_id AND slot_name = s.slot_name;
-        UPDATE user_obs_slots SET target_slot_name = s.slot_name || '-' || n
-        WHERE target_broadcast_id = from_id AND target_slot_name = s.slot_name;
-    END LOOP;
-
-    FOR f IN SELECT id, url FROM broadcast_feeds WHERE broadcast_id = from_id ORDER BY id LOOP
-        SELECT id INTO same FROM broadcast_feeds WHERE broadcast_id = into_id AND url = f.url;
-        IF same IS NULL THEN
-            UPDATE broadcast_feeds SET label = into_name WHERE broadcast_id = into_id AND label = '';
-            UPDATE broadcast_feeds
-            SET broadcast_id = into_id, label = CASE WHEN label = '' THEN from_name ELSE label END
-            WHERE id = f.id;
-            CONTINUE;
-        END IF;
-        DELETE FROM broadcast_games g USING broadcast_games o
-        WHERE g.feed_id = same AND o.feed_id = f.id
-          AND (g.division, g.round, g.table_number) = (o.division, o.round, o.table_number)
-          AND g.completed_at IS NULL AND o.completed_at IS NOT NULL;
-        DELETE FROM broadcast_games g USING broadcast_games o
-        WHERE g.feed_id = f.id AND o.feed_id = same
-          AND (g.division, g.round, g.table_number) = (o.division, o.round, o.table_number);
-        UPDATE broadcast_games       SET feed_id = same, broadcast_id = into_id WHERE feed_id = f.id;
-        UPDATE broadcast_slots       SET feed_id = same, broadcast_id = into_id WHERE feed_id = f.id;
-        UPDATE broadcast_submissions SET feed_id = same, broadcast_id = into_id WHERE feed_id = f.id;
-        INSERT INTO broadcast_division_settings
-        SELECT same, d.division, d.lexicon, d.letter_distribution, d.challenge_rule
-        FROM broadcast_division_settings d WHERE d.feed_id = f.id
-        ON CONFLICT DO NOTHING;
-        UPDATE broadcast_feeds k
-        SET format = o.format, raw_gz = o.raw_gz, content_hash = o.content_hash,
-            current_round = o.current_round, fetched_at = o.fetched_at, changed_at = o.changed_at
-        FROM broadcast_feeds o
-        WHERE k.id = same AND o.id = f.id AND o.raw_gz IS NOT NULL
-          AND (k.raw_gz IS NULL OR k.fetched_at < o.fetched_at);
-    END LOOP;
-
-    INSERT INTO broadcast_directors SELECT into_id, user_id FROM broadcast_directors
-    WHERE broadcast_id = from_id ON CONFLICT DO NOTHING;
-    INSERT INTO broadcast_annotators SELECT into_id, user_id FROM broadcast_annotators
-    WHERE broadcast_id = from_id ON CONFLICT DO NOTHING;
-    UPDATE user_obs_slots SET target_broadcast_id = into_id WHERE target_broadcast_id = from_id;
-    UPDATE broadcast_old_slugs SET broadcast_id = into_id WHERE broadcast_id = from_id;
-    INSERT INTO broadcast_old_slugs SELECT lower(slug), into_id FROM broadcasts WHERE id = from_id
-    ON CONFLICT (slug) DO UPDATE SET broadcast_id = EXCLUDED.broadcast_id;
-    UPDATE broadcasts b
-    SET active = b.active OR o.active,
-        description = COALESCE(NULLIF(b.description, ''), o.description),
-        games_version = b.games_version + o.games_version + 1, updated_at = NOW()
-    FROM broadcasts o WHERE b.id = into_id AND o.id = from_id;
-    DELETE FROM broadcasts WHERE id = from_id;
-END $$;
-
 -- An event for each broadcast without one, which only a development database has.
 WITH made AS (
     INSERT INTO irl_events (slug, name, start_date, end_date, added_by)
@@ -215,12 +136,7 @@ WITH made AS (
 )
 UPDATE broadcasts b SET event_id = made.id FROM made WHERE made.slug = 'broadcast-' || b.id;
 
-SELECT combine_broadcasts(b.id, first.id)
-FROM broadcasts b
-JOIN (SELECT event_id, MIN(id) AS id FROM broadcasts GROUP BY event_id) first
-  ON first.event_id = b.event_id AND first.id <> b.id
-ORDER BY b.id;
-
+-- Fails if an event has two, which were to be combined by hand before this.
 DROP INDEX broadcasts_event_idx;
 ALTER TABLE broadcasts
     ALTER COLUMN event_id SET NOT NULL,

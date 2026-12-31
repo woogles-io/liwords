@@ -134,10 +134,6 @@ UPDATE irl_event_games SET event_id = @to_id WHERE event_id = @from_id;
 -- name: GetBroadcastIDOfEvent :one
 SELECT id FROM broadcasts WHERE event_id = @event_id;
 
--- name: CombineBroadcasts :exec
--- Moves all of one broadcast into another, and deletes it.
-SELECT combine_broadcasts(@from_id::int, @into_id::int);
-
 -- name: MoveIRLEventCollections :exec
 UPDATE collections SET event_id = @to_id WHERE event_id = @from_id;
 

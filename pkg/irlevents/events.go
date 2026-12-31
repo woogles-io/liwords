@@ -45,8 +45,9 @@ const (
 )
 
 var (
-	errNoEvent = errors.New("event not found")
-	errSynced  = errors.New("this event's details come from another site, so they can't be edited here")
+	errNoEvent       = errors.New("event not found")
+	errSynced        = errors.New("this event's details come from another site, so they can't be edited here")
+	errTwoBroadcasts = errors.New("both events have a broadcast, and an event can have only one: delete one of the broadcasts first")
 	// Those played online aren't real-life events.
 	errNotInPerson = errors.New("there is no in-person tournament on Woogles at that link")
 )
@@ -330,7 +331,8 @@ func addSource(ctx context.Context, q *models.Queries, id int64, l sources.Listi
 }
 
 // merge moves everything of one event into another, whose slug its own then
-// leads to. The better primary source of the two owns the result.
+// leads to. The better primary source of the two owns the result. It refuses if
+// both have a broadcast.
 func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if from == into {
 		return errors.New("that is this same event: pick another one")
@@ -367,7 +369,7 @@ func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	if err := q.MoveIRLEventGames(ctx, models.MoveIRLEventGamesParams{FromID: from, ToID: into}); err != nil {
 		return err
 	}
-	if err := mergeBroadcasts(ctx, q, from, into); err != nil {
+	if err := moveBroadcast(ctx, q, from, into); err != nil {
 		return err
 	}
 	if err := q.MoveIRLEventCollections(ctx, models.MoveIRLEventCollectionsParams{FromID: eventID(from), ToID: eventID(into)}); err != nil {
@@ -376,9 +378,9 @@ func merge(ctx context.Context, q *models.Queries, from, into int64) error {
 	return q.MarkIRLEventMerged(ctx, models.MarkIRLEventMergedParams{FromID: from, ToID: eventID(into)})
 }
 
-// mergeBroadcasts makes the broadcast of one event that of another, or part of
-// the one that has, as an event has one at most.
-func mergeBroadcasts(ctx context.Context, q *models.Queries, from, into int64) error {
+// moveBroadcast gives the broadcast of one event, if any, to another. An event
+// has one at most, so somebody has to choose between two.
+func moveBroadcast(ctx context.Context, q *models.Queries, from, into int64) error {
 	theirs, err := q.GetBroadcastIDOfEvent(ctx, from)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -386,14 +388,12 @@ func mergeBroadcasts(ctx context.Context, q *models.Queries, from, into int64) e
 	if err != nil {
 		return err
 	}
-	ours, err := q.GetBroadcastIDOfEvent(ctx, into)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: theirs, EventID: into})
-	}
-	if err != nil {
+	if _, err := q.GetBroadcastIDOfEvent(ctx, into); err == nil {
+		return errTwoBroadcasts
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return q.CombineBroadcasts(ctx, models.CombineBroadcastsParams{FromID: theirs, IntoID: ours})
+	return q.SetBroadcastEvent(ctx, models.SetBroadcastEventParams{ID: theirs, EventID: into})
 }
 
 // find lists what an event of these dates can be picked from: events here,

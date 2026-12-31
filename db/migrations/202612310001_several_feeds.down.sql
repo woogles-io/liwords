@@ -1,5 +1,4 @@
--- Keeps each broadcast's first feed, and what is of it. Broadcasts that were
--- combined stay so.
+-- Keeps each broadcast's first feed, and what is of it.
 
 BEGIN;
 
@@ -10,7 +9,6 @@ ALTER TABLE broadcasts
     ADD CONSTRAINT broadcasts_event_id_fkey FOREIGN KEY (event_id) REFERENCES irl_events(id) ON DELETE SET NULL;
 CREATE INDEX broadcasts_event_idx ON broadcasts (event_id) WHERE event_id IS NOT NULL;
 
-DROP FUNCTION combine_broadcasts(INTEGER, INTEGER);
 DROP FUNCTION broadcast_id_of_slug(TEXT);
 DROP TABLE broadcast_old_slugs;
 DROP TRIGGER broadcasts_add_first_feed ON broadcasts;

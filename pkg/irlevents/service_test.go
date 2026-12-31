@@ -355,67 +355,29 @@ func TestMatchingToAnEventHereMerges(t *testing.T) {
 // An event has one broadcast, so two of merged events become one: the feeds they
 // share too, and each table shows one game. Nothing that led to the one that
 // goes stops working.
-func TestMergingEventsCombinesTheirBroadcasts(t *testing.T) {
+func TestMergingEventsWithBroadcasts(t *testing.T) {
 	e := setup(t)
 	a, b := e.handmade("ann", "Here", "2026-03-01"), e.handmade("ann", "There", "2026-06-01")
 	bo := e.count(`SELECT id FROM users WHERE username = 'bo'`)
-	ann := e.count(`SELECT id FROM users WHERE username = 'ann'`)
-	add := func(slug string, ev *pb.IRLEvent, director int) (id int) {
-		e.Helper()
-		// As servers of the release before this one do, which gives it its feed.
-		id = e.count(`INSERT INTO broadcasts (slug, name, broadcast_url, creator_id, event_id)
-			SELECT $1, $1, 'http://shared', $2, id FROM irl_events WHERE uuid = $3 RETURNING id`, slug, bo, ev.Uuid)
-		e.exec(`INSERT INTO broadcast_directors VALUES ($1, $2)`, id, director)
-		return id
+	for _, ev := range []*pb.IRLEvent{a, b} {
+		e.exec(`INSERT INTO broadcasts (slug, name, creator_id, event_id)
+			SELECT slug, name, $1, id FROM irl_events WHERE uuid = $2`, bo, ev.Uuid)
 	}
-	here, there := add("Here", a, bo), add("There", b, ann)
-	e.exec(`INSERT INTO broadcast_feeds (broadcast_id, label, url) VALUES ($1, 'Div B', 'http://b')`, there)
-	feed := func(broadcast int, url string) int {
-		e.Helper()
-		return e.count(`SELECT id FROM broadcast_feeds WHERE broadcast_id = $1 AND url = $2`, broadcast, url)
+	merge := func(from, into *pb.IRLEvent) error {
+		_, err := e.svc.MergeEvents(as("mod"), connect.NewRequest(&pb.MergeEventsRequest{FromUuid: from.Uuid, IntoUuid: into.Uuid}))
+		return err
 	}
-	b2 := feed(there, "http://b")
-	show := func(gid string, broadcast, feedID, round int, done bool) {
-		e.Helper()
-		e.game(gid, "bo")
-		e.exec(`INSERT INTO broadcast_games (broadcast_id, feed_id, game_uuid, division, round, table_number, completed_at)
-			VALUES ($1, $2, $3, 'A', $4, 1, CASE WHEN $5 THEN NOW() END)`, broadcast, feedID, gid, round, done)
-	}
-	shared, theirs := feed(here, "http://shared"), feed(there, "http://shared")
-	show("blank", here, shared, 1, false)
-	show("finished", there, theirs, 1, true) // is shown instead of it
-	show("ours", here, shared, 2, true)      // stays, as both are finished
-	show("other", there, theirs, 2, true)
-	show("only", there, theirs, 3, false)
-	show("divB", there, b2, 2, true) // the same division, round and table, of another feed
-	for _, id := range []int{here, there} {
-		e.exec(`INSERT INTO broadcast_slots (broadcast_id, slot_name, division, round) VALUES ($1, 'main', 'A', $2)`, id, id)
-	}
-	e.exec(`INSERT INTO user_obs_slots (user_id, slot_name, target_kind, target_broadcast_id, target_slot_name)
-		VALUES ($1, 'mine', 'broadcast_slot', $2, 'main')`, ann, there)
-	e.exec(`INSERT INTO broadcast_division_settings VALUES ($1, 'A', 'NWL23', 'english', 2)`, theirs)
+	e.is.Equal(connect.CodeOf(merge(b, a)), connect.CodeInvalidArgument)
+	e.is.Equal(e.get(b.Slug).Event.Uuid, b.Uuid) // nothing was moved
+	e.is.Equal(len(e.get(a.Slug).Broadcasts), 1)
+	e.is.Equal(len(e.get(b.Slug).Broadcasts), 1)
 
-	_, err := e.svc.MergeEvents(as("mod"), connect.NewRequest(&pb.MergeEventsRequest{FromUuid: b.Uuid, IntoUuid: a.Uuid}))
-	e.is.NoErr(err)
-
-	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcasts`), 1)
-	e.is.Equal(e.count(`SELECT broadcast_id_of_slug('tHERE')`), here)
-	shown := map[string]int{"finished": shared, "ours": shared, "only": shared, "divB": b2}
-	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_games WHERE broadcast_id = $1`, here), len(shown))
-	for gid, feedID := range shown {
-		e.is.Equal(e.count(`SELECT feed_id FROM broadcast_games WHERE game_uuid = $1`, gid), feedID)
-	}
-	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_feeds WHERE label IN ('Here', 'Div B')`), 2)
-	e.is.Equal(e.count(`SELECT COUNT(*) FROM broadcast_directors WHERE broadcast_id = $1`, here), 2)
-	e.is.Equal(e.count(`SELECT feed_id FROM broadcast_division_settings`), shared)
-	// Ann's stream goes on following the slot it did.
-	e.is.Equal(e.count(`SELECT s.round FROM user_obs_slots us JOIN broadcast_slots s
-		ON s.broadcast_id = us.target_broadcast_id AND s.slot_name = us.target_slot_name`), there)
-	// Merging one that has no broadcast changes nothing, and one into an event
-	// that has none moves it there.
+	// An event without one takes the other's.
 	c := e.handmade("ann", "Third", "2026-09-01")
-	_, err = e.svc.MergeEvents(as("mod"), connect.NewRequest(&pb.MergeEventsRequest{FromUuid: a.Uuid, IntoUuid: c.Uuid}))
-	e.is.NoErr(err)
+	e.is.NoErr(merge(a, c))
+	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)
+	d := e.handmade("ann", "Fourth", "2026-11-01")
+	e.is.NoErr(merge(d, c))
 	e.is.Equal(len(e.get(c.Slug).Broadcasts), 1)
 }
 

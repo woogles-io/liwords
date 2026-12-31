@@ -76,7 +76,7 @@ func connectErr(err error) error {
 		return apiserver.NotFound(errNoEvent.Error())
 	case errors.Is(err, sources.ErrNotFound), errors.Is(err, errNotInPerson):
 		return apiserver.NotFound(err.Error())
-	case errors.Is(err, sources.ErrUnrecognized):
+	case errors.Is(err, sources.ErrUnrecognized), errors.Is(err, errTwoBroadcasts):
 		return apiserver.InvalidArg(err.Error())
 	case errors.Is(err, errSynced):
 		return apiserver.PermissionDenied(err.Error())
