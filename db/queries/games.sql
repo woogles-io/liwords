@@ -339,10 +339,6 @@ WHERE uuid = @uuid;
 --     @uuid, @history, @game_end_reason, @type, @game_request
 -- );
 
--- name: ListAllIDs :many
-SELECT uuid FROM games
-ORDER BY created_at ASC;
-
 -- name: GetHistory :one
 SELECT history_s3_key, game_end_reason, last_known_racks,
        game_request, uuid

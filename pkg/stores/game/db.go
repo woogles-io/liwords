@@ -1277,21 +1277,6 @@ func (s *DBStore) Count(ctx context.Context) (int64, error) {
 	return count, nil
 }
 
-// List all game IDs, ordered by date played. Should not be used by anything
-// other than debug or migration code when the db is still small.
-func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
-	ids, err := s.queries.ListAllIDs(ctx)
-	if err != nil {
-		log.Err(err).Msg("error-listing-all-ids")
-		return nil, err
-	}
-	gameIDs := make([]string, len(ids))
-	for i, id := range ids {
-		gameIDs[i] = id.String
-	}
-	return gameIDs, nil
-}
-
 // SetReady marks a player ready and returns the flag as it now stands, one bit
 // per player; 0 for a game that isn't live. The caller holds the game's lock
 // (readyForGame does).
