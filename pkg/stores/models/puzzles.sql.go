@@ -22,124 +22,28 @@ func (q *Queries) CreatePuzzleGenerationLog(ctx context.Context, request []byte)
 	return id, err
 }
 
-const getPotentialPuzzleGames = `-- name: GetPotentialPuzzleGames :many
-SELECT games.id, games.uuid FROM games
-LEFT JOIN puzzles on puzzles.game_id = games.id
-WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND games.id < $3
-    AND games.game_request->>'lexicon' = $4::text
-    AND (
-        games.game_request->'rules'->>'variant_name' = 'classic'
-        OR games.game_request->'rules'->>'variant_name' IS NULL
-        OR games.game_request->'rules'->>'variant_name' = ''
-    )
-    -- 0: none, 5: aborted, 7: canceled
-    AND game_end_reason not in (0, 5, 7)
-    AND type = 0
+const gamesWithPuzzles = `-- name: GamesWithPuzzles :many
 
-    ORDER BY games.id DESC
-    LIMIT $5
+SELECT DISTINCT games.uuid::text FROM games
+JOIN puzzles ON puzzles.game_id = games.id
+WHERE games.uuid = ANY($1::text[])
 `
-
-type GetPotentialPuzzleGamesParams struct {
-	CreatedFrom pgtype.Timestamptz
-	CreatedTo   pgtype.Timestamptz
-	BeforeID    int32
-	Lexicon     string
-	MaxGames    int32
-}
-
-type GetPotentialPuzzleGamesRow struct {
-	ID   int32
-	Uuid pgtype.Text
-}
-
-// Finished classic games with no puzzles yet, newest first, a page at a time:
-// @before_id is the last id of the page before. Games with phonies are among
-// them; the generator leaves those out (pkg/puzzles).
-func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialPuzzleGamesParams) ([]GetPotentialPuzzleGamesRow, error) {
-	rows, err := q.db.Query(ctx, getPotentialPuzzleGames,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.BeforeID,
-		arg.Lexicon,
-		arg.MaxGames,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []GetPotentialPuzzleGamesRow
-	for rows.Next() {
-		var i GetPotentialPuzzleGamesRow
-		if err := rows.Scan(&i.ID, &i.Uuid); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const getPotentialPuzzleGamesAvoidBots = `-- name: GetPotentialPuzzleGamesAvoidBots :many
-
-SELECT games.id, games.uuid FROM games
-LEFT JOIN puzzles on puzzles.game_id = games.id
-WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND games.id < $3
-    AND games.game_request->>'lexicon' = $4::text
-    AND (
-        games.game_request->'rules'->>'variant_name' = 'classic'
-        OR games.game_request->'rules'->>'variant_name' IS NULL
-        OR games.game_request->'rules'->>'variant_name' = ''
-    )
-    -- 0: none, 5: aborted, 7: canceled
-    AND game_end_reason not in (0, 5, 7)
-    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (games.player0_id, games.player1_id) AND u.internal_bot)
-    AND type = 0
-
-    ORDER BY games.id DESC
-    LIMIT $5
-`
-
-type GetPotentialPuzzleGamesAvoidBotsParams struct {
-	CreatedFrom pgtype.Timestamptz
-	CreatedTo   pgtype.Timestamptz
-	BeforeID    int32
-	Lexicon     string
-	MaxGames    int32
-}
-
-type GetPotentialPuzzleGamesAvoidBotsRow struct {
-	ID   int32
-	Uuid pgtype.Text
-}
 
 // puzzle generation
-// As GetPotentialPuzzleGames, without the games against bots.
-func (q *Queries) GetPotentialPuzzleGamesAvoidBots(ctx context.Context, arg GetPotentialPuzzleGamesAvoidBotsParams) ([]GetPotentialPuzzleGamesAvoidBotsRow, error) {
-	rows, err := q.db.Query(ctx, getPotentialPuzzleGamesAvoidBots,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.BeforeID,
-		arg.Lexicon,
-		arg.MaxGames,
-	)
+// Which of these games have puzzles already.
+func (q *Queries) GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, gamesWithPuzzles, uuids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []GetPotentialPuzzleGamesAvoidBotsRow
+	var items []string
 	for rows.Next() {
-		var i GetPotentialPuzzleGamesAvoidBotsRow
-		if err := rows.Scan(&i.ID, &i.Uuid); err != nil {
+		var games_uuid string
+		if err := rows.Scan(&games_uuid); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, games_uuid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -156,6 +60,34 @@ func (q *Queries) GetPuzzleDBIDFromUUID(ctx context.Context, uuid string) (int64
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getPuzzleTagsByUUID = `-- name: GetPuzzleTagsByUUID :many
+SELECT ptt.tag_title
+FROM puzzle_tags pt
+JOIN puzzle_tag_titles ptt ON pt.tag_id = ptt.id
+JOIN puzzles p ON pt.puzzle_id = p.id
+WHERE p.uuid = $1
+`
+
+func (q *Queries) GetPuzzleTagsByUUID(ctx context.Context, uuid string) ([]string, error) {
+	rows, err := q.db.Query(ctx, getPuzzleTagsByUUID, uuid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var tag_title string
+		if err := rows.Scan(&tag_title); err != nil {
+			return nil, err
+		}
+		items = append(items, tag_title)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateGenerationLogStatus = `-- name: UpdateGenerationLogStatus :execrows

@@ -1,6 +1,8 @@
 # Built by deploy/build-and-tag.sh, whose build context holds the binary.
 ### This Dockerfile is for an ECS task that generates puzzles.
 FROM debian:latest
+# To read games from S3, over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY puzzlegen /opt/puzzle-generator
 # Macondo's engine: the generator finds it beside itself.
 COPY macondo-zig /opt/macondo-zig

@@ -98,8 +98,8 @@ github.com/docker/go-connections v0.8.2 h1:9d9DEokx5W7qlr0shkFXIxEA7+TTD+llwzcyk
 github.com/docker/go-connections v0.8.2/go.mod h1:no1qkHdjq7kLMGUXYAduOhYPSJxxvgWBh7ogVvptn3Q=
 github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4=
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
-github.com/domino14/macondo v1.0.6 h1:qvYvJwBJXxDZY0+xSvn2ZwIQ6fafExAEpvkiOMLpdz0=
-github.com/domino14/macondo v1.0.6/go.mod h1:xEd2BGubqvbG18S7Mnnzapm5eWr+TCEnSroSh1q7ga0=
+github.com/domino14/macondo v1.1.1 h1:8VzjkGWf1tkdAEAe0Z9XO+9G9zPu11v58T/wfB707v8=
+github.com/domino14/macondo v1.1.1/go.mod h1:BAzkP25GctFQxh7QE50XaquPFHs8lme3HFag9wWVBZs=
 github.com/domino14/word-golib v0.4.0 h1:nr1+B/yCnmU0iy1q5XYvNBtbJeMrUyeA/SyhNZBf6nQ=
 github.com/domino14/word-golib v0.4.0/go.mod h1:38YHBSjV/RSonvbKmtCuLRXTmr03nJZUwnArYvFZCc4=
 github.com/exaring/otelpgx v0.11.1 h1:pE79fIg/qh/Lpu00kvswFC5dKfqyJJhMJ4Y4N3w5Lj4=

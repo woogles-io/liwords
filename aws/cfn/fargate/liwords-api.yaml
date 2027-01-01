@@ -119,6 +119,9 @@ Resources:
             - { Name: PUZZLE_GENERATION_TASK_DEFINITION, Value: puzzle-generator-fargate }
             - { Name: PUZZLE_GENERATION_SUBNETS, Value: { "Fn::ImportValue": !Sub "${BaseStackName}-Subnets" } }
             - { Name: PUZZLE_GENERATION_SECURITY_GROUPS, Value: { "Fn::ImportValue": !Sub "${BaseStackName}-TaskSecurityGroupId" } }
+            # Lexica that get puzzles from each week's games, e.g.
+            # "CSW24,NWL23,FRA24,RD29" (pkg/puzzles/weekly.go). Off while empty.
+            - { Name: WEEKLY_PUZZLE_LEXICA, Value: "" }
             - { Name: PATREON_CLIENT_ID, Value: VRup-HOI7HQ7bzBqrN2J4S9y1GRWtZcAW1aot8vdjnGQJv1V9hwItPhhIv-X68Wk }
             - { Name: PATREON_REDIRECT_URI, Value: "https://woogles.io/integrations/patreon/callback" }
             - { Name: TWITCH_CLIENT_ID, Value: j4v7y2d101wijl3kjiuckuxa1lecyy }
@@ -200,6 +203,7 @@ Resources:
       Cpu: "1024"
       Memory: "2048"
       ExecutionRoleArn: { "Fn::ImportValue": !Sub "${BaseStackName}-ExecutionRoleArn" }
+      TaskRoleArn: { "Fn::ImportValue": !Sub "${BaseStackName}-PuzzleGenTaskRoleArn" }
       Volumes:
         - Name: datavol
           EFSVolumeConfiguration:
@@ -229,10 +233,17 @@ Resources:
             - { Name: DB_SSL_MODE, Value: disable }
             - { Name: MACONDO_DATA_PATH, Value: /datavol/data }
             - { Name: MACONDO_KWG_PATH_PREFIX, Value: "2024" }
+            - { Name: GAMEHISTORY_UPLOAD_BUCKET, Value: woogles-gamehistories }
+            # Which games to use: the stats database, as the API's read-only user.
+            - { Name: CLICKHOUSE_ADDR, Value: "clickhouse.woogles.io:9000" }
           Secrets:
             - Name: DB_PASSWORD
               ValueFrom: !Sub
                 - arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${Path}/db-password
+                - Path: { "Fn::ImportValue": !Sub "${BaseStackName}-SecretsPath" }
+            - Name: CLICKHOUSE_READER_PASSWORD
+              ValueFrom: !Sub
+                - arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${Path}/clickhouse-reader-password
                 - Path: { "Fn::ImportValue": !Sub "${BaseStackName}-SecretsPath" }
 
   # Imported from the old liwords-db-migration stack (aws/cfn/db-migration-task.yaml,

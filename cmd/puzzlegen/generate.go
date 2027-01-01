@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	commondb "github.com/woogles-io/liwords/pkg/stores/common"
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -19,6 +22,7 @@ import (
 	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	puzzlesstore "github.com/woogles-io/liwords/pkg/stores/puzzles"
 	"github.com/woogles-io/liwords/pkg/stores/user"
+	"github.com/woogles-io/liwords/pkg/utilities"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 )
 
@@ -56,16 +60,35 @@ func main() {
 	}
 
 	gs := tempgs
-	if err != nil {
-		panic(err)
-	}
 
 	ps, err := puzzlesstore.NewDBStore(pool)
 	if err != nil {
 		panic(err)
 	}
 
-	id, err := puzzles.Generate(ctx, cfg, gs, ps, req)
+	// A finished game's turns are only in its S3 copy.
+	if bucket := os.Getenv("GAMEHISTORY_UPLOAD_BUCKET"); bucket != "" {
+		awscfg, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			panic(err)
+		}
+		gs.SetHistoryFetcher(gamestore.NewHistoryArchiver(bucket, s3.NewFromConfig(awscfg, utilities.CustomClientOptions), nil))
+	} else {
+		log.Warn().Msg("GAMEHISTORY_UPLOAD_BUCKET is not set: archived games can't be read")
+	}
+
+	// Without it the job fails, and its log says why.
+	var candidates puzzles.StatsCandidates
+	if cfg.ClickHouseAddr != "" {
+		candidates.DB, err = clickhouse.Open(ctx, clickhouse.Config{Addr: cfg.ClickHouseAddr,
+			Database: cfg.ClickHouseDatabase, User: cfg.ClickHouseReaderUser, Password: cfg.ClickHouseReaderPassword})
+		if err != nil {
+			panic(err)
+		}
+		defer candidates.DB.Close()
+	}
+
+	id, err := puzzles.Generate(ctx, cfg, gs, ps, candidates, req)
 	if err != nil {
 		panic(err)
 	}
