@@ -111,9 +111,9 @@ export const PuzzleGenerator = () => {
       req.gameConsiderationLimit = vals.gameConsiderationLimit;
       req.gameCreationLimit = vals.gameCreationLimit;
       req.avoidBotGames = vals.avoidBotGames;
-      req.daysPerChunk = vals.daysPerChunk;
       req.equityLossTotalLimit = vals.equityLossTotalLimit;
       req.startDate = vals.startDate;
+      req.earliestStartDate = vals.earliestStartDate ?? "";
       const bucketReq = create(PuzzleGenerationRequestSchema, {});
 
       const buckets = new Array<PuzzleBucket>();
@@ -204,7 +204,7 @@ export const PuzzleGenerator = () => {
         </Form.Item>
         <Form.Item
           name="gameConsiderationLimit"
-          label="Game Consideration Limit (total for bots, per chunk for real games)"
+          label="Game Consideration Limit (total)"
           initialValue={6000}
         >
           <InputNumber inputMode="numeric" />
@@ -218,7 +218,15 @@ export const PuzzleGenerator = () => {
 
         <Form.Item
           name="startDate"
-          label="Start date in YYYY-MM-DD format. Puzzles will be created with this date as the latest date."
+          label="Start date in YYYY-MM-DD format. Puzzles come from rated games that ended before this date."
+          rules={[{ required: true, message: "Missing start date" }]}
+        >
+          <Input />
+        </Form.Item>
+
+        <Form.Item
+          name="earliestStartDate"
+          label="Earliest date in YYYY-MM-DD format. Games are picked at random from here to the start date. Empty: a year before it."
         >
           <Input />
         </Form.Item>
@@ -234,17 +242,10 @@ export const PuzzleGenerator = () => {
         <Form.Item
           name="avoidBotGames"
           label="Avoid games where a bot is involved"
-          initialValue="checked"
+          initialValue={true}
+          valuePropName="checked"
         >
           <Switch />
-        </Form.Item>
-
-        <Form.Item
-          name="daysPerChunk"
-          label="How many days to search at a time"
-          initialValue={1}
-        >
-          <InputNumber inputMode="numeric" />
         </Form.Item>
 
         <Form.List name="buckets">

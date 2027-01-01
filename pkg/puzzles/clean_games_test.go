@@ -7,22 +7,19 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/domino14/macondo/gcgio"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/matryer/is"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/gamestats"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
-	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 )
 
 // Games in UUID order: c is clean, p has a phony left on the
 // board, x one challenged off, e can't be loaded, b loads but its moves can't
-// be counted.
+// be counted, u has puzzles already.
 type cleanGames struct {
 	gameplay.GameStore
 	PuzzleStore
@@ -31,13 +28,22 @@ type cleanGames struct {
 	queries int
 }
 
-func (c *cleanGames) GetPotentialPuzzleGames(_ context.Context, _, _ time.Time, _, afterUUID string, limit int,
-	_ string, _ bool) ([]pgtype.Text, error) {
+func (c *cleanGames) PuzzleCandidates(_ context.Context, q CandidateQuery) ([]string, error) {
 	c.queries++
-	var out []pgtype.Text
+	var out []string
 	for i := range c.kinds {
-		if id := fmt.Sprintf("%04d%c", i, c.kinds[i]); id > afterUUID && len(out) < limit {
-			out = append(out, pgtype.Text{String: id, Valid: true})
+		if id := fmt.Sprintf("%04d%c", i, c.kinds[i]); id > q.After && len(out) < q.Limit {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (c *cleanGames) GamesWithPuzzles(_ context.Context, uuids []string) ([]string, error) {
+	var out []string
+	for _, id := range uuids {
+		if strings.HasSuffix(id, "u") {
+			out = append(out, id)
 		}
 	}
 	return out, nil
@@ -85,6 +91,7 @@ func TestEachCleanGame(t *testing.T) {
 		{"runs out", "cpxc", math.MaxInt32, 0, 2, 2, false},
 		{"stops when fulfilled", "ccccc", 100, 2, 2, 1, true},
 		{"none", "", 100, 0, 0, 1, false},
+		{"games with puzzles are passed over and don't count", "ucuucuc", 2, 0, 2, 3, false},
 		{"unreadable games are passed over and don't count", "cebcec", 3, 0, 3, 2, false},
 		{"unreadable games here and there never stop it", strings.Repeat("eeeeeeeeec", 3), 100, 0, 3, 11, false},
 		{"no limit given", "ccc", 0, 0, 0, 0, false},
@@ -93,9 +100,8 @@ func TestEachCleanGame(t *testing.T) {
 			is := is.New(t)
 			c := &cleanGames{t: t, kinds: tc.kinds}
 			used := 0
-			done, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c,
-				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: tc.limit, Lexicon: "CSW19"},
-				"1", time.Time{}, time.Time{}, lex, func(g *entity.Game) (bool, error) {
+			done, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c, c,
+				CandidateQuery{Lexicon: "CSW19"}, int(tc.limit), lex, func(g *entity.Game) (bool, error) {
 					used++
 					return used == tc.stopAt, nil
 				})
@@ -127,9 +133,8 @@ func TestEachCleanGameStopsWhenNothingLoads(t *testing.T) {
 			is := is.New(t)
 			c := &cleanGames{t: t, kinds: tc.kinds}
 			used := 0
-			_, err := eachCleanGame(tc.ctx, DefaultConfig.WGLConfig(), c, c,
-				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: 100, Lexicon: "CSW19"},
-				"1", time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
+			_, err := eachCleanGame(tc.ctx, DefaultConfig.WGLConfig(), c, c, c,
+				CandidateQuery{Lexicon: "CSW19"}, int(100), lex, func(*entity.Game) (bool, error) {
 					used++
 					return false, nil
 				})
@@ -163,9 +168,8 @@ func TestEachCleanGameWhenUseFails(t *testing.T) {
 			is := is.New(t)
 			c := &cleanGames{t: t, kinds: tc.kinds}
 			tried, ended := 0, 0
-			_, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c,
-				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: tc.limit, Lexicon: "CSW19"},
-				"1", time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
+			_, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c, c,
+				CandidateQuery{Lexicon: "CSW19"}, int(tc.limit), lex, func(*entity.Game) (bool, error) {
 					tried++
 					if tc.fails(tried) {
 						if tc.panics {

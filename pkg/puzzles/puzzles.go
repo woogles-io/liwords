@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
@@ -52,7 +51,7 @@ type PuzzleStore interface {
 	GetUserRating(ctx context.Context, userId string, ratingKey entity.VariantKey) (*entity.SingleRating, error)
 	SetPuzzleVote(ctx context.Context, userId string, puzzleUUID string, vote int) error
 	GetJobInfo(ctx context.Context, genId int) (time.Time, time.Time, time.Duration, *bool, *string, int, int, [][]int, error)
-	GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, seed, afterUUID string, limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error)
+	GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error)
 	GetJobLogs(ctx context.Context, limit, offset int) ([]*pb.PuzzleJobLog, error)
 	GetPuzzleTags(ctx context.Context, puzzleUUID string) ([]string, error)
 }

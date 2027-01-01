@@ -22,123 +22,28 @@ func (q *Queries) CreatePuzzleGenerationLog(ctx context.Context, request []byte)
 	return id, err
 }
 
-const getPotentialPuzzleGames = `-- name: GetPotentialPuzzleGames :many
-SELECT games.uuid FROM games
-LEFT JOIN puzzles on puzzles.game_id = games.id
-WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND ($3::text = ''
-        OR md5($4::text || games.uuid) COLLATE "C" > md5($4::text || $3::text))
-    AND games.game_request->>'lexicon' = $5::text
-    AND (
-        games.game_request->'rules'->>'variant_name' = 'classic'
-        OR games.game_request->'rules'->>'variant_name' IS NULL
-        OR games.game_request->'rules'->>'variant_name' = ''
-    )
-    -- 0: none, 5: aborted, 7: canceled
-    AND game_end_reason not in (0, 5, 7)
-    AND type = 0
+const gamesWithPuzzles = `-- name: GamesWithPuzzles :many
 
-    ORDER BY md5($4::text || games.uuid) COLLATE "C"
-    LIMIT $6
+SELECT DISTINCT games.uuid::text FROM games
+JOIN puzzles ON puzzles.game_id = games.id
+WHERE games.uuid = ANY($1::text[])
 `
-
-type GetPotentialPuzzleGamesParams struct {
-	CreatedFrom pgtype.Timestamptz
-	CreatedTo   pgtype.Timestamptz
-	AfterUuid   string
-	Seed        string
-	Lexicon     string
-	MaxGames    int32
-}
-
-// Finished classic games with no puzzles yet, a page at a time: @after_uuid is
-// the last uuid of the page before, or empty. They come shuffled, each @seed its
-// own way, so a job that stops early has sampled the whole date range, and the
-// next job doesn't start with the games this one passed over. Every page reads
-// and sorts the whole range: ask for big ones. Games with phonies are among
-// them; the generator leaves those out (pkg/puzzles).
-func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialPuzzleGamesParams) ([]pgtype.Text, error) {
-	rows, err := q.db.Query(ctx, getPotentialPuzzleGames,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.AfterUuid,
-		arg.Seed,
-		arg.Lexicon,
-		arg.MaxGames,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.Text
-	for rows.Next() {
-		var uuid pgtype.Text
-		if err := rows.Scan(&uuid); err != nil {
-			return nil, err
-		}
-		items = append(items, uuid)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const getPotentialPuzzleGamesAvoidBots = `-- name: GetPotentialPuzzleGamesAvoidBots :many
-
-SELECT games.uuid FROM games
-LEFT JOIN puzzles on puzzles.game_id = games.id
-WHERE puzzles.id IS NULL
-    AND games.created_at BETWEEN $1 AND $2
-    AND ($3::text = ''
-        OR md5($4::text || games.uuid) COLLATE "C" > md5($4::text || $3::text))
-    AND games.game_request->>'lexicon' = $5::text
-    AND (
-        games.game_request->'rules'->>'variant_name' = 'classic'
-        OR games.game_request->'rules'->>'variant_name' IS NULL
-        OR games.game_request->'rules'->>'variant_name' = ''
-    )
-    -- 0: none, 5: aborted, 7: canceled
-    AND game_end_reason not in (0, 5, 7)
-    AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (games.player0_id, games.player1_id) AND u.internal_bot)
-    AND type = 0
-
-    ORDER BY md5($4::text || games.uuid) COLLATE "C"
-    LIMIT $6
-`
-
-type GetPotentialPuzzleGamesAvoidBotsParams struct {
-	CreatedFrom pgtype.Timestamptz
-	CreatedTo   pgtype.Timestamptz
-	AfterUuid   string
-	Seed        string
-	Lexicon     string
-	MaxGames    int32
-}
 
 // puzzle generation
-// As GetPotentialPuzzleGames, without the games against bots.
-func (q *Queries) GetPotentialPuzzleGamesAvoidBots(ctx context.Context, arg GetPotentialPuzzleGamesAvoidBotsParams) ([]pgtype.Text, error) {
-	rows, err := q.db.Query(ctx, getPotentialPuzzleGamesAvoidBots,
-		arg.CreatedFrom,
-		arg.CreatedTo,
-		arg.AfterUuid,
-		arg.Seed,
-		arg.Lexicon,
-		arg.MaxGames,
-	)
+// Which of these games have puzzles already.
+func (q *Queries) GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, gamesWithPuzzles, uuids)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.Text
+	var items []string
 	for rows.Next() {
-		var uuid pgtype.Text
-		if err := rows.Scan(&uuid); err != nil {
+		var games_uuid string
+		if err := rows.Scan(&games_uuid); err != nil {
 			return nil, err
 		}
-		items = append(items, uuid)
+		items = append(items, games_uuid)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

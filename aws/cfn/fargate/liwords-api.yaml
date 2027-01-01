@@ -234,10 +234,16 @@ Resources:
             - { Name: MACONDO_DATA_PATH, Value: /datavol/data }
             - { Name: MACONDO_KWG_PATH_PREFIX, Value: "2024" }
             - { Name: GAMEHISTORY_UPLOAD_BUCKET, Value: woogles-gamehistories }
+            # Which games to use: the stats database, as the API's read-only user.
+            - { Name: CLICKHOUSE_ADDR, Value: "clickhouse.woogles.io:9000" }
           Secrets:
             - Name: DB_PASSWORD
               ValueFrom: !Sub
                 - arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${Path}/db-password
+                - Path: { "Fn::ImportValue": !Sub "${BaseStackName}-SecretsPath" }
+            - Name: CLICKHOUSE_READER_PASSWORD
+              ValueFrom: !Sub
+                - arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter${Path}/clickhouse-reader-password
                 - Path: { "Fn::ImportValue": !Sub "${BaseStackName}-SecretsPath" }
 
   # Imported from the old liwords-db-migration stack (aws/cfn/db-migration-task.yaml,

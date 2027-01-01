@@ -820,23 +820,9 @@ func (s *DBStore) GetJobInfo(ctx context.Context, genId int) (time.Time, time.Ti
 	return createdAtTime.Time, completedAtTime.Time, completedAtTime.Time.Sub(createdAtTime.Time), fulfilledOption, errorStatusOption, numTotalPuzzles, numTotalGames, breakdowns, nil
 }
 
-// GetPotentialPuzzleGames is the UUIDs of up to limit finished classic games in
-// lexicon, created between from and to, that have no puzzles yet: in the random
-// order that seed gives, after afterUUID ("" for the first page).
-func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, seed, afterUUID string,
-	limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error) {
-	params := models.GetPotentialPuzzleGamesParams{
-		CreatedFrom: pgtype.Timestamptz{Valid: true, Time: from},
-		CreatedTo:   pgtype.Timestamptz{Valid: true, Time: to},
-		Seed:        seed,
-		AfterUuid:   afterUUID,
-		Lexicon:     lexicon,
-		MaxGames:    int32(limit),
-	}
-	if avoidBots {
-		return s.queries.GetPotentialPuzzleGamesAvoidBots(ctx, models.GetPotentialPuzzleGamesAvoidBotsParams(params))
-	}
-	return s.queries.GetPotentialPuzzleGames(ctx, params)
+// GamesWithPuzzles is which of the games have puzzles already.
+func (s *DBStore) GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error) {
+	return s.queries.GamesWithPuzzles(ctx, uuids)
 }
 
 // GetPuzzleTags is the titles of a puzzle's tags.

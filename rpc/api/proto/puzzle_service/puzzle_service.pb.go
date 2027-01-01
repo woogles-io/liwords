@@ -977,15 +977,18 @@ type PuzzleGenerationJobRequest struct {
 	GameConsiderationLimit int32                            `protobuf:"varint,5,opt,name=game_consideration_limit,json=gameConsiderationLimit,proto3" json:"game_consideration_limit,omitempty"`
 	GameCreationLimit      int32                            `protobuf:"varint,6,opt,name=game_creation_limit,json=gameCreationLimit,proto3" json:"game_creation_limit,omitempty"`
 	Request                *macondo.PuzzleGenerationRequest `protobuf:"bytes,7,opt,name=request,proto3" json:"request,omitempty"`
-	// start_date is just a YYYY-MM-DD date at which we should
-	// start looking for games (in non bot_v_bot), and go backwards
-	// from there.
+	// start_date is a YYYY-MM-DD date: puzzles come from games (in non
+	// bot_v_bot) that ended before it, picked at random back to
+	// earliest_start_date.
 	StartDate            string `protobuf:"bytes,8,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
 	EquityLossTotalLimit uint32 `protobuf:"varint,9,opt,name=equity_loss_total_limit,json=equityLossTotalLimit,proto3" json:"equity_loss_total_limit,omitempty"`
 	AvoidBotGames        bool   `protobuf:"varint,10,opt,name=avoid_bot_games,json=avoidBotGames,proto3" json:"avoid_bot_games,omitempty"`
-	DaysPerChunk         uint32 `protobuf:"varint,11,opt,name=days_per_chunk,json=daysPerChunk,proto3" json:"days_per_chunk,omitempty"`
-	// earliest_start_date is a YYYY-MM-DD date that caps how far back the
-	// generator will walk. If empty, defaults to 2021-01-01.
+	// Unused: games are picked from the whole date range at once.
+	//
+	// Deprecated: Marked as deprecated in proto/puzzle_service/puzzle_service.proto.
+	DaysPerChunk uint32 `protobuf:"varint,11,opt,name=days_per_chunk,json=daysPerChunk,proto3" json:"days_per_chunk,omitempty"`
+	// earliest_start_date is the YYYY-MM-DD date from which games are picked.
+	// If empty, a year before start_date.
 	EarliestStartDate string `protobuf:"bytes,12,opt,name=earliest_start_date,json=earliestStartDate,proto3" json:"earliest_start_date,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -1092,6 +1095,7 @@ func (x *PuzzleGenerationJobRequest) GetAvoidBotGames() bool {
 	return false
 }
 
+// Deprecated: Marked as deprecated in proto/puzzle_service/puzzle_service.proto.
 func (x *PuzzleGenerationJobRequest) GetDaysPerChunk() uint32 {
 	if x != nil {
 		return x.DaysPerChunk
@@ -1441,7 +1445,7 @@ const file_proto_puzzle_service_puzzle_service_proto_rawDesc = "" +
 	"\x11PuzzleVoteRequest\x12\x1b\n" +
 	"\tpuzzle_id\x18\x01 \x01(\tR\bpuzzleId\x12\x12\n" +
 	"\x04vote\x18\x02 \x01(\x05R\x04vote\"\x14\n" +
-	"\x12PuzzleVoteResponse\"\xa2\x04\n" +
+	"\x12PuzzleVoteResponse\"\xa6\x04\n" +
 	"\x1aPuzzleGenerationJobRequest\x12\x1c\n" +
 	"\n" +
 	"bot_vs_bot\x18\x01 \x01(\bR\bbotVsBot\x12\x18\n" +
@@ -1456,8 +1460,8 @@ const file_proto_puzzle_service_puzzle_service_proto_rawDesc = "" +
 	"start_date\x18\b \x01(\tR\tstartDate\x125\n" +
 	"\x17equity_loss_total_limit\x18\t \x01(\rR\x14equityLossTotalLimit\x12&\n" +
 	"\x0favoid_bot_games\x18\n" +
-	" \x01(\bR\ravoidBotGames\x12$\n" +
-	"\x0edays_per_chunk\x18\v \x01(\rR\fdaysPerChunk\x12.\n" +
+	" \x01(\bR\ravoidBotGames\x12(\n" +
+	"\x0edays_per_chunk\x18\v \x01(\rB\x02\x18\x01R\fdaysPerChunk\x12.\n" +
 	"\x13earliest_start_date\x18\f \x01(\tR\x11earliestStartDate\":\n" +
 	"\x1eAPIPuzzleGenerationJobResponse\x12\x18\n" +
 	"\astarted\x18\x01 \x01(\bR\astarted\"\x84\x01\n" +

@@ -11,6 +11,7 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	commondb "github.com/woogles-io/liwords/pkg/stores/common"
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -76,7 +77,18 @@ func main() {
 		log.Warn().Msg("GAMEHISTORY_UPLOAD_BUCKET is not set: archived games can't be read")
 	}
 
-	id, err := puzzles.Generate(ctx, cfg, gs, ps, req)
+	// Without it the job fails, and its log says why.
+	var candidates puzzles.StatsCandidates
+	if cfg.ClickHouseAddr != "" {
+		candidates.DB, err = clickhouse.Open(ctx, clickhouse.Config{Addr: cfg.ClickHouseAddr,
+			Database: cfg.ClickHouseDatabase, User: cfg.ClickHouseReaderUser, Password: cfg.ClickHouseReaderPassword})
+		if err != nil {
+			panic(err)
+		}
+		defer candidates.DB.Close()
+	}
+
+	id, err := puzzles.Generate(ctx, cfg, gs, ps, candidates, req)
 	if err != nil {
 		panic(err)
 	}

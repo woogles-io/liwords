@@ -64,7 +64,7 @@ func TestPuzzleGeneration(t *testing.T) {
 		bucket(1, macondopb.PuzzleTag_CEL_ONLY),
 		bucket(1, macondopb.PuzzleTag_POWER_TILE),
 	}
-	genId, err := Generate(ctx, cfg, gs, ps, pgrjReq)
+	genId, err := Generate(ctx, cfg, gs, ps, nil, pgrjReq)
 	is.NoErr(err)
 	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, _, breakdowns, err := GetJobInfo(ctx, ps, genId)
 	is.NoErr(err)
@@ -84,7 +84,7 @@ func TestPuzzleGeneration(t *testing.T) {
 		bucket(1000, macondopb.PuzzleTag_EQUITY),
 		bucket(1000, macondopb.PuzzleTag_BINGO),
 	}
-	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
+	genId, err = Generate(ctx, cfg, gs, ps, nil, pgrjReq)
 	is.NoErr(err)
 	_, _, _, fulfilledOption, errorStatusOption, _, totalGames, _, err := GetJobInfo(ctx, ps, genId)
 	is.NoErr(err)
@@ -95,7 +95,7 @@ func TestPuzzleGeneration(t *testing.T) {
 	// An error is recorded on the job.
 	pgrjReq = proto.Clone(DefaultPuzzleGenerationJobRequest).(*pb.PuzzleGenerationJobRequest)
 	pgrjReq.Request = nil
-	genId, err = Generate(ctx, cfg, gs, ps, pgrjReq)
+	genId, err = Generate(ctx, cfg, gs, ps, nil, pgrjReq)
 	is.NoErr(err)
 	_, _, _, fulfilledOption, errorStatusOption, totalPuzzles, totalGames, _, err = GetJobInfo(ctx, ps, genId)
 	is.NoErr(err)

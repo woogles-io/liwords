@@ -51,12 +51,14 @@ func init() {
 	}
 }
 
-func Generate(ctx context.Context, cfg *config.Config, gs gameplay.GameStore, ps PuzzleStore, req *pb.PuzzleGenerationJobRequest) (int, error) {
+// Generate runs a job: cs finds the games, gs loads them, and the puzzles go in
+// ps. What became of it is in the log whose ID it returns.
+func Generate(ctx context.Context, cfg *config.Config, gs gameplay.GameStore, ps PuzzleStore, cs Candidates, req *pb.PuzzleGenerationJobRequest) (int, error) {
 	genId, err := ps.CreateGenerationLog(ctx, req)
 	if err != nil {
 		return -1, err
 	}
-	fulfilled, err := processJob(ctx, cfg, req, genId, gs, ps)
+	fulfilled, err := processJob(ctx, cfg, req, genId, gs, ps, cs)
 	return genId, ps.UpdateGenerationLogStatus(ctx, genId, fulfilled, err)
 }
 
@@ -108,101 +110,112 @@ func GetJobInfoString(ctx context.Context, ps *puzzlesstore.DBStore, genId int) 
 	return report.String(), nil
 }
 
-func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore, genId int, list macondopuzzles.MoveLister) (bool, error) {
-	numProcessedGames := 0
-	if req.DaysPerChunk < 1 {
-		return false, errors.New("must have more than 1 day per chunk")
-	}
-	startTime, err := time.Parse("2006-01-02", req.StartDate)
+func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore,
+	cs Candidates, genId int, list macondopuzzles.MoveLister) (bool, error) {
+	from, to, err := jobDates(req)
 	if err != nil {
 		return false, err
 	}
-
-	earliest := req.EarliestStartDate
-	if earliest == "" {
-		earliest = "2021-01-01"
-	}
-	minimumStartTime, err := time.Parse("2006-01-02", earliest)
-	if err != nil {
-		return false, err
-	}
-
 	lex := gamestats.LoadLexicon(cfg.WGLConfig(), req.Lexicon, "classic")
 	if lex == nil {
 		return false, fmt.Errorf("no word list for %s", req.Lexicon)
 	}
-
-	for startTime.After(minimumStartTime) {
-		createdBeginning := startTime.Add(-time.Hour * 24 * time.Duration(req.DaysPerChunk))
-		createdEnd := startTime
-		log.Info().Time("start", createdBeginning).Time("end", createdEnd).Msg("searching...")
-		fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, req, strconv.Itoa(genId), createdBeginning, createdEnd, lex,
-			func(entGame *entity.Game) (bool, error) {
-				mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
-				if err != nil {
-					return false, err
-				}
-				_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
-				if err != nil {
-					return false, err
-				}
-				numProcessedGames += 1
-				if numProcessedGames%1000 == 0 {
-					log.Info().Msgf("processed %d games...", numProcessedGames)
-				}
-				return fulfilled, nil
-			})
-		if err != nil || fulfilled {
-			return fulfilled, err
-		}
-		startTime = createdBeginning
+	log.Info().Time("from", from).Time("to", to).Msg("searching...")
+	numProcessedGames := 0
+	fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, cs,
+		CandidateQuery{Lexicon: req.Lexicon, From: from, To: to, AvoidBots: req.AvoidBotGames, Seed: strconv.Itoa(genId)},
+		int(req.GameConsiderationLimit), lex,
+		func(entGame *entity.Game) (bool, error) {
+			mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
+			if err != nil {
+				return false, err
+			}
+			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
+			if err != nil {
+				return false, err
+			}
+			numProcessedGames += 1
+			if numProcessedGames%1000 == 0 {
+				log.Info().Msgf("processed %d games...", numProcessedGames)
+			}
+			return fulfilled, nil
+		})
+	if err != nil || fulfilled {
+		return fulfilled, err
 	}
 	return false, errors.New("ran out of games")
+}
 
+// jobDates is when a job's games ended: from its earliest_start_date (a year
+// before its start_date, if not given) up to its start_date, which is left out.
+func jobDates(req *pb.PuzzleGenerationJobRequest) (from, to time.Time, err error) {
+	if to, err = time.Parse(time.DateOnly, req.StartDate); err != nil {
+		return from, to, fmt.Errorf("start_date: %w", err)
+	}
+	if req.EarliestStartDate == "" {
+		return to.AddDate(-1, 0, 0), to, nil
+	}
+	if from, err = time.Parse(time.DateOnly, req.EarliestStartDate); err != nil {
+		return from, to, fmt.Errorf("earliest_start_date: %w", err)
+	}
+	if !from.Before(to) {
+		return from, to, fmt.Errorf("earliest_start_date %s is not before start_date %s", req.EarliestStartDate, req.StartDate)
+	}
+	return from, to, nil
 }
 
 // maxPuzzleGamePage bounds how many games one query looks for. A variable for
 // tests.
-var maxPuzzleGamePage = 20000
+var maxPuzzleGamePage = 2000
 
 // maxBadInARow is how many games in a row may fail to load, or to have puzzles
 // made from them, before the job stops: then it is not about one bad game, but
 // the database, S3 or the engine.
 const maxBadInARow = 10
 
-// eachCleanGame calls use with the finished games created between from and to
-// that can have puzzles made from them, in the random order seed gives, until it returns
-// true (and so does eachCleanGame). Only games with no phonies are used,
-// and only those count toward req.GameConsiderationLimit. A game that can't be
-// read is logged and left out.
-func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
-	req *pb.PuzzleGenerationJobRequest, seed string, from, to time.Time, lex gamestats.Lexicon,
-	use func(*entity.Game) (bool, error)) (bool, error) {
-	clean, phony, unreadable, failed := 0, 0, 0, 0
+// eachCleanGame calls use with q's games that have no puzzles yet, in q's
+// random order, until it returns true (and so does eachCleanGame) or has been
+// called with limit of them. Only games with no phonies are used, and only
+// those count. A game that can't be read, or that use fails on, is logged and
+// left out.
+func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore, cs Candidates,
+	q CandidateQuery, limit int, lex gamestats.Lexicon, use func(*entity.Game) (bool, error)) (bool, error) {
+	clean, used, phony, unreadable, failed := 0, 0, 0, 0, 0
 	// Counted apart: a game passed over for its phonies says that games load,
 	// and nothing about whether the engine still works.
 	unreadableInARow, failedInARow := 0, 0
 	defer func() {
-		log.Info().Int("ct", clean).Int("withPhonies", phony).Int("unreadable", unreadable).Int("failed", failed).Msg("potential-games")
+		log.Info().Int("ct", clean).Int("withPuzzles", used).Int("withPhonies", phony).Int("unreadable", unreadable).
+			Int("failed", failed).Msg("potential-games")
 	}()
 
-	limit := int(req.GameConsiderationLimit)
-	afterUUID := ""
+	q.Limit = min(limit, maxPuzzleGamePage)
 	for clean < limit {
-		page := min(limit, maxPuzzleGamePage)
-		games, err := ps.GetPotentialPuzzleGames(ctx, from, to, seed, afterUUID, page, req.Lexicon, req.AvoidBotGames)
+		games, err := cs.PuzzleCandidates(ctx, q)
 		if err != nil {
 			return false, err
 		}
-		for _, id := range games {
+		have, err := ps.GamesWithPuzzles(ctx, games)
+		if err != nil {
+			return false, err
+		}
+		hasPuzzles := make(map[string]bool, len(have))
+		for _, uuid := range have {
+			hasPuzzles[uuid] = true
+		}
+		for _, uuid := range games {
 			if clean == limit {
 				break
 			}
-			uuid := id.String
-			afterUUID = uuid
+			q.After = uuid
+			if hasPuzzles[uuid] {
+				used++
+				continue
+			}
 			g, err := gs.Get(ctx, uuid)
 			ok := false
 			if err == nil {
+				// Candidates should have none; this makes sure.
 				ok, err = noPhonies(g, wgl, lex)
 			}
 			if err != nil {
@@ -235,7 +248,7 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 				return true, nil
 			}
 		}
-		if len(games) < page {
+		if len(games) < q.Limit {
 			break // no more
 		}
 	}
@@ -263,7 +276,7 @@ func noPhonies(g *entity.Game, wgl *wglconfig.Config, lex gamestats.Lexicon) (bo
 }
 
 func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest,
-	genId int, gs gameplay.GameStore, ps PuzzleStore) (bool, error) {
+	genId int, gs gameplay.GameStore, ps PuzzleStore, cs Candidates) (bool, error) {
 
 	if req == nil {
 		return false, errors.New("request is nil")
@@ -278,7 +291,7 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	}
 	defer e.Close()
 	if !req.BotVsBot {
-		return processWithRealGames(ctx, cfg, req, ps, gs, genId, e.ListMoves)
+		return processWithRealGames(ctx, cfg, req, ps, gs, cs, genId, e.ListMoves)
 	}
 	// Bot-vs-bot generation is off: its games have no players or turn rows,
 	// and were stored only as their history bytea, which is no longer
