@@ -170,6 +170,8 @@ Done: the live-game columns (`timers`, `player_on_turn`, `ready_flag`, `started`
 
 Done: `games.stats` and `profiles.stats` were the last large columns (#2512, migration 202612240005). Checked first: ClickHouse has at least as many games as `profiles.stats` counted, in every rating.
 
+Done: two more barely used indexes (2.6 GB; migrations 202612310002 and 0003). `idx_game_players_opponents` served only the BestBot game count, which now walks the user's own `(player_id, updated_at)` rows (0.8 ms for the heaviest user's month); `updated_at` is never before `created_at`, checked on all 27.6M rows. `idx_game_creation_date` served only `ListAllIDs`, which nothing called. Next candidates, less certain: `game_players` `(created_at)` (1.0 GB, about 140 scans a day) and `(updated_at)` (0.95 GB, about 46), which no query in the code needs; the scans are probably ad-hoc queries or odd plans. Drop them one at a time and watch for slow queries; `pg_stat_statements`, if enabled at the next restart, would show which queries use them.
+
 **DeprecateGameDocument.** The referee is ported and serves every live game. Two leaves can start now:
 
 4. **MoveGameHistoryProto** — copy `GameHistory`/`GameEvent`/`PlayerInfo`/enums into `api/proto/ipc/game_history.proto`.

@@ -11,7 +11,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/glicko"
-	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/utilities"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
@@ -24,6 +23,16 @@ import (
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/rs/zerolog/log"
 )
+
+// categoryTagAllowlist is the single source of truth for tags that are safe
+// to send before a user has a finalized attempt. Everything else is a
+// descriptive tag that reveals solution properties (e.g. BINGO, BLANK_BINGO)
+// and must be withheld until the attempt is finalized.
+var categoryTagAllowlist = map[string]bool{
+	"EQUITY": true,
+	// Add as new puzzle category types are introduced:
+	// "ENDGAME": true, "PREENDGAME": true, "WINPCT": true,
+}
 
 type PuzzleStore interface {
 	CreateGenerationLog(ctx context.Context, req *pb.PuzzleGenerationJobRequest) (int, error)
@@ -42,8 +51,9 @@ type PuzzleStore interface {
 	GetUserRating(ctx context.Context, userId string, ratingKey entity.VariantKey) (*entity.SingleRating, error)
 	SetPuzzleVote(ctx context.Context, userId string, puzzleUUID string, vote int) error
 	GetJobInfo(ctx context.Context, genId int) (time.Time, time.Time, time.Duration, *bool, *string, int, int, [][]int, error)
-	GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, beforeID int32, limit int, lexicon string, avoidBots bool) ([]models.GetPotentialPuzzleGamesRow, error)
+	GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error)
 	GetJobLogs(ctx context.Context, limit, offset int) ([]*pb.PuzzleJobLog, error)
+	GetPuzzleTags(ctx context.Context, puzzleUUID string) ([]string, error)
 }
 
 func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, reqId int, gs gameplay.GameStore, ps PuzzleStore,
@@ -112,6 +122,10 @@ func GetNextPuzzleId(ctx context.Context, ps PuzzleStore, userId string, lexicon
 
 func GetNextClosestRatingPuzzleId(ctx context.Context, ps PuzzleStore, userId string, lexicon string) (string, pb.PuzzleQueryResult, error) {
 	return ps.GetNextClosestRatingPuzzleId(ctx, userId, lexicon, entity.LexiconToPuzzleVariantKey(lexicon))
+}
+
+func GetPuzzleTags(ctx context.Context, ps PuzzleStore, puzzleUUID string) ([]string, error) {
+	return ps.GetPuzzleTags(ctx, puzzleUUID)
 }
 
 func GetPuzzle(ctx context.Context, ps PuzzleStore, userId string, puzzleUUID string) (*macondopb.GameHistory, string, int32, *bool, time.Time, time.Time, *entity.SingleRating, *entity.SingleRating, error) {

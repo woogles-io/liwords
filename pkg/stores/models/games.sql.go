@@ -389,6 +389,7 @@ func (q *Queries) GetGameWithTurns(ctx context.Context, arg GetGameWithTurnsPara
 }
 
 const getHistory = `-- name: GetHistory :one
+
 SELECT history_s3_key, game_end_reason, last_known_racks,
        game_request, uuid
 FROM games
@@ -403,6 +404,18 @@ type GetHistoryRow struct {
 	Uuid           pgtype.Text
 }
 
+// Bot-vs-bot puzzle games (CreateRaw), off until they are archived to S3:
+// they would be stored only in games.history, which is no longer written.
+// (was) name: CreateRawGame :exec
+// INSERT INTO games (
+//
+//	uuid, history, game_end_reason, type, game_request
+//
+// ) VALUES (
+//
+//	@uuid, @history, @game_end_reason, @type, @game_request
+//
+// );
 func (q *Queries) GetHistory(ctx context.Context, uuid pgtype.Text) (GetHistoryRow, error) {
 	row := q.db.QueryRow(ctx, getHistory, uuid)
 	var i GetHistoryRow
@@ -1179,44 +1192,6 @@ func (q *Queries) InsertGamePlayers(ctx context.Context, arg InsertGamePlayersPa
 		arg.Player1Won,
 	)
 	return err
-}
-
-const listAllIDs = `-- name: ListAllIDs :many
-
-SELECT uuid FROM games
-ORDER BY created_at ASC
-`
-
-// Bot-vs-bot puzzle games (CreateRaw), off until they are archived to S3:
-// they would be stored only in games.history, which is no longer written.
-// (was) name: CreateRawGame :exec
-// INSERT INTO games (
-//
-//	uuid, history, game_end_reason, type, game_request
-//
-// ) VALUES (
-//
-//	@uuid, @history, @game_end_reason, @type, @game_request
-//
-// );
-func (q *Queries) ListAllIDs(ctx context.Context) ([]pgtype.Text, error) {
-	rows, err := q.db.Query(ctx, listAllIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.Text
-	for rows.Next() {
-		var uuid pgtype.Text
-		if err := rows.Scan(&uuid); err != nil {
-			return nil, err
-		}
-		items = append(items, uuid)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const listPendingArchival = `-- name: ListPendingArchival :many

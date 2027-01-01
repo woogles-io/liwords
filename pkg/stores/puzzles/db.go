@@ -268,7 +268,7 @@ func (s *DBStore) CreatePuzzle(ctx context.Context, gameUUID string, turnNumber 
 
 func (s *DBStore) GetStartPuzzleId(ctx context.Context, userUUID string, lexicon string, ratingKey entity.VariantKey) (string, puzzle_service.PuzzleQueryResult, error) {
 	var pqr puzzle_service.PuzzleQueryResult
-	tx, err := s.dbPool.BeginTx(ctx, common.RepeatableReadTxOptions)
+	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return "", pqr, err
 	}
@@ -368,7 +368,7 @@ func (s *DBStore) GetNextPuzzleId(ctx context.Context, userUUID string, lexicon 
 
 func (s *DBStore) GetNextClosestRatingPuzzleId(ctx context.Context, userId string, lexicon string, ratingKey entity.VariantKey) (string, puzzle_service.PuzzleQueryResult, error) {
 	var pqr puzzle_service.PuzzleQueryResult
-	tx, err := s.dbPool.BeginTx(ctx, common.RepeatableReadTxOptions)
+	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return "", pqr, err
 	}
@@ -820,30 +820,14 @@ func (s *DBStore) GetJobInfo(ctx context.Context, genId int) (time.Time, time.Ti
 	return createdAtTime.Time, completedAtTime.Time, completedAtTime.Time.Sub(createdAtTime.Time), fulfilledOption, errorStatusOption, numTotalPuzzles, numTotalGames, breakdowns, nil
 }
 
-// GetPotentialPuzzleGames is up to limit finished classic games in lexicon,
-// created between from and to, that have no puzzles yet: newest first, with
-// IDs below beforeID.
-func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, beforeID int32,
-	limit int, lexicon string, avoidBots bool) ([]models.GetPotentialPuzzleGamesRow, error) {
-	params := models.GetPotentialPuzzleGamesParams{
-		CreatedFrom: pgtype.Timestamptz{Valid: true, Time: from},
-		CreatedTo:   pgtype.Timestamptz{Valid: true, Time: to},
-		BeforeID:    beforeID,
-		Lexicon:     lexicon,
-		MaxGames:    int32(limit),
-	}
-	if !avoidBots {
-		return s.queries.GetPotentialPuzzleGames(ctx, params)
-	}
-	rows, err := s.queries.GetPotentialPuzzleGamesAvoidBots(ctx, models.GetPotentialPuzzleGamesAvoidBotsParams(params))
-	if err != nil {
-		return nil, err
-	}
-	games := make([]models.GetPotentialPuzzleGamesRow, len(rows))
-	for i, r := range rows {
-		games[i] = models.GetPotentialPuzzleGamesRow(r)
-	}
-	return games, nil
+// GamesWithPuzzles is which of the games have puzzles already.
+func (s *DBStore) GamesWithPuzzles(ctx context.Context, uuids []string) ([]string, error) {
+	return s.queries.GamesWithPuzzles(ctx, uuids)
+}
+
+// GetPuzzleTags is the titles of a puzzle's tags.
+func (s *DBStore) GetPuzzleTags(ctx context.Context, puzzleUUID string) ([]string, error) {
+	return s.queries.GetPuzzleTagsByUUID(ctx, puzzleUUID)
 }
 
 func getUserRating(ctx context.Context, tx pgx.Tx, userID string, ratingKey entity.VariantKey) (*entity.SingleRating, error) {

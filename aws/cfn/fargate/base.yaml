@@ -192,13 +192,36 @@ Resources:
                 Condition:
                   ArnEquals:
                     ecs:cluster: !Sub arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:cluster/${ClusterName}
-              # The puzzle generation task runs with only an execution role.
               - Effect: Allow
                 Action: iam:PassRole
-                Resource: !GetAtt ExecutionRole.Arn
+                Resource: [!GetAtt ExecutionRole.Arn, !GetAtt PuzzleGenTaskRole.Arn]
                 Condition:
                   StringEquals:
                     iam:PassedToService: ecs-tasks.amazonaws.com
+
+  # The puzzle generation task reads finished games from their S3 copies.
+  PuzzleGenTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: liwordsPuzzleGenTaskRole
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: S3
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: arn:aws:s3:::woogles-gamehistories/*
+              # Without ListBucket a missing key reads as 403, not 404.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: arn:aws:s3:::woogles-gamehistories
 
   # The socket server calls no AWS APIs; the role is only for ECS Exec.
   SocketTaskRole:
@@ -323,6 +346,7 @@ Resources:
                   - !GetAtt ApiTaskRole.Arn
                   - !GetAtt SocketTaskRole.Arn
                   - !GetAtt BotTaskRole.Arn
+                  - !GetAtt PuzzleGenTaskRole.Arn
                 Condition:
                   StringEquals:
                     iam:PassedToService: ecs-tasks.amazonaws.com
@@ -487,6 +511,9 @@ Outputs:
   ApiTaskRoleArn:
     Value: !GetAtt ApiTaskRole.Arn
     Export: { Name: !Sub "${AWS::StackName}-ApiTaskRoleArn" }
+  PuzzleGenTaskRoleArn:
+    Value: !GetAtt PuzzleGenTaskRole.Arn
+    Export: { Name: !Sub "${AWS::StackName}-PuzzleGenTaskRoleArn" }
   SocketTaskRoleArn:
     Value: !GetAtt SocketTaskRole.Arn
     Export: { Name: !Sub "${AWS::StackName}-SocketTaskRoleArn" }

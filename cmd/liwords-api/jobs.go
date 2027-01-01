@@ -20,6 +20,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/maintenance"
 	"github.com/woogles-io/liwords/pkg/notify"
 	"github.com/woogles-io/liwords/pkg/outbox"
+	"github.com/woogles-io/liwords/pkg/puzzles"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -49,6 +50,10 @@ type jobDeps struct {
 	// finished takes finished games through archiving, their stats and
 	// freeing their turn rows, and moves new ratings to the stats database.
 	finished *finishedgames.Job
+	// weeklyPuzzleLexica get puzzles from each week's games, made by
+	// puzzleGenTask.
+	weeklyPuzzleLexica []string
+	puzzleGenTask      puzzles.ECSTask
 }
 
 // vdoPollOffset is how long after each interval boundary the VDO poll runs.
@@ -104,6 +109,12 @@ func registerJobs(r *jobs.Runner, d jobDeps) error {
 	schedule("irl_events_sync", "23 7 * * *", d.irlEvents.SyncRecent)
 	schedule("unverified_users_cleanup", daily, d.maintenance.UnverifiedUsersCleanup)
 	schedule("league_unstarted_reminders", daily, d.maintenance.LeagueUnstartedReminders)
+
+	// Mondays. This only starts the tasks; each logs how it went in
+	// puzzle_generation_logs.
+	if len(d.weeklyPuzzleLexica) > 0 {
+		schedule("weekly_puzzles", "0 9 * * 1", puzzles.WeeklyJob(d.weeklyPuzzleLexica, d.puzzleGenTask))
+	}
 
 	// COP rounds left unpaired by a tournament change (pkg/tournament,
 	// DeferCOPPairing). Enqueued with the change, so the runner is woken

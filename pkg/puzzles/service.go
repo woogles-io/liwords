@@ -84,12 +84,32 @@ func (ps *PuzzleService) GetPuzzle(ctx context.Context, req *connect.Request[pb.
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 
+	allTags, err := GetPuzzleTags(ctx, ps.puzzleStore, req.Msg.PuzzleId)
+	if err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	var categoryTags, descriptiveTags []string
+	for _, t := range allTags {
+		if categoryTagAllowlist[t] {
+			categoryTags = append(categoryTags, t)
+		} else {
+			descriptiveTags = append(descriptiveTags, t)
+		}
+	}
+	// Descriptive tags reveal solution properties (e.g. BINGO, BLANK_BINGO).
+	// Only expose them once the user has a finalized attempt in the DB.
+	// We gate on the server-derived status, not the client flag, so dev-tools
+	// cannot bypass this by setting include_solution=true on a fresh visit.
+	if status == nil {
+		descriptiveTags = nil
+	}
+
 	var correctAnswer *macondo.GameEvent
 	var gameId string
 	var turnNumber int32
 	var afterText string
 
-	if status != nil {
+	if status != nil && req.Msg.IncludeSolution {
 		correctAnswer, gameId, turnNumber, afterText, _, _, err = GetAnswer(ctx, ps.puzzleStore, req.Msg.PuzzleId)
 		if err != nil {
 			return nil, apiserver.InvalidArg(err.Error())
@@ -107,8 +127,10 @@ func (ps *PuzzleService) GetPuzzle(ctx context.Context, req *connect.Request[pb.
 	}
 
 	return connect.NewResponse(&pb.PuzzleResponse{
-		History:    gameHist,
-		BeforeText: beforeText,
+		History:         gameHist,
+		BeforeText:      beforeText,
+		CategoryTags:    categoryTags,
+		DescriptiveTags: descriptiveTags,
 		Answer: &pb.AnswerResponse{
 			Status:           boolPtrToPuzzleStatus(status),
 			CorrectAnswer:    correctAnswer,
@@ -156,8 +178,22 @@ func (ps *PuzzleService) SubmitAnswer(ctx context.Context, req *connect.Request[
 		nur = int32(newUserRating.Rating + 0.5)
 	}
 
+	var descriptiveTags []string
+	if status != nil {
+		allTags, err := GetPuzzleTags(ctx, ps.puzzleStore, req.Msg.PuzzleId)
+		if err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
+		for _, t := range allTags {
+			if !categoryTagAllowlist[t] {
+				descriptiveTags = append(descriptiveTags, t)
+			}
+		}
+	}
+
 	return connect.NewResponse(&pb.SubmissionResponse{
-		UserIsCorrect: userIsCorrect,
+		UserIsCorrect:   userIsCorrect,
+		DescriptiveTags: descriptiveTags,
 		Answer: &pb.AnswerResponse{
 			Status:           boolPtrToPuzzleStatus(status),
 			CorrectAnswer:    correctAnswer,
@@ -225,7 +261,7 @@ func (ps *PuzzleService) StartPuzzleGenJob(ctx context.Context, req *connect.Req
 	// an ECS task.
 	fmt.Printf("docker compose run --rm -w /opt/program/cmd/puzzlegen app go run . '%s'\n", string(bts))
 
-	err = invokeECSPuzzleGen(ctx, string(bts), ps.puzzleGenTask)
+	err = invokeECSPuzzleGen(ctx, string(bts), "", ps.puzzleGenTask)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -254,13 +290,18 @@ func (ps *PuzzleService) GetPuzzleJobLogs(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(&pb.PuzzleJobLogsResponse{Logs: logs}), nil
 }
 
-func invokeECSPuzzleGen(ctx context.Context, arg string, task ECSTask) error {
+// invokeECSPuzzleGen starts a puzzle generation task with request arg. ECS
+// starts only one task for the same non-empty token (for a day).
+func invokeECSPuzzleGen(ctx context.Context, arg, token string, task ECSTask) error {
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithClientLogMode(aws.LogRetries|aws.LogRequestWithBody))
 	if err != nil {
 		return err
 	}
 	svc := ecs.NewFromConfig(cfg)
 	input := puzzleGenRunTaskInput(arg, task)
+	if token != "" {
+		input.ClientToken = aws.String(token)
+	}
 	result, err := svc.RunTask(ctx, input)
 	if err != nil {
 		var apiErr smithy.APIError
@@ -271,6 +312,11 @@ func invokeECSPuzzleGen(ctx context.Context, arg string, task ECSTask) error {
 		} else {
 			return err
 		}
+	}
+	// A task ECS could not place is reported here, not as an error.
+	if len(result.Failures) > 0 {
+		f := result.Failures[0]
+		return fmt.Errorf("ecs did not start the task: %s: %s", aws.ToString(f.Reason), aws.ToString(f.Detail))
 	}
 	log.Info().Msgf("run-ecs-task-result: %v", result)
 	return nil

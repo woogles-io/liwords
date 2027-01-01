@@ -1,11 +1,13 @@
 import React, { ReactNode, useMemo } from "react";
 import { Button, Card } from "antd";
+import { Badge } from "@mantine/core";
 import { UsernameWithContext } from "../shared/usernameWithContext";
 import moment from "moment";
 import { timeCtrlToDisplayName } from "../store/constants";
 import { PuzzleStatus } from "../gen/api/proto/puzzle_service/puzzle_service_pb";
 import { StarFilled, StarOutlined } from "@ant-design/icons";
 import { Hints } from "./hints";
+import { puzzleCategoryLabel, puzzleTagLabels } from "./puzzle_tags";
 import { PuzzleShareButton } from "./puzzle_share";
 import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { challengeRuleNames } from "../constants/challenge_rules";
@@ -31,6 +33,10 @@ type Props = {
   dateSolved?: Date;
   loadNewPuzzle: () => void;
   showSolution: () => void;
+  retryMode?: boolean;
+  retryCompleted?: boolean;
+  categoryTags?: string[];
+  descriptiveTags?: string[];
 };
 
 export const renderStars = (stars: number, useEmoji = false) => {
@@ -78,10 +84,17 @@ export const PuzzleInfo = React.memo((props: Props) => {
     dateSolved,
     loadNewPuzzle,
     showSolution,
+    retryMode,
+    retryCompleted,
+    categoryTags,
+    descriptiveTags,
   } = props;
 
-  // TODO: should be determined on the back end and not hardcoded
-  const puzzleType = "Equity puzzle";
+  // A puzzle finished on an earlier visit, being tried again (puzzle.tsx).
+  const retrying = !!retryMode && !retryCompleted;
+
+  const puzzleType = puzzleCategoryLabel(categoryTags ?? []);
+  const tagLabels = puzzleTagLabels(descriptiveTags ?? []);
   const score = calculatePuzzleScore(!!dateSolved, attempts);
   const attemptsText = useMemo(() => {
     if (solved === PuzzleStatus.CORRECT) {
@@ -119,7 +132,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
   }, [attempts, dateSolved, solved]);
 
   const actions = useMemo(() => {
-    if (!solved || solved === PuzzleStatus.UNANSWERED) {
+    if (!solved || solved === PuzzleStatus.UNANSWERED || retrying) {
       return (
         <div className="actions">
           <Button type="default" onClick={loadNewPuzzle}>
@@ -143,7 +156,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
         />
       </div>
     );
-  }, [loadNewPuzzle, showSolution, solved, puzzleID, attempts]);
+  }, [loadNewPuzzle, showSolution, solved, puzzleID, attempts, retrying]);
 
   const formattedGameDate = useMemo(() => {
     return moment(gameDate).format("MMMM D, YYYY");
@@ -181,7 +194,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
       Game played by {player1NameDisplay} vs {player2NameDisplay}
     </span>
   );
-  const stillSolving = solved === PuzzleStatus.UNANSWERED;
+  const stillSolving = solved === PuzzleStatus.UNANSWERED || retrying;
   let settingsDisplay;
   if (!initialTimeSeconds && !incrementSeconds && !maxOvertimeMinutes) {
     settingsDisplay = (
@@ -204,9 +217,28 @@ export const PuzzleInfo = React.memo((props: Props) => {
   return (
     <Card className="puzzle-info" title={`Puzzle Mode`} extra={puzzleType}>
       <div className="puzzle-details">
+        {retrying && (
+          <div className="already-solved-notice">
+            {dateSolved
+              ? `You already solved this puzzle on ${moment(dateSolved).format(
+                  "MMMM D, YYYY",
+                )}.`
+              : "You gave up on this puzzle before."}{" "}
+            Try again — it won't affect your rating.
+          </div>
+        )}
         {!stillSolving && (
           <>
             {renderStars(score)}
+            {tagLabels.length > 0 && (
+              <div className="puzzle-tags">
+                {tagLabels.map((label) => (
+                  <Badge key={label} variant="light" tt="none">
+                    {label}
+                  </Badge>
+                ))}
+              </div>
+            )}
             <p>{gamePlayersInfo}</p>
             <p>
               {formattedGameDate}
