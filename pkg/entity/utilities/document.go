@@ -172,8 +172,11 @@ func ToGameHistory(doc *ipc.GameDocument, cfg *config.Config) (*macondo.GameHist
 		mw := tilemapping.FromByteArr(bts)
 		return mw.UserVisible(letterdist.TileMapping())
 	}
+	// Only a finished game has final scores: macondo takes a history with them
+	// as over, and its GCG writer then leaves out the racks.
 	var finalScores []int32
-	if doc.EndReason != ipc.GameEndReason_ABORTED && doc.EndReason != ipc.GameEndReason_CANCELLED {
+	if doc.PlayState == ipc.PlayState_GAME_OVER &&
+		doc.EndReason != ipc.GameEndReason_ABORTED && doc.EndReason != ipc.GameEndReason_CANCELLED {
 		// compute final scores from the doc's events:
 		finalScores = make([]int32, len(doc.Players))
 		for _, event := range doc.Events {

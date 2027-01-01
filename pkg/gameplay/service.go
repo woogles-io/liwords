@@ -309,26 +309,11 @@ func (gs *GameService) GetGCG(ctx context.Context, req *connect.Request[pb.GCGRe
 		return nil, apiserver.InvalidArg("please wait until the game is over to download GCG")
 	}
 	sanitizeGCGNicknames(hist)
-	gcg, err := gcgOf(hist)
+	gcg, err := gcgio.GameHistoryToGCG(hist, true)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 	return connect.NewResponse(&pb.GCGResponse{Gcg: gcg}), nil
-}
-
-// gcgOf is a game's GCG. One still being annotated ends with the racks
-// entered for the position it's at, as #rack1 and #rack2 lines: the live
-// analysis for OBS (/analysis-board/obs.html) analyzes the turn from them.
-// They tell nothing new: GetGameDocument serves an annotated game's racks to
-// anyone.
-//
-// The writer takes a game with final scores as over, and leaves its racks
-// out, but ToGameHistory gives unfinished games final scores too.
-func gcgOf(hist *macondopb.GameHistory) (string, error) {
-	if hist.PlayState != macondopb.PlayState_GAME_OVER {
-		hist.FinalScores = nil
-	}
-	return gcgio.GameHistoryToGCG(hist, true)
 }
 
 func (gs *GameService) GetGameHistory(ctx context.Context, req *connect.Request[pb.GameHistoryRequest],
