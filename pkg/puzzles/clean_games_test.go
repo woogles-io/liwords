@@ -120,7 +120,7 @@ func TestEachCleanGameStopsWhenNothingLoads(t *testing.T) {
 		kinds string
 		used  int
 	}{
-		{"too many in a row", context.Background(), "c" + strings.Repeat("e", maxUnreadableInARow) + "c", 1},
+		{"too many in a row", context.Background(), "c" + strings.Repeat("e", maxBadInARow) + "c", 1},
 		{"the job was canceled", canceled, "ec", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,6 +136,52 @@ func TestEachCleanGameStopsWhenNothingLoads(t *testing.T) {
 			is.True(err != nil)
 			is.True(strings.Contains(err.Error(), "not in S3"))
 			is.Equal(used, tc.used)
+		})
+	}
+}
+
+// A game that puzzles can't be made from, by error or panic, is left out and
+// doesn't count; when every one fails the job stops with the reason, phonies
+// in between or not.
+func TestEachCleanGameWhenUseFails(t *testing.T) {
+	lex := gamestats.LoadLexicon(DefaultConfig.WGLConfig(), "CSW19", "classic")
+	for _, tc := range []struct {
+		name         string
+		kinds        string
+		limit        int32
+		fails        func(n int) bool // the nth use, from 1
+		panics       bool
+		tried, ended int
+		stops        bool
+	}{
+		{"one error", "cccc", 3, func(n int) bool { return n == 2 }, false, 4, 3, false},
+		{"one panic", "cccc", 3, func(n int) bool { return n == 2 }, true, 4, 3, false},
+		{"now and then", strings.Repeat("c", 25), 100, func(n int) bool { return n%10 != 0 }, false, 25, 2, false},
+		{"always", strings.Repeat("cp", 15), 100, func(int) bool { return true }, false, maxBadInARow, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			is := is.New(t)
+			c := &cleanGames{t: t, kinds: tc.kinds}
+			tried, ended := 0, 0
+			_, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c,
+				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: tc.limit, Lexicon: "CSW19"},
+				time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
+					tried++
+					if tc.fails(tried) {
+						if tc.panics {
+							panic("engine trouble")
+						}
+						return false, errors.New("engine trouble")
+					}
+					ended++
+					return false, nil
+				})
+			is.Equal(err != nil, tc.stops)
+			if tc.stops {
+				is.True(strings.Contains(err.Error(), "engine trouble"))
+			}
+			is.Equal(tried, tc.tried)
+			is.Equal(ended, tc.ended)
 		})
 	}
 }

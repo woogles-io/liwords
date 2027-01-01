@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -163,21 +164,25 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 // tests.
 var maxPuzzleGamePage = 1000
 
-// maxUnreadableInARow is how many games in a row may fail to load before the
-// job stops: then it is not about one bad game, but the database or S3.
-const maxUnreadableInARow = 10
+// maxBadInARow is how many games in a row may fail to load, or to have puzzles
+// made from them, before the job stops: then it is not about one bad game, but
+// the database, S3 or the engine.
+const maxBadInARow = 10
 
 // eachCleanGame calls use with the finished games created between from and to
 // that can have puzzles made from them, in random order, until it returns
-// true (and so does eachCleanGame) or fails. Only games with no phonies are used,
+// true (and so does eachCleanGame). Only games with no phonies are used,
 // and only those count toward req.GameConsiderationLimit. A game that can't be
 // read is logged and left out.
 func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
 	req *pb.PuzzleGenerationJobRequest, from, to time.Time, lex gamestats.Lexicon,
 	use func(*entity.Game) (bool, error)) (bool, error) {
-	clean, phony, unreadable, inARow := 0, 0, 0, 0
+	clean, phony, unreadable, failed := 0, 0, 0, 0
+	// Counted apart: a game passed over for its phonies says that games load,
+	// and nothing about whether the engine still works.
+	unreadableInARow, failedInARow := 0, 0
 	defer func() {
-		log.Info().Int("ct", clean).Int("withPhonies", phony).Int("unreadable", unreadable).Msg("potential-games")
+		log.Info().Int("ct", clean).Int("withPhonies", phony).Int("unreadable", unreadable).Int("failed", failed).Msg("potential-games")
 	}()
 
 	limit := int(req.GameConsiderationLimit)
@@ -201,23 +206,30 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 			}
 			if err != nil {
 				unreadable++
-				inARow++
-				if ctx.Err() != nil || inARow == maxUnreadableInARow {
+				unreadableInARow++
+				if ctx.Err() != nil || unreadableInARow == maxBadInARow {
 					return false, fmt.Errorf("game %s: %w", uuid, err)
 				}
 				log.Err(err).Str("gid", uuid).Msg("puzzle-game-unreadable")
 				continue
 			}
-			inARow = 0
-			done := false
-			if ok {
-				clean++
-				if done, err = use(g); err != nil {
-					return false, err
-				}
-			} else {
+			unreadableInARow = 0
+			if !ok {
 				phony++
+				continue
 			}
+			done, err := useGame(use, g)
+			if err != nil {
+				failed++
+				failedInARow++
+				if ctx.Err() != nil || failedInARow == maxBadInARow {
+					return false, fmt.Errorf("game %s: %w", uuid, err)
+				}
+				log.Err(err).Str("gid", uuid).Msg("puzzle-game-failed")
+				continue
+			}
+			failedInARow = 0
+			clean++
 			if done {
 				return true, nil
 			}
@@ -227,6 +239,17 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 		}
 	}
 	return false, nil
+}
+
+// useGame is use(g), with a panic as an error: one game can't end the job.
+func useGame(use func(*entity.Game) (bool, error), g *entity.Game) (done bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			log.Error().Interface("panic", p).Str("stack", string(debug.Stack())).Msg("puzzle-game-panicked")
+			done, err = false, fmt.Errorf("panic: %v", p)
+		}
+	}()
+	return use(g)
 }
 
 // noPhonies says whether every play of a game was valid, challenged or not.
