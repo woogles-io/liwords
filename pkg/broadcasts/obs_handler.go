@@ -442,6 +442,11 @@ func sseSetup(w http.ResponseWriter) (http.Flusher, bool) {
 // serveSSELoop sends an initial snapshot (if a game is active) then pumps
 // events until the client disconnects or the context is cancelled.
 func (h *OBSHandler) serveSSELoop(w http.ResponseWriter, ctx context.Context, stream *obsStream, ch chan OBSData, flusher http.Flusher, initialGameUUID string) {
+	// Open the stream at once: with no game there's nothing to send, and the
+	// headers would otherwise wait for the first heartbeat, leaving a source
+	// that is connected unable to tell.
+	flusher.Flush()
+
 	if initialGameUUID != "" {
 		if data, ok := h.reloadDoc(stream, initialGameUUID); ok {
 			if bts, err := json.Marshal(data); err == nil {

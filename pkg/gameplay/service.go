@@ -2,6 +2,7 @@ package gameplay
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -313,7 +314,31 @@ func (gs *GameService) GetGCG(ctx context.Context, req *connect.Request[pb.GCGRe
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
+	if anno {
+		gcg += currentRacksGCG(hist)
+	}
 	return connect.NewResponse(&pb.GCGResponse{Gcg: gcg}), nil
+}
+
+// currentRacksGCG is the end of a GCG for a game still being annotated: the
+// racks entered for the position it's at, as #rack1 and #rack2 lines, which
+// the macondo library this uses reads but doesn't write. The live analysis
+// for OBS (/analysis-board/obs.html) analyzes the turn from them. They tell
+// nothing new: GetGameDocument serves an annotated game's racks to anyone.
+//
+// It goes by the play state alone: ToGameHistory gives unfinished games
+// final scores too.
+func currentRacksGCG(hist *macondopb.GameHistory) string {
+	if hist.PlayState == macondopb.PlayState_GAME_OVER {
+		return ""
+	}
+	var b strings.Builder
+	for i, rack := range hist.LastKnownRacks {
+		if rack != "" {
+			fmt.Fprintf(&b, "#rack%d %s\n", i+1, rack)
+		}
+	}
+	return b.String()
 }
 
 func (gs *GameService) GetGameHistory(ctx context.Context, req *connect.Request[pb.GameHistoryRequest],

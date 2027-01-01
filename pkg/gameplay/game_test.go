@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
+	macondoconfig "github.com/domino14/macondo/config"
+	"github.com/domino14/macondo/gcgio"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 
 	"github.com/matryer/is"
@@ -85,4 +88,27 @@ func TestSanitizeGCGNicknames(t *testing.T) {
 	sanitizeGCGNicknames(hist)
 	is.Equal(hist.Players[0].Nickname, "RichardsNigel")
 	is.Equal(hist.Players[1].Nickname, "IamudomCharnwit")
+}
+
+// The racks entered for the turn being annotated are in its GCG, where the
+// GCG reader finds them; a finished game's has none.
+func TestCurrentRacksGCG(t *testing.T) {
+	is := is.New(t)
+	hist := &macondopb.GameHistory{
+		Players:   []*macondopb.PlayerInfo{{Nickname: "a", RealName: "a"}, {Nickname: "b", RealName: "b"}},
+		Lexicon:   "NWL23",
+		PlayState: macondopb.PlayState_PLAYING,
+		// As ToGameHistory leaves an unfinished game.
+		FinalScores: []int32{0, 0},
+	}
+	for _, racks := range [][]string{{"?AEINRT", ""}, {"", "DOG"}, {"?AEINRT", "DOG"}} {
+		hist.LastKnownRacks = racks
+		gcg, err := gcgio.GameHistoryToGCG(hist, true)
+		is.NoErr(err)
+		read, err := gcgio.ParseGCGFromReader(macondoconfig.DefaultConfig(), strings.NewReader(gcg+currentRacksGCG(hist)))
+		is.NoErr(err)
+		is.Equal(read.LastKnownRacks, racks)
+	}
+	hist.PlayState = macondopb.PlayState_GAME_OVER
+	is.Equal(currentRacksGCG(hist), "")
 }
