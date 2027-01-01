@@ -44,6 +44,17 @@ in Macondo", and the top bar's and the footer's "Analysis board" links;
 and `/analysis/<gameID>`. (They were behind a secret setting while the
 board was tried out.)
 
+## The live analysis for OBS
+
+`/analysis-board/obs.html` is the engine without the board, for an OBS
+browser source: the best plays in an annotated game's current position (or,
+with `show=after`, how the last move ranked). It follows a game or a slot
+through the events the other OBS sources use (`pkg/broadcasts/obs_handler.go`),
+whose `game_id` tells it which game to load, and runs the engine in OBS's own
+browser. The OBS Builder makes its address; its options are in Macondo's
+`gui/frontend/src/web/obs/options.ts`. Like `web.html`, it forwards to the
+pinned version's page, so an address in someone's scene keeps working.
+
 ## Deploying it
 
 The frontend goes to the `woogles.io` bucket (`scripts/deploy-s3.sh`, from

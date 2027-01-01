@@ -8,6 +8,9 @@
 //                    and OMGNums' leaves (a game without a word graph)
 //   web.html         a page that sends the browser on to <version>/web.html,
 //                    query and all: liwords' links and old bookmarks
+//   obs.html         the same for <version>/obs.html, the live analysis for
+//                    OBS browser sources, whose addresses must outlive a
+//                    version (only if the bundle has it)
 //
 // A version's files are its own: its page, gui.wasm and engine come from one
 // build and their names carry no hash, so each version has its folder, and
@@ -127,15 +130,24 @@ async function install(into) {
 
   await rm(dir, { recursive: true, force: true });
   await rename(part, dir);
-  await writeFile(path.join(board, "web.html"), forwardingPage(pin.version));
+  for (const page of ["web.html", "obs.html"]) {
+    const has = await stat(path.join(dir, page)).catch(() => null);
+    if (has || page === "web.html") {
+      await writeFile(
+        path.join(board, page),
+        forwardingPage(`./${pin.version}/${page}`),
+      );
+    } else {
+      await rm(path.join(board, page), { force: true });
+    }
+  }
   const size = (await stat(path.join(dir, "gui.wasm"))).size;
   console.log(
     `the analysis board ${version} in ${path.relative(ui, dir)} (gui.wasm ${Math.round(size / 1e6)} MB; ${lexica.length} lexica, ${wordMaps} word maps)`,
   );
 }
 
-function forwardingPage(version) {
-  const to = `./${version}/web.html`;
+function forwardingPage(to) {
   return `<!doctype html>
 <meta charset="utf-8" />
 <title>Analysis Board</title>

@@ -24,7 +24,7 @@
 #   version the bucket has is not sent again, and its files are cached for a
 #   year. Its .wasm files go compressed with brotli (CloudFront compresses
 #   only files of up to about 10 MB, and gui.wasm is 35), with
-#   Content-Encoding br; its page goes last. analysis-board/web.html, which
+#   Content-Encoding br; its page goes last. analysis-board/web.html (and obs.html), which
 #   sends the browser on to the pinned version, is revalidated on every load.
 # - Everything else (images, fonts, favicon): a day.
 #
@@ -129,8 +129,11 @@ if [[ -d analysis-board ]]; then
     run aws s3 cp "$v/web.html" "s3://$BUCKET/$v/web.html" --no-progress \
       --cache-control "$YEAR" "${meta[@]}"
   done
-  run aws s3 cp analysis-board/web.html "s3://$BUCKET/analysis-board/web.html" \
-    --no-progress --cache-control "$ALWAYS" "${meta[@]}"
+  for page in web.html obs.html; do
+    [[ -f "analysis-board/$page" ]] || continue
+    run aws s3 cp "analysis-board/$page" "s3://$BUCKET/analysis-board/$page" \
+      --no-progress --cache-control "$ALWAYS" "${meta[@]}"
+  done
 fi
 
 echo "== other directories"

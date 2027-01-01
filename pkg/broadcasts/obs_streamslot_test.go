@@ -71,6 +71,11 @@ func TestPlaceholderOBSDataCoversEveryField(t *testing.T) {
 	if len(fields) == 0 {
 		t.Fatal("no fields found in OBSData")
 	}
+	// Not a display field: a source reading it must see that there is no game.
+	if id, ok := fields["game_id"]; !ok || id != "" {
+		t.Errorf("game_id = %q (present: %v), want it sent, and empty", id, ok)
+	}
+	delete(fields, "game_id")
 	for name, val := range fields {
 		if val != obsPlaceholder {
 			t.Errorf("field %q = %q, want %q — add it to placeholderOBSData", name, val, obsPlaceholder)

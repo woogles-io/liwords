@@ -26,6 +26,11 @@ const obsNWLLexicon = "NWL23"
 // OBSData holds all display strings for a single game state, matching
 // the output files produced by WatchGCG (https://github.com/jvc56/WatchGCG).
 type OBSData struct {
+	// GameID is the annotated game the fields describe, "" when there is none.
+	// Not a display field (it has no suffix): the analysis source
+	// (/analysis-board/obs.html) reads it to load the game.
+	GameID string `json:"game_id"`
+
 	Score         string `json:"score"`          // "NNN - NNN"
 	P1Score       string `json:"p1_score"`       // right-justified 3 chars
 	P2Score       string `json:"p2_score"`       // right-justified 3 chars
@@ -67,6 +72,7 @@ func ComputeOBSData(doc *ipc.GameDocument, dist *tilemapping.LetterDistribution,
 	p1 := playerName(doc, 0)
 	p2 := playerName(doc, 1)
 	return OBSData{
+		GameID:        doc.Uid,
 		Score:         formatScore(doc),
 		P1Score:       formatPlayerScore(doc, 0),
 		P2Score:       formatPlayerScore(doc, 1),

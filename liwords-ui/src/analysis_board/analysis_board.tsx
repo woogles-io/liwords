@@ -11,6 +11,10 @@ import { useParams, useSearchParams } from "react-router";
 /** The Analysis Board's page, with no game: its search for games. */
 export const BOARD_PATH = "/analysis-board/web.html";
 
+/** The live analysis alone, for an OBS browser source: it follows a slot or
+ * an annotated game (its source=) and runs the engine in OBS's browser. */
+export const LIVE_ANALYSIS_PATH = "/analysis-board/obs.html";
+
 /** The Analysis Board's address for a game, at a turn (the number of
  * events shown) if given; back, a path on this site for its "Back to
  * game" (the page it was opened from), if given. */
