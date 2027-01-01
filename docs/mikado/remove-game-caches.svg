@@ -1232,7 +1232,7 @@
 <text xml:space="preserve" text-anchor="middle" x="3617.88" y="-1632.2" font-family="Times,serif" font-size="14.00">(dump the slimmed DB, restore onto RDS</text>
 <text xml:space="preserve" text-anchor="middle" x="3617.88" y="-1614.95" font-family="Times,serif" font-size="14.00">with its built&#45;in backups. NATS and Redis are</text>
 <text xml:space="preserve" text-anchor="middle" x="3617.88" y="-1597.7" font-family="Times,serif" font-size="14.00">done. DROP COLUMN frees nothing until a rewrite:</text>
-<text xml:space="preserve" text-anchor="middle" x="3617.88" y="-1580.45" font-family="Times,serif" font-size="14.00">this restore is it, 88 GB to about 30)</text>
+<text xml:space="preserve" text-anchor="middle" x="3617.88" y="-1580.45" font-family="Times,serif" font-size="14.00">this restore is it, 86 GB to an estimated 17&#45;20)</text>
 </g>
 <!-- MakeDBFaster&#45;&gt;InfraUpgrade -->
 <g id="edge67" class="edge">
