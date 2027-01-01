@@ -106,7 +106,9 @@ type PuzzleInfo = {
   player2?: {
     nickname: string;
   };
-  tags?: string[];
+  categoryTags?: string[];
+  // Sent once the puzzle is finished.
+  descriptiveTags?: string[];
 };
 
 const defaultPuzzleInfo = {
@@ -115,7 +117,8 @@ const defaultPuzzleInfo = {
   lexicon: "",
   variantName: "",
   solved: PuzzleStatus.UNANSWERED,
-  tags: [] as string[],
+  categoryTags: [] as string[],
+  descriptiveTags: [] as string[],
 };
 
 export const SinglePuzzle = (props: Props) => {
@@ -327,7 +330,7 @@ export const SinglePuzzle = (props: Props) => {
         turn: answerResponse.turnNumber,
         puzzleRating: answerResponse.newPuzzleRating,
         userRating: answerResponse.newUserRating,
-        tags: [...(x.tags || []), ...resp.descriptiveTags],
+        descriptiveTags: resp.descriptiveTags,
       }));
       if (retryMode) {
         setRetryCompleted(true);
@@ -395,7 +398,7 @@ export const SinglePuzzle = (props: Props) => {
             solved: answerResponse.status,
             puzzleRating: answerResponse.newPuzzleRating,
             userRating: answerResponse.newUserRating,
-            tags: [...(x.tags || []), ...resp.descriptiveTags],
+            descriptiveTags: resp.descriptiveTags,
           }));
           if (retryMode) {
             setRetryCompleted(true);
@@ -482,7 +485,8 @@ export const SinglePuzzle = (props: Props) => {
           turn: answerResponse.turnNumber,
           puzzleRating: answerResponse.newPuzzleRating,
           userRating: answerResponse.newUserRating,
-          tags: resp.categoryTags,
+          categoryTags: resp.categoryTags,
+          descriptiveTags: resp.descriptiveTags,
         });
         setInitialUserRating(answerResponse.newUserRating);
         setRetryCompleted(false);
@@ -732,13 +736,11 @@ export const SinglePuzzle = (props: Props) => {
     );
   }, [showResponseModalCorrect, puzzleInfo, loadNewPuzzle, puzzleID]);
 
-  const allowAttempt = useMemo(() => {
-    return (
-      loggedIn &&
-      (puzzleInfo.solved === PuzzleStatus.UNANSWERED ||
-        (retryMode && !retryCompleted))
-    );
-  }, [loggedIn, puzzleInfo.solved, retryMode, retryCompleted]);
+  // While a finished puzzle is being retried, the board is as it was before it
+  // was solved: play controls, and no analyzer to give the answer away.
+  const boardStatus =
+    retryMode && !retryCompleted ? PuzzleStatus.UNANSWERED : puzzleInfo.solved;
+  const allowAttempt = loggedIn && boardStatus === PuzzleStatus.UNANSWERED;
 
   let ret = (
     <div className="game-container puzzle-container">
@@ -789,7 +791,7 @@ export const SinglePuzzle = (props: Props) => {
               handleAcceptRematch={doNothing}
               handleAcceptAbort={doNothing}
               puzzleMode
-              puzzleSolved={puzzleInfo.solved}
+              puzzleSolved={boardStatus}
               handleSetHover={handleSetHover}
               handleUnsetHover={hideDefinitionHover}
               definitionPopover={definitionPopover}
@@ -823,6 +825,8 @@ export const SinglePuzzle = (props: Props) => {
             showSolution={showSolution}
             retryMode={retryMode}
             retryCompleted={retryCompleted}
+            categoryTags={puzzleInfo.categoryTags}
+            descriptiveTags={puzzleInfo.descriptiveTags}
           />
           {/* alphabet && (
             <Pool

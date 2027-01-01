@@ -10,6 +10,12 @@
     background-color: m($secondary-lighter);
     color: m($secondary-medium);
   }
+  .puzzle-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
   .ant-card.pool {
     order: 2;
   }
