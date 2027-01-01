@@ -8,13 +8,18 @@
     border-radius: 4px;
     font-size: 13px;
     background-color: m($secondary-lighter);
-    color: m($secondary-medium);
+    color: m($secondary-dark);
   }
   .puzzle-tags {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 12px;
+    // Mantine's light variant is nearly black on a dark card.
+    body.mode--dark & .mantine-Badge-root {
+      background-color: m($primary-light);
+      color: m($primary-dark);
+    }
   }
   .ant-card.pool {
     order: 2;
