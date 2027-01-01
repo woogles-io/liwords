@@ -6,6 +6,7 @@ import React, {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { useOwnsAnnotatedGame } from "../utils/hooks/annotated_game_owner";
 import { Affix, App, Button, Dropdown, MenuProps, Popconfirm } from "antd";
 
 import {
@@ -29,6 +30,9 @@ import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
 const Board3DModal = React.lazy(() => import("./board3d/Board3DModal"));
 import { convertGameStateTo3DData } from "./board3d/convert";
 import { Board3DData } from "./board3d/types";
+import { WordCheck } from "./word_check";
+import { isOMGNums } from "../constants/alphabets";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
 
 const downloadGameImg = (downloadFilename: string) => {
   const link = document.createElement("a");
@@ -49,6 +53,7 @@ const ExamineGameControls = React.memo(
     lexicon: string;
     darkMode: boolean;
     onExportGCG: () => void;
+    onFlipBoard?: () => void;
     gameDone: boolean;
     puzzleMode: boolean;
     exitable: boolean;
@@ -120,8 +125,28 @@ const ExamineGameControls = React.memo(
         key: "view-3d-board",
         disabled: gameHasNotStarted,
       });
+      if (gameDone || props.editMode) {
+        items.push({
+          label: "Open in Macondo",
+          key: "analysis-board",
+          disabled: gameHasNotStarted,
+        });
+      }
+      if (props.onFlipBoard) {
+        items.push({
+          label: "Flip (6)",
+          key: "flip-board",
+          disabled: gameHasNotStarted,
+        });
+      }
       return items;
-    }, [gameDone, gameHasNotStarted, isAtLastTurn, props.editMode]);
+    }, [
+      gameDone,
+      gameHasNotStarted,
+      isAtLastTurn,
+      props.editMode,
+      props.onFlipBoard,
+    ]);
 
     const exportMenuOnClick: MenuProps["onClick"] = ({ key }) => {
       // When at the last move, examineStoreContext.examinedTurn === Infinity.
@@ -152,6 +177,12 @@ const ExamineGameControls = React.memo(
         case "download-gcg":
           props.onExportGCG();
           break;
+        case "analysis-board":
+          openAnalysisBoard(
+            gameContext.gameID,
+            examinableGameContext.turns.length,
+          );
+          break;
         case "view-3d-board":
           setBoard3DData(
             convertGameStateTo3DData(
@@ -161,6 +192,9 @@ const ExamineGameControls = React.memo(
             ),
           );
           setBoard3DOpen(true);
+          break;
+        case "flip-board":
+          props.onFlipBoard?.();
           break;
       }
     };
@@ -249,13 +283,20 @@ export type Props = {
   onChallenge: () => void;
   challengeAllowed?: boolean;
   onCommit: () => void;
+  // Set when Play asks first (Settings > Preferences): the question, showing
+  // the play. Yes plays it, and so does a second tap on Play or a second
+  // Enter, as a second press does for Pass and Challenge.
+  playConfirm?: string;
   onExamine: () => void;
   onExportGCG: () => void;
+  onFlipBoard?: () => void;
   onRematch: () => void;
   gameEndControls: boolean;
   showRematch: boolean;
   tournamentSlug?: string;
   lexicon: string;
+  // the player's rack as its tiles show, for the word check
+  rack?: string;
   challengeRule: ChallengeRule;
   puzzleMode?: boolean;
   setHandlePassShortcut:
@@ -272,6 +313,14 @@ export type Props = {
           | null,
       ) => void)
     | null;
+  // Enter's handler, as a tap on Play
+  setHandlePlayShortcut?:
+    | ((
+        makeNewValue:
+          | ((oldValue: (() => void) | null) => (() => void) | null)
+          | null,
+      ) => void)
+    | null;
   setHandleNeitherShortcut:
     | ((
         makeNewValue:
@@ -281,10 +330,13 @@ export type Props = {
     | null;
   tournamentPairedMode?: boolean;
   isLeagueGame?: boolean;
+  // A player may examine this game while it is in play, without analysis.
+  examineInPlay?: boolean;
   showNudge: boolean;
   showAbort: boolean;
   exitableExaminer?: boolean;
   boardEditingMode?: boolean;
+  annotated?: boolean;
   // Correspondence-only: jump to the user's next on-turn game.
   // nextCorresGame is non-null only when such a game exists (set by table.tsx).
   hasNextCorresGame?: boolean;
@@ -302,14 +354,16 @@ const GameControls = React.memo((props: Props) => {
 
   // Poka-yoke against accidentally having multiple pop-ups active.
   const [actualCurrentPopUp, setCurrentPopUp] = useState<
-    "NONE" | "CHALLENGE" | "PASS"
+    "NONE" | "CHALLENGE" | "PASS" | "PLAY"
   >("NONE");
   // This should match disabled= and/or hidden= props.
   const currentPopUp =
     (actualCurrentPopUp === "CHALLENGE" &&
       (!props.challengeAllowed ||
         props.challengeRule === ChallengeRule.VOID)) ||
-    (actualCurrentPopUp === "PASS" && !props.myTurn)
+    (actualCurrentPopUp === "PASS" && !props.myTurn) ||
+    (actualCurrentPopUp === "PLAY" &&
+      (!props.myTurn || props.finalPassOrChallenge || !props.playConfirm))
       ? "NONE"
       : actualCurrentPopUp;
   useEffect(() => {
@@ -320,6 +374,17 @@ const GameControls = React.memo((props: Props) => {
     }
   }, [currentPopUp, actualCurrentPopUp]);
 
+  // In OMGNums the digits are tiles, and so no shortcuts (board_panel.tsx).
+  const digitShortcuts = !isOMGNums(gameContext.alphabet);
+
+  // VOID games have no Challenge; their players get Check in its place while
+  // the game is in play (word_check.tsx).
+  const wordCheckShown =
+    props.challengeRule === ChallengeRule.VOID &&
+    !props.isExamining &&
+    !props.boardEditingMode &&
+    !props.observer;
+
   const passButton = useRef<HTMLButtonElement>(null);
   const challengeButton = useRef<HTMLButtonElement>(null);
 
@@ -329,9 +394,22 @@ const GameControls = React.memo((props: Props) => {
   );
 
   const navigate = useNavigate();
+  const ownsAnnotatedGame = useOwnsAnnotatedGame(
+    gameContext.gameID,
+    props.annotated,
+  );
   const handleExitToLobby = useCallback(() => {
-    navigate(props.tournamentSlug || "/");
-  }, [navigate, props.tournamentSlug]);
+    navigate(
+      props.boardEditingMode || ownsAnnotatedGame
+        ? "/editor"
+        : props.tournamentSlug || "/",
+    );
+  }, [
+    navigate,
+    ownsAnnotatedGame,
+    props.boardEditingMode,
+    props.tournamentSlug,
+  ]);
 
   const {
     isExamining,
@@ -339,11 +417,19 @@ const GameControls = React.memo((props: Props) => {
     observer,
     onChallenge,
     onPass,
+    onCommit,
+    playConfirm,
     setHandlePassShortcut,
     setHandleChallengeShortcut,
+    setHandlePlayShortcut,
     setHandleNeitherShortcut,
   } = props;
-  const hasRegularButtons = !(isExamining || gameEndControls || observer);
+  // The board editor always examines, but its buttons are live.
+  const hasRegularButtons = !(
+    (isExamining && !props.boardEditingMode) ||
+    gameEndControls ||
+    observer
+  );
   const handlePassShortcut = useCallback(() => {
     if (!hasRegularButtons) return;
     if (!passButton.current) return;
@@ -364,6 +450,19 @@ const GameControls = React.memo((props: Props) => {
       return "NONE";
     });
   }, [hasRegularButtons, onChallenge]);
+  // Enter, as a tap on Play: it plays at once, or, when Play asks first, the
+  // first opens the question and the second plays.
+  const handlePlayShortcut = useCallback(() => {
+    if (!playConfirm || !hasRegularButtons) {
+      onCommit();
+      return;
+    }
+    setCurrentPopUp((v) => {
+      if (v !== "PLAY") return "PLAY";
+      onCommit();
+      return "NONE";
+    });
+  }, [playConfirm, hasRegularButtons, onCommit]);
   const handleNeitherShortcut = useCallback(() => {
     if (!hasRegularButtons) return;
     setCurrentPopUp("NONE");
@@ -381,6 +480,12 @@ const GameControls = React.memo((props: Props) => {
     };
   }, [setHandleChallengeShortcut]);
   useEffect(() => {
+    if (!setHandlePlayShortcut) return;
+    return () => {
+      setHandlePlayShortcut(null);
+    };
+  }, [setHandlePlayShortcut]);
+  useEffect(() => {
     if (!setHandleNeitherShortcut) return;
     return () => {
       setHandleNeitherShortcut(null);
@@ -394,6 +499,10 @@ const GameControls = React.memo((props: Props) => {
     if (!setHandleChallengeShortcut) return;
     setHandleChallengeShortcut(() => handleChallengeShortcut);
   }, [handleChallengeShortcut, setHandleChallengeShortcut]);
+  useEffect(() => {
+    if (!setHandlePlayShortcut) return;
+    setHandlePlayShortcut(() => handlePlayShortcut);
+  }, [handlePlayShortcut, setHandlePlayShortcut]);
   useEffect(() => {
     if (!setHandleNeitherShortcut) return;
     setHandleNeitherShortcut(() => handleNeitherShortcut);
@@ -424,6 +533,12 @@ const GameControls = React.memo((props: Props) => {
         key: "nudge",
       });
     }
+    if (props.examineInPlay) {
+      items.push({
+        label: "Examine",
+        key: "examine",
+      });
+    }
     items.push({
       label: "PNG",
       key: "download-png-turn",
@@ -436,8 +551,20 @@ const GameControls = React.memo((props: Props) => {
       label: "3D Board",
       key: "view-3d-board",
     });
+    if (props.onFlipBoard) {
+      items.push({
+        label: "Flip (6)",
+        key: "flip-board",
+      });
+    }
     return items;
-  }, [props.showAbort, props.showNudge, props.isLeagueGame]);
+  }, [
+    props.showAbort,
+    props.showNudge,
+    props.examineInPlay,
+    props.isLeagueGame,
+    props.onFlipBoard,
+  ]);
 
   // this gameDone is slightly different from the one in table.tsx,
   // but it's good enough, otherwise we need to prop-drill further.
@@ -449,6 +576,7 @@ const GameControls = React.memo((props: Props) => {
         lexicon={props.lexicon}
         darkMode={darkMode}
         onExportGCG={props.onExportGCG}
+        onFlipBoard={props.onFlipBoard}
         gameDone={gameDone}
         puzzleMode={!!props.puzzleMode}
         exitable={props.exitableExaminer ?? true}
@@ -463,12 +591,16 @@ const GameControls = React.memo((props: Props) => {
         onRematch={props.onRematch}
         onExamine={props.onExamine}
         onExportGCG={props.onExportGCG}
+        onFlipBoard={props.onFlipBoard}
         showRematch={props.showRematch && !props.observer}
         tournamentPairedMode={props.tournamentPairedMode}
         onExit={handleExitToLobby}
         darkMode={darkMode}
         puzzleMode={!!props.puzzleMode}
         gameID={gameContext.gameID}
+        hasNextCorresGame={props.hasNextCorresGame}
+        onNextCorresGame={props.onNextCorresGame}
+        corresGamesWaiting={props.corresGamesWaiting}
       />
     );
   }
@@ -514,6 +646,9 @@ const GameControls = React.memo((props: Props) => {
       case "nudge":
         props.onNudge();
         break;
+      case "examine":
+        props.onExamine();
+        break;
       case "download-png-turn":
         downloadGameImg(
           `${gameContext.gameID}${gameDone ? "-v2" : ""}-${
@@ -538,6 +673,9 @@ const GameControls = React.memo((props: Props) => {
           ),
         );
         setBoard3DOpen(true);
+        break;
+      case "flip-board":
+        props.onFlipBoard?.();
         break;
     }
   };
@@ -593,15 +731,21 @@ const GameControls = React.memo((props: Props) => {
                 }
               >
                 Pass
-                <span className="key-command">2</span>
+                {digitShortcuts && <span className="key-command">2</span>}
               </Button>
             </Popconfirm>
           )}
         </div>
         <div className="secondary-controls">
           {!props.puzzleMode &&
-            (props.isExamining &&
-            props.challengeRule === ChallengeRule.FIVE_POINT ? (
+            (wordCheckShown ? (
+              <WordCheck
+                gameID={gameContext.gameID}
+                disabled={gameHasNotStarted}
+                rack={props.rack}
+              />
+            ) : props.isExamining &&
+              props.challengeRule === ChallengeRule.FIVE_POINT ? (
               // For editor mode + 5-point challenges, skip the confirmation popover
               // since the word selection modal already serves as confirmation
               <Button
@@ -610,7 +754,7 @@ const GameControls = React.memo((props: Props) => {
                 disabled={!props.challengeAllowed}
               >
                 Challenge
-                <span className="key-command">3</span>
+                {digitShortcuts && <span className="key-command">3</span>}
               </Button>
             ) : (
               <Popconfirm
@@ -641,7 +785,7 @@ const GameControls = React.memo((props: Props) => {
                   hidden={props.challengeRule === ChallengeRule.VOID}
                 >
                   Challenge
-                  <span className="key-command">3</span>
+                  {digitShortcuts && <span className="key-command">3</span>}
                 </Button>
               </Popconfirm>
             ))}
@@ -650,7 +794,7 @@ const GameControls = React.memo((props: Props) => {
             disabled={!(props.myTurn && props.exchangeAllowed)}
           >
             Exchange
-            <span className="key-command">4</span>
+            {digitShortcuts && <span className="key-command">4</span>}
           </Button>
         </div>
         {(() => {
@@ -678,15 +822,53 @@ const GameControls = React.memo((props: Props) => {
               </Button>
             );
           }
+          if (!props.playConfirm) {
+            return (
+              <Button
+                type="primary"
+                className="play"
+                onClick={props.onCommit}
+                disabled={!props.myTurn || props.finalPassOrChallenge}
+              >
+                {props.puzzleMode ? "Solve" : "Play"}
+              </Button>
+            );
+          }
+          // Asks first, above the button: a phone has no room below it, and
+          // every screen asks in the same place. A tap on Play opens the
+          // question; a second tap plays.
           return (
-            <Button
-              type="primary"
-              className="play"
-              onClick={props.onCommit}
-              disabled={!props.myTurn || props.finalPassOrChallenge}
+            <Popconfirm
+              title={props.playConfirm}
+              placement="top"
+              onCancel={() => {
+                setCurrentPopUp("NONE");
+              }}
+              onConfirm={() => {
+                props.onCommit();
+                setCurrentPopUp("NONE");
+              }}
+              onOpenChange={(visible) => {
+                setCurrentPopUp(visible ? "PLAY" : "NONE");
+              }}
+              okText="Yes"
+              cancelText="No"
+              open={currentPopUp === "PLAY"}
             >
-              {props.puzzleMode ? "Solve" : "Play"}
-            </Button>
+              <Button
+                type="primary"
+                className="play"
+                onClick={() => {
+                  if (currentPopUp === "PLAY") {
+                    props.onCommit();
+                    setCurrentPopUp("NONE");
+                  }
+                }}
+                disabled={!props.myTurn || props.finalPassOrChallenge}
+              >
+                {props.puzzleMode ? "Solve" : "Play"}
+              </Button>
+            </Popconfirm>
           );
         })()}
       </div>
@@ -722,11 +904,15 @@ type EGCProps = {
   showRematch: boolean;
   onExamine: () => void;
   onExportGCG: () => void;
+  onFlipBoard?: () => void;
   onExit: () => void;
   tournamentPairedMode?: boolean;
   darkMode: boolean;
   puzzleMode: boolean;
   gameID: string;
+  hasNextCorresGame?: boolean;
+  onNextCorresGame?: () => void;
+  corresGamesWaiting?: number;
 };
 
 const EndGameControls = (props: EGCProps) => {
@@ -767,6 +953,15 @@ const EndGameControls = (props: EGCProps) => {
                     label: "3D Board",
                     disabled: gameHasNotStarted,
                   },
+                  ...(props.onFlipBoard
+                    ? [
+                        {
+                          key: "flip-board",
+                          label: "Flip (6)",
+                          disabled: gameHasNotStarted,
+                        },
+                      ]
+                    : []),
                 ],
                 onClick: ({ key }) => {
                   switch (key) {
@@ -794,6 +989,9 @@ const EndGameControls = (props: EGCProps) => {
                       );
                       setBoard3DOpen(true);
                       break;
+                    case "flip-board":
+                      props.onFlipBoard?.();
+                      break;
                   }
                 },
               }}
@@ -812,7 +1010,51 @@ const EndGameControls = (props: EGCProps) => {
         </div>
         {props.showRematch &&
           !props.tournamentPairedMode &&
-          !rematchDisabled && (
+          !rematchDisabled &&
+          (props.hasNextCorresGame ? (
+            // When a "Next" game is also available (correspondence/league),
+            // the play-slot button was "Next" during the game and then
+            // silently became "Rematch" at game end, so muscle-memory clicks
+            // fired accidental rematch requests. Offer both actions in a menu
+            // instead, so a click opens choices rather than firing Rematch.
+            <Dropdown
+              menu={{
+                items: [
+                  {
+                    key: "next",
+                    label: props.corresGamesWaiting
+                      ? `Next (${props.corresGamesWaiting})`
+                      : "Next",
+                  },
+                  {
+                    key: "rematch",
+                    label: "Rematch",
+                  },
+                ],
+                onClick: ({ key }) => {
+                  if (key === "next") {
+                    props.onNextCorresGame?.();
+                  } else if (key === "rematch") {
+                    setRematchDisabled(true);
+                    props.onRematch();
+                  }
+                },
+              }}
+              trigger={["click"]}
+              placement="topLeft"
+            >
+              <Button type="primary" className="play">
+                Game over
+                {props.corresGamesWaiting ? (
+                  <span className="next-game-count">
+                    {" "}
+                    <RightOutlined />
+                    {props.corresGamesWaiting}
+                  </span>
+                ) : null}
+              </Button>
+            </Dropdown>
+          ) : (
             <Button
               type="primary"
               data-testid="rematch-button"
@@ -826,7 +1068,7 @@ const EndGameControls = (props: EGCProps) => {
             >
               Rematch
             </Button>
-          )}
+          ))}
       </div>
       {board3DData && (
         <React.Suspense fallback={null}>

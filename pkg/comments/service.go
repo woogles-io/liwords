@@ -2,7 +2,6 @@ package comments
 
 import (
 	"context"
-	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/samber/lo"
@@ -15,7 +14,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/comments_service"
-	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 type CommentsService struct {
@@ -119,11 +117,8 @@ func (cs *CommentsService) GetCommentsForAllGames(ctx context.Context, req *conn
 	return connect.NewResponse(&pb.GetCommentsResponse{
 		Comments: lo.Map(comments, func(c models.GetCommentsForAllGamesRow, idx int) *pb.GameComment {
 			gameMeta := map[string]string{}
-			if c.Quickdata.PlayerInfo != nil {
-				playerNames := lo.Map(c.Quickdata.PlayerInfo, func(p *ipc.PlayerInfo, idx int) string {
-					return p.FullName
-				})
-				gameMeta["players"] = strings.Join(playerNames, " vs ")
+			if c.Player0Name != "" || c.Player1Name != "" {
+				gameMeta["players"] = c.Player0Name + " vs " + c.Player1Name
 			}
 			return &pb.GameComment{
 				CommentId:   c.ID.String(),
@@ -152,11 +147,8 @@ func (cs *CommentsService) GetCollectionComments(ctx context.Context, req *conne
 	return connect.NewResponse(&pb.GetCommentsResponse{
 		Comments: lo.Map(comments, func(c models.GetCommentsForCollectionGamesRow, idx int) *pb.GameComment {
 			gameMeta := map[string]string{}
-			if c.Quickdata.PlayerInfo != nil {
-				playerNames := lo.Map(c.Quickdata.PlayerInfo, func(p *ipc.PlayerInfo, idx int) string {
-					return p.FullName
-				})
-				gameMeta["players"] = strings.Join(playerNames, " vs ")
+			if c.Player0Name != "" || c.Player1Name != "" {
+				gameMeta["players"] = c.Player0Name + " vs " + c.Player1Name
 			}
 			return &pb.GameComment{
 				CommentId:   c.ID.String(),

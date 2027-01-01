@@ -6,13 +6,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/domino14/macondo/board"
 	"github.com/domino14/macondo/game"
 	"github.com/lithammer/shortuuid/v4"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
+	"github.com/woogles-io/liwords/pkg/xwordgame/omgnums"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
+
+// ErrSeekGone is returned when a seek is accepted after it was taken or
+// canceled.
+var ErrSeekGone = errors.New("This game is no longer available.")
+
+// ErrMatchRequestOpen is returned for a real-time match request to a player
+// who already has one open from the same seeker.
+var ErrMatchRequestOpen = errors.New("You already have a match request open to that player.")
 
 type SoughtGameType int
 
@@ -128,6 +139,9 @@ func ValidateGameRequest(ctx context.Context, req *pb.GameRequest) error {
 	if req == nil {
 		return errors.New("game request is missing")
 	}
+	if req.Rules == nil {
+		return errors.New("game rules are missing")
+	}
 
 	// Correspondence games have different time limits
 	if req.GameMode == pb.GameMode_CORRESPONDENCE {
@@ -172,22 +186,47 @@ func ValidateGameRequest(ctx context.Context, req *pb.GameRequest) error {
 		}
 	}
 
-	// Modify the game request if the variant calls for it.
-	if req.Rules.VariantName == game.VarClassicSuper {
-		if !isEnglish(req.Lexicon) {
-			return errors.New("non-english lexica not supported for this variant")
+	if !slices.Contains(AllowedNewGameLexica, req.Lexicon) {
+		return fmt.Errorf("%s is not a supported lexicon", req.Lexicon)
+	}
+
+	// Always derive this from the lexicon; whatever the client sent is
+	// irrelevant at best, and at worst it's a distribution whose alphabet
+	// doesn't match the lexicon, which panics the bot's move generator.
+	ld, err := LetterDistributionForLexicon(req.Lexicon)
+	if err != nil {
+		return err
+	}
+	// OMGNums has equations in place of words, and its own board and tiles.
+	isOMGNums := req.Rules.VariantName == string(xwordgame.VarOMGNums)
+	if isOMGNums != (req.Lexicon == omgnums.LexiconName) {
+		return errors.New("that lexicon is not supported for this variant")
+	}
+	if isOMGNums {
+		req.Rules.BoardLayoutName = xwordgame.OMGNumsLayout
+		req.Rules.LetterDistributionName = ld
+		return nil
+	}
+	if req.Rules.BoardLayoutName == xwordgame.OMGNumsLayout {
+		return errors.New("that board is not supported for this variant")
+	}
+	// Modify the game request if the variant calls for it. A super variant
+	// plays its lexicon's 200-tile set on the 21x21 board; the sets that
+	// exist are the English one, for the lexica isEnglish names, the Catalan
+	// one, and the German one.
+	if req.Rules.VariantName == string(game.VarClassicSuper) ||
+		req.Rules.VariantName == string(game.VarWordSmogSuper) {
+		super, ok := SuperLetterDistribution(ld)
+		if !ok || (ld == "english" && !isEnglish(req.Lexicon)) {
+			return errors.New("that lexicon is not supported for this variant")
 		}
 		req.Rules.BoardLayoutName = board.SuperCrosswordGameLayout
-		req.Rules.LetterDistributionName = "english_super"
+		req.Rules.LetterDistributionName = super
+	} else {
+		req.Rules.LetterDistributionName = ld
 	}
 
-	for _, lex := range AllowedNewGameLexica {
-		if req.Lexicon == lex {
-			return nil
-		}
-	}
-
-	return fmt.Errorf("%s is not a supported lexicon", req.Lexicon)
+	return nil
 }
 
 func (sg *SoughtGame) Value() (driver.Value, error) {

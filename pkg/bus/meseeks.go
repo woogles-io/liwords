@@ -18,6 +18,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/integrations"
 	"github.com/woogles-io/liwords/pkg/mod"
 	"github.com/woogles-io/liwords/pkg/user"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 
@@ -121,7 +122,7 @@ func (b *Bus) newSeekRequest(ctx context.Context, auth, userID, connID string,
 	if err != nil {
 		return err
 	}
-	reqUser.RelevantRating = u.GetRelevantRating(ratingKey)
+	reqUser.RelevantRating = gameplay.LiveRatingSystem(ctx).DisplayRating(u, ratingKey)
 	reqUser.DisplayName = u.Username
 
 	req.SeekerConnectionId = connID
@@ -284,9 +285,8 @@ func publishSeek(ctx context.Context, b *Bus, sg *entity.SoughtGame, userID stri
 				return err
 			}
 
-			// Publish to a special topic for efficient socketsrv fan-out
 			log.Debug().Str("seekerUserID", seekerUserID).Msg("publishing seek to followed users only")
-			err = publishSeekToFollowed(b, sg, seekerUserID)
+			err = publishSeekToRecipients(ctx, b, sg, seekerUserID)
 			if err != nil {
 				return err
 			}
@@ -298,7 +298,7 @@ func publishSeek(ctx context.Context, b *Bus, sg *entity.SoughtGame, userID stri
 }
 
 func publishSeekToLobby(b *Bus, sg *entity.SoughtGame) error {
-	evt := entity.WrapEvent(sg.SeekRequest, pb.MessageType_SEEK_REQUEST)
+	evt := entity.WrapEvent(publicSeek(sg.SeekRequest), pb.MessageType_SEEK_REQUEST)
 	outdata, err := evt.Serialize()
 	if err != nil {
 		return err
@@ -308,17 +308,22 @@ func publishSeekToLobby(b *Bus, sg *entity.SoughtGame) error {
 	return nil
 }
 
-func publishSeekToFollowed(b *Bus, sg *entity.SoughtGame, seekerUserID string) error {
-	// Publish a single NATS message to a special topic.
-	// The socketsrv will handle fan-out to all users that the seeker follows.
-	// This is much more efficient than sending individual messages to each followed user.
-	data, err := proto.Marshal(sg.SeekRequest)
+// publishSeekToRecipients sends a seek open only to the players its seeker
+// follows. It is one message carrying their IDs, however many there are; each
+// socket server delivers it to the ones connected to it.
+func publishSeekToRecipients(ctx context.Context, b *Bus, sg *entity.SoughtGame, seekerUserID string) error {
+	recipients, err := b.followedUserIDs(ctx, seekerUserID)
 	if err != nil {
 		return err
 	}
-	topic := "seek.followed." + seekerUserID
-	log.Debug().Str("topic", topic).Msg("publishing seek to followed users topic")
-	return b.natsconn.Publish(topic, data)
+	data, err := proto.Marshal(&pb.FollowedPlayersSeek{
+		SeekRequest:      publicSeek(sg.SeekRequest),
+		RecipientUserIds: recipients,
+	})
+	if err != nil {
+		return err
+	}
+	return b.natsconn.Publish("seek.recipients."+seekerUserID, data)
 }
 
 func publishSeekToPlayers(b *Bus, sg *entity.SoughtGame, seekerID, seekerConnID, receiverID, receiverConnID string) error {
@@ -408,6 +413,21 @@ func validateCommonWordLexicon(lexicon string, botType macondopb.BotRequest_BotC
 	return nil
 }
 
+// validateBotVariant checks that the bot plays the variant: only HastyBot
+// plays WordSmog and OMGNums.
+func validateBotVariant(variant string, botType macondopb.BotRequest_BotCode) error {
+	if botType == macondopb.BotRequest_HASTY_BOT {
+		return nil
+	}
+	switch variant {
+	case string(game.VarWordSmog):
+		return errors.New("only HastyBot can play WordSmog at this time")
+	case string(xwordgame.VarOMGNums):
+		return errors.New("only HastyBot can play OMGNums at this time")
+	}
+	return nil
+}
+
 func (b *Bus) newBotGame(ctx context.Context, req *pb.SeekRequest, botUserID string) error {
 	// NewBotGame creates and starts a new game against a bot!
 	var err error
@@ -417,9 +437,9 @@ func (b *Bus) newBotGame(ctx context.Context, req *pb.SeekRequest, botUserID str
 		return errors.New("game request or rules were nil")
 	}
 
-	if req.GameRequest.Rules.VariantName == string(game.VarWordSmog) &&
-		req.GameRequest.BotType != macondopb.BotRequest_HASTY_BOT {
-		return errors.New("only HastyBot can play WordSmog at this time")
+	err = validateBotVariant(req.GameRequest.Rules.VariantName, req.GameRequest.BotType)
+	if err != nil {
+		return err
 	}
 
 	if botUserID == "" {
@@ -460,9 +480,12 @@ func (b *Bus) newBotGame(ctx context.Context, req *pb.SeekRequest, botUserID str
 				if errors.Is(err, integrations.ErrNotPaidTier) || errors.Is(err, integrations.ErrNotSubscribed) {
 					return errors.New("You don't currently appear to be subscribed to a paid Patreon tier. Please sign up at https://woogles.io/donate to have access to BestBot.")
 				}
+				if errors.Is(err, integrations.ErrMembershipCheckUnavailable) {
+					return errors.New("We couldn't reach Patreon to check your membership. Please try again in a few minutes.")
+				}
 				var papierr *integrations.PatreonAPIError
-				if errors.As(err, &papierr) {
-					log.Err(papierr).Msg("patreon-api-error")
+				if errors.As(err, &papierr) || errors.Is(err, integrations.ErrNoPatreonUserID) {
+					log.Err(err).Msg("patreon-api-error")
 					return errors.New("There was an error with your connection to the Patreon API. Please go to your Settings -> Integrations and reconnect with Patreon.")
 				}
 
@@ -494,9 +517,31 @@ func (b *Bus) sendSoughtGameDeletion(ctx context.Context, sg *entity.SoughtGame)
 	return b.broadcastSeekDeletion(sg)
 }
 
+// maxSeekAlternatives bounds the seeks one accept may try.
+const maxSeekAlternatives = 50
+
+// gameAccepted accepts the seek, or, if it is already gone, the first of the
+// alternatives (seeks the client saw as identical to it) still there.
 func (b *Bus) gameAccepted(ctx context.Context, evt *pb.SoughtGameProcessEvent,
 	userID, connID string) error {
-	sg, err := b.stores.SoughtGameStore.Get(ctx, evt.RequestId)
+	// Each one is checked like a seek accepted directly, so an alternative
+	// gets no one past a rating range, a block or a followed-only seek.
+	alternatives := evt.Alternatives
+	if len(alternatives) > maxSeekAlternatives {
+		alternatives = alternatives[:maxSeekAlternatives]
+	}
+	var err error
+	for _, id := range append([]string{evt.RequestId}, alternatives...) {
+		err = b.acceptSeek(ctx, id, userID, connID)
+		if !entity.IsSeekGone(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func (b *Bus) acceptSeek(ctx context.Context, requestID, userID, connID string) error {
+	sg, err := b.stores.SoughtGameStore.Get(ctx, requestID)
 	if err != nil {
 		return err
 	}
@@ -511,7 +556,7 @@ func (b *Bus) gameAccepted(ctx context.Context, evt *pb.SoughtGameProcessEvent,
 
 	if requester == userID {
 		log.Info().Str("sender", requester).Msg("canceling seek")
-		err := gameplay.CancelSoughtGame(ctx, b.stores.SoughtGameStore, evt.RequestId)
+		err := gameplay.CancelSoughtGame(ctx, b.stores.SoughtGameStore, requestID)
 		if err != nil {
 			return err
 		}
@@ -538,12 +583,12 @@ func (b *Bus) gameAccepted(ctx context.Context, evt *pb.SoughtGameProcessEvent,
 			return err
 		}
 
-		accRating, err := accUser.GetRating(ratingKey)
+		accRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(accUser, ratingKey)
 		if err != nil {
 			return err
 		}
 
-		reqRating, err := reqUser.GetRating(ratingKey)
+		reqRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(reqUser, ratingKey)
 		if err != nil {
 			return err
 		}
@@ -567,12 +612,12 @@ func (b *Bus) gameAccepted(ctx context.Context, evt *pb.SoughtGameProcessEvent,
 			return err
 		}
 
-		accRating, err := accUser.GetRating(ratingKey)
+		accRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(accUser, ratingKey)
 		if err != nil {
 			return err
 		}
 
-		if accRating.RatingDeviation > entity.RatingDeviationConfidence {
+		if !gameplay.LiveRatingSystem(ctx).Established(*accRating) {
 			return errors.New("this seek requires an established rating")
 		}
 	}
@@ -606,14 +651,53 @@ func (b *Bus) gameAccepted(ctx context.Context, evt *pb.SoughtGameProcessEvent,
 		return nil
 	}
 
-	// Otherwise create a game
-	// If the ACCEPTOR of the seek has a seek request open, we must cancel it.
-	err = b.deleteSoughtForUser(ctx, userID)
-	if err != nil {
+	// Take the seek, so that it starts one game only. A real-time one takes
+	// the seeker's other real-time seeks with it: of two accepted at the same
+	// moment, the second finds its seek gone, and the seeker does not end up
+	// in a game they were never sent to.
+	_, others, err := b.stores.SoughtGameStore.Claim(ctx, requestID)
+	if errors.Is(err, entity.ErrSeekGone) {
+		// told like a seek that was gone when it was read.
+		return entity.NewWooglesError(pb.WooglesError_GAME_NO_LONGER_AVAILABLE)
+	} else if err != nil {
 		return err
 	}
+	for _, o := range others {
+		if err := b.sendSoughtGameDeletion(ctx, o); err != nil {
+			return err
+		}
+	}
 
-	return b.instantiateAndStartGame(ctx, accUser, requester, gameReq, sg, evt.RequestId, connID)
+	// Otherwise create a game
+	if gameReq.GameMode == pb.GameMode_CORRESPONDENCE {
+		// The new game opens in the accepting tab, and in the seeking tab if
+		// it is still connected. Each of those tabs gets a new socket on the
+		// way, and closing the old one cancels the tab's real-time seek, so a
+		// live game accepted in between would be announced to a socket that
+		// is gone. Cancel those seeks before the redirect instead. Real-time
+		// seeks in the users' other tabs stay up.
+		seekerConnID, err := sg.SeekerConnID()
+		if err != nil {
+			return err
+		}
+		canceled, err := b.cancelRealtimeSeeksOfConns(ctx, connID, seekerConnID)
+		if err != nil {
+			return err
+		}
+		for _, c := range canceled {
+			if err := b.sendSoughtGameDeletion(ctx, c); err != nil {
+				return err
+			}
+		}
+	} else {
+		// If the ACCEPTOR of the seek has a seek request open, we must cancel it.
+		err = b.deleteSoughtForUser(ctx, userID)
+		if err != nil {
+			return err
+		}
+	}
+
+	return b.instantiateAndStartGame(ctx, accUser, requester, gameReq, sg, requestID, connID)
 }
 
 // Return 0 if reqUser blocks accUser, 1 if accUser blocks reqUser, and -1 if neither blocks
@@ -650,7 +734,9 @@ func (b *Bus) seekDeclined(ctx context.Context, evt *pb.DeclineSeekRequest, user
 		return err
 	}
 
-	if sg.SeekRequest.ReceivingUser.UserId != userID {
+	// Only a match request has a receiving user; an open seek has none, and
+	// nobody may decline it.
+	if sg.SeekRequest.GetReceivingUser().GetUserId() != userID {
 		return errors.New("request userID does not match")
 	}
 
@@ -710,45 +796,18 @@ func (b *Bus) broadcastSeekDeletion(sg *entity.SoughtGame) error {
 
 }
 
-func (b *Bus) sendReceiverAbsent(ctx context.Context, req *entity.SoughtGame) error {
-	isMatch, err := req.ReceiverIsPermanent()
-	if err != nil {
-		return err
-	}
-
-	if isMatch {
-		seekerConnID, err := req.SeekerConnID()
-		if err != nil {
-			return err
-		}
-
-		seekerID, err := req.SeekerUserID()
-		if err != nil {
-			return err
-		}
-		evt := entity.WrapEvent(req.SeekRequest, pb.MessageType_SEEK_REQUEST)
-		return b.pubToConnectionID(seekerConnID, seekerID, evt)
-	} else {
-		evt := entity.WrapEvent(req.SeekRequest, pb.MessageType_SEEK_REQUEST)
-		outdata, err := evt.Serialize()
-		if err != nil {
-			return err
-		}
-		return b.natsconn.Publish("lobby.soughtGameProcess", outdata)
-	}
-}
-
-func (b *Bus) broadcastGameCreation(g *entity.Game, acceptor, requester *entity.User) error {
+func (b *Bus) broadcastGameCreation(ctx context.Context, g *entity.Game, acceptor, requester *entity.User) error {
 	timefmt, variant, err := entity.VariantFromGameReq(g.GameReq.GameRequest)
 	if err != nil {
 		return err
 	}
 	ratingKey := entity.ToVariantKey(g.GameReq.Lexicon, variant, timefmt)
+	sys := gameplay.LiveRatingSystem(ctx)
 	players := []*pb.PlayerInfo{
-		{Rating: acceptor.GetRelevantRating(ratingKey),
+		{Rating: sys.DisplayRating(acceptor, ratingKey),
 			UserId:   acceptor.UUID,
 			Nickname: acceptor.Username},
-		{Rating: requester.GetRelevantRating(ratingKey),
+		{Rating: sys.DisplayRating(requester, ratingKey),
 			UserId:   requester.UUID,
 			Nickname: requester.Username},
 	}
@@ -787,71 +846,101 @@ func (b *Bus) broadcastGameCreation(g *entity.Game, acceptor, requester *entity.
 }
 
 func (b *Bus) deleteSoughtForUser(ctx context.Context, userID string) error {
-	req, err := b.stores.SoughtGameStore.DeleteForUser(ctx, userID)
+	reqs, err := b.stores.SoughtGameStore.DeleteForUser(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if req == nil {
-		return nil
+	for _, req := range reqs {
+		log.Debug().Interface("req", req).Str("userID", userID).Msg("deleting-sought")
+		if err := b.sendSoughtGameDeletion(ctx, req); err != nil {
+			return err
+		}
 	}
-	log.Debug().Interface("req", req).Str("userID", userID).Msg("deleting-sought")
-	err = b.sendSoughtGameDeletion(ctx, req)
-	if err != nil {
-		return err
-	}
-
-	req, err = b.stores.SoughtGameStore.UpdateForReceiver(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if req == nil {
-		return nil
-	}
-	log.Debug().Interface("req", req).Str("userID", userID).Msg("deleting-sought")
-	return b.sendReceiverAbsent(ctx, req)
+	return nil
 }
 
-func (b *Bus) deleteSoughtForConnID(ctx context.Context, connID string) error {
-	req, err := b.stores.SoughtGameStore.DeleteForSeekerConnID(ctx, connID)
+func (b *Bus) deleteSoughtForConnID(ctx context.Context, userID, connID string) error {
+	// Only the leaving user's: the connection ID alone isn't proof of whose
+	// tab it was.
+	reqs, err := b.stores.SoughtGameStore.DeleteForSeekerConn(ctx, userID, connID)
 	if err != nil {
 		return err
 	}
-	if req == nil {
-		return nil
+	for _, req := range reqs {
+		log.Debug().Interface("req", req).Str("connID", connID).Msg("deleting-sought-for-connid")
+		if err := b.sendSoughtGameDeletion(ctx, req); err != nil {
+			return err
+		}
 	}
-	log.Debug().Interface("req", req).Str("connID", connID).Msg("deleting-sought-for-connid")
-	err = b.sendSoughtGameDeletion(ctx, req)
-	if err != nil {
-		return err
-	}
+	return nil
+}
 
-	req, err = b.stores.SoughtGameStore.UpdateForReceiverConnID(ctx, connID)
+// cancelRealtimeSeeksOfConns cancels the real-time seeks made from each of
+// the given connections and returns what it canceled. Correspondence seeks
+// stay. An empty connection ID is skipped, since it names no tab.
+func (b *Bus) cancelRealtimeSeeksOfConns(ctx context.Context, connIDs ...string) ([]*entity.SoughtGame, error) {
+	var canceled []*entity.SoughtGame
+	for _, connID := range connIDs {
+		if connID == "" {
+			continue
+		}
+		sgs, err := b.stores.SoughtGameStore.DeleteForSeekerConnID(ctx, connID)
+		if err != nil {
+			return canceled, err
+		}
+		canceled = append(canceled, sgs...)
+	}
+	return canceled, nil
+}
+
+// blockedByUUIDSet returns the set of UUIDs of users who block the given user (by DB ID),
+// i.e. the receiver's GetBlockedBy list turned into a membership set. It's fetched once
+// per seek list rather than per seek to avoid an O(seeks) blockings query.
+func (b *Bus) blockedByUUIDSet(ctx context.Context, uid uint) (map[string]bool, error) {
+	blockers, err := b.stores.UserStore.GetBlockedBy(ctx, uid)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if req == nil {
-		return nil
+	set := make(map[string]bool, len(blockers))
+	for _, u := range blockers {
+		set[u.UUID] = true
 	}
-	log.Debug().Interface("req", req).Str("connID", connID).Msg("updating-receiver-for-connid")
-	return b.sendReceiverAbsent(ctx, req)
+	return set, nil
+}
+
+// seekersByUUID batch-fetches the seeker profiles referenced by the given sought games in a
+// single query, to avoid one GetByUUID lookup per seek.
+func (b *Bus) seekersByUUID(ctx context.Context, sgs []*entity.SoughtGame) (map[string]*entity.User, error) {
+	seen := make(map[string]bool, len(sgs))
+	uuids := make([]string, 0, len(sgs))
+	for _, sg := range sgs {
+		if sg.SeekRequest == nil || sg.SeekRequest.User == nil {
+			continue
+		}
+		uid := sg.SeekRequest.User.UserId
+		if seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		uuids = append(uuids, uid)
+	}
+	return b.stores.UserStore.GetByUUIDs(ctx, uuids)
 }
 
 // shouldIncludeSeek filters a seek based on blocks, rating range, established rating, and followed players requirements.
 // Returns true if the seek should be shown to the receiver, false if it should be filtered out.
-func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, receiver *entity.User) bool {
+// blockedByReceiver and seekers should be precomputed once per seek list (see blockedByUUIDSet
+// and seekersByUUID) rather than looked up per seek.
+func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, receiver *entity.User, blockedByReceiver map[string]bool, seekers map[string]*entity.User) bool {
 	if receiver == nil {
 		// No receiver to filter for, include the seek
 		return true
 	}
 
-	// Get the seeker
-	seeker, err := b.stores.UserStore.GetByUUID(ctx, sg.SeekRequest.User.UserId)
-	if err != nil {
-		return false
-	}
+	seekerUUID := sg.SeekRequest.User.UserId
 
 	// Always show seekers their own seeks (don't apply filters to your own seeks)
-	if seeker.UUID == receiver.UUID {
+	if seekerUUID == receiver.UUID {
 		return true
 	}
 
@@ -860,13 +949,14 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 		return true
 	}
 
-	// Check for blocks
-	block, err := b.blockExists(ctx, seeker, receiver)
-	if err != nil {
+	// Check for blocks: filter out if the seeker blocks the receiver.
+	if blockedByReceiver[seekerUUID] {
 		return false
 	}
-	if block == 0 {
-		// Receiver is blocked by seeker
+
+	// Everything past this point needs the seeker's full profile (rating / DB id).
+	seeker, ok := seekers[seekerUUID]
+	if !ok {
 		return false
 	}
 
@@ -877,12 +967,12 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 			return false
 		}
 
-		seekerRating, err := seeker.GetRating(ratingKey)
+		seekerRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(seeker, ratingKey)
 		if err != nil {
 			return false
 		}
 
-		receiverRating, err := receiver.GetRating(ratingKey)
+		receiverRating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(receiver, ratingKey)
 		if err != nil {
 			return false
 		}
@@ -902,8 +992,8 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 		if err != nil {
 			return false
 		}
-		rating, err := receiver.GetRating(ratingKey)
-		if err != nil || rating.RatingDeviation > entity.RatingDeviationConfidence {
+		rating, err := gameplay.LiveRatingSystem(ctx).CurrentRating(receiver, ratingKey)
+		if err != nil || !gameplay.LiveRatingSystem(ctx).Established(*rating) {
 			return false
 		}
 	}
@@ -922,7 +1012,12 @@ func (b *Bus) shouldIncludeSeek(ctx context.Context, sg *entity.SoughtGame, rece
 	return true
 }
 
-func (b *Bus) openSeeks(ctx context.Context, receiverID string, tourneyID string) (*entity.EventWrapper, error) {
+// openSeeks returns the open seeks visible to receiverID. If receiver is non-nil, it is used
+// as the already-resolved receiving user instead of re-fetching by UUID (callers that have
+// already looked up the user, e.g. sendLobbyContext, should pass it in). blockedByReceiver, if
+// non-nil, is used as the already-computed "who blocks the receiver" set (see blockedByUUIDSet)
+// instead of recomputing it; pass nil to have it computed here.
+func (b *Bus) openSeeks(ctx context.Context, receiverID string, tourneyID string, receiver *entity.User, blockedByReceiver map[string]bool) (*entity.EventWrapper, error) {
 	sgs, err := b.stores.SoughtGameStore.ListOpenSeeks(ctx, receiverID, tourneyID)
 	if err != nil {
 		return nil, err
@@ -931,9 +1026,22 @@ func (b *Bus) openSeeks(ctx context.Context, receiverID string, tourneyID string
 		return nil, nil
 	}
 
-	var receiver *entity.User
-	if !userIsAnon(receiverID) {
+	if receiver == nil && !userIsAnon(receiverID) {
 		receiver, err = b.stores.UserStore.GetByUUID(ctx, receiverID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var seekers map[string]*entity.User
+	if receiver != nil {
+		if blockedByReceiver == nil {
+			blockedByReceiver, err = b.blockedByUUIDSet(ctx, receiver.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		seekers, err = b.seekersByUUID(ctx, sgs)
 		if err != nil {
 			return nil, err
 		}
@@ -942,7 +1050,7 @@ func (b *Bus) openSeeks(ctx context.Context, receiverID string, tourneyID string
 	log.Debug().Str("receiver", receiverID).Interface("open-matches", sgs).Msg("open-matches")
 	pbobj := &pb.SeekRequests{Requests: []*pb.SeekRequest{}}
 	for _, sg := range sgs {
-		if b.shouldIncludeSeek(ctx, sg, receiver) {
+		if b.shouldIncludeSeek(ctx, sg, receiver, blockedByReceiver, seekers) {
 			pbobj.Requests = append(pbobj.Requests, sg.SeekRequest)
 		}
 	}

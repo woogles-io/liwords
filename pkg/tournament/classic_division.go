@@ -3,10 +3,13 @@ package tournament
 import (
 	"context"
 	"fmt"
-	"math/rand"
+	"maps"
+	"math/rand/v2"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -15,13 +18,28 @@ import (
 	"github.com/woogles-io/liwords/pkg/pair/cop"
 	"github.com/woogles-io/liwords/pkg/utilities"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
+	"google.golang.org/protobuf/proto"
 )
 
 type PlayerSorter []*pb.TournamentPerson
 
-func (a PlayerSorter) Len() int           { return len(a) }
-func (a PlayerSorter) Swap(i, j int)      { a[i], a[j] = a[j], a[i] }
-func (a PlayerSorter) Less(i, j int) bool { return a[i].Rating > a[j].Rating }
+func (a PlayerSorter) Len() int      { return len(a) }
+func (a PlayerSorter) Swap(i, j int) { a[i], a[j] = a[j], a[i] }
+
+// Less puts higher ratings first, and breaks ties by name, then ID, so that
+// players with the same rating keep the same order every time the division
+// reseeds. IDs are uuid:username, or token:name in IRL mode.
+func (a PlayerSorter) Less(i, j int) bool {
+	if a[i].Rating != a[j].Rating {
+		return a[i].Rating > a[j].Rating
+	}
+	_, ni, _ := strings.Cut(a[i].Id, ":")
+	_, nj, _ := strings.Cut(a[j].Id, ":")
+	if ni != nj {
+		return ni < nj
+	}
+	return a[i].Id < a[j].Id
+}
 
 type ClassicDivision struct {
 	TournamentName string                 `json:"tournamentName"`
@@ -40,22 +58,57 @@ type ClassicDivision struct {
 	// COPGibsonization stores gibsonization data from COP pairing algorithm
 	// Map key is round number, value is array of gibsonized flags indexed by player index
 	COPGibsonization map[int32][]bool `json:"copGibsonization"`
+	// pairingRound is set while PairRound runs. Pairing a round fills in
+	// byes and forfeits through SubmitResult, and those results must not
+	// pair or open other rounds in the middle of that pairing.
+	pairingRound bool
+	// autoPairingFailures holds the rounds that follow-on pairing, such as
+	// pairing a lagged round a result made pairable, failed to pair since
+	// the last TakeAutoPairingFailures. Those failures don't fail the
+	// action that triggered them, so the caller reports them instead.
+	autoPairingFailures []int
+	// pendingCOP holds the COP rounds left for a pair_round job since the
+	// last TakePendingCOPRounds (see DeferCOPPairing).
+	pendingCOP []int
+	// copAnswer is COP's answer to a request, for the pair_round job to
+	// apply: pairing its round with the same request uses it.
+	copAnswer *copAnswer
+}
+
+type copAnswer struct {
+	round int
+	req   *pb.PairRequest
+	resp  *pb.PairResponse
 }
 
 func NewClassicDivision(tournamentName string, divisionName string) *ClassicDivision {
 	return &ClassicDivision{TournamentName: tournamentName,
-		DivisionName:     divisionName,
-		Matrix:           [][]string{},
-		PairingMap:       make(map[string]*pb.Pairing),
-		Players:          &pb.TournamentPersons{},
-		PlayerIndexMap:   make(map[string]int32),
-		Standings:        make(map[int32]*pb.RoundStandings),
-		RoundControls:    []*pb.RoundControl{},
-		DivisionControls: &pb.DivisionControls{},
+		DivisionName:   divisionName,
+		Matrix:         [][]string{},
+		PairingMap:     make(map[string]*pb.Pairing),
+		Players:        &pb.TournamentPersons{},
+		PlayerIndexMap: make(map[string]int32),
+		Standings:      make(map[int32]*pb.RoundStandings),
+		RoundControls:  []*pb.RoundControl{},
+		DivisionControls: &pb.DivisionControls{
+			SuspendedResult: pb.TournamentGameResult_FORFEIT_LOSS,
+			SuspendedSpread: int32(entity.ForfeitScore),
+		},
 		CurrentRound:     -1,
 		PairingKeyInt:    0,
 		Seed:             uint64(time.Now().UnixNano()),
 		COPGibsonization: make(map[int32][]bool)}
+}
+
+// suspendedResult is what a player gets for a round they aren't in, having been
+// removed or joined late, and its spread. Divisions that no one has set the
+// controls of may have been saved without one, and NO_RESULT would leave their
+// rounds unfinished.
+func (t *ClassicDivision) suspendedResult() (pb.TournamentGameResult, int32) {
+	if t.DivisionControls.SuspendedResult == pb.TournamentGameResult_NO_RESULT {
+		return pb.TournamentGameResult_FORFEIT_LOSS, int32(entity.ForfeitScore)
+	}
+	return t.DivisionControls.SuspendedResult, t.DivisionControls.SuspendedSpread
 }
 
 func (t *ClassicDivision) GetDivisionControls() *pb.DivisionControls {
@@ -114,8 +167,12 @@ func (t *ClassicDivision) SetDivisionControls(divisionControls *pb.DivisionContr
 	standingsMap := make(map[int32]*pb.RoundStandings)
 	// Update the gibsonizations if the controls have changed
 	if gibsonChanged {
+		prefix, err := t.gibsonCompletePrefix()
+		if err != nil {
+			return nil, nil, err
+		}
 		for i := 0; i <= t.GetCurrentRound(); i++ {
-			standings, _, err := t.GetStandings(i)
+			standings, _, err := t.getStandings(i, prefix)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -206,7 +263,11 @@ func (t *ClassicDivision) SetRoundControls(roundControls []*pb.RoundControl) (*p
 		roundControls[i].Round = int32(i)
 	}
 
-	err := validateRoundControls(t, roundControls)
+	err := t.checkTeams(roundControls, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	err = validateRoundControls(t, roundControls)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -225,7 +286,7 @@ func (t *ClassicDivision) prepair() (*pb.DivisionPairingsResponse, error) {
 		numberOfPlayers := len(t.Players.Persons)
 		initFontes := t.RoundControls[0].InitialFontes
 		if t.RoundControls[0].PairingMethod != pb.PairingMethod_MANUAL &&
-			numberOfPlayers >= int(initFontes)+1 {
+			numberOfPlayers >= int(initFontes)+1 && t.canPrepairTeams(0) {
 			newpm, err := t.PairRound(0, false)
 			if err != nil {
 				return nil, err
@@ -233,15 +294,18 @@ func (t *ClassicDivision) prepair() (*pb.DivisionPairingsResponse, error) {
 			pm = combinePairingMessages(pm, newpm)
 		}
 
-		// We can make all standings independent pairings right now
+		// We can make all standings independent pairings right now, as
+		// well as a lagged second round, which is paired from the initial
+		// standings.
 		for i := 1; i < len(t.RoundControls); i++ {
 			pairingMethod := t.RoundControls[i].PairingMethod
 			initFontes := t.RoundControls[i].InitialFontes
 			// Don't pair Initial Fontes round if there are more initial fontes
 			// rounds than players
-			if pair.IsStandingsIndependent(pairingMethod) &&
+			if (pair.IsStandingsIndependent(pairingMethod) ||
+				(t.pairingBasisRound(i) < 0 && t.IsRoundPaired(i-1))) &&
 				numberOfPlayers >= int(initFontes)+1 &&
-				pairingMethod != pb.PairingMethod_MANUAL {
+				pairingMethod != pb.PairingMethod_MANUAL && t.canPrepairTeams(i) {
 				newpm, err := t.PairRound(i, false)
 				if err != nil {
 					return nil, err
@@ -253,15 +317,26 @@ func (t *ClassicDivision) prepair() (*pb.DivisionPairingsResponse, error) {
 	return pm, nil
 }
 
-func (t *ClassicDivision) SetSingleRoundControls(round int, controls *pb.RoundControl) (*pb.RoundControl, error) {
+// SetSingleRoundControls sets the controls for one round. Changing a round's
+// lag never re-pairs it, but if the round has no pairings and the round it
+// is now paired from is already complete, it is paired right away, since
+// no result will come in to trigger it. With AutoStart on, any round that
+// can then be opened is opened. The returned pairings are those made here.
+func (t *ClassicDivision) SetSingleRoundControls(round int, controls *pb.RoundControl) (*pb.DivisionPairingsResponse, *pb.RoundControl, error) {
 	if round >= len(t.Matrix) || round < 0 {
-		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "SetSingleRoundControls")
+		return nil, nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "SetSingleRoundControls")
 	}
 
 	totalRounds := len(t.RoundControls)
-	err := validateRoundControl(t, controls, totalRounds)
+	withChange := slices.Clone(t.RoundControls)
+	withChange[round] = controls
+	err := t.checkTeams(withChange, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	err = validateRoundControl(t, controls, totalRounds)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	// COP continuity validation: once COP begins, all subsequent rounds must be COP
@@ -269,7 +344,7 @@ func (t *ClassicDivision) SetSingleRoundControls(round int, controls *pb.RoundCo
 		// Check if any previous round uses COP
 		for i := 0; i < round; i++ {
 			if t.RoundControls[i].PairingMethod == pb.PairingMethod_PAIRING_METHOD_COP {
-				return nil, entity.NewWooglesError(
+				return nil, nil, entity.NewWooglesError(
 					pb.WooglesError_TOURNAMENT_NON_COP_AFTER_COP,
 					t.TournamentName, t.DivisionName,
 					strconv.Itoa(round+1), strconv.Itoa(i+1))
@@ -279,7 +354,7 @@ func (t *ClassicDivision) SetSingleRoundControls(round int, controls *pb.RoundCo
 		// Setting to COP - check if any future round uses non-COP
 		for i := round + 1; i < len(t.RoundControls); i++ {
 			if t.RoundControls[i].PairingMethod != pb.PairingMethod_PAIRING_METHOD_COP {
-				return nil, entity.NewWooglesError(
+				return nil, nil, entity.NewWooglesError(
 					pb.WooglesError_TOURNAMENT_NON_COP_AFTER_COP,
 					t.TournamentName, t.DivisionName,
 					strconv.Itoa(i+1), strconv.Itoa(round+1))
@@ -287,9 +362,34 @@ func (t *ClassicDivision) SetSingleRoundControls(round int, controls *pb.RoundCo
 		}
 	}
 
+	lagChanged := controls.PairingLag != t.RoundControls[round].PairingLag
 	controls.InitialFontes = t.RoundControls[round].InitialFontes
 	t.RoundControls[round] = controls
-	return controls, nil
+
+	pmessage := newPairingsMessage()
+	if !lagChanged || round <= int(t.CurrentRound) || t.hasAnyPairings(round) ||
+		pair.IsStandingsIndependent(controls.PairingMethod) ||
+		(round > 0 && !t.IsRoundPaired(round-1)) {
+		return pmessage, controls, nil
+	}
+	prefix, err := t.completePrefix()
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.pairingBasisRound(round) > prefix {
+		return pmessage, controls, nil
+	}
+	// Pairing the round is follow-on work for the controls change, so a
+	// failure is recorded for the caller to report rather than returned.
+	pmessage, err = t.PairRound(round, false)
+	if err != nil {
+		t.recordAutoPairingFailure(round, err)
+		return newPairingsMessage(), controls, nil
+	}
+	if t.DivisionControls.AutoStart {
+		t.autoStartRounds()
+	}
+	return pmessage, controls, nil
 }
 
 func (t *ClassicDivision) SetPairing(playerOne string, playerTwo string, round int,
@@ -384,14 +484,15 @@ func (t *ClassicDivision) SetPairing(playerOne string, playerTwo string, round i
 		var p2score int
 		var p1tgr pb.TournamentGameResult
 		var p2tgr pb.TournamentGameResult
+		suspendedResult, suspendedSpread := t.suspendedResult()
 
 		if playerOne == playerTwo {
 			if t.Players.Persons[playerOneIndex].Suspended {
-				p1score = int(t.DivisionControls.SuspendedSpread)
+				p1score = int(suspendedSpread)
 				p2score = 0
 				if selfPlayResult == pb.TournamentGameResult_NO_RESULT {
-					p1tgr = t.DivisionControls.SuspendedResult
-					p2tgr = t.DivisionControls.SuspendedResult
+					p1tgr = suspendedResult
+					p2tgr = suspendedResult
 				} else {
 					// user overrode
 					p1tgr = selfPlayResult
@@ -415,12 +516,12 @@ func (t *ClassicDivision) SetPairing(playerOne string, playerTwo string, round i
 			p1tgr = pb.TournamentGameResult_FORFEIT_WIN
 			p2tgr = pb.TournamentGameResult_FORFEIT_WIN
 			if t.Players.Persons[playerOneIndex].Suspended {
-				p1score = int(t.DivisionControls.SuspendedSpread)
-				p1tgr = t.DivisionControls.SuspendedResult
+				p1score = int(suspendedSpread)
+				p1tgr = suspendedResult
 			}
 			if t.Players.Persons[playerTwoIndex].Suspended {
-				p2score = int(t.DivisionControls.SuspendedSpread)
-				p2tgr = t.DivisionControls.SuspendedResult
+				p2score = int(suspendedSpread)
+				p2tgr = suspendedResult
 			}
 		}
 
@@ -504,8 +605,9 @@ func (t *ClassicDivision) SubmitResult(round int,
 		}
 	}
 
-	// Ensure that this is the current round
-	if round < int(t.CurrentRound) && !amend {
+	// Ensure that this is an open round. If the current round is lagged,
+	// the round before it is still open too.
+	if round < t.firstOpenRound() && !amend {
 		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONAMENDMENT_PAST_RESULT, t.TournamentName, t.DivisionName, strconv.Itoa(round+1))
 	}
 
@@ -582,6 +684,13 @@ func (t *ClassicDivision) SubmitResult(round int,
 		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_RESULT_ALREADY_SUBMITTED, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), p1, p2)
 	}
 
+	// Rounds are paired when their basis round becomes complete, so note
+	// which rounds were complete beforehand.
+	prefixBefore, err := t.completePrefix()
+	if err != nil {
+		return nil, err
+	}
+
 	if amend && gid == "" {
 		// Don't change the ID of the game if it already exists.
 		gid = pairing.Games[gameIndex].Id
@@ -634,10 +743,6 @@ func (t *ClassicDivision) SubmitResult(round int,
 		pairing.Outcomes[1-p1Index] = p2Result
 	}
 
-	roundComplete, err := t.IsRoundComplete(round)
-	if err != nil {
-		return nil, err
-	}
 	finished, err := t.IsFinished()
 	if err != nil {
 		return nil, err
@@ -647,41 +752,155 @@ func (t *ClassicDivision) SubmitResult(round int,
 	pmessage.DivisionPairings = []*pb.Pairing{pairing}
 	pmessage.DivisionStandings = map[int32]*pb.RoundStandings{}
 
-	for i := round; i <= int(t.CurrentRound)+1 && i < len(t.Matrix); i++ {
-		standings, _, err := t.GetStandings(i)
+	prefixAfter, err := t.completePrefix()
+	if err != nil {
+		return nil, err
+	}
+
+	// A lagged round two rounds ahead may already be paired, so its
+	// standings need refreshing as well.
+	lastStandingsRound := int(t.CurrentRound) + 1 + t.pairingLag(int(t.CurrentRound)+2)
+	for i := round; i <= lastStandingsRound && i < len(t.Matrix); i++ {
+		standings, _, err := t.getStandings(i, prefixAfter)
 		if err != nil {
 			return nil, err
 		}
 		pmessage.DivisionStandings[int32(i)] = standings
 	}
 
-	// Only pair if this round is complete and the tournament
-	// is not over. Don't pair for standings independent pairings since those pairings
-	// were made when the tournament was created.
-	if roundComplete && !finished && !amend {
-		if !pair.IsStandingsIndependent(t.RoundControls[round+1].PairingMethod) {
-			newpmessage, err := t.PairRound(round+1, false)
-			if err != nil {
-				return nil, err
-			}
-			pmessage = combinePairingMessages(pmessage, newpmessage)
+	// Pair the rounds this result made pairable, unless the tournament is
+	// over. Standings independent rounds were paired when the tournament
+	// was created, so they are skipped. Byes and forfeits filled in while a
+	// round is being paired don't pair or open anything: the pairing that
+	// is in progress pairs the rounds they make pairable once it is done.
+	if !finished && !amend && !t.pairingRound {
+		newpmessage, err := t.pairNewlyPairableRounds(prefixBefore)
+		if err != nil {
+			return nil, err
 		}
-		if t.DivisionControls.AutoStart {
-			err = t.StartRound(true)
-			if err != nil {
-				return nil, err
-			}
+		pmessage = combinePairingMessages(pmessage, newpmessage)
+		// AutoStart reacts to results for rounds that have started. Byes
+		// and forfeits filled in for future rounds, or before the
+		// tournament starts, don't open anything.
+		if t.DivisionControls.AutoStart && round <= int(t.CurrentRound) {
+			t.autoStartRounds()
 		}
 	}
 
 	return pmessage, nil
 }
 
+// checkTeams checks assigned teams against the round controls rcs: once any
+// player has a team, teammates must never be paired, so every round must be
+// an assigned team round robin or paired by hand. With complete, as when the
+// division starts, it also checks that the teams are ready for an assigned
+// team round robin: everyone on one of exactly two teams.
+func (t *ClassicDivision) checkTeams(rcs []*pb.RoundControl, complete bool) error {
+	hasTeams := false
+	for _, p := range t.Players.Persons {
+		if p.Team != "" {
+			hasTeams = true
+			break
+		}
+	}
+	usesAssignedTeams := false
+	for i, rc := range rcs {
+		if rc.PairingMethod == pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN {
+			usesAssignedTeams = true
+		} else if hasTeams && rc.PairingMethod != pb.PairingMethod_MANUAL {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_TEAMS_NEED_ASSIGNED_TEAM_ROUND_ROBIN,
+				t.TournamentName, t.DivisionName, strconv.Itoa(i+1))
+		}
+	}
+	if !complete || !usesAssignedTeams {
+		return nil
+	}
+	return t.checkTeamsComplete()
+}
+
+// checkTeamsComplete checks that every player is on one of exactly two teams.
+func (t *ClassicDivision) checkTeamsComplete() error {
+	teams := map[string]bool{}
+	noTeam := 0
+	for _, p := range t.Players.Persons {
+		if p.Team == "" {
+			noTeam++
+		} else {
+			teams[p.Team] = true
+		}
+	}
+	if noTeam > 0 {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_INCOMPLETE,
+			t.TournamentName, t.DivisionName, strconv.Itoa(noTeam))
+	}
+	if len(teams) != 2 {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_NOT_TWO,
+			t.TournamentName, t.DivisionName, strconv.Itoa(len(teams)))
+	}
+	return nil
+}
+
+// canPrepairTeams says whether round can be paired ahead of time as far as
+// teams go. Directors add players and assign teams one at a time, so an
+// assigned team round robin waits until the teams are complete instead of
+// failing; starting the division reports what's missing.
+func (t *ClassicDivision) canPrepairTeams(round int) bool {
+	return t.RoundControls[round].PairingMethod != pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN ||
+		t.checkTeamsComplete() == nil
+}
+
+// SetPlayerTeam puts a player on a team, or takes them off theirs if team is
+// empty. Teams decide the pairings of an assigned team round robin, which
+// are made ahead of time, so they can't change once the division starts.
+func (t *ClassicDivision) SetPlayerTeam(playerID string, team string) error {
+	idx, ok := t.PlayerIndexMap[playerID]
+	if !ok {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PLAYER, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound)+1), playerID, "SetPlayerTeam")
+	}
+	team = strings.TrimSpace(team)
+	if t.Players.Persons[idx].Team == team {
+		return nil
+	}
+	if t.CurrentRound >= 0 {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_EDIT_TEAM_AFTER_START, t.TournamentName, t.DivisionName)
+	}
+	t.Players.Persons[idx].Team = team
+	_, err := t.reseed()
+	return err
+}
+
+// playerTeams lists each player's team, in player order.
+func (t *ClassicDivision) playerTeams() []string {
+	teams := make([]string, len(t.Players.Persons))
+	for i, p := range t.Players.Persons {
+		teams[i] = p.Team
+	}
+	return teams
+}
+
 func isRoundDependent(pm pb.PairingMethod) bool {
 	return pm == pb.PairingMethod_ROUND_ROBIN ||
 		pm == pb.PairingMethod_TEAM_ROUND_ROBIN ||
 		pm == pb.PairingMethod_INTERLEAVED_ROUND_ROBIN ||
+		pm == pb.PairingMethod_SNAKED_ROUND_ROBIN ||
+		pm == pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN ||
 		pm == pb.PairingMethod_INITIAL_FONTES
+}
+
+// roundRobinRound returns round's place among the rounds before it paired
+// the same way as it (by its pairing method, games per round, and seed
+// order), from 0: its place in its round robin, whatever rounds come between
+// the round robin's own.
+func (t *ClassicDivision) roundRobinRound(round int) int {
+	rc := t.RoundControls[round]
+	index := 0
+	for _, prev := range t.RoundControls[:round] {
+		if prev.PairingMethod == rc.PairingMethod && prev.GamesPerRound == rc.GamesPerRound &&
+			prev.SeedOrder == rc.SeedOrder {
+			index++
+		}
+	}
+	return index
 }
 
 func (t *ClassicDivision) canCatch(records []*pb.PlayerStanding, round int, i int, j int) (bool, error) {
@@ -706,22 +925,95 @@ func (t *ClassicDivision) canCatch(records []*pb.PlayerStanding, round int, i in
 	return canCatch, nil
 }
 
+// PairRound pairs the round. Pairing clears the round before it pairs it,
+// so if pairing fails, the round is put back the way it was.
 func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionPairingsResponse, error) {
+	return t.pairRoundKeeping(round, preserveByes, false)
+}
+
+// PairRoundKeepingPairings pairs the round but keeps every pairing already
+// in it, byes and games alike, and pairs only the players still unpaired.
+// A pairing with a suspended player in it is not kept. Round robins and
+// elimination are paired from a fixed schedule or bracket, so they refuse.
+func (t *ClassicDivision) PairRoundKeepingPairings(round int) (*pb.DivisionPairingsResponse, error) {
+	if round >= 0 && round < len(t.RoundControls) {
+		pm := t.RoundControls[round].PairingMethod
+		if isRoundDependent(pm) || pm == pb.PairingMethod_ELIMINATION {
+			return nil, fmt.Errorf("round %d of division %s is paired by %s, which cannot keep pairings", round+1, t.DivisionName, pm.String())
+		}
+	}
+	return t.pairRoundKeeping(round, true, true)
+}
+
+func (t *ClassicDivision) pairRoundKeeping(round int, preserveByes bool, keepPairings bool) (*pb.DivisionPairingsResponse, error) {
 	if round < 0 || round >= len(t.Matrix) {
 		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "PairRound")
 	}
+	if !t.pairingRound {
+		t.pairingRound = true
+		defer func() { t.pairingRound = false }()
+	}
+	matrixRow := slices.Clone(t.Matrix[round])
+	pairings := map[string]*pb.Pairing{}
+	for _, key := range matrixRow {
+		if pairing, ok := t.PairingMap[key]; ok {
+			pairings[key] = pairing
+		}
+	}
+	copGibsonization, hadCOPGibsonization := t.COPGibsonization[int32(round)]
+
+	pmessage, err := t.pairRound(round, preserveByes, keepPairings)
+	if err == nil {
+		return pmessage, nil
+	}
+	for _, key := range t.Matrix[round] {
+		if _, existed := pairings[key]; !existed {
+			delete(t.PairingMap, key)
+		}
+	}
+	t.Matrix[round] = matrixRow
+	maps.Copy(t.PairingMap, pairings)
+	if hadCOPGibsonization {
+		t.COPGibsonization[int32(round)] = copGibsonization
+	} else if t.COPGibsonization != nil {
+		delete(t.COPGibsonization, int32(round))
+	}
+	// Byes filled in while pairing updated the standings from this round
+	// on, so bring them back in line with the restored pairings.
+	prefix, prefixErr := t.gibsonCompletePrefix()
+	if prefixErr == nil {
+		for i := round; i < len(t.Matrix); i++ {
+			if _, _, standingsErr := t.getStandings(i, prefix); standingsErr != nil {
+				break
+			}
+		}
+	}
+	return nil, err
+}
+
+func (t *ClassicDivision) pairRound(round int, preserveByes bool, keepPairings bool) (*pb.DivisionPairingsResponse, error) {
 	roundPairings := t.Matrix[round]
 	pairingMethod := t.RoundControls[round].PairingMethod
 	// This automatic pairing could be the result of an
 	// amendment. Undo all the pairings so byes can be
 	// properly assigned (bye assignment checks for nil pairing).
 	// If preserveByes is true, then a director has called the
-	// PairRound API and byes should be preserved.
+	// PairRound API and byes should be preserved. If keepPairings is
+	// true, every pairing is kept, games as well as byes. Players in kept
+	// pairings are removed from the field the same way.
 	numberOfByes := 0
 	playersWithByes := make(map[string]bool)
 	for i := 0; i < len(roundPairings); i++ {
 		player := t.Players.Persons[i].Id
-		if preserveByes {
+		if keepPairings {
+			isKept, err := t.pairingIsKept(player, round)
+			if err != nil {
+				return nil, err
+			}
+			if isKept {
+				playersWithByes[player] = true
+			}
+		} else if preserveByes {
 			isBye, err := t.pairingIsBye(t.Players.Persons[i].Id, round)
 			if err != nil {
 				return nil, err
@@ -735,7 +1027,7 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 
 	for i := 0; i < len(roundPairings); i++ {
 		player := t.Players.Persons[i].Id
-		if !preserveByes || !playersWithByes[player] {
+		if !playersWithByes[player] {
 			err := t.clearPairingKey(t.PlayerIndexMap[player], round)
 			if err != nil {
 				return nil, err
@@ -743,14 +1035,26 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 		}
 	}
 
-	standingsRound := round
-	if standingsRound == 0 {
-		standingsRound = 1
-	}
-
-	standings, gibsonRank, err := t.GetStandings(standingsRound - 1)
-	if err != nil {
-		return nil, err
+	// A round is paired from the standings after its basis round, which is
+	// the previous round, or the round before that if this round is lagged.
+	basisRound := t.pairingBasisRound(round)
+	var standings *pb.RoundStandings
+	gibsonRank := -1
+	if basisRound < 0 && round > 0 {
+		// A lagged second round is paired before any results are in, and
+		// must stay that way if it is re-paired after round one results
+		// arrive.
+		standings = t.initialStandings()
+	} else {
+		standingsRound := basisRound + 1
+		if standingsRound == 0 {
+			standingsRound = 1
+		}
+		var err error
+		standings, gibsonRank, err = t.GetStandings(standingsRound - 1)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	repeats, err := getRepeats(t, round-1)
@@ -760,7 +1064,7 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 
 	// Handle COP pairing differently - it needs full tournament history
 	if pairingMethod == pb.PairingMethod_PAIRING_METHOD_COP {
-		return t.pairRoundWithCOP(round, preserveByes)
+		return t.pairRoundWithCOP(round, playersWithByes)
 	}
 
 	poolMembers := []*entity.PoolMember{}
@@ -820,15 +1124,34 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 		poolMembers = append(poolMembers, &entity.PoolMember{Id: playerOrder[i].PlayerId,
 			Wins:   int(playerOrder[i].Wins),
 			Draws:  int(playerOrder[i].Draws),
-			Spread: int(playerOrder[i].Spread)})
+			Spread: int(playerOrder[i].Spread),
+			Team:   t.Players.Persons[t.PlayerIndexMap[playerOrder[i].PlayerId]].Team})
 	}
 
 	gibsonPairedPlayers := make(map[string]bool)
+	// The standings rank everyone, but playerOrder leaves out the players
+	// with byes. The gibsonized players are the top of the standings, so
+	// the ones left are the top of playerOrder, and whether a player can
+	// still cash is a question about the standings.
+	catchRecords := playerOrder
+	catchIndex := func(j int) int { return j }
+	if gibsonRank >= 0 && !isRoundDependent(pairingMethod) {
+		catchRecords = standings.Standings
+		ranks := make(map[string]int, len(catchRecords))
+		for rank, standing := range catchRecords {
+			ranks[standing.PlayerId] = rank
+		}
+		catchIndex = func(j int) int { return ranks[playerOrder[j].PlayerId] }
+		gibsonRank = -1
+		for i := 0; i < len(playerOrder) && playerOrder[i].Gibsonized; i++ {
+			gibsonRank = i
+		}
+	}
 	// Determine Gibsonizations
 	if gibsonRank >= 0 {
 		minimumPlacement := int(t.DivisionControls.MinimumPlacement)
-		if minimumPlacement >= len(playerOrder) {
-			minimumPlacement = len(playerOrder) - 1
+		if minimumPlacement >= len(catchRecords) {
+			minimumPlacement = len(catchRecords) - 1
 		}
 		isOdd := len(playerOrder) % 2
 		for i := 0; i <= gibsonRank; i++ {
@@ -846,7 +1169,7 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 				// Pair with someone who cannot cash
 				// If everyone can still cash, pair them with the player in last
 				for j := i + 1; j < len(playerOrder); j++ {
-					cc, err := t.canCatch(playerOrder, round, minimumPlacement, j)
+					cc, err := t.canCatch(catchRecords, basisRound+1, minimumPlacement, catchIndex(j))
 					if err != nil {
 						return nil, err
 					}
@@ -883,16 +1206,18 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 	}
 
 	upm := &entity.UnpairedPoolMembers{RoundControls: t.RoundControls[round],
-		PoolMembers: poolMembers,
-		Repeats:     repeats,
-		Seed:        t.Seed}
+		PoolMembers:     poolMembers,
+		Repeats:         repeats,
+		Seed:            t.Seed,
+		RoundRobinRound: t.roundRobinRound(round)}
 
-	// The Australian Draw needs to know which round each prior meeting
-	// occurred in (to honor reset_round and to relax the repeat rule one
-	// round at a time), which the totals-only Repeats map cannot express.
-	// Build the round-resolved history only for that method; round 0 has no
+	// The Australian Draw and Win Groups need to know which round each prior
+	// meeting occurred in (to honor reset_round and to relax the repeat rule
+	// one round at a time), which the totals-only Repeats map cannot express.
+	// Build the round-resolved history only for those methods; round 0 has no
 	// prior rounds, so it is skipped there.
-	if pairingMethod == pb.PairingMethod_AUSTRALIAN_DRAW && round > 0 {
+	if (pairingMethod == pb.PairingMethod_AUSTRALIAN_DRAW ||
+		pairingMethod == pb.PairingMethod_WIN_GROUPS) && round > 0 {
 		repeatRounds, err := getRepeatRounds(t, round-1)
 		if err != nil {
 			return nil, err
@@ -989,20 +1314,36 @@ func (t *ClassicDivision) PairRound(round int, preserveByes bool) (*pb.DivisionP
 	return pmessage, nil
 }
 
-func (t *ClassicDivision) pairRoundWithCOP(round int, preserveByes bool) (*pb.DivisionPairingsResponse, error) {
-	if round < 0 || round >= len(t.Matrix) {
-		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "pairRoundWithCOP")
-	}
+// copDeferred is set by DeferCOPPairing.
+var copDeferred atomic.Bool
 
-	// Build COPIntermediateConfig from the RoundControl
+// DeferCOPPairing makes pairing a COP round leave it unpaired, for a
+// pair_round job (PairRoundJob) to pair once the change is saved, rather
+// than run COP while the tournament is locked. COP takes seconds, and every
+// other change to the tournament would wait for it. The API turns it on;
+// tests and tools leave it off, and COP runs in place.
+func DeferCOPPairing(on bool) {
+	copDeferred.Store(on)
+}
+
+// TakePendingCOPRounds returns the COP rounds left unpaired for a
+// pair_round job since the last call, and forgets them. The store writes a
+// job for each when it saves the change.
+func (t *ClassicDivision) TakePendingCOPRounds() []int {
+	rounds := t.pendingCOP
+	t.pendingCOP = nil
+	return rounds
+}
+
+// copRequest is the COP request that pairs the round from the division as
+// it is now, keeping the pairings of keptPlayers. It is nil when every
+// player still to pair is in a kept pairing: COP has nothing to pair.
+func (t *ClassicDivision) copRequest(round int, keptPlayers map[string]bool) (*pb.PairRequest, error) {
 	rc := t.RoundControls[round]
-
-	// Convert gibson_spreads and hopefulness_thresholds from repeated fields to slices
 	gibsonSpread := make([]int, len(rc.GibsonSpreads))
 	for i, gs := range rc.GibsonSpreads {
 		gibsonSpread[i] = int(gs)
 	}
-
 	cfg := &COPIntermediateConfig{
 		GibsonSpread:               gibsonSpread,
 		ControlLossThreshold:       rc.ControlLossThreshold,
@@ -1012,29 +1353,115 @@ func (t *ClassicDivision) pairRoundWithCOP(round int, preserveByes bool) (*pb.Di
 		ControlLossActivationRound: int(rc.ControlLossActivationRound),
 		PlacePrizes:                int(rc.PlacePrizes),
 	}
-
-	// Get the division data
 	divisionData, err := t.GetXHRResponse()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get division data for COP: %w", err)
 	}
-
-	// Convert to COP PairRequest
-	pairRequest, err := TournamentDivisionToCOPRequest(divisionData, int64(round), cfg)
+	pairRequest, err := TournamentDivisionToCOPRequest(divisionData, int64(round), int64(t.pairingBasisRound(round)), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to convert division to COP request: %w", err)
 	}
 
+	// The kept pairings go to COP as this round's prepaired pairings, a bye as
+	// the player's own index and every other player -1, so the players in
+	// them stay in the standings COP weighs while it pairs only the rest.
+	// Players still to pair are what make the round prepaired: with none, COP
+	// has nothing to pair.
+	if len(keptPlayers) > 0 {
+		prepaired := make([]int32, len(t.Players.Persons))
+		unpaired := 0
+		for i, p := range t.Players.Persons {
+			prepaired[i] = -1
+			if !keptPlayers[p.Id] || p.Suspended {
+				if !p.Suspended {
+					unpaired++
+				}
+				continue
+			}
+			opp, err := t.opponentOf(p.Id, round)
+			if err != nil {
+				return nil, err
+			}
+			prepaired[i] = int32(t.PlayerIndexMap[opp])
+		}
+		if unpaired == 0 {
+			return nil, nil
+		}
+		pairRequest.DivisionPairings = append(pairRequest.DivisionPairings,
+			&pb.RoundPairings{Pairings: prepaired})
+	}
+
 	// Set the seed for reproducibility
 	pairRequest.Seed = int64(t.Seed) + int64(round)
+	return pairRequest, nil
+}
 
-	// Call COP pairing algorithm
+// copKeptPlayers is every player whose pairing in the round would be kept:
+// what a change that left the round for a job kept, byes or whole pairings,
+// and anything paired by hand since. The job and the pairing that applies
+// its answer both read it from the round as it is, so they build the same
+// request.
+func (t *ClassicDivision) copKeptPlayers(round int) (map[string]bool, error) {
+	kept := make(map[string]bool)
+	for _, p := range t.Players.Persons {
+		isKept, err := t.pairingIsKept(p.Id, round)
+		if err != nil {
+			return nil, err
+		}
+		if isKept {
+			kept[p.Id] = true
+		}
+	}
+	return kept, nil
+}
+
+// needsCOPPairing reports whether the round is a COP round still to pair:
+// not started, and not fully paired.
+func (t *ClassicDivision) needsCOPPairing(round int) bool {
+	return round > int(t.CurrentRound) && round < len(t.Matrix) &&
+		t.RoundControls[round].PairingMethod == pb.PairingMethod_PAIRING_METHOD_COP &&
+		!t.IsRoundPaired(round)
+}
+
+func (t *ClassicDivision) pairRoundWithCOP(round int, keptPlayers map[string]bool) (*pb.DivisionPairingsResponse, error) {
+	if round < 0 || round >= len(t.Matrix) {
+		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "pairRoundWithCOP")
+	}
+	pairRequest, err := t.copRequest(round, keptPlayers)
+	if err != nil {
+		return nil, err
+	}
+	if pairRequest == nil {
+		return newPairingsMessage(), nil
+	}
+	if a := t.copAnswer; a != nil && a.round == round && proto.Equal(a.req, pairRequest) {
+		return t.applyCOPResponse(round, keptPlayers, a.resp)
+	}
+	if copDeferred.Load() {
+		// The round stays as pairRound left it: cleared, but for the
+		// pairings it keeps. The job pairs it once this change is saved.
+		if !slices.Contains(t.pendingCOP, round) {
+			t.pendingCOP = append(t.pendingCOP, round)
+		}
+		log.Info().Str("tournament", t.TournamentName).Str("division", t.DivisionName).Int("round", round+1).Msg("cop-pairing-deferred")
+		return newPairingsMessage(), nil
+	}
+
 	log.Info().Str("tournament", t.TournamentName).Str("division", t.DivisionName).Int("round", round+1).Msg("calling COP pairing algorithm")
 	pairResponse := cop.COPPair(pairRequest)
 	log.Info().Str("tournament", t.TournamentName).Str("division", t.DivisionName).Int("round", round+1).Msg("returned from COP pairing algorithm")
+	return t.applyCOPResponse(round, keptPlayers, pairResponse)
+}
 
+// applyCOPResponse pairs the round with COP's answer, keeping the pairings
+// of keptPlayers.
+func (t *ClassicDivision) applyCOPResponse(round int, keptPlayers map[string]bool, pairResponse *pb.PairResponse) (*pb.DivisionPairingsResponse, error) {
 	if pairResponse.ErrorCode != pb.PairError_SUCCESS {
 		log.Error().Str("error", pairResponse.ErrorMessage).Msg("COP pairing failed")
+		if len(keptPlayers) > 0 {
+			// what a director can do about it, before cop's own words
+			return nil, fmt.Errorf("COP pairing failed: the kept pairings conflict with a rule COP will not break, such as the leader playing second in the last round; keep fewer pairings or pair the round by hand. COP says: %s", pairResponse.ErrorMessage)
+		}
 		return nil, fmt.Errorf("COP pairing failed: %s", pairResponse.ErrorMessage)
 	}
 
@@ -1054,24 +1481,11 @@ func (t *ClassicDivision) pairRoundWithCOP(round int, preserveByes bool) (*pb.Di
 		Interface("gibsonizedPlayers", pairResponse.GibsonizedPlayers).
 		Msg("stored COP gibsonization data")
 
-	// Clear existing pairings for this round (respecting preserveByes)
-	playersWithByes := make(map[string]bool)
-	if preserveByes {
-		for i := 0; i < len(t.Players.Persons); i++ {
-			player := t.Players.Persons[i].Id
-			isBye, err := t.pairingIsBye(player, round)
-			if err != nil {
-				return nil, err
-			}
-			if isBye {
-				playersWithByes[player] = true
-			}
-		}
-	}
-
+	// Clear existing pairings for this round except the kept ones
+	playersWithByes := keptPlayers
 	for i := 0; i < len(t.Players.Persons); i++ {
 		player := t.Players.Persons[i].Id
-		if !preserveByes || !playersWithByes[player] {
+		if !playersWithByes[player] {
 			err := t.clearPairingKey(t.PlayerIndexMap[player], round)
 			if err != nil {
 				return nil, err
@@ -1091,9 +1505,12 @@ func (t *ClassicDivision) pairRoundWithCOP(round int, preserveByes bool) (*pb.Di
 
 		playerId := t.Players.Persons[playerIdx].Id
 
-		// Skip if this player was preserved with a bye
+		// Skip if this player's pairing was kept
 		if playersWithByes[playerId] {
 			continue
+		}
+		if playersWithByes[t.Players.Persons[opponentIdx].Id] {
+			return nil, fmt.Errorf("COP paired %s with %s, whose pairing was kept", playerId, t.Players.Persons[opponentIdx].Id)
 		}
 
 		// Check if already paired (COP returns pairs from both directions)
@@ -1114,6 +1531,19 @@ func (t *ClassicDivision) pairRoundWithCOP(round int, preserveByes bool) (*pb.Di
 			return nil, err
 		}
 		pmessage = combinePairingMessages(pmessage, newPairingMessage)
+	}
+
+	// A suspended player gets the division's suspended result, as with
+	// every other pairing method.
+	for i := 0; i < len(t.Players.Persons); i++ {
+		player := t.Players.Persons[i]
+		if player.Suspended && roundPairings[i] == "" {
+			newPairingMessage, err := t.SetPairing(player.Id, player.Id, round, pb.TournamentGameResult_NO_RESULT)
+			if err != nil {
+				return nil, err
+			}
+			pmessage = combinePairingMessages(pmessage, newPairingMessage)
+		}
 	}
 
 	// Verify all non-suspended players are paired
@@ -1151,8 +1581,12 @@ func (t *ClassicDivision) DeletePairings(round int) error {
 func (t *ClassicDivision) RecalculateStandings() (*pb.DivisionPairingsResponse, error) {
 	pairingsMessage := newPairingsMessage()
 
+	prefix, err := t.gibsonCompletePrefix()
+	if err != nil {
+		return nil, err
+	}
 	for i := 0; i < len(t.Matrix); i++ {
-		roundStandings, _, err := t.GetStandings(i)
+		roundStandings, _, err := t.getStandings(i, prefix)
 		if err != nil {
 			return nil, err
 		}
@@ -1184,10 +1618,7 @@ func (t *ClassicDivision) AddPlayers(players *pb.TournamentPersons) (*pb.Divisio
 
 	if t.CurrentRound < 0 {
 		t.Players.Persons = append(t.Players.Persons, players.Persons...)
-		sort.Sort(PlayerSorter(t.Players.Persons))
-		t.PlayerIndexMap = newPlayerIndexMap(t.Players.Persons)
-		t.Matrix = newPairingMatrix(len(t.RoundControls), len(t.Players.Persons))
-		newpmessage, err := t.prepair()
+		newpmessage, err := t.reseed()
 		if err != nil {
 			return nil, err
 		}
@@ -1196,6 +1627,16 @@ func (t *ClassicDivision) AddPlayers(players *pb.TournamentPersons) (*pb.Divisio
 		if int(t.CurrentRound) == len(t.Matrix)-1 {
 			return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ADD_PLAYERS_LAST_ROUND, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound+1)))
 		}
+		// Teams are fixed once the division starts, and a player joining
+		// without one couldn't be paired by the assigned team round robin.
+		for _, p := range append(slices.Clone(t.Players.Persons), players.Persons...) {
+			if p.Team != "" {
+				return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_EDIT_TEAM_AFTER_START, t.TournamentName, t.DivisionName)
+			}
+		}
+		// Check this before the new players are added to the pairing
+		// matrix, after which no round is fully paired.
+		repairLaggedRoundAhead := t.isPairedLaggedRoundAhead(int(t.CurrentRound) + 2)
 		for _, player := range players.Persons {
 			_, playerExists := t.PlayerIndexMap[player.Id]
 			if !playerExists {
@@ -1241,7 +1682,8 @@ func (t *ClassicDivision) AddPlayers(players *pb.TournamentPersons) (*pb.Divisio
 				}
 			} else {
 				pm := t.RoundControls[i].PairingMethod
-				if (i == int(t.CurrentRound)+1 || pair.IsStandingsIndependent(pm)) && pm != pb.PairingMethod_MANUAL {
+				laggedRoundAhead := i == int(t.CurrentRound)+2 && repairLaggedRoundAhead
+				if (i == int(t.CurrentRound)+1 || pair.IsStandingsIndependent(pm) || laggedRoundAhead) && pm != pb.PairingMethod_MANUAL {
 					newpmessage, err := t.PairRound(i, false)
 					if err != nil {
 						return nil, err
@@ -1258,6 +1700,72 @@ func (t *ClassicDivision) AddPlayers(players *pb.TournamentPersons) (*pb.Divisio
 		pmessage = combinePairingMessages(pmessage, pairingsResponse)
 	}
 	return pmessage, nil
+}
+
+// reseed sorts the players by rating and rebuilds everything that depends
+// on player order. It must only be called before the tournament starts.
+func (t *ClassicDivision) reseed() (*pb.DivisionPairingsResponse, error) {
+	sort.Sort(PlayerSorter(t.Players.Persons))
+	t.PlayerIndexMap = newPlayerIndexMap(t.Players.Persons)
+	t.Matrix = newPairingMatrix(len(t.RoundControls), len(t.Players.Persons))
+	return t.prepair()
+}
+
+// SetPlayerRating changes a player's rating. Before the tournament starts
+// this re-seeds the division; afterwards the seeds stay fixed, since past
+// pairings and standings tiebreaks refer to them.
+func (t *ClassicDivision) SetPlayerRating(playerID string, rating int32) error {
+	return t.SetPlayerRatings(map[string]int32{playerID: rating})
+}
+
+// SetPlayerRatings is SetPlayerRating for several players, by ID, re-seeding
+// once.
+func (t *ClassicDivision) SetPlayerRatings(ratings map[string]int32) error {
+	for playerID, rating := range ratings {
+		if rating < 0 {
+			return fmt.Errorf("rating must not be negative: %d", rating)
+		}
+		if _, ok := t.PlayerIndexMap[playerID]; !ok {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PLAYER, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound)+1), playerID, "SetPlayerRating")
+		}
+	}
+	changed := false
+	for playerID, rating := range ratings {
+		p := t.Players.Persons[t.PlayerIndexMap[playerID]]
+		changed = changed || p.Rating != rating
+		p.Rating = rating
+	}
+	// Re-seeding isn't a stable sort, so don't shuffle tied players for
+	// nothing.
+	if changed && t.CurrentRound < 0 {
+		_, err := t.reseed()
+		return err
+	}
+	return nil
+}
+
+// RenamePlayer changes a player's ID in place. Pairings, the pairing
+// matrix and ready states all refer to players by index, so only the
+// player list, the index map and the stored standings need updating.
+func (t *ClassicDivision) RenamePlayer(oldID, newID string) error {
+	idx, ok := t.PlayerIndexMap[oldID]
+	if !ok {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PLAYER, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound)+1), oldID, "RenamePlayer")
+	}
+	if _, exists := t.PlayerIndexMap[newID]; exists {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_PLAYER_ALREADY_EXISTS, t.TournamentName, t.DivisionName, newID)
+	}
+	t.Players.Persons[idx].Id = newID
+	delete(t.PlayerIndexMap, oldID)
+	t.PlayerIndexMap[newID] = idx
+	for _, rs := range t.Standings {
+		for _, ps := range rs.Standings {
+			if ps.PlayerId == oldID {
+				ps.PlayerId = newID
+			}
+		}
+	}
+	return nil
 }
 
 func (t *ClassicDivision) RemovePlayers(persons *pb.TournamentPersons) (*pb.DivisionPairingsResponse, error) {
@@ -1312,7 +1820,7 @@ func (t *ClassicDivision) RemovePlayers(persons *pb.TournamentPersons) (*pb.Divi
 
 		for i := int(t.CurrentRound + 1); i < len(t.Matrix); i++ {
 			pm := t.RoundControls[i].PairingMethod
-			if (i == int(t.CurrentRound)+1 || pair.IsStandingsIndependent(pm)) && pm != pb.PairingMethod_MANUAL {
+			if (i == int(t.CurrentRound)+1 || pair.IsStandingsIndependent(pm) || t.isPairedLaggedRoundAhead(i)) && pm != pb.PairingMethod_MANUAL {
 				newPairingsMessage, err := t.PairRound(i, false)
 				if err != nil {
 					return nil, err
@@ -1334,6 +1842,200 @@ func (t *ClassicDivision) RemovePlayers(persons *pb.TournamentPersons) (*pb.Divi
 
 func (t *ClassicDivision) GetCurrentRound() int {
 	return int(t.CurrentRound)
+}
+
+// pairingLag returns how many extra rounds the given round's pairings lag
+// behind its results. Out of range rounds have no lag.
+func (t *ClassicDivision) pairingLag(round int) int {
+	if round < 0 || round >= len(t.RoundControls) {
+		return 0
+	}
+	return int(t.RoundControls[round].PairingLag)
+}
+
+// pairingBasisRound returns the last round whose results are used to pair
+// the given round. See PairingBasisRound.
+func (t *ClassicDivision) pairingBasisRound(round int) int {
+	return PairingBasisRound(t.RoundControls, round)
+}
+
+// completePrefix returns the largest round k such that rounds 0 through k
+// are all complete, or -1 if round 0 is not complete. Results entered by
+// hand can complete a later round before an earlier one when rounds are
+// lagged, so this is used instead of the completeness of a single round.
+func (t *ClassicDivision) completePrefix() (int, error) {
+	for i := 0; i < len(t.Matrix); i++ {
+		complete, err := t.IsRoundComplete(i)
+		if err != nil {
+			return -1, err
+		}
+		if !complete {
+			return i - 1, nil
+		}
+	}
+	return len(t.Matrix) - 1, nil
+}
+
+// firstOpenRound returns the earliest round that still accepts results
+// without an amendment. If the current round is lagged, the round before
+// it is still open as well.
+func (t *ClassicDivision) firstOpenRound() int {
+	return int(t.CurrentRound) - t.pairingLag(int(t.CurrentRound))
+}
+
+// IsRoundPaired reports whether every player has a pairing in the round.
+func (t *ClassicDivision) IsRoundPaired(round int) bool {
+	if round < 0 || round >= len(t.Matrix) {
+		return false
+	}
+	for _, pairingKey := range t.Matrix[round] {
+		if pairingKey == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// hasAnyPairings reports whether any player has a pairing in the round.
+func (t *ClassicDivision) hasAnyPairings(round int) bool {
+	if round < 0 || round >= len(t.Matrix) {
+		return false
+	}
+	for _, pairingKey := range t.Matrix[round] {
+		if pairingKey != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// isPairedLaggedRoundAhead reports whether the round is a lagged round two
+// rounds after the current one that has already been paired. Such a round
+// has to be re-paired when players are added or removed, just like the
+// next round.
+func (t *ClassicDivision) isPairedLaggedRoundAhead(round int) bool {
+	return round == int(t.CurrentRound)+2 && t.pairingLag(round) > 0 && t.IsRoundPaired(round)
+}
+
+// pairNewlyPairableRounds pairs the unstarted rounds that a result that was
+// just submitted made pairable: the rounds whose basis round became
+// complete. prefixBefore is the complete prefix from before that result.
+// Rounds are paired in ascending order so that a lagged round sees the
+// pairings of the round before it, which must be fully paired for its
+// repeats and byes to be counted. Pairing a round can complete it, when
+// everyone in it has a bye or a forfeit, which makes the rounds after it
+// pairable too, so the complete prefix is checked again for every round.
+func (t *ClassicDivision) pairNewlyPairableRounds(prefixBefore int) (*pb.DivisionPairingsResponse, error) {
+	pmessage := newPairingsMessage()
+	for round := int(t.CurrentRound) + 1; round < len(t.Matrix); round++ {
+		prefix, err := t.completePrefix()
+		if err != nil {
+			return nil, err
+		}
+		basis := t.pairingBasisRound(round)
+		if basis > prefix {
+			// Later rounds have later basis rounds.
+			break
+		}
+		if basis <= prefixBefore || pair.IsStandingsIndependent(t.RoundControls[round].PairingMethod) {
+			continue
+		}
+		if round > 0 && !t.IsRoundPaired(round-1) {
+			log.Info().Str("tournament", t.TournamentName).Str("division", t.DivisionName).
+				Int("round", round+1).Msg("skip-auto-pair-previous-round-not-fully-paired")
+			continue
+		}
+		newpmessage, err := t.PairRound(round, false)
+		if err != nil {
+			if t.pairingLag(round) == 0 {
+				return nil, err
+			}
+			// Pairing a lagged round is follow-on work: the result that
+			// made it pairable still stands, and the round keeps the
+			// pairings it had. The failure is reported to the directors.
+			t.recordAutoPairingFailure(round, err)
+			continue
+		}
+		pmessage = combinePairingMessages(pmessage, newpmessage)
+	}
+	return pmessage, nil
+}
+
+// PairLaggedRoundAfter is called when a director's pairings have just made
+// round fully paired. Results pair a round when its basis round becomes
+// complete, but only if the round before it is fully paired by then, so a
+// lagged round whose basis round completed while the round before it was
+// still being paired by hand is paired here instead: if it has not started,
+// has no pairings and its basis round is complete. A lagged round whose own
+// pairings were deleted while the round before it stayed fully paired is
+// left for the director.
+func (t *ClassicDivision) PairLaggedRoundAfter(round int) (*pb.DivisionPairingsResponse, error) {
+	pmessage := newPairingsMessage()
+	next := round + 1
+	if next >= len(t.Matrix) || next <= int(t.CurrentRound) || t.pairingLag(next) == 0 ||
+		t.hasAnyPairings(next) || pair.IsStandingsIndependent(t.RoundControls[next].PairingMethod) ||
+		!t.IsRoundPaired(round) {
+		return pmessage, nil
+	}
+	prefix, err := t.completePrefix()
+	if err != nil {
+		return nil, err
+	}
+	if t.pairingBasisRound(next) > prefix {
+		return pmessage, nil
+	}
+	// This is follow-on work for the director's pairings, so a failure is
+	// recorded for the caller to report rather than returned.
+	newpmessage, err := t.PairRound(next, false)
+	if err != nil {
+		t.recordAutoPairingFailure(next, err)
+		return pmessage, nil
+	}
+	return newpmessage, nil
+}
+
+// recordAutoPairingFailure notes that follow-on pairing failed to pair the
+// round, which keeps the pairings it had. See TakeAutoPairingFailures.
+func (t *ClassicDivision) recordAutoPairingFailure(round int, err error) {
+	log.Err(err).Str("tournament", t.TournamentName).Str("division", t.DivisionName).
+		Int("round", round+1).Msg("auto-pair-failed")
+	t.autoPairingFailures = append(t.autoPairingFailures, round)
+}
+
+// TakeAutoPairingFailures returns the rounds that follow-on pairing failed
+// to pair since the last call, and forgets them.
+func (t *ClassicDivision) TakeAutoPairingFailures() []int {
+	failures := t.autoPairingFailures
+	t.autoPairingFailures = nil
+	return failures
+}
+
+// autoStartRounds opens every round that can be opened, for AutoStart. A
+// lagged round can open while the round before it is still being played.
+// If the next round was due to open, because the round it requires is
+// complete, but can't be, for example because it is a MANUAL round nobody
+// has paired yet, the reason is logged. That is not an error: the result
+// or change that got here must still be saved and sent out.
+func (t *ClassicDivision) autoStartRounds() {
+	for t.IsRoundStartable() == nil {
+		if err := t.StartRound(false); err != nil {
+			log.Err(err).Str("tournament", t.TournamentName).Str("division", t.DivisionName).Msg("autostart-start-round")
+			return
+		}
+	}
+	nextRound := int(t.CurrentRound) + 1
+	if nextRound >= len(t.Matrix) {
+		return
+	}
+	prefix, err := t.completePrefix()
+	if err != nil || int(t.CurrentRound)-t.pairingLag(nextRound) > prefix {
+		return
+	}
+	if finished, err := t.IsFinished(); err != nil || finished {
+		return
+	}
+	log.Warn().Err(t.IsRoundStartable()).Str("tournament", t.TournamentName).Str("division", t.DivisionName).
+		Int("round", nextRound+1).Msg("autostart-could-not-open-due-round")
 }
 
 func (t *ClassicDivision) GetPlayers() *pb.TournamentPersons {
@@ -1400,7 +2102,7 @@ func getRecords(t *ClassicDivision, round int) ([]*pb.PlayerStanding, error) {
 						// a subtraction for both players, so we do it here manually
 						if pairing.Outcomes[0] == pb.TournamentGameResult_FORFEIT_LOSS &&
 							pairing.Outcomes[1] == pb.TournamentGameResult_FORFEIT_LOSS {
-							incSpread = t.DivisionControls.SuspendedSpread
+							_, incSpread = t.suspendedResult()
 						}
 						spreadCap := int32(t.DivisionControls.SpreadCap)
 						if t.RoundControls[round].SpreadCapOverride != nil {
@@ -1445,49 +2147,66 @@ func getRecords(t *ClassicDivision, round int) ([]*pb.PlayerStanding, error) {
 				}
 			})
 	} else {
+		// Rank by points (a win is 2, a draw is 1), then spread, then seed.
+		// This matches the COP pairing standings and canCatch's gibsonization
+		// check, which both assume the list is ordered by points.
 		sort.Slice(records,
 			func(i, j int) bool {
-				totalGames1 := records[i].Wins + records[i].Draws + records[i].Losses
-				totalGames2 := records[j].Wins + records[j].Draws + records[j].Losses
-
-				if totalGames1 == 0 && totalGames2 == 0 {
-					return t.PlayerIndexMap[records[j].PlayerId] > t.PlayerIndexMap[records[i].PlayerId]
+				points1 := records[i].Wins*2 + records[i].Draws
+				points2 := records[j].Wins*2 + records[j].Draws
+				if points1 != points2 {
+					return points1 > points2
 				}
-
-				n1d2 := (records[i].Wins*2 + records[i].Draws) * totalGames2
-				n2d1 := (records[j].Wins*2 + records[j].Draws) * totalGames1
-
-				if totalGames1 == 0 {
-					return !isPositiveRecord(records[j])
-				}
-
-				if totalGames2 == 0 {
-					return isPositiveRecord(records[i])
-				}
-
-				if n1d2 != n2d1 {
-					return n1d2 > n2d1
-				}
-				// Tiebreak with losses (more losses is bad)
-				if records[i].Losses != records[j].Losses {
-					return records[i].Losses < records[j].Losses
-				}
-
 				if records[i].Spread != records[j].Spread {
 					return records[i].Spread > records[j].Spread
 				}
-
-				// Otherwise they're all equal.
-				// Tiebreak by rank to ensure determinism
+				// Tiebreak by seed to ensure determinism
 				return t.PlayerIndexMap[records[j].PlayerId] > t.PlayerIndexMap[records[i].PlayerId]
-
 			})
 	}
 	return records, nil
 }
 
-// XXX: this function should probably not modify things. (see gibsonization stuff)
+// initialStandings returns the standings before any results, with every
+// active player on an empty record, ordered by seed.
+func (t *ClassicDivision) initialStandings() *pb.RoundStandings {
+	records := []*pb.PlayerStanding{}
+	for _, player := range t.Players.Persons {
+		if player.Suspended {
+			continue
+		}
+		records = append(records, &pb.PlayerStanding{PlayerId: player.Id})
+	}
+	return &pb.RoundStandings{Standings: records}
+}
+
+// GetStandings returns the standings after the given round, along with the
+// lowest gibsonized rank, or -1 if nobody is gibsonized.
 func (t *ClassicDivision) GetStandings(round int) (*pb.RoundStandings, int, error) {
+	prefix, err := t.gibsonCompletePrefix()
+	if err != nil {
+		return nil, -1, err
+	}
+	return t.getStandings(round, prefix)
+}
+
+// gibsonCompletePrefix returns the complete prefix that getStandings needs
+// for gibsonizations, or -1 without scanning any rounds if the division
+// doesn't gibsonize.
+func (t *ClassicDivision) gibsonCompletePrefix() (int, error) {
+	if !t.DivisionControls.Gibsonize {
+		return -1, nil
+	}
+	return t.completePrefix()
+}
+
+// getStandings is GetStandings for callers that already know the complete
+// prefix (see completePrefix). Gibsonizations are only based on rounds that
+// are complete along with every round before them. Callers that compute
+// standings for several rounds should compute the prefix once.
+//
+// XXX: this function should probably not modify things. (see gibsonization stuff)
+func (t *ClassicDivision) getStandings(round int, completePrefix int) (*pb.RoundStandings, int, error) {
 	if round < 0 || round >= len(t.Matrix) {
 		return nil, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "GetStandings")
 	}
@@ -1522,18 +2241,12 @@ func (t *ClassicDivision) GetStandings(round int) (*pb.RoundStandings, int, erro
 	} else if !isCOPRound && t.DivisionControls.Gibsonize && len(t.Matrix) != 1 {
 		// Use classic gibsonization logic (canCatch)
 
-		lastCompleteRound := round + 1
-		isComplete := false
-
-		// Only based gibsonizations on the last complete round
-		for !isComplete && lastCompleteRound > 0 {
-			lastCompleteRound--
-			isCompleteTmp, err := t.IsRoundComplete(lastCompleteRound)
-			if err != nil {
-				return nil, -1, err
-			}
-			isComplete = isCompleteTmp
-		}
+		// Only base gibsonizations on the last complete round. Results
+		// entered by hand can complete a lagged round before the round
+		// ahead of it, so only rounds that are complete along with every
+		// round before them count.
+		lastCompleteRound := min(completePrefix, round)
+		isComplete := lastCompleteRound >= 0
 
 		if isComplete {
 			gibsonRound := round
@@ -1590,8 +2303,9 @@ func (t *ClassicDivision) IsRoundReady(round int) error {
 			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PAIRING, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), t.Players.Persons[i].Id, pairingKey, "IsRoundReady")
 		}
 	}
-	// Check that all previous rounds are complete
-	for i := 0; i <= round-1; i++ {
+	// Check that all previous rounds are complete. A lagged round can be
+	// opened while the round before it is still being played.
+	for i := 0; i <= round-1-t.pairingLag(round); i++ {
 		complete, err := t.IsRoundComplete(i)
 		if err != nil {
 			return err
@@ -1606,14 +2320,20 @@ func (t *ClassicDivision) IsRoundReady(round int) error {
 
 func (t *ClassicDivision) IsRoundStartable() error {
 	if t.CurrentRound >= 0 {
-		roundComplete, err := t.IsRoundComplete(int(t.CurrentRound))
-		if err != nil {
-			return err
-		}
-		if !roundComplete {
-			pidx := t.GetNextPlayerMissingResult(int(t.CurrentRound))
-			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NOT_COMPLETE, t.TournamentName, t.DivisionName, strconv.Itoa(int(t.CurrentRound+1)),
-				strconv.Itoa(int(pidx)))
+		// The next round can be opened once the round it requires is
+		// complete: the current round, or the round before it if the next
+		// round is lagged.
+		requiredRound := int(t.CurrentRound) - t.pairingLag(int(t.CurrentRound)+1)
+		if requiredRound >= 0 {
+			roundComplete, err := t.IsRoundComplete(requiredRound)
+			if err != nil {
+				return err
+			}
+			if !roundComplete {
+				pidx := t.GetNextPlayerMissingResult(requiredRound)
+				return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NOT_COMPLETE, t.TournamentName, t.DivisionName, strconv.Itoa(requiredRound+1),
+					strconv.Itoa(int(pidx)))
+			}
 		}
 		isFinished, err := t.IsFinished()
 		if err != nil {
@@ -1629,6 +2349,9 @@ func (t *ClassicDivision) IsRoundStartable() error {
 		}
 		if len(t.Matrix) < 1 {
 			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_EMPTY_ROUND_CONTROLS, t.TournamentName, t.DivisionName)
+		}
+		if err := t.checkTeams(t.RoundControls, true); err != nil {
+			return err
 		}
 	}
 
@@ -1653,83 +2376,78 @@ func (t *ClassicDivision) StartRound(checkForStartable bool) error {
 	return nil
 }
 
-// SetReadyForGame sets the playerID with the given connID to be ready for the game
-// with the given 0-based round (and gameIndex, optionally). If `unready` is
-// passed in, we make the player unready.
-// It returns a list of playerId:username:connIDs involved in the game, a boolean saying if they're ready,
-// and an optional error.
-func (t *ClassicDivision) SetReadyForGame(playerID, connID string, round, gameIndex int, unready bool) ([]string, bool, error) {
+// ReadyPairing checks that the player can get ready (or unready) for their
+// game in the given 0-based round, and returns that pairing's two players in
+// order, and the player's position in it. It changes nothing: the ready state
+// itself is stored outside the division (TournamentStore.SetReady).
+func (t *ClassicDivision) ReadyPairing(playerID string, round int, unready bool) ([2]string, int, error) {
+	var players [2]string
 	if round >= len(t.Matrix) || round < 0 {
-		return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "SetReadyForGame")
+		return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "SetReadyForGame")
 	}
-	toSet := connID
-	if unready {
-		toSet = ""
+	if round < t.firstOpenRound() || round > int(t.CurrentRound) {
+		return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_GAME_ROUND_NUMBER, t.TournamentName, t.DivisionName, strconv.Itoa(round+1))
 	}
-	if int(t.CurrentRound) != round {
-		return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_GAME_ROUND_NUMBER, t.TournamentName, t.DivisionName, strconv.Itoa(round+1))
+	// Players play their games in order: a player can only get ready for
+	// a lagged round once their game in the round before it has a result.
+	if !unready && round-1 >= t.firstOpenRound() {
+		previousPairing, err := t.getPairing(playerID, round-1)
+		if err != nil {
+			return players, -1, err
+		}
+		if previousPairing != nil && previousPairing.Players != nil {
+			playerIndex := 0
+			if t.Players.Persons[previousPairing.Players[1]].Id == playerID {
+				playerIndex = 1
+			}
+			if previousPairing.Outcomes[playerIndex] == pb.TournamentGameResult_NO_RESULT {
+				return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_PREVIOUS_GAME_UNFINISHED, t.TournamentName, t.DivisionName, strconv.Itoa(round), playerID)
+			}
+		}
 	}
-	// gameIndex is ignored for ClassicDivision?
 	pairingKey, err := t.getPairingKey(playerID, round)
 	if err != nil {
-		return nil, false, err
+		return players, -1, err
 	}
-	if pairingKey == "" {
-		return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PAIRING, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, pairingKey, "SetReadyForGame")
-	}
-
 	pairing, ok := t.PairingMap[pairingKey]
-	if !ok {
-		return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PAIRING, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, pairingKey, "SetReadyForGame")
+	if pairingKey == "" || !ok {
+		return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PAIRING, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, pairingKey, "SetReadyForGame")
+	}
+	if len(pairing.Players) != 2 {
+		return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_NONEXISTENT_PAIRING, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, pairingKey, "SetReadyForGame")
 	}
 
-	// search for player
 	foundIdx := -1
 	for idx, pn := range pairing.Players {
 		if int(pn) >= len(t.Players.Persons) || pn < 0 {
-			return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_PLAYER_INDEX_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, strconv.Itoa(int(pn)), "SetReadyForGame")
+			return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_PLAYER_INDEX_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID, strconv.Itoa(int(pn)), "SetReadyForGame")
 		}
-		pairingPlayerID := t.Players.Persons[pn].Id
-		if playerID == pairingPlayerID {
-			if !unready && pairing.ReadyStates[idx] != "" {
-				// The user already said they were ready. Return an error.
-				return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ALREADY_READY, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID)
-			}
+		players[idx] = t.Players.Persons[pn].Id
+		if players[idx] == playerID {
 			if foundIdx != -1 {
-				// This should never happen, but if it does, we'll just return an error.
-				return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_READY_MULTIPLE_IDS, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID)
+				// A player paired with themselves: a bye or a forfeit, which
+				// has no game to get ready for.
+				return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_READY_MULTIPLE_IDS, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID)
 			}
 			foundIdx = idx
 		}
 	}
 	if foundIdx == -1 {
-		return nil, false, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_READY_PLAYER_NOT_FOUND, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID)
+		return players, -1, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_SET_READY_PLAYER_NOT_FOUND, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), playerID)
 	}
-	pairing.ReadyStates[foundIdx] = toSet
-
-	playerOneId := t.Players.Persons[pairing.Players[0]].Id
-	playerTwoId := t.Players.Persons[pairing.Players[1]].Id
-	// Check to see if both players are ready.
-	involvedPlayers := []string{
-		playerOneId + ":" + pairing.ReadyStates[0],
-		playerTwoId + ":" + pairing.ReadyStates[1],
-	}
-	bothReady := pairing.ReadyStates[0] != "" && pairing.ReadyStates[1] != ""
-	return involvedPlayers, bothReady, nil
-
+	return players, foundIdx, nil
 }
 
-func (t *ClassicDivision) ClearReadyStates(playerID string, round, gameIndex int) ([]*pb.Pairing, error) {
-	if round >= len(t.Matrix) || round < 0 {
-		return nil, entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ROUND_NUMBER_OUT_OF_RANGE, t.TournamentName, t.DivisionName, strconv.Itoa(round+1), "ClearReadyStates")
-	}
-	// ignore gameIndex for classicdivision
-	p, err := t.getPairing(playerID, round)
-	if err != nil {
-		return nil, err
-	}
-	p.ReadyStates = []string{"", ""}
-	return []*pb.Pairing{p}, nil
+// GetPairing returns the player's pairing in the 0-based round. Callers must
+// not change it; clone it to send a modified copy.
+func (t *ClassicDivision) GetPairing(playerID string, round int) (*pb.Pairing, error) {
+	return t.getPairing(playerID, round)
+}
+
+// PairingKey returns the key in PairingMap of the player's pairing in the
+// 0-based round, or "" if the player isn't paired in it.
+func (t *ClassicDivision) PairingKey(playerID string, round int) (string, error) {
+	return t.getPairingKey(playerID, round)
 }
 
 func (t *ClassicDivision) IsRoundComplete(round int) (bool, error) {
@@ -1773,10 +2491,16 @@ func (t *ClassicDivision) IsFinished() (bool, error) {
 		return false, nil
 	}
 	complete, err := t.IsRoundComplete(len(t.Matrix) - 1)
+	if err != nil || !complete {
+		return false, err
+	}
+	// Results entered by hand can complete the last round before an
+	// earlier lagged one, so every round has to be complete.
+	prefix, err := t.completePrefix()
 	if err != nil {
 		return false, err
 	}
-	return complete, nil
+	return prefix == len(t.Matrix)-1, nil
 }
 
 func (t *ClassicDivision) IsStarted() bool {
@@ -1809,13 +2533,31 @@ func newPairingMatrix(numberOfRounds int, numberOfPlayers int) [][]string {
 	return pairings
 }
 
+// firstsCoinFlip is the coin toss for whether playerOne and playerTwo switch
+// who goes first in round. It's decided by the division's seed rather than at
+// random, so that a pairing always comes out the same, and it doesn't depend
+// on which of the two is playerOne.
+func (t *ClassicDivision) firstsCoinFlip(playerOne, playerTwo int32, round int) bool {
+	lo, hi := min(playerOne, playerTwo), max(playerOne, playerTwo)
+	pairKey := uint64(round)<<42 | uint64(lo)<<21 | uint64(hi)
+	loFirst := rand.New(rand.NewPCG(t.Seed, pairKey)).IntN(2) == 1
+	return (playerOne == lo) != loFirst
+}
+
 func newClassicPairing(t *ClassicDivision,
 	playerOne int32,
 	playerTwo int32,
 	round int) *pb.Pairing {
 
+	// Only an elimination round plays several games between the same two
+	// players. In a round robin games_per_round counts the rounds in a row
+	// each pair plays, and a pairing holds just its round's one game.
+	numberOfGames := 1
+	if t.RoundControls[round].PairingMethod == pb.PairingMethod_ELIMINATION {
+		numberOfGames = int(t.RoundControls[round].GamesPerRound)
+	}
 	games := []*pb.TournamentGame{}
-	for i := 0; i < int(t.RoundControls[round].GamesPerRound); i++ {
+	for i := 0; i < numberOfGames; i++ {
 		games = append(games, &pb.TournamentGame{Scores: []int32{0, 0},
 			Results: []pb.TournamentGameResult{pb.TournamentGameResult_NO_RESULT,
 				pb.TournamentGameResult_NO_RESULT},
@@ -1827,30 +2569,46 @@ func newClassicPairing(t *ClassicDivision,
 	switchFirst := false
 	firstMethod := t.RoundControls[round].FirstMethod
 	numPlayers := len(t.Players.Persons)
-	playerIndexSum := int(playerOne + playerTwo)
 
-	if t.RoundControls[round].PairingMethod == pb.PairingMethod_ROUND_ROBIN {
-		// Use the round robin phase to consistently switch who is going
-		// first between the first, second, third, etc. round robins phases.
-		// Use the playersIndexSum to determine who is going first initially
-		// to give some initial variety to the pairings so that a given player
-		// doesn't go first every game in the first phase and second every
-		// game in the second phase.
-		sum := round/(numPlayers+(numPlayers%2)-1) + playerIndexSum
-		switchFirst = (sum % 2) == 1
-	} else if t.RoundControls[round].PairingMethod == pb.PairingMethod_TEAM_ROUND_ROBIN {
-		sum := round/((numPlayers+1)/2) + playerIndexSum
-		switchFirst = (sum % 2) == 1
-	} else if t.RoundControls[round].PairingMethod == pb.PairingMethod_INTERLEAVED_ROUND_ROBIN {
-		sum := round / ((numPlayers + 1) / 2)
-		sum += (playerIndexSum % 4) % 3
-		sum += int(playerOne % 2)
-		switchFirst = (sum % 2) == 1
+	if rc := t.RoundControls[round]; rc.PairingMethod == pb.PairingMethod_ROUND_ROBIN {
+		// The schedule that paired the round also says who goes first.
+		// Players are paired in player order, so player indexes are the
+		// schedule's indexes. Two players who meet in rounds in a row swap
+		// who goes first each time.
+		goesFirst, err := pair.PlainRoundRobinGoesFirst(rc, t.roundRobinRound(round), numPlayers, round,
+			int(playerOne), t.Seed)
+		if err != nil {
+			log.Err(err).Str("division", t.DivisionName).Int("round", round).Msg("round-robin-firsts")
+		}
+		switchFirst = !goesFirst
+	} else if t.RoundControls[round].PairingMethod == pb.PairingMethod_INITIAL_FONTES {
+		// The schedule that paired the round also says who goes first.
+		// Players are paired in player order, so player indexes are the
+		// schedule's indexes.
+		goesFirst, err := pair.InitialFontesGoesFirst(numPlayers, int(t.RoundControls[round].InitialFontes)+1,
+			round, int(playerOne), t.Seed)
+		if err != nil {
+			log.Err(err).Str("division", t.DivisionName).Int("round", round).Msg("initial-fontes-firsts")
+		}
+		switchFirst = !goesFirst
+	} else if pm := t.RoundControls[round].PairingMethod; pm == pb.PairingMethod_TEAM_ROUND_ROBIN ||
+		pm == pb.PairingMethod_INTERLEAVED_ROUND_ROBIN ||
+		pm == pb.PairingMethod_SNAKED_ROUND_ROBIN ||
+		pm == pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN {
+		// The schedule that paired the round also says who goes first.
+		// Players are paired in player order for these methods, so player
+		// indexes are the schedule's indexes.
+		goesFirst, err := pair.TeamRoundRobinGoesFirst(t.RoundControls[round], numPlayers, round,
+			int(playerOne), t.Seed, t.playerTeams())
+		if err != nil {
+			log.Err(err).Str("division", t.DivisionName).Int("round", round).Msg("team-round-robin-firsts")
+		}
+		switchFirst = !goesFirst
 	} else if firstMethod != pb.FirstMethod_MANUAL_FIRST {
 		playerOneFS := getPlayerFirstsAndSeconds(t, playerGoingFirst, round-1)
 		playerTwoFS := getPlayerFirstsAndSeconds(t, playerGoingSecond, round-1)
 		if firstMethod == pb.FirstMethod_RANDOM_FIRST {
-			switchFirst = rand.Intn(2) == 0
+			switchFirst = t.firstsCoinFlip(playerOne, playerTwo, round)
 		} else { // AutomaticFirst
 			if playerOneFS[0] != playerTwoFS[0] {
 				switchFirst = playerOneFS[0] > playerTwoFS[0]
@@ -1858,7 +2616,7 @@ func newClassicPairing(t *ClassicDivision,
 				switchFirst = playerOneFS[1] < playerTwoFS[1]
 			} else {
 				// Might want to use head-to-head in the future to break this up
-				switchFirst = rand.Intn(2) == 0
+				switchFirst = t.firstsCoinFlip(playerOne, playerTwo, round)
 			}
 		}
 	}
@@ -2116,11 +2874,30 @@ func (t *ClassicDivision) clearPairingKey(playerIndex int32, round int) error {
 	return nil
 }
 
-func isPositiveRecord(r *pb.PlayerStanding) bool {
-	if r.Wins*2+r.Draws == r.Losses*2 {
-		return r.Spread > 0
+// pairingIsKept says whether the player's pairing in the round is kept by
+// a director's pairing that keeps pairings: it is there and nobody in it
+// is suspended.
+func (t *ClassicDivision) pairingIsKept(player string, round int) (bool, error) {
+	pairingKey, err := t.getPairingKey(player, round)
+	if err != nil {
+		return false, err
 	}
-	return r.Wins*2+r.Draws > r.Losses*2
+	if pairingKey == "" {
+		return false, nil
+	}
+	pairing, err := t.getPairing(player, round)
+	if err != nil {
+		return false, err
+	}
+	if pairing == nil || len(pairing.Players) != 2 {
+		return false, nil
+	}
+	for _, p := range pairing.Players {
+		if t.Players.Persons[p].Suspended {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (t *ClassicDivision) pairingIsBye(player string, round int) (bool, error) {
@@ -2306,6 +3083,23 @@ func validateRoundControls(t *ClassicDivision, rcs []*pb.RoundControl) error {
 }
 
 func validateRoundControl(t *ClassicDivision, rc *pb.RoundControl, totalRounds int) error {
+	if rc.PairingLag > 0 {
+		round := strconv.Itoa(int(rc.Round + 1))
+		if rc.PairingLag > 1 {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_INVALID_PAIRING_LAG, t.TournamentName, t.DivisionName, round, strconv.Itoa(int(rc.PairingLag)))
+		}
+		if rc.Round == 0 {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_LAGGED_FIRST_ROUND, t.TournamentName, t.DivisionName)
+		}
+		if rc.PairingMethod == pb.PairingMethod_ELIMINATION {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_LAGGED_ELIMINATION, t.TournamentName, t.DivisionName, round)
+		}
+		// COP should not pair either of the last two rounds before the
+		// round ahead of them is complete.
+		if rc.PairingMethod == pb.PairingMethod_PAIRING_METHOD_COP && int(rc.Round) >= totalRounds-2 {
+			return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_LAGGED_COP_LAST_ROUNDS, t.TournamentName, t.DivisionName, round)
+		}
+	}
 	if (rc.PairingMethod == pb.PairingMethod_SWISS ||
 		rc.PairingMethod == pb.PairingMethod_FACTOR) &&
 		!rc.AllowOverMaxRepeats && rc.MaxRepeats == 0 {
@@ -2314,21 +3108,12 @@ func validateRoundControl(t *ClassicDivision, rc *pb.RoundControl, totalRounds i
 	if rc.GamesPerRound == 0 {
 		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ZERO_GAMES_PER_ROUND, t.TournamentName, t.DivisionName, strconv.Itoa(int(rc.Round+1)))
 	}
+	if rc.PairingMethod == pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN && rc.PlayWithinTeam {
+		return entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_WITHIN_TEAM, t.TournamentName, t.DivisionName, strconv.Itoa(int(rc.Round+1)))
+	}
 
 	// COP-specific validations
 	if rc.PairingMethod == pb.PairingMethod_PAIRING_METHOD_COP {
-		// COP can only be used in the second half of the tournament
-		halfwayPoint := (totalRounds + 1) / 2 // Rounds are 0-indexed, so round N is the (N+1)th round
-		if int(rc.Round) < halfwayPoint {
-			return entity.NewWooglesError(
-				pb.WooglesError_TOURNAMENT_COP_IN_FIRST_HALF,
-				t.TournamentName,
-				t.DivisionName,
-				strconv.Itoa(int(rc.Round+1)),
-				strconv.Itoa(halfwayPoint+1),
-			)
-		}
-
 		// Validate simulations >= 1000
 		if rc.DivisionSims < 1000 {
 			return entity.NewWooglesError(

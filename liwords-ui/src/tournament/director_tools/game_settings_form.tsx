@@ -11,7 +11,7 @@ import {
   Typography,
 } from "antd";
 import { Store } from "rc-field-form/lib/interface";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   challRuleToStr,
   initTimeDiscreteScale,
@@ -20,6 +20,8 @@ import {
 import { ChallengeRulesFormItem } from "../../lobby/challenge_rules_form_item";
 import { VariantIcon } from "../../shared/variant_icons";
 import { LexiconFormItem } from "../../shared/lexicon_display";
+import { OMGNUMS_LEXICON } from "../../shared/lexica";
+import { lexiconForVariant } from "../../lobby/variant_utils";
 import { SmileOutlined } from "@ant-design/icons";
 import { GameRequestToFormValues } from "../../lobby/seek_form";
 import {
@@ -36,6 +38,8 @@ type Props = {
   setGameRequest: (gr: GameRequest) => void;
   gameRequest: GameRequest | undefined;
 };
+
+const OMGNumsLexica = [OMGNUMS_LEXICON];
 
 const otLabel = "Overtime";
 const incLabel = "Increment";
@@ -79,7 +83,26 @@ export const SettingsForm = (props: Props) => {
     initialValues.incOrOT === "overtime" ? 10 : 60,
   );
 
+  const [form] = Form.useForm();
+  const [variant, setVariant] = useState(initialValues.variant);
+  // The lexicon to go back to from OMGNums, which has its own.
+  const wordLexicon = useRef(
+    lexiconForVariant("classic", initialValues.lexicon, "CSW24"),
+  );
+
   const onFormChange = (val: Store, allvals: Store) => {
+    const lexicon = lexiconForVariant(
+      allvals.variant,
+      allvals.lexicon,
+      wordLexicon.current,
+    );
+    if (lexicon !== allvals.lexicon) {
+      form.setFieldsValue({ lexicon });
+    }
+    if (allvals.variant !== "omgnums") {
+      wordLexicon.current = lexicon;
+    }
+    setVariant(allvals.variant);
     if (allvals.incOrOT === "increment") {
       setTimeSetting(incLabel);
       setMaxTimeSetting(60);
@@ -109,7 +132,8 @@ export const SettingsForm = (props: Props) => {
   const submitGameReq = (values: Store) => {
     const gr = create(GameRequestSchema, {});
     const rules = create(GameRulesSchema, {
-      boardLayoutName: "CrosswordGame",
+      boardLayoutName:
+        values.variant === "omgnums" ? "OMGNums" : "CrosswordGame",
       letterDistributionName: defaultLetterDistribution(values.lexicon),
       variantName: values.variant,
     });
@@ -132,6 +156,7 @@ export const SettingsForm = (props: Props) => {
 
   return (
     <Form
+      form={form}
       onValuesChange={onFormChange}
       initialValues={initialValues}
       labelCol={{ span: 6 }}
@@ -141,7 +166,10 @@ export const SettingsForm = (props: Props) => {
       name="gameSettingsForm"
       onFinish={submitGameReq}
     >
-      <LexiconFormItem />
+      <LexiconFormItem
+        disabled={variant === "omgnums"}
+        additionalLexica={variant === "omgnums" ? OMGNumsLexica : undefined}
+      />
 
       <Form.Item label="Game type" name="variant" rules={[{ required: true }]}>
         <Select>
@@ -151,6 +179,9 @@ export const SettingsForm = (props: Props) => {
           </Select.Option>
           <Select.Option value="classic_super">
             <VariantIcon vcode="classic_super" withName />
+          </Select.Option>
+          <Select.Option value="omgnums">
+            <VariantIcon vcode="omgnums" withName />
           </Select.Option>
         </Select>
       </Form.Item>

@@ -8,6 +8,7 @@ import {
 } from "../utils/cwgame/common";
 import { Alphabet, machineLetterToRune } from "../constants/alphabets";
 import { WooglesError } from "../gen/api/proto/ipc/errors_pb";
+import { lexiconRatingPool } from "../shared/lexica";
 
 export type PlayerOrder = "p0" | "p1";
 
@@ -92,7 +93,9 @@ export const timeCtrlToDisplayName = (
   }
   return ["Regular", "regular", "blue"];
 };
-export const StartingRating = "1500";
+// A new player's game rating (rating system 2). Puzzle ratings still start
+// at 1500.
+export const StartingRating = "1200";
 // see ToVariantKey and related functions in ratings.go
 export const ratingKey = (
   secs: number,
@@ -111,18 +114,7 @@ export const ratingKey = (
     const a = timeCtrlToDisplayName(secs, incrementSecs, maxOvertime);
     tfmt = a[1];
   }
-  let lexVariant = lexicon;
-  // These are just used for the hard-coded rating keys in the profile.
-  if (lexicon.startsWith("NWL")) {
-    lexVariant = "NWL18";
-  }
-  if (lexicon.startsWith("CSW")) {
-    lexVariant = "CSW19";
-  }
-  if (lexicon.startsWith("ECWL")) {
-    lexVariant = "ECWL";
-  }
-  return `${lexVariant}.${variant}.${tfmt}`;
+  return `${lexiconRatingPool(lexicon)}.${variant}.${tfmt}`;
 };
 
 const initialTimeLabel = (secs: number) => {
@@ -418,7 +410,7 @@ export const errorMap: Map<number, string> = new Map<number, string>([
   [1036, "Removing this player would create an empty division."],
   // how?
   [1037, "Gibson round seems to be negative!"],
-  [1038, "This round cannot be opened because round $3 is not complete."],
+  [1038, "This round cannot be opened until round $3 is complete."],
   [1039, "This tournament has already finished."],
   [
     1040,
@@ -529,4 +521,37 @@ export const errorMap: Map<number, string> = new Map<number, string>([
   ],
   [1089, "Game is no longer available."],
   [1104, "You cannot use non-COP pairings after COP pairings."],
+  [1105, "Round $3 has an invalid pairing lag of $4. The lag must be 0 or 1."],
+  [1106, "The first round cannot be lagged."],
+  [
+    1107,
+    "Round $3 cannot be lagged because elimination rounds need the previous round's results.",
+  ],
+  [
+    1108,
+    "Round $3 cannot be lagged because COP rounds in the last two rounds of a division must use the previous round's results.",
+  ],
+  // $3 is the previous round, the one whose game is unfinished.
+  [1109, "You must finish your round $3 game before starting your next game."],
+  [
+    1110,
+    "Round $3 could not be paired automatically, so it kept the pairings it had. Use Pair entire round to pair it and see why.",
+  ],
+  [
+    1111,
+    "Some players have teams, so teammates must never play each other: round $3 must use the Team Round Robin or Manual pairings. Remove the teams to use other pairings.",
+  ],
+  [
+    1112,
+    "$3 player(s) have no team. Every player needs a team for the Team Round Robin.",
+  ],
+  [1113, "The Team Round Robin needs exactly two teams; this division has $3."],
+  [
+    1114,
+    "Round $3 uses the Team Round Robin, which can't play within teams: teammates never play each other.",
+  ],
+  [
+    1115,
+    "Teams can't change once the division has started, and players can't join a division with teams after it starts.",
+  ],
 ]);

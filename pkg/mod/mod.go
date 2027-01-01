@@ -2,8 +2,11 @@ package mod
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -30,9 +33,14 @@ var ModActionDispatching = map[ms.ModActionType]func(context.Context, user.Store
 	*/
 	ms.ModActionType_RESET_RATINGS:           resetRatings,
 	ms.ModActionType_RESET_STATS:             resetStats,
-	ms.ModActionType_RESET_STATS_AND_RATINGS: resetStatsAndRatings,
+	ms.ModActionType_RESET_STATS_AND_RATINGS: resetRatings,
 	ms.ModActionType_REMOVE_CHAT:             removeChat,
 	ms.ModActionType_DELETE_ACCOUNT:          deleteAccount,
+	ms.ModActionType_REMOVE_FIRST_NAME:       removeFirstName,
+	ms.ModActionType_REMOVE_LAST_NAME:        removeLastName,
+	ms.ModActionType_REMOVE_ABOUT:            removeAbout,
+	ms.ModActionType_REMOVE_AVATAR:           removeAvatar,
+	ms.ModActionType_CHANGE_EMAIL:            refuseChangeEmail,
 }
 
 var ModActionTextMap = map[ms.ModActionType]string{
@@ -131,6 +139,18 @@ func GetActionHistory(ctx context.Context, us user.Store, uuid string) ([]*ms.Mo
 	return history, nil
 }
 
+// SessionRevoker ends all of a user's active sessions.
+type SessionRevoker interface {
+	RevokeUserSessions(ctx context.Context, userUUID string) error
+}
+
+var sessionRevoker SessionRevoker
+
+// SetSessionRevoker sets what ApplyActions uses to log out suspended users.
+func SetSessionRevoker(r SessionRevoker) {
+	sessionRevoker = r
+}
+
 func ApplyActions(ctx context.Context, us user.Store, cs user.ChatStore, applierUserId string, actions []*ms.ModAction) error {
 	actionsToApply := []*ms.ModAction{}
 	for _, action := range actions {
@@ -158,7 +178,31 @@ func ApplyActions(ctx context.Context, us user.Store, cs user.ChatStore, applier
 		actionsToApply = append(actionsToApply, action)
 	}
 
-	return us.ApplyActions(ctx, actionsToApply)
+	err := us.ApplyActions(ctx, actionsToApply)
+	if err != nil {
+		return err
+	}
+	revokeSuspendedSessions(ctx, actionsToApply)
+	return nil
+}
+
+// revokeSuspendedSessions logs out every user who just had their account
+// suspended. Best-effort: the actions have already been applied, and a
+// suspended user is also refused new sessions and socket tokens.
+func revokeSuspendedSessions(ctx context.Context, actions []*ms.ModAction) {
+	if sessionRevoker == nil {
+		return
+	}
+	revoked := map[string]bool{}
+	for _, action := range actions {
+		if action.Type != ms.ModActionType_SUSPEND_ACCOUNT || revoked[action.UserId] {
+			continue
+		}
+		revoked[action.UserId] = true
+		if err := sessionRevoker.RevokeUserSessions(ctx, action.UserId); err != nil {
+			log.Err(err).Str("userID", action.UserId).Msg("revoke-sessions")
+		}
+	}
 }
 
 func prepareAction(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
@@ -281,16 +325,10 @@ func resetRatings(ctx context.Context, us user.Store, cs user.ChatStore, action 
 	return us.ResetRatings(ctx, action.UserId)
 }
 
+// resetStats changes nothing: the action's own record is the reset. The stats
+// service leaves out the user's games from before it (GetStatsResetTime).
 func resetStats(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
-	return us.ResetStats(ctx, action.UserId)
-}
-
-func resetStatsAndRatings(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
-	err := us.ResetStats(ctx, action.UserId)
-	if err != nil {
-		return nil
-	}
-	return us.ResetRatings(ctx, action.UserId)
+	return nil
 }
 
 func removeChat(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
@@ -299,7 +337,7 @@ func removeChat(ctx context.Context, us user.Store, cs user.ChatStore, action *m
 		return err
 	}
 
-	err = cs.DeleteChat(ctx, action.Channel, action.MessageId)
+	err = cs.DeleteChat(ctx, action.Channel, action.MessageId, action.ApplierUserId)
 	if err != nil {
 		return err
 	}
@@ -320,6 +358,71 @@ func removeChat(ctx context.Context, us user.Store, cs user.ChatStore, action *m
 	return nil
 }
 
+// deleteAccount erases the personal info but keeps the ratings and stats, so
+// removing the suspension that comes with it restores the account.
 func deleteAccount(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
-	return us.ResetProfile(ctx, action.UserId)
+	return us.ResetPersonalInfo(ctx, action.UserId)
+}
+
+func removeFirstName(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
+	return removePersonalInfoField(ctx, us, action, func(p *entity.Profile) *string { return &p.FirstName })
+}
+
+func removeLastName(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
+	return removePersonalInfoField(ctx, us, action, func(p *entity.Profile) *string { return &p.LastName })
+}
+
+func removeAbout(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
+	return removePersonalInfoField(ctx, us, action, func(p *entity.Profile) *string { return &p.About })
+}
+
+// removePersonalInfoField empties one of a user's first name, last name, and
+// about, and keeps its old value in the action. Every other field is written
+// back as it was.
+func removePersonalInfoField(ctx context.Context, us user.Store, action *ms.ModAction,
+	field func(*entity.Profile) *string) error {
+	u, err := us.GetByUUID(ctx, action.UserId)
+	if err != nil {
+		return err
+	}
+	if u.Profile == nil {
+		return fmt.Errorf("user %s has no profile", action.UserId)
+	}
+	p := *u.Profile
+	f := field(&p)
+	action.ChatText = *f
+	*f = ""
+	return us.SetPersonalInfo(ctx, u.UUID, p.FirstName, p.LastName, p.BirthDate, p.CountryCode, p.About)
+}
+
+// refuseChangeEmail keeps CHANGE_EMAIL out of ApplyActions: it is only what
+// ChangeEmail is checked as.
+func refuseChangeEmail(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
+	return errors.New("an email is changed with ChangeEmail, not as an action")
+}
+
+// ChangeEmail sets a user's email at once, with the same checks as a user's
+// own change, and records it in the email changes. No mail goes to either
+// address.
+func ChangeEmail(ctx context.Context, us user.Store, applierUserId string, userId string,
+	email string) error {
+	email, err := user.CheckNewEmail(ctx, us, userId, email)
+	if err != nil {
+		return err
+	}
+	return us.ChangeEmail(ctx, userId, email, applierUserId)
+}
+
+// removeAvatar unsets a user's avatar and keeps its URL in the action. The
+// image file itself stays where it is.
+func removeAvatar(ctx context.Context, us user.Store, cs user.ChatStore, action *ms.ModAction) error {
+	u, err := us.GetByUUID(ctx, action.UserId)
+	if err != nil {
+		return err
+	}
+	if u.Profile == nil {
+		return fmt.Errorf("user %s has no profile", action.UserId)
+	}
+	action.ChatText = u.Profile.AvatarUrl
+	return us.SetAvatarUrl(ctx, u.UUID, "")
 }

@@ -1,21 +1,27 @@
 package entity
 
 import (
+	"context"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
-	"github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/woogles-io/liwords/pkg/xwordgame"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
+
+// Referee is what xwordgame needs to decide a game's next move.
+type Referee struct {
+	State *xwordgame.State
+	Rules *xwordgame.Rules
+}
 
 const (
 	CrosswordGame string = "CrosswordGame"
@@ -39,6 +45,23 @@ type Timers struct {
 	// ResetToIncrementAfterTurn resets the timer to increment_seconds after each turn.
 	// Used for correspondence games where each player has a fixed time per turn.
 	ResetToIncrementAfterTurn bool `json:"rtiat,omitempty"`
+	// IncrementSeconds is added to the mover's clock after each turn, or for a
+	// correspondence game is the whole time allowed per turn. Copied from the
+	// game request when the game is created, as MaxOvertime is.
+	//
+	// Never omitted, so that SQL can tell a zero increment from timers written
+	// before the field existed: those have no "inc" key. FillIncrement covers
+	// them on every load, so code reading a loaded game can rely on it.
+	IncrementSeconds int32 `json:"inc"`
+}
+
+// FillIncrement sets IncrementSeconds from the game request when the stored
+// timers predate the field. A no-op once it is set, or when the request's
+// increment is zero (then the zero value is already right).
+func (t *Timers) FillIncrement(req *pb.GameRequest) {
+	if t.IncrementSeconds == 0 && req != nil {
+		t.IncrementSeconds = req.IncrementSeconds
+	}
 }
 
 func (t *Timers) Value() (driver.Value, error) {
@@ -87,35 +110,6 @@ func (f FakeNower) Now() int64 {
 // Sleep simulates a sleep.
 func (f *FakeNower) Sleep(t int64) {
 	f.fakeMeow += t
-}
-
-// Quickdata represents data that we might need quick access to, for the purposes
-// of aggregating large numbers of games rapidly. This should get saved in
-// its own blob in the store, as opposed to being buried within a game history.
-type Quickdata struct {
-	OriginalRequestId string           `json:"o"`
-	FinalScores       []int32          `json:"s"`
-	PlayerInfo        []*pb.PlayerInfo `json:"pi"`
-	OriginalRatings   []float64
-	NewRatings        []float64
-}
-
-func (q *Quickdata) Value() (driver.Value, error) {
-	return json.Marshal(q)
-}
-
-func (q *Quickdata) Scan(value interface{}) error {
-	var b []byte
-	switch v := value.(type) {
-	case []byte:
-		b = v
-	case string:
-		b = []byte(v)
-	default:
-		return fmt.Errorf("unexpected type %T for quickdata", value)
-	}
-
-	return json.Unmarshal(b, &q)
 }
 
 // TournamentData holds the tournament data for a game.
@@ -221,12 +215,25 @@ func (g *GameRequest) Scan(value interface{}) error {
 	return protojson.Unmarshal(b, g.GameRequest)
 }
 
-// A Game should be saved to the database or store. It wraps a macondo.Game,
-// and we should save most of the included fields here, especially the
-// macondo.game.History (which can be exported as GCG, etc in the future)
+// A Game is a game as liwords plays and stores it: its event log, xwordgame's
+// position, and everything around them (players, clocks, request, result).
 type Game struct {
-	sync.RWMutex
-	game.Game
+	// history is the game's event log, in macondo's GameHistory proto: the
+	// format of every stored game, S3 archive and bot request, and what the
+	// players are sent. xwordgame decides each move and its events are
+	// appended here.
+	history *macondopb.GameHistory
+
+	// Referee is xwordgame's position and the game's rules. The store builds
+	// it on every load: from the turn rows for a live game, by replaying the
+	// history for a finished one. It is nil only for a finished game whose
+	// history does not replay; such a game is read, never played, and the
+	// accessors below fall back to what the history records.
+	Referee *Referee
+
+	// storedOnTurn is what SetPlayerOnTurn set, which PlayerOnTurn returns
+	// when there is no position.
+	storedOnTurn int
 
 	DBID        uint
 	Type        pb.GameType
@@ -246,12 +253,12 @@ type Game struct {
 	WinnerIdx int
 	LoserIdx  int
 
-	Stats *Stats
-
 	ChangeHook chan<- *EventWrapper
 	nower      Nower
 
-	Quickdata      *Quickdata
+	// StartRatings are the players' ratings as the game shows them, from
+	// when it was made (ongoing_games keeps them while it is live).
+	StartRatings   [2]string
 	TournamentData *TournamentData
 	MetaEvents     *MetaEventData
 	CreatedAt      time.Time
@@ -262,6 +269,64 @@ type Game struct {
 	SeasonID                 *uuid.UUID
 	LeagueDivisionID         *uuid.UUID
 	LeagueStandingsProcessed bool // Set to true after league standings have been updated for this game
+
+	// pendingTurns holds the game_turns rows for moves played into this game
+	// but not yet written. See StageTurns.
+	//
+	// Concurrency: none needed, like every other field here. Each request
+	// loads its own *Game and no other goroutine sees it; writers are kept
+	// apart by the game's database lock, taken before the load and released
+	// after the save (pkg/stores/game/lock.go). The Game used to carry a mutex
+	// because the LRU cache handed one *Game to every goroutine.
+	pendingTurns []PendingTurn
+}
+
+// PendingTurn is one already-marshaled game_turns row waiting to be written.
+//
+// The bytes are captured when the move is played rather than when it is saved:
+// the log must record the event as it happened, whatever the end-of-game
+// sequence does to the history in between.
+//
+// Each row is written in both encodings for one release: Event as protojson,
+// which the release before this one reads, and EventBin as binary proto, which
+// this one reads when it is there.
+type PendingTurn struct {
+	Idx      int32
+	EventBin []byte // binary proto
+}
+
+// StageTurns queues rows to be written to game_turns by the next save.
+//
+// They are staged rather than written immediately so that the event rows and
+// the games row land in one transaction. Writing them at the point the move is
+// played put them in the database several hundred milliseconds before
+// game_end_reason arrived -- through two user-mutex acquisitions, a ratings
+// computation and a NATS publish -- and a load in that window saw a finished
+// event log beside a row claiming the game was still in progress.
+func (g *Game) StageTurns(turns []PendingTurn) {
+	if len(turns) == 0 {
+		return
+	}
+	g.pendingTurns = append(g.pendingTurns, turns...)
+}
+
+// PendingTurns returns the staged rows.
+func (g *Game) PendingTurns() []PendingTurn {
+	return g.pendingTurns
+}
+
+// ClearPendingTurns drops the first n staged rows, which the caller has
+// committed.
+//
+// Only the ones it wrote: a save reads the queue, commits, and clears exactly
+// that many, so a move staged while the transaction was in flight is kept for
+// the next save rather than silently dropped.
+func (g *Game) ClearPendingTurns(n int) {
+	if n >= len(g.pendingTurns) {
+		g.pendingTurns = nil
+		return
+	}
+	g.pendingTurns = append([]PendingTurn(nil), g.pendingTurns[n:]...)
 }
 
 // GameTimer uses the standard library's `time` package to determine how much time
@@ -273,26 +338,28 @@ func (g GameTimer) Now() int64 {
 	return time.Now().UnixNano() / (int64(time.Millisecond) / int64(time.Nanosecond))
 }
 
-// NewGame takes in a Macondo game that was just "started". Note that
-// Macondo games when they start do not log any time, they just deal tiles.
-// The time of start must be logged later, when both players are in the table
-// and ready.
-func NewGame(mcg *game.Game, req *pb.GameRequest) *Game {
+// NewGame wraps a game whose tiles were just dealt: its history and
+// xwordgame's position. No time is logged yet; the clock starts when both
+// players are at the table and ready (ResetTimersAndStart).
+func NewGame(hist *macondopb.GameHistory, ref *Referee, req *pb.GameRequest) *Game {
 	ms := 0
 	mom := 0
+	var inc int32
 	if req != nil {
 		ms = int(req.InitialTimeSeconds * 1000)
 		mom = int(req.MaxOvertimeMinutes)
+		inc = req.IncrementSeconds
 	}
 	return &Game{
-		Game: *mcg,
+		history: hist,
+		Referee: ref,
 		Timers: Timers{
-			TimeRemaining: []int{ms, ms},
-			MaxOvertime:   mom,
+			TimeRemaining:    []int{ms, ms},
+			MaxOvertime:      mom,
+			IncrementSeconds: inc,
 		},
-		GameReq:   &GameRequest{req},
-		nower:     &GameTimer{},
-		Quickdata: &Quickdata{},
+		GameReq: &GameRequest{req},
+		nower:   &GameTimer{},
 	}
 }
 
@@ -342,7 +409,7 @@ func (g *Game) TimeRemaining(idx int) int {
 	if !g.Started {
 		return g.Timers.TimeRemaining[idx]
 	}
-	if g.Game.PlayerOnTurn() == idx {
+	if g.PlayerOnTurn() == idx {
 		now := g.nower.Now()
 		return g.Timers.TimeRemaining[idx] - int(now-g.Timers.TimeOfLastUpdate)
 	}
@@ -364,22 +431,28 @@ func (g *Game) TimeRanOut(idx int) bool {
 		// time never runs out for annotated games
 		return false
 	}
-	if g.Game.PlayerOnTurn() != idx {
+	if g.PlayerOnTurn() != idx {
 		return false
 	}
-	now := g.nower.Now()
+	return g.Timers.RanOut(idx, g.nower.Now())
+}
 
+// RanOut reports whether player idx, who must be on turn, is out of time at
+// now (unix ms). Game.TimeRanOut decides with it, and so do the adjudicators,
+// from a games row without loading the game; a row's timers may predate
+// IncrementSeconds, so they call FillIncrement with the row's request first.
+func (t *Timers) RanOut(idx int, now int64) bool {
 	// For correspondence games with reset-to-increment, check time bank
-	if g.Timers.ResetToIncrementAfterTurn {
-		turnTime := now - g.Timers.TimeOfLastUpdate
-		allowedTime := int64(g.GameReq.IncrementSeconds) * 1000
+	if t.ResetToIncrementAfterTurn {
+		turnTime := now - t.TimeOfLastUpdate
+		allowedTime := int64(t.IncrementSeconds) * 1000
 
 		if turnTime <= allowedTime {
 			return false // within allowed time
 		}
 
 		deficit := turnTime - allowedTime
-		if len(g.Timers.TimeBank) > idx && g.Timers.TimeBank[idx] >= deficit {
+		if len(t.TimeBank) > idx && t.TimeBank[idx] >= deficit {
 			return false // time bank covers it
 		}
 
@@ -388,8 +461,27 @@ func (g *Game) TimeRanOut(idx int) bool {
 	}
 
 	// For non-correspondence games, use simple MaxOvertime check
-	tr := g.Timers.TimeRemaining[idx] - int(now-g.Timers.TimeOfLastUpdate)
-	return tr < (-g.Timers.MaxOvertime * 60000)
+	if idx < 0 || idx >= len(t.TimeRemaining) {
+		return false
+	}
+	tr := t.TimeRemaining[idx] - int(now-t.TimeOfLastUpdate)
+	return tr < (-t.MaxOvertime * 60000)
+}
+
+// Deadline is the last moment (unix ms) at which player idx, who must be on
+// turn, can still move: RanOut is false up to it and true after it.
+func (t *Timers) Deadline(idx int) int64 {
+	if t.ResetToIncrementAfterTurn {
+		deadline := t.TimeOfLastUpdate + int64(t.IncrementSeconds)*1000
+		if len(t.TimeBank) > idx {
+			deadline += t.TimeBank[idx]
+		}
+		return deadline
+	}
+	if idx < 0 || idx >= len(t.TimeRemaining) {
+		return t.TimeOfLastUpdate
+	}
+	return t.TimeOfLastUpdate + int64(t.TimeRemaining[idx]) + int64(t.MaxOvertime)*60000
 }
 
 func (g *Game) TimeStarted() int64 {
@@ -401,7 +493,7 @@ func (g *Game) TimeStarted() int64 {
 // }
 
 func (g *Game) GameID() string {
-	return g.Game.History().Uid
+	return g.history.Uid
 }
 
 // calculateTimeRemaining calculates the remaining time for the given player.
@@ -421,12 +513,12 @@ func (g *Game) calculateAndSetTimeRemaining(pidx int, now int64, accountForIncre
 	if !g.Started {
 		return
 	}
-	if g.Game.PlayerOnTurn() == pidx {
+	if g.PlayerOnTurn() == pidx {
 		// For correspondence games with reset-to-increment, check time bank and reset
 		if accountForIncrement && g.Timers.ResetToIncrementAfterTurn {
 			// Check if player went over their allowed turn time
 			turnTime := now - g.Timers.TimeOfLastUpdate
-			allowedTime := int64(g.GameReq.IncrementSeconds) * 1000
+			allowedTime := int64(g.Timers.IncrementSeconds) * 1000
 
 			if turnTime > allowedTime {
 				// Player took too long, deduct from time bank
@@ -442,7 +534,7 @@ func (g *Game) calculateAndSetTimeRemaining(pidx int, now int64, accountForIncre
 			}
 
 			// Reset time to full increment for next turn
-			g.Timers.TimeRemaining[pidx] = int(g.GameReq.IncrementSeconds) * 1000
+			g.Timers.TimeRemaining[pidx] = int(g.Timers.IncrementSeconds) * 1000
 			g.Timers.TimeOfLastUpdate = now
 			return
 		}
@@ -450,7 +542,7 @@ func (g *Game) calculateAndSetTimeRemaining(pidx int, now int64, accountForIncre
 		// Time has passed since this was calculated.
 		g.Timers.TimeRemaining[pidx] -= int(now - g.Timers.TimeOfLastUpdate)
 		if accountForIncrement {
-			g.Timers.TimeRemaining[pidx] += (int(g.GameReq.IncrementSeconds) * 1000)
+			g.Timers.TimeRemaining[pidx] += (int(g.Timers.IncrementSeconds) * 1000)
 		}
 
 		// Handle time bank deduction if time went negative
@@ -542,8 +634,17 @@ func LastOutstandingMetaRequest(evts []*pb.GameMetaEvent, uid string, now int64)
 func (g *Game) HistoryRefresherEvent() *pb.GameHistoryRefresher {
 	now := g.nower.Now()
 
-	g.calculateAndSetTimeRemaining(0, now, false)
-	g.calculateAndSetTimeRemaining(1, now, false)
+	// A finished game's clocks are as they stood when it ended. Running the
+	// clock of whoever is on turn would charge them for the time since.
+	ended := g.GameEndReason != pb.GameEndReason_NONE
+	if !ended {
+		g.calculateAndSetTimeRemaining(0, now, false)
+		g.calculateAndSetTimeRemaining(1, now, false)
+	}
+	timeFor := g.TimeRemaining
+	if ended {
+		timeFor = g.CachedTimeRemaining
+	}
 	var outstandingEvent *pb.GameMetaEvent
 	if g.Playing() != macondopb.PlayState_GAME_OVER {
 		outstandingEvent = LastOutstandingMetaRequest(g.MetaEvents.Events, "", now)
@@ -557,8 +658,8 @@ func (g *Game) HistoryRefresherEvent() *pb.GameHistoryRefresher {
 
 	return &pb.GameHistoryRefresher{
 		History:                g.History(),
-		TimePlayer1:            int32(g.TimeRemaining(0)),
-		TimePlayer2:            int32(g.TimeRemaining(1)),
+		TimePlayer1:            int32(timeFor(0)),
+		TimePlayer2:            int32(timeFor(1)),
 		MaxOvertimeMinutes:     g.GameReq.MaxOvertimeMinutes,
 		OutstandingEvent:       outstandingEvent,
 		TimeBankPlayer1:        timeBankPlayer1,
@@ -583,8 +684,9 @@ func (g *Game) RegisterChangeHook(eventChan chan<- *EventWrapper) error {
 	return nil
 }
 
-// SendChange sends an event via the registered hook.
-func (g *Game) SendChange(e *EventWrapper) {
+// SendChange sends an event via the registered hook. ctx is the request
+// that caused the event.
+func (g *Game) SendChange(ctx context.Context, e *EventWrapper) {
 	log.Debug().Interface("evt", e.Event).
 		Interface("aud", e.Audience()).
 		Int("chan-length", len(g.ChangeHook)).Msg("send-change")
@@ -597,19 +699,22 @@ func (g *Game) SendChange(e *EventWrapper) {
 		log.Error().Str("gameid", g.GameID()).Msg("change hook is closed!")
 		return
 	}
-	g.ChangeHook <- e
+	SendEvent(ctx, g.ChangeHook, e)
 	log.Debug().Msg("change sent")
 }
+
+// ActiveGameTTL is how long a real-time game counts as being played (in
+// presence) after it starts, unless it ends first.
+// - Both players start with 60 mins each.
+// - Game lasts 600 turns (5 passes, play one tile, repeat 100 times).
+const ActiveGameTTL = 12 * time.Hour
 
 func (g *Game) NewActiveGameEntry(gameStillActive bool) *EventWrapper {
 	ttl := int64(0) // seconds
 	if gameStillActive {
 		// Ideally we would set this based on time remaining (and round it up).
-		// But since we don't want to refresh every turn, we can just set a very long expiry here.
-		// A 60min + 60sec increment game can take 12 hours.
-		// - Both players start with 60 mins each.
-		// - Game lasts 600 turns (5 passes, play one tile, repeat 100 times).
-		ttl = 12 * 60 * 60
+		// But since we don't want to refresh every turn, we set a long expiry.
+		ttl = int64(ActiveGameTTL / time.Second)
 	}
 	players := g.History().Players
 	activeGamePlayers := make([]*pb.ActiveGamePlayer, 0, len(players))

@@ -10,10 +10,8 @@ import (
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/analysis"
-	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/mod"
-	"github.com/woogles-io/liwords/pkg/stats"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -28,46 +26,61 @@ func PerformEndgameDuties(ctx context.Context, g *entity.Game,
 }
 
 // AdjudicateGame finishes a game by adjudication based on current scores.
-// This is used when a league season ends or when players mutually agree to adjudicate.
-// The winner is determined by the current score.
-func AdjudicateGame(ctx context.Context, g *entity.Game, stores *stores.Stores) error {
-	log := zerolog.Ctx(ctx)
+// This is used when a league season ends. The winner is determined by the
+// current score. It takes the game's lock; see withLockedGame.
+func AdjudicateGame(ctx context.Context, gameID string, stores *stores.Stores) error {
+	return withLockedGame(ctx, stores, gameID, func(g *entity.Game) error {
+		// Set game end reason to ADJUDICATED
+		g.SetGameEndReason(pb.GameEndReason_ADJUDICATED)
 
-	// Lock the game
-	g.Lock()
-	defer g.Unlock()
+		// Get scores - winner/loser will be determined by performEndgameDuties
+		// We don't set winner/loser here because performEndgameDuties will do it
 
-	// Check if game is already finished
-	if g.GameEndReason != pb.GameEndReason_NONE {
-		log.Debug().Str("gameID", g.GameID()).Interface("reason", g.GameEndReason).Msg("game already finished")
-		return nil
-	}
-
-	// Set game end reason to ADJUDICATED
-	g.SetGameEndReason(pb.GameEndReason_ADJUDICATED)
-
-	// Get scores - winner/loser will be determined by performEndgameDuties
-	// We don't set winner/loser here because performEndgameDuties will do it
-
-	// Let performEndgameDuties handle everything else
-	return performEndgameDuties(ctx, g, stores)
+		// Let performEndgameDuties handle everything else
+		return performEndgameDuties(ctx, g, stores)
+	})
 }
 
 // ForfeitGame ends a game with FORCE_FORFEIT, with the given player index as the loser.
 // The opponent automatically wins regardless of score.
-func ForfeitGame(ctx context.Context, g *entity.Game, loserIdx int, stores *stores.Stores) error {
-	g.Lock()
-	defer g.Unlock()
+func ForfeitGame(ctx context.Context, gameID string, loserIdx int, stores *stores.Stores) error {
+	return withLockedGame(ctx, stores, gameID, func(g *entity.Game) error {
+		g.SetGameEndReason(pb.GameEndReason_FORCE_FORFEIT)
+		g.SetWinnerIdx(1 - loserIdx)
+		g.SetLoserIdx(loserIdx)
 
-	if g.GameEndReason != pb.GameEndReason_NONE {
-		return nil // already finished
+		return performEndgameDuties(ctx, g, stores)
+	})
+}
+
+// withLockedGame takes the game's lock, loads the game inside it, and runs end
+// on it unless the game has already ended.
+//
+// The functions above take a game id rather than a loaded game for this
+// reason. A game loaded before the lock is taken can be out of date by the time
+// the lock is held: a correspondence game is a fresh copy on every load, so its
+// own mutex protects nothing, and ending the game from that copy would save
+// over any move made in between.
+func withLockedGame(ctx context.Context, stores *stores.Stores, gameID string,
+	end func(g *entity.Game) error) error {
+
+	gameLock, err := stores.GameStore.LockGame(ctx, gameID)
+	if err != nil {
+		return err
+	}
+	defer gameLock.Unlock(ctx)
+
+	g, err := stores.GameStore.Get(ctx, gameID)
+	if err != nil {
+		return err
 	}
 
-	g.SetGameEndReason(pb.GameEndReason_FORCE_FORFEIT)
-	g.SetWinnerIdx(1 - loserIdx)
-	g.SetLoserIdx(loserIdx)
-
-	return performEndgameDuties(ctx, g, stores)
+	if g.GameEndReason != pb.GameEndReason_NONE {
+		zerolog.Ctx(ctx).Debug().Str("gameID", gameID).Interface("reason", g.GameEndReason).
+			Msg("game already finished")
+		return nil
+	}
+	return end(g)
 }
 
 func performEndgameDuties(ctx context.Context, g *entity.Game,
@@ -84,7 +97,7 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 			g.SetGameEndReason(pb.GameEndReason_CONSECUTIVE_ZEROES)
 		}
 	}
-	g.Game.SetPlaying(macondopb.PlayState_GAME_OVER)
+	g.SetPlaying(macondopb.PlayState_GAME_OVER)
 
 	// evts := []*pb.ServerGameplayEvent{}
 
@@ -134,12 +147,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 		})
 		g.SetPointsFor(1, newscore)
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if penaltyEvts := g.History().Events[evtIdxBeforePenalties:]; len(penaltyEvts) > 0 {
-			if dwtErr := stores.GameStore.AppendTurns(ctx, g.GameID(), evtIdxBeforePenalties, penaltyEvts); dwtErr != nil {
-				log.Err(dwtErr).Str("gameID", g.GameID()).Msg("dual-write-turns-error-penalty")
-			}
-		}
+	if err := stores.GameStore.StageTurns(g, evtIdxBeforePenalties, g.History().Events[evtIdxBeforePenalties:]); err != nil {
+		return err
 	}
 
 	if !g.WinnerWasSet() {
@@ -167,12 +176,8 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	if len(g.History().FinalScores) == 0 || len(g.History().Events) > evtIdxBeforePenalties {
 		g.AddFinalScoresToHistory()
 	}
-	if cfg, cfgErr := config.Ctx(ctx); cfgErr == nil && cfg.DualWriteTurns {
-		if finalScoreEvts := g.History().Events[evtIdxBeforeFinalScores:]; len(finalScoreEvts) > 0 {
-			if dwtErr := stores.GameStore.AppendTurns(ctx, g.GameID(), evtIdxBeforeFinalScores, finalScoreEvts); dwtErr != nil {
-				log.Err(dwtErr).Str("gameID", g.GameID()).Msg("dual-write-turns-error-final-scores")
-			}
-		}
+	if err := stores.GameStore.StageTurns(g, evtIdxBeforeFinalScores, g.History().Events[evtIdxBeforeFinalScores:]); err != nil {
+		return err
 	}
 
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
@@ -182,14 +187,10 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	// However we are possibly editing it above.
 	g.History().Winner = int32(g.WinnerIdx)
 
-	// Set the game quickdata
-
-	g.Quickdata.FinalScores = g.History().FinalScores
-
-	// Grab a lock on both users to ensure that the following
-	// ratings calculations are not interleaved across threads.
-	// Enforce an arbitrary locking order to ensure no deadlocks
-	// occur between threads.
+	// The users are locked below, but each game end loads its own copies,
+	// so that doesn't keep two game ends for a player apart. What does is
+	// the database: ratings are changed with both profiles locked
+	// (UpdateRatings).
 	var users []*entity.User
 
 	u0, err := stores.UserStore.GetByUUID(ctx, g.History().Players[0].UserId)
@@ -213,37 +214,26 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	defer users[1-firstLockingIndex].Unlock()
 
 	// Send a gameEndedEvent, which rates the game.
-	evt := proto.Clone(gameEndedEvent(ctx, g, stores.UserStore)).(*pb.GameEndedEvent)
+	evt := proto.Clone(gameEndedEvent(ctx, g, users, stores.UserStore)).(*pb.GameEndedEvent)
 	wrapped := entity.WrapEvent(evt, pb.MessageType_GAME_ENDED_EVENT)
 	for _, p := range players(g) {
 		wrapped.AddAudience(entity.AudUser, p+".game."+g.GameID())
 	}
 	wrapped.AddAudience(entity.AudGameTV, g.GameID())
 
-	// Compute stats for the player and for the game.
-	variantKey, err := g.RatingKey()
-	if err != nil {
-		log.Err(err).Str("gid", g.GameID()).Msg("getting variant key")
-	} else {
-		gameStats, err := ComputeGameStats(ctx, g.History(), g.GameReq.GameRequest, variantKey,
-			evt, stores)
-		if err != nil {
-			log.Err(err).Str("gid", g.GameID()).Msg("computing stats")
-		} else {
-			g.Stats = gameStats
-		}
-	}
-
-	// Send the event here instead of above the computation of Game Stats
-	// to avoid race conditions (ComputeGameStats modifies the history).
-	g.SendChange(wrapped)
+	g.SendChange(ctx, wrapped)
 
 	// Send a notification to the lobby that this
 	// game ended. This will remove it from the list of live games.
+	// The players get it wherever they are, too: their own lists of
+	// correspondence games are on pages outside the lobby, such as a league's.
 	wrapped = entity.WrapEvent(&pb.GameDeletion{Id: g.GameID()},
 		pb.MessageType_GAME_DELETION)
 	wrapped.AddAudience(entity.AudLobby, "gameEnded")
-	g.SendChange(wrapped)
+	for _, p := range players(g) {
+		wrapped.AddAudience(entity.AudUser, p)
+	}
+	g.SendChange(ctx, wrapped)
 
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
 		err := tournament.HandleTournamentGameEnded(ctx, stores.TournamentStore, stores.UserStore, g, stores.Queries)
@@ -259,17 +249,11 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 		}
 	}
 
-	// Save and unload the game from the cache.
+	// Save the game.
 
 	err = stores.GameStore.Set(ctx, g)
 	if err != nil {
 		return err
-	}
-
-	if stores.GameHistoryArchiver != nil {
-		if archErr := stores.GameHistoryArchiver.ArchiveAndCleanup(ctx, g); archErr != nil {
-			zerolog.Ctx(ctx).Error().Err(archErr).Str("gameID", g.GameID()).Msg("archive-cleanup-error")
-		}
 	}
 
 	// Insert entries into game_players table for query optimization
@@ -286,6 +270,9 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 			log.Err(err).Str("gid", g.GameID()).Msg("failed-to-update-league-standings")
 		}
 	}
+	// Now that the standings have the result, tell the league's page, however
+	// the game ended (played out, time, resignation, forfeit, adjudication).
+	sendLeagueGameUpdated(ctx, g, true)
 
 	// Enqueue league games for analysis
 	if g.LeagueDivisionID != nil {
@@ -298,97 +285,36 @@ func performEndgameDuties(ctx context.Context, g *entity.Game,
 	}
 
 	log.Info().Msg("game-ended-unload-cache")
-	stores.GameStore.Unload(ctx, g.GameID())
-	g.SendChange(g.NewActiveGameEntry(false))
+	stores.GameStore.ExpireActiveList()
+	g.SendChange(ctx, g.NewActiveGameEntry(false))
 
 	// send each player their new profile with updated ratings.
 	sendProfileUpdate(ctx, g, users)
+
+	// Archiving it to S3, its stats and freeing its turn rows follow from the
+	// finished_games row saving it queued (pkg/finishedgames).
 
 	return nil
 }
 
 func sendProfileUpdate(ctx context.Context, g *entity.Game, users []*entity.User) {
 	for _, u := range users {
-		ratingProto, err := u.GetProtoRatings()
+		ratingProto, err := LiveRatingSystem(ctx).ProtoRatings(u)
 		if err != nil {
 			continue
 		}
 		wrapped := entity.WrapEvent(&pb.ProfileUpdate{UserId: u.UUID, Ratings: ratingProto},
 			pb.MessageType_PROFILE_UPDATE_EVENT)
 		wrapped.AddAudience(entity.AudUser, u.UUID)
-		g.SendChange(wrapped)
+		g.SendChange(ctx, wrapped)
 	}
-}
-
-func ComputeGameStats(ctx context.Context, history *macondopb.GameHistory, req *pb.GameRequest,
-	variantKey entity.VariantKey, evt *pb.GameEndedEvent, stores *stores.Stores) (*entity.Stats, error) {
-
-	// stats := entity.InstantiateNewStats(1, 2))
-
-	// Fetch the config
-	cfg, err := config.Ctx(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	// Here, p0 went first and p1 went second, no matter what.
-	p0id, p1id := history.Players[0].UserId, history.Players[1].UserId
-	gameStats := stats.InstantiateNewStats(p0id, p1id)
-
-	err = stats.AddGame(ctx, gameStats, stores.ListStatStore, history, req, cfg.WGLConfig(), evt, history.Uid)
-	if err != nil {
-		return nil, err
-	}
-
-	// Only add the game to profile stats if the game was rated
-	// and was not triple challenge.
-	if req.RatingMode == pb.RatingMode_RATED &&
-		history.ChallengeRule != macondopb.ChallengeRule_TRIPLE {
-		p0NewProfileStats := stats.InstantiateNewStats(p0id, "")
-		p1NewProfileStats := stats.InstantiateNewStats(p1id, "")
-
-		p0ProfileStats, err := statsForUser(ctx, p0id, stores, variantKey)
-		if err != nil {
-			return nil, err
-		}
-
-		p1ProfileStats, err := statsForUser(ctx, p1id, stores, variantKey)
-		if err != nil {
-			return nil, err
-		}
-
-		err = stats.AddStats(p0NewProfileStats, p0ProfileStats)
-		if err != nil {
-			return nil, err
-		}
-		err = stats.AddStats(p1NewProfileStats, p1ProfileStats)
-		if err != nil {
-			return nil, err
-		}
-		err = stats.AddStats(p0NewProfileStats, gameStats)
-		if err != nil {
-			return nil, err
-		}
-		err = stats.AddStats(p1NewProfileStats, gameStats)
-		if err != nil {
-			return nil, err
-		}
-
-		// Save all stats back to the database.
-		err = stores.UserStore.SetStats(ctx, p0id, p1id, variantKey, p0NewProfileStats, p1NewProfileStats)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return gameStats, nil
 }
 
 func setTimedOut(ctx context.Context, entGame *entity.Game, pidx int,
 	stores *stores.Stores) error {
 
 	log := zerolog.Ctx(ctx)
-	log.Debug().Interface("playing", entGame.Game.Playing()).Msg("timed out!")
+	log.Debug().Interface("playing", entGame.Playing()).Msg("timed out!")
 
 	// The losing player always overtimes by the maximum amount.
 	// Not less, even if no moves in the final minute.
@@ -408,21 +334,30 @@ func redoCancelledGamePairings(ctx context.Context, tstore tournament.Tournament
 	log := zerolog.Ctx(ctx)
 
 	tid := g.TournamentData.Id
-	t, err := tstore.Get(ctx, tid)
+	// Check the type first, so a cancelled club game doesn't load the club's
+	// divisions.
+	header, err := tstore.GetHeader(ctx, tid)
 	if err != nil {
 		return err
 	}
 
-	if t.Type == entity.TypeClub || t.Type == entity.TypeLegacy {
+	if header.Type == entity.TypeClub || header.Type == entity.TypeLegacy {
 		log.Info().Str("tid", tid).Msg("no pairings to redo for club or legacy type")
 		return nil
+	}
+
+	t, err := tstore.Get(ctx, tid)
+	if err != nil {
+		return err
 	}
 	div := g.TournamentData.Division
 	round := g.TournamentData.Round
 	gidx := g.TournamentData.GameIndex
 
-	// this should match entity.User.TournamentID()
-	userID := g.Quickdata.PlayerInfo[0].UserId + ":" + g.Quickdata.PlayerInfo[0].Nickname
+	// This should match entity.User.TournamentID(): the history's players
+	// are as they are now (a live game's is built from its rows).
+	first := g.History().Players[0]
+	userID := first.UserId + ":" + first.Nickname
 
 	return tournament.ClearReadyStates(ctx, tstore, t, div, userID, round, gidx)
 
@@ -438,7 +373,7 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 
 	g.SetGameEndReason(gameEndReason)
 	g.History().PlayState = macondopb.PlayState_GAME_OVER
-	g.Game.SetPlaying(macondopb.PlayState_GAME_OVER)
+	g.SetPlaying(macondopb.PlayState_GAME_OVER)
 
 	// For ABORTED games, explicitly set winner/loser to -1 (no winner)
 	// This prevents the default value of 0 from being interpreted as "player 0 won"
@@ -456,16 +391,9 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 		return err
 	}
 
-	// CANCELLED games never started (no events), so there is nothing to archive.
-	// The maintenance task deletes them from the DB after 2 days.
-	if stores.GameHistoryArchiver != nil && gameEndReason == pb.GameEndReason_ABORTED {
-		go func() {
-			archCtx := zerolog.Ctx(ctx).WithContext(context.WithoutCancel(ctx))
-			if archErr := stores.GameHistoryArchiver.ArchiveAndCleanup(archCtx, g); archErr != nil {
-				zerolog.Ctx(archCtx).Error().Err(archErr).Str("gameID", g.GameID()).Msg("archive-cleanup-error")
-			}
-		}()
-	}
+	// Saving it queued it for the finished_games job (pkg/finishedgames),
+	// which archives an aborted game; a cancelled one never started, so has
+	// nothing to archive. The maintenance task deletes those after 2 days.
 
 	// Insert game_players entries for ABORTED games (but not CANCELLED)
 	if gameEndReason == pb.GameEndReason_ABORTED {
@@ -475,9 +403,9 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 			// Don't fail the abort if game_players insert fails
 		}
 	}
-	// Unload the game
+	// Drop it from the cached lobby listing.
 	log.Info().Msg("game-aborted-unload-cache")
-	stores.GameStore.Unload(ctx, g.GameID())
+	stores.GameStore.ExpireActiveList()
 
 	// We use this instead of the game's event channel directly because there's
 	// a possibility that a game that never got started never got its channel
@@ -491,7 +419,7 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 	if g.TournamentData != nil && g.TournamentData.Id != "" {
 		wrapped.AddAudience(entity.AudTournament, g.TournamentData.Id)
 	}
-	evtChan <- wrapped
+	entity.SendEvent(ctx, evtChan, wrapped)
 
 	evt := proto.Clone(&pb.GameEndedEvent{
 		EndReason: gameEndReason,
@@ -504,8 +432,8 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 		wrapped.AddAudience(entity.AudUser, p+".game."+g.GameID())
 	}
 	wrapped.AddAudience(entity.AudGameTV, g.GameID())
-	evtChan <- wrapped
-	evtChan <- g.NewActiveGameEntry(false)
+	entity.SendEvent(ctx, evtChan, wrapped)
+	entity.SendEvent(ctx, evtChan, g.NewActiveGameEntry(false))
 
 	// If this game is part of a tournament that is not in clubhouse
 	// mode, we must allow the players to try to play again.
@@ -517,7 +445,7 @@ func AbortGame(ctx context.Context, stores *stores.Stores,
 	return nil
 }
 
-func gameEndedEvent(ctx context.Context, g *entity.Game, userStore user.Store) *pb.GameEndedEvent {
+func gameEndedEvent(ctx context.Context, g *entity.Game, users []*entity.User, userStore user.Store) *pb.GameEndedEvent {
 	var winner, loser string
 	var tie bool
 	log := zerolog.Ctx(ctx)
@@ -544,7 +472,7 @@ func gameEndedEvent(ctx context.Context, g *entity.Game, userStore user.Store) *
 	var err error
 	var now = time.Now().Unix()
 	if g.GameReq.RatingMode == pb.RatingMode_RATED {
-		ratings, err = Rate(ctx, scores, g, winner, userStore, now)
+		ratings, err = Rate(ctx, scores, g, winner, users, userStore, now)
 		if err != nil {
 			log.Err(err).Str("gid", g.GameID()).Msg("rating-error")
 		}

@@ -31,6 +31,19 @@ type FeedPlayer struct {
 	Boards   []int // table number per round
 	// Going first (1) or second (2) per round; 0 if not available
 	P12 []int
+
+	// Only in feeds made from a tournament here: a key that stays the player's
+	// if they are renamed, and their record as the tournament has it.
+	Key    string      `json:",omitempty"`
+	Record *FeedRecord `json:",omitempty"`
+}
+
+// FeedRecord is a player's place in the standings, a draw counting as half a
+// win and half a loss.
+type FeedRecord struct {
+	Wins, Losses float64
+	Spread       int
+	Played       int
 }
 
 // RoundPairing describes a single game in a round, derived from feed data.
@@ -295,21 +308,48 @@ type tshNewt struct {
 	Divisions []tshDivision   `json:"divisions"`
 }
 
+// flexString is a string that unmarshals from either a JSON string or a JSON
+// number. Some TSH feeds emit division and player names as numbers (e.g.
+// divisions numbered 1, 2, 3 instead of lettered A, B, C), which would
+// otherwise fail to unmarshal into a plain string field and abort the whole
+// parse.
+type flexString string
+
+func (f *flexString) UnmarshalJSON(data []byte) error {
+	// Fast path: already a JSON string.
+	if len(data) > 0 && data[0] == '"' {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		*f = flexString(s)
+		return nil
+	}
+	// Fall back to a number (or any other scalar) and coerce to its literal
+	// textual form.
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	*f = flexString(n.String())
+	return nil
+}
+
 type tshDivision struct {
-	Name string `json:"name"`
-	MaxR int    `json:"maxr"` // 0-indexed
+	Name flexString `json:"name"`
+	MaxR int        `json:"maxr"` // 0-indexed
 	// Players is 1-indexed; index 0 is always null.
 	Players []json.RawMessage `json:"players"`
 }
 
 // tshPlayer is the per-player structure inside a division.
 type tshPlayer struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Rating   int    `json:"rating"`
-	Scores   []int  `json:"scores"`
-	Pairings []int  `json:"pairings"`
-	Etc      tshEtc `json:"etc"`
+	ID       int        `json:"id"`
+	Name     flexString `json:"name"`
+	Rating   int        `json:"rating"`
+	Scores   []int      `json:"scores"`
+	Pairings []int      `json:"pairings"`
+	Etc      tshEtc     `json:"etc"`
 }
 
 type tshEtc struct {
@@ -341,7 +381,7 @@ func (p *TSHNewtParser) ListDivisions(data []byte) ([]string, error) {
 	}
 	names := make([]string, len(newt.Divisions))
 	for i, d := range newt.Divisions {
-		names[i] = d.Name
+		names[i] = string(d.Name)
 	}
 	return names, nil
 }
@@ -367,7 +407,7 @@ func (p *TSHNewtParser) ParseDivision(data []byte, divisionName string) (*FeedDa
 	} else {
 		found := false
 		for _, d := range newt.Divisions {
-			if d.Name == divisionName {
+			if string(d.Name) == divisionName {
 				div = d
 				found = true
 				break
@@ -392,7 +432,7 @@ func (p *TSHNewtParser) ParseDivision(data []byte, divisionName string) (*FeedDa
 		}
 		players = append(players, FeedPlayer{
 			ID:       tp.ID,
-			Name:     tp.Name,
+			Name:     normalizePlayerName(string(tp.Name)),
 			Rating:   tp.Rating,
 			Scores:   tp.Scores,
 			Pairings: tp.Pairings,
@@ -416,15 +456,30 @@ func (p *TSHNewtParser) ParseDivision(data []byte, divisionName string) (*FeedDa
 		Players:      players,
 		TotalRounds:  totalRounds,
 		CurrentRound: currentRound,
-		DivisionName: div.Name,
+		DivisionName: string(div.Name),
 	}, nil
+}
+
+// normalizePlayerName trims the name, collapses whitespace runs to a single
+// space, and puts exactly one space after each comma ("Last ,First" becomes
+// "Last, First"). Names are matched by exact string elsewhere (ratings, OBS
+// fields), so a stray-whitespace edit to the .t file mid-event must not change
+// the name.
+func normalizePlayerName(name string) string {
+	name = strings.Join(strings.Fields(name), " ")
+	name = strings.ReplaceAll(name, " ,", ",")
+	name = strings.ReplaceAll(name, ",", ", ")
+	return strings.Join(strings.Fields(name), " ")
 }
 
 // extractNewtJSON strips the `newt=...;` JS wrapper and returns valid JSON bytes.
 // Handles both `newt={...};` and `var newt={...};` forms.
-// Also replaces JS `undefined` literals with `null`.
+// The payload is a JS literal rather than strict JSON, so it is also
+// normalised: `undefined` becomes `null`, and raw control characters inside
+// strings (JS allows a literal tab there, e.g. "Last,<TAB>First" from a
+// mistyped .t file; JSON does not) become spaces.
 // If the data has no `newt=` prefix it is assumed to already be extracted JSON
-// and is returned as-is (after the undefined→null replacement).
+// and is returned as-is (after normalisation).
 func extractNewtJSON(data []byte) ([]byte, error) {
 	s := string(data)
 
@@ -433,8 +488,38 @@ func extractNewtJSON(data []byte) ([]byte, error) {
 		s = strings.TrimRight(s, " \t\r\n;")
 	}
 
-	// Replace JS undefined with null
-	s = strings.ReplaceAll(s, "undefined", "null")
+	return jsLiteralToJSON(s), nil
+}
 
-	return []byte(s), nil
+// jsLiteralToJSON rewrites the JS-isms TSH emits into valid JSON. It tracks
+// whether it is inside a string so that a player named "undefined" is left
+// alone.
+func jsLiteralToJSON(s string) []byte {
+	const undef = "undefined"
+	out := make([]byte, 0, len(s))
+	inString, escaped := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inString:
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			case c < 0x20:
+				c = ' '
+			}
+		case c == '"':
+			inString = true
+		case strings.HasPrefix(s[i:], undef):
+			out = append(out, "null"...)
+			i += len(undef) - 1
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }

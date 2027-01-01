@@ -1,10 +1,11 @@
 import { ConfigProvider, Form, Select } from "antd";
-import { BotTypesEnum, BotTypesEnumProperties } from "./bots";
+import { BotTypesEnum, BotTypesEnumProperties, botPlaysVariant } from "./bots";
 import React, { useEffect, useState } from "react";
 import ExternalLink from "../assets/external-link.svg?react";
 import { Link } from "react-router";
 import { Timestamp, timestampDate } from "@bufbuild/protobuf/wkt";
 import { LoginWithPatreonLink } from "../settings/integrations";
+import { useSquish } from "../shared/pettable_dog";
 import PatreonLogo from "../assets/patreon.svg?react";
 import { GetSubscriptionCriteriaResponse } from "../gen/api/proto/user_service/user_service_pb";
 
@@ -19,6 +20,7 @@ const botTypes = [
 
 interface BotSelectorProps {
   lexicon: string;
+  variant: string;
   specialAccessPlayer: boolean; // specialAccessPlayer has rights to paid bots.
   subscriptionCriteria?: GetSubscriptionCriteriaResponse;
   botType: BotTypesEnum;
@@ -47,8 +49,41 @@ const nextChargeDate = (lastChargeDate: Date) => {
   });
 };
 
+interface BotImageProps {
+  src: string;
+  alt: string;
+  dog: boolean;
+}
+
+// A bot's picture. A dog's squishes when pressed, and the press does not pick
+// the bot, nor open or close the picker (which toggles on mousedown and picks
+// on click), and keeps the focus where it is.
+const BotImage = (props: BotImageProps) => {
+  const squish = useSquish();
+  return (
+    <img
+      className={
+        props.dog
+          ? `bot-selector-image ${squish.className}`
+          : "bot-selector-image"
+      }
+      src={props.src}
+      alt={props.alt}
+      {...(props.dog && {
+        ...squish.handlers,
+        draggable: false,
+        onMouseDown: (e: React.MouseEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+        },
+      })}
+    />
+  );
+};
+
 const BotSelector: React.FC<BotSelectorProps> = ({
   lexicon,
+  variant,
   subscriptionCriteria,
   botType,
   hasPatreonIntegration,
@@ -78,7 +113,8 @@ const BotSelector: React.FC<BotSelectorProps> = ({
     setSelectedOption(value);
   };
 
-  const options = botTypes.map((k) => {
+  const playing = botTypes.filter((k) => botPlaysVariant(k, variant));
+  const options = playing.map((k) => {
     const bestbot = k === BotTypesEnum.GRANDMASTER;
     let displayPtCallout =
       bestbot && (!entitledToBestBot || !tierName || !hasPatreonIntegration);
@@ -94,10 +130,10 @@ const BotSelector: React.FC<BotSelectorProps> = ({
             className={`bot-selector-item ${displayPtCallout ? "bot-selector-item-disabled" : ""}`}
           >
             <div className="bot-selector-item-layout">
-              <img
-                className="bot-selector-image"
+              <BotImage
                 src={BotTypesEnumProperties[k].image}
                 alt={BotTypesEnumProperties[k].userVisible}
+                dog={!!BotTypesEnumProperties[k].dog}
               />
               <div className="bot-selector-info">
                 <div className="bot-selector-name-and-short-desc">
@@ -105,7 +141,9 @@ const BotSelector: React.FC<BotSelectorProps> = ({
                     {BotTypesEnumProperties[k].userVisible}
                   </div>
                   <div className="bot-selector-short-desc">
-                    {BotTypesEnumProperties[k].shortDescription}
+                    {/* its average is for word games */}
+                    {variant !== "omgnums" &&
+                      BotTypesEnumProperties[k].shortDescription}
                   </div>
                 </div>
                 <div className="bot-selector-long-desc">

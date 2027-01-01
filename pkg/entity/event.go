@@ -2,11 +2,13 @@ package entity
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -52,6 +54,9 @@ type EventWrapper struct {
 	protocol     SerializationProtocol
 	audience     []string
 	excludeUsers []string
+	// trace is the trace this event belongs to, if any: the request that
+	// caused it. Its publisher sends it along in the NATS message's headers.
+	trace trace.SpanContext
 }
 
 // WrapEvent wraps a protobuf event.
@@ -61,6 +66,27 @@ func WrapEvent(event proto.Message, messageType pb.MessageType) *EventWrapper {
 		Event:    event,
 		protocol: DefaultSerializationProtocol,
 	}
+}
+
+// SendEvent sends e on ch. ctx is the request that caused the event.
+func SendEvent(ctx context.Context, ch chan<- *EventWrapper, e *EventWrapper) {
+	ch <- e.WithTrace(ctx)
+}
+
+// WithTrace records ctx's trace, if it has one, as the trace this event
+// belongs to, and returns e. SendChange and SendEvent call it.
+func (e *EventWrapper) WithTrace(ctx context.Context) *EventWrapper {
+	e.trace = trace.SpanContextFromContext(ctx)
+	return e
+}
+
+// TraceContext returns ctx carrying the trace recorded by WithTrace; ctx
+// unchanged if there is none.
+func (e *EventWrapper) TraceContext(ctx context.Context) context.Context {
+	if !e.trace.IsValid() {
+		return ctx
+	}
+	return trace.ContextWithSpanContext(ctx, e.trace)
 }
 
 // SetSerializationProtocol sets the serialization protocol of the protobuf
@@ -101,7 +127,8 @@ func (e *EventWrapper) AddExcludedUsers(ids []string) {
 // Serialize serializes the event to a byte array.
 // Our encoding inserts a two byte big-endian number indicating the length
 // of the coming bytes, then a byte representing the message type to the
-// start of the event.
+// start of the event. A message too long for two bytes gets the extended
+// header instead; see ExtendedFrameLength.
 func (e *EventWrapper) Serialize() ([]byte, error) {
 	var b bytes.Buffer
 
@@ -114,8 +141,7 @@ func (e *EventWrapper) Serialize() ([]byte, error) {
 			return nil, err
 		}
 		if e.protocol == EvtSerializationProtoWithHeader {
-			binary.Write(&b, binary.BigEndian, int16(len(data)+1))
-			binary.Write(&b, binary.BigEndian, int8(e.Type))
+			writeFrameHeader(&b, len(data), byte(e.Type))
 		}
 
 	case EvtSerializationJSON, EvtSerializationJSONWithHeader:
@@ -124,8 +150,7 @@ func (e *EventWrapper) Serialize() ([]byte, error) {
 			return nil, err
 		}
 		if e.protocol == EvtSerializationJSONWithHeader {
-			binary.Write(&b, binary.BigEndian, int16(len(data)+1))
-			binary.Write(&b, binary.BigEndian, int8(e.Type))
+			writeFrameHeader(&b, len(data), byte(e.Type))
 		}
 	}
 
@@ -133,16 +158,66 @@ func (e *EventWrapper) Serialize() ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// ExtendedFrameLength in a header's length field means the real length
+// follows the type byte, as four big-endian bytes. Two bytes only reach 65,534,
+// and some messages, such as a whole division of a large tournament, are
+// bigger. The type stays at the third byte, where the socket server reads it.
+//
+// Messages that fit keep the two-byte form, so clients from before the
+// extended form existed can still read them.
+const ExtendedFrameLength = 0xFFFF
+
+// writeFrameHeader writes the header for a message of n bytes of the given
+// type, in the two-byte form if the length fits and the extended one if not.
+func writeFrameHeader(b *bytes.Buffer, n int, msgType byte) {
+	// The length counts the type byte.
+	if n+1 < ExtendedFrameLength {
+		binary.Write(b, binary.BigEndian, uint16(n+1))
+		b.WriteByte(msgType)
+		return
+	}
+	binary.Write(b, binary.BigEndian, uint16(ExtendedFrameLength))
+	b.WriteByte(msgType)
+	binary.Write(b, binary.BigEndian, uint32(n+1))
+}
+
+// readFrameHeader reads a header in either form and returns the message type
+// and the length of the message that follows it.
+func readFrameHeader(r io.Reader) (byte, int, error) {
+	var short uint16
+	var msgType uint8
+	if err := binary.Read(r, binary.BigEndian, &short); err != nil {
+		return 0, 0, err
+	}
+	if err := binary.Read(r, binary.BigEndian, &msgType); err != nil {
+		return 0, 0, err
+	}
+	n := uint32(short)
+	if short == ExtendedFrameLength {
+		if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+			return 0, 0, err
+		}
+	}
+	if n < 1 {
+		return 0, 0, fmt.Errorf("bad frame length %d", n)
+	}
+	// The length counts the type byte.
+	return msgType, int(n - 1), nil
+}
+
 // EventFromByteArray takes in a serialized event and deserializes it.
 // The event must have been serialized with an extra header.
 func EventFromByteArray(arr []byte) (*EventWrapper, error) {
 	b := bytes.NewReader(arr)
-	var msgtypeint int8
-	var msglen int16
-	binary.Read(b, binary.BigEndian, &msglen)
-	binary.Read(b, binary.BigEndian, &msgtypeint)
+	msgtypeint, msglen, err := readFrameHeader(b)
+	if err != nil {
+		return nil, err
+	}
+	if msglen > b.Len() {
+		return nil, fmt.Errorf("frame says %d bytes, %d left", msglen, b.Len())
+	}
 	var message proto.Message
-	msgBytes := make([]byte, msglen-1)
+	msgBytes := make([]byte, msglen)
 	msgType := pb.MessageType(msgtypeint)
 	switch msgType {
 	case pb.MessageType_SERVER_GAMEPLAY_EVENT:
@@ -164,14 +239,14 @@ func EventFromByteArray(arr []byte) (*EventWrapper, error) {
 	default:
 		return nil, fmt.Errorf("event of type %s not handled", msgType.String())
 	}
-	_, err := io.ReadFull(b, msgBytes)
+	_, err = io.ReadFull(b, msgBytes)
 	if err != nil {
 		return nil, err
 	}
 
 	// Assume it's protobuf unless it's surrounded by two { } brackets.
 	// This is kind of ghetto but fast.
-	if msgBytes[0] == '{' && msgBytes[len(msgBytes)-1] == '}' {
+	if len(msgBytes) > 0 && msgBytes[0] == '{' && msgBytes[len(msgBytes)-1] == '}' {
 		err = json.Unmarshal(msgBytes, message)
 		if err != nil {
 			return nil, err
@@ -192,8 +267,7 @@ func EventFromByteArray(arr []byte) (*EventWrapper, error) {
 // to refactor the code that uses it in the future.
 func BytesFromSerializedEvent(evt []byte, evtType byte) []byte {
 	var b bytes.Buffer
-	binary.Write(&b, binary.BigEndian, int16(len(evt)+1))
-	binary.Write(&b, binary.BigEndian, int8(evtType))
+	writeFrameHeader(&b, len(evt), evtType)
 	b.Write(evt)
 	return b.Bytes()
 }

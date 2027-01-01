@@ -1,3 +1,4 @@
+import { useAnnotatedGames } from "./tournament_links";
 import { App, Button, Card, Select } from "antd";
 import { Modal } from "../utils/focus_modal";
 import React, {
@@ -11,6 +12,7 @@ import React, {
 import { LeftOutlined, RightOutlined } from "@ant-design/icons";
 import { ActiveGames } from "../lobby/active_games";
 import { SeekForm } from "../lobby/seek_form";
+import { submitSeekFromForm } from "../lobby/sought_game_interactions";
 import { SoughtGames } from "../lobby/sought_games";
 import { SoughtGame } from "../store/reducers/lobby_reducer";
 import {
@@ -20,6 +22,7 @@ import {
 } from "../store/store";
 import { RecentTourneyGames } from "./recent_games";
 import { ActionType } from "../actions/actions";
+import { OpenRoundPrompts } from "./open_round_prompt";
 import { Pairings } from "./pairings";
 import { isPairedMode, isClubType } from "../store/constants";
 import { Standings } from "./standings";
@@ -29,12 +32,18 @@ import { TournamentService } from "../gen/api/proto/tournament_service/tournamen
 import { flashTournamentError } from "./tournament_error";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
 import { PairingMethod } from "../gen/api/proto/ipc/tournament_pb";
+import {
+  isLaggedRound,
+  pairingBasisRound,
+  roundWaitingToOpen,
+  roundsCompleteThrough,
+} from "../store/selectors/round_selectors";
 // import { CheckIn } from './check_in';
 
 const PAGE_SIZE = 30;
 
 type Props = {
-  newGame: (seekID: string) => void;
+  newGame: (seekID: string, alternatives?: Array<string>) => void;
   loggedIn: boolean;
   // For logged-in users:
   userID?: string;
@@ -82,6 +91,10 @@ export const ActionsPanel = React.memo((props: Props) => {
     [tournamentContext],
   );
   const { divisions } = tournamentContext;
+  const annotatedGames = useAnnotatedGames(
+    props.tournamentID,
+    tournamentContext.metadata.irlMode,
+  );
   const competitorState = useTournamentCompetitorState();
   const [competitorStatusLoaded, setCompetitorStatusLoaded] = useState(
     competitorState.isRegistered,
@@ -155,10 +168,7 @@ export const ActionsPanel = React.memo((props: Props) => {
     setMatchModalVisible(false);
     setFormDisabled(true);
     if (!formDisabled) {
-      onSeekSubmit(sg);
-      setTimeout(() => {
-        setFormDisabled(false);
-      }, 500);
+      submitSeekFromForm(sg, onSeekSubmit, setFormDisabled);
     }
   };
 
@@ -200,6 +210,13 @@ export const ActionsPanel = React.memo((props: Props) => {
         })}
       </Select>
     ) : null;
+  const showOpenRoundPrompts =
+    itIsPairedMode && isFullDirector && !tournamentContext.finished;
+  const onRoundOpened = (divisionID: string, round: number) => {
+    if (divisionID === selectedDivision) {
+      setSelectedRound(round);
+    }
+  };
   const renderStartRoundButton = () => {
     const division = tournamentContext.divisions[selectedDivision];
     if (!division) {
@@ -214,7 +231,9 @@ export const ActionsPanel = React.memo((props: Props) => {
       !isDirector ||
       !(typeof roundToStart === "number") ||
       !(roundToStart === selectedRound) ||
-      roundToStart === 0 // (handle this with Start Tournament)
+      roundToStart === 0 || // (handle this with Start Tournament)
+      // OpenRoundPrompts already shows this button.
+      (showOpenRoundPrompts && roundWaitingToOpen(division) === roundToStart)
     ) {
       return null;
     }
@@ -268,11 +287,20 @@ export const ActionsPanel = React.memo((props: Props) => {
     ].includes(pairingMethod);
 
     if (selectedRound > -1 && tournamentContext.divisions[selectedDivision]) {
-      return (
-        selectedRound >
-          tournamentContext.divisions[selectedDivision].currentRound &&
-        potentiallyTentative
-      );
+      const division = tournamentContext.divisions[selectedDivision];
+      // A lagged round's pairings are final once its basis round (and every
+      // round before it) is complete, even before the round is opened, so
+      // that players finishing the previous round can see where to go.
+      if (
+        isLaggedRound(division, selectedRound) &&
+        roundsCompleteThrough(
+          division,
+          pairingBasisRound(division, selectedRound),
+        )
+      ) {
+        return false;
+      }
+      return selectedRound > division.currentRound && potentiallyTentative;
     }
     return false;
   }, [
@@ -300,6 +328,7 @@ export const ActionsPanel = React.memo((props: Props) => {
               isDirector={isDirector}
               isFullDirector={isFullDirector}
               showFirst={props.showFirst}
+              showTables={tournamentContext.metadata.irlMode}
               tentative={pairingsTentative}
             />
           </div>
@@ -346,7 +375,11 @@ export const ActionsPanel = React.memo((props: Props) => {
       return (
         <div className="standings-container">
           <div className="round-options">{renderDivisionSelector}</div>
-          <Standings selectedDivision={selectedDivision} />
+          <Standings
+            selectedDivision={selectedDivision}
+            selectedRound={selectedRound}
+            annotatedGames={annotatedGames}
+          />
         </div>
       );
     }
@@ -447,9 +480,6 @@ export const ActionsPanel = React.memo((props: Props) => {
   ]);
 
   const actions = useMemo(() => {
-    if (selectedGameTab === "STANDINGS") {
-      return [];
-    }
     let matchButtonText = "Start tournament game";
     if (isClubType(tournamentContext.metadata?.type)) {
       matchButtonText = "Start club game";
@@ -497,6 +527,10 @@ export const ActionsPanel = React.memo((props: Props) => {
         <div className="round-label">
           {/* The current zero-indexed round converted to 1-indexed */}
           Round {selectedRound + 1}
+          {isLaggedRound(
+            tournamentContext.divisions[selectedDivision],
+            selectedRound,
+          ) && " (lagged)"}
         </div>,
       );
       if (lastRound === selectedRound) {
@@ -523,7 +557,6 @@ export const ActionsPanel = React.memo((props: Props) => {
     tournamentContext,
     selectedDivision,
     selectedRound,
-    selectedGameTab,
   ]);
   return (
     <div className="game-lists">
@@ -573,6 +606,9 @@ export const ActionsPanel = React.memo((props: Props) => {
           )}
         </div>
         <div className="main-content">
+          {showOpenRoundPrompts && (
+            <OpenRoundPrompts onOpened={onRoundOpened} />
+          )}
           {(isDirector || canManageTournaments) &&
             selectedGameTab === "DIRECTOR TOOLS" &&
             renderDirectorTools()}

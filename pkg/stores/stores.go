@@ -7,6 +7,8 @@ import (
 	cfg "github.com/woogles-io/liwords/pkg/config"
 	owstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 
+	"github.com/woogles-io/liwords/pkg/stores/chat"
+	"github.com/woogles-io/liwords/pkg/stores/clickhouse"
 	"github.com/woogles-io/liwords/pkg/stores/comments"
 	"github.com/woogles-io/liwords/pkg/stores/config"
 	"github.com/woogles-io/liwords/pkg/stores/game"
@@ -17,21 +19,20 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/redis"
 	"github.com/woogles-io/liwords/pkg/stores/session"
 	"github.com/woogles-io/liwords/pkg/stores/soughtgame"
-	"github.com/woogles-io/liwords/pkg/stores/stats"
 	"github.com/woogles-io/liwords/pkg/stores/tournament"
 	"github.com/woogles-io/liwords/pkg/stores/user"
+	pkguser "github.com/woogles-io/liwords/pkg/user"
 )
 
 type Stores struct {
 	UserStore       *user.DBStore
-	GameStore       *game.Cache // we need to get rid of this cache
+	GameStore       *game.DBStore
 	SoughtGameStore *soughtgame.DBStore
 	PresenceStore   *redis.RedisPresenceStore
-	ChatStore       *redis.RedisChatStore
-	ListStatStore   *stats.DBStore
+	ChatStore       pkguser.ChatStore
 	NotorietyStore  *mod.DBStore
-	TournamentStore *tournament.Cache // this cache too
-	ConfigStore     *config.RedisConfigStore
+	TournamentStore *tournament.DBStore
+	ConfigStore     *config.DBStore
 	SessionStore    *session.DBStore
 	PuzzleStore     *puzzles.DBStore
 	CommentsStore   *comments.DBStore
@@ -43,6 +44,9 @@ type Stores struct {
 	// We probably are going to be moving everything to a single queries thingy
 	// like this:
 	Queries *models.Queries
+	// DBPool is the pool behind Queries, for changes that need a
+	// transaction (Queries.WithTx).
+	DBPool *pgxpool.Pool
 
 	// GameHistoryArchiver is injected from main (needs the S3 client).
 	// Nil when running without S3 (e.g. tests that don't configure a bucket).
@@ -51,6 +55,15 @@ type Stores struct {
 	// LeagueStandingsUpdater is injected to avoid circular dependencies between
 	// pkg/gameplay and pkg/league. It's set during initialization.
 	LeagueStandingsUpdater LeagueStandingsUpdater
+
+	// PushSender is set by main when web push is on, and nil otherwise.
+	PushSender PushSender
+
+	// ClickHouse (writes, migrations) and ClickHouseReader (reads, with
+	// time and memory limits) are the stats database. Both are nil when it
+	// isn't configured; nothing a player waits for may need them.
+	ClickHouse       *clickhouse.DB
+	ClickHouseReader *clickhouse.DB
 }
 
 func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg *cfg.Config) (*Stores, error) {
@@ -66,28 +79,21 @@ func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg
 		return nil, err
 	}
 
-	tmpGameStore, err := game.NewDBStore(cfg, stores.UserStore, dbPool)
+	stores.GameStore, err = game.NewDBStore(cfg, stores.UserStore, dbPool)
 	if err != nil {
 		return nil, err
 	}
 
-	stores.GameStore = game.NewCache(tmpGameStore)
-
-	tmpTournamentStore, err := tournament.NewDBStore(cfg, stores.GameStore)
+	stores.TournamentStore, err = tournament.NewDBStore(dbPool, stores.GameStore)
 	if err != nil {
 		return nil, err
 	}
-	stores.TournamentStore = tournament.NewCache(tmpTournamentStore)
 
 	stores.SoughtGameStore, err = soughtgame.NewDBStore(dbPool)
 	if err != nil {
 		return nil, err
 	}
-	stores.ConfigStore = config.NewRedisConfigStore(redisPool)
-	stores.ListStatStore, err = stats.NewDBStore(dbPool)
-	if err != nil {
-		return nil, err
-	}
+	stores.ConfigStore = config.NewDBStore(dbPool)
 
 	stores.NotorietyStore, err = mod.NewDBStore(dbPool)
 	if err != nil {
@@ -118,10 +124,10 @@ func NewInitializedStores(dbPool *pgxpool.Pool, redisPool *redigoredis.Pool, cfg
 		return nil, err
 	}
 
-	// Initialize ChatStore after LeagueStore is ready
-	stores.ChatStore = redis.NewRedisChatStore(redisPool, stores.PresenceStore, stores.TournamentStore, stores.LeagueStore)
+	stores.ChatStore = chat.NewDBStore(dbPool)
 
 	stores.Queries = models.New(dbPool)
+	stores.DBPool = dbPool
 
 	// Note: LeagueStandingsUpdater is set separately after initialization to avoid
 	// circular import dependencies. See SetLeagueStandingsUpdater().
@@ -146,9 +152,6 @@ func (s *Stores) Disconnect() {
 	}
 	if s.SoughtGameStore != nil {
 		s.SoughtGameStore.Disconnect()
-	}
-	if s.ListStatStore != nil {
-		s.ListStatStore.Disconnect()
 	}
 	if s.NotorietyStore != nil {
 		s.NotorietyStore.Disconnect()

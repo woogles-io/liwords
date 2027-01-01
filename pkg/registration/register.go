@@ -53,7 +53,8 @@ func generateVerificationToken() (string, error) {
 // RegisterUser registers a user.
 func RegisterUser(ctx context.Context, username string, password string, email string,
 	firstName string, lastName string, birthDate string, countryCode string,
-	userStore user.Store, bot bool, argonConfig config.ArgonConfig, emailDebugMode bool, skipEmailVerification bool) error {
+	userStore user.Store, disposable user.DisposableDomains, bot bool, argonConfig config.ArgonConfig,
+	emailDebugMode bool, skipEmailVerification bool) error {
 	// username = strings.Rep
 	if len(username) < 3 || len(username) > 20 {
 		return errors.New("username must be between 3 and 20 letters in length")
@@ -90,6 +91,21 @@ func RegisterUser(ctx context.Context, username string, password string, email s
 		return errors.New("please use a valid email address")
 	}
 	email = strings.TrimSpace(email)
+
+	// Check for an existing account before hashing the password, which is the
+	// expensive part. Most failed sign-ups are for a taken username or email.
+	// The unique indexes below still catch a race.
+	if _, err := userStore.Get(ctx, username); err == nil {
+		return errors.New("That username has already been signed up, please log in")
+	}
+	if _, err := userStore.GetByEmail(ctx, email); err == nil {
+		return errors.New("That email address has already been signed up, please log in with your existing username")
+	}
+	if !bot {
+		if err := user.CheckEmailAllowed(ctx, userStore, disposable, "", email); err != nil {
+			return err
+		}
+	}
 
 	config := auth.NewPasswordConfig(argonConfig.Time, argonConfig.Memory, argonConfig.Threads, argonConfig.Keylen)
 	hashPass, err := auth.GeneratePassword(config, password)

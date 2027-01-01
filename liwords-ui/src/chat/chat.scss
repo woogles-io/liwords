@@ -10,13 +10,9 @@ p {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  @include colorModed() {
-    color: m($gray-medium);
-  }
+  color: m($gray-medium);
   p {
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
   .anticon {
     font-size: 24px;
@@ -38,9 +34,7 @@ p {
   border-radius: 50%;
   margin-left: 6px;
   color: white;
-  @include colorModed() {
-    background: m($timer-out-dark);
-  }
+  background: m($timer-out-dark);
 }
 
 .chat-area {
@@ -71,9 +65,7 @@ p {
 
   p.disabled-message {
     padding: 24px;
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
   }
   .ant-card.chat .ant-card-body {
     padding: 0 0 40px 0;
@@ -91,10 +83,8 @@ p {
   .channel-list {
     min-height: 48px;
     width: 100%;
-    @include colorModed() {
-      background: m($card-background);
-      color: m($gray-extreme);
-    }
+    background: m($card-background);
+    color: m($gray-extreme);
     & {
       font-size: 16px;
       font-weight: bold;
@@ -105,24 +95,18 @@ p {
       width: 100%;
       max-width: 500px;
       margin-bottom: 24px;
-      @include colorModed() {
-        background: m($card-background);
-        color: m($gray-extreme);
-      }
+      background: m($card-background);
+      color: m($gray-extreme);
       .ant-select-selection-placeholder {
         z-index: 1;
         font-weight: normal;
         opacity: 0.8;
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
       }
       input,
       .ant-select-selector {
-        @include colorModed() {
-          background: m($card-background);
-          color: m($gray-extreme);
-        }
+        background: m($card-background);
+        color: m($gray-extreme);
       }
     }
 
@@ -134,9 +118,7 @@ p {
       justify-content: space-between;
       align-items: center;
       margin: 6px 0;
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
       span {
         display: block;
       }
@@ -144,33 +126,32 @@ p {
     .presence {
       font-weight: bold;
       z-index: 2;
-      @include colorModed() {
-        color: m($primary-dark);
-      }
+      color: m($primary-dark);
       span.anonymous {
         font-weight: normal;
         display: inline;
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
+      }
+      span.recent-arrival {
+        border-radius: 4px;
+        display: inline;
+        padding: 0 2px;
+
+        background: m($primary-light);
       }
     }
     &.scrolling {
       padding-bottom: 12px;
       box-shadow: 0px 2px 4px rgba(0, 0, 0, 0.06);
-      @include colorModed() {
-        border-bottom: 1px solid m($off-background);
-      }
+      border-bottom: 1px solid m($off-background);
       .presence {
         position: absolute;
         width: 100%;
         padding: 12px 24px;
         left: 0;
         box-shadow: 0px 2px 4px rgba(0, 0, 0, 0.06);
-        @include colorModed() {
-          background: m($card-background);
-          border-bottom: 1px solid m($off-background);
-        }
+        background: m($card-background);
+        border-bottom: 1px solid m($off-background);
       }
     }
     .channel-listing {
@@ -191,9 +172,7 @@ p {
       }
       .listing-name {
         font-weight: 700;
-        @include colorModed() {
-          color: m($gray-extreme);
-        }
+        color: m($gray-extreme);
       }
 
       .country-flag {
@@ -206,9 +185,7 @@ p {
         .listing-preview {
           font-weight: 700;
           margin-top: 0;
-          @include colorModed() {
-            color: m($primary-dark);
-          }
+          color: m($primary-dark);
         }
       }
       &:first-child {
@@ -229,9 +206,7 @@ p {
       text-overflow: ellipsis;
       line-height: 1em;
       padding-bottom: 6px;
-      @include colorModed() {
-        color: m($gray-extreme);
-      }
+      color: m($gray-extreme);
       @media (min-width: $screen-tablet-min) {
         max-width: 100%;
       }
@@ -255,9 +230,7 @@ p {
   .channel-list .breadcrumb {
     padding-bottom: 12px;
     margin-top: 12px;
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
   .breadcrumb.clickable {
     display: flex;
@@ -268,29 +241,92 @@ p {
     width: calc(100% - 18px);
     margin-bottom: 12px;
     &.unread {
-      @include colorModed() {
-        color: m($primary-dark);
-      }
+      color: m($primary-dark);
     }
   }
   .anticon-setting {
     margin: 0;
     cursor: pointer;
     font-size: 18px;
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
   .unread-marker {
     font-size: 21px;
     padding: 0 6px 3px;
-    @include colorModed() {
-      color: m($primary-dark);
+    color: m($primary-dark);
+  }
+
+  .chat-context {
+    position: relative;
+  }
+
+  // Shown while the chat shows older history: back to the newest messages.
+  .jump-to-latest {
+    display: block;
+    margin: 4px auto;
+    padding: 2px 12px;
+    border: 1px solid m($primary-dark);
+    border-radius: 12px;
+    background: transparent;
+    color: m($primary-dark);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .chat-font-size {
+    display: flex;
+    gap: 4px;
+    position: absolute;
+    right: 6px;
+    top: 6px;
+    z-index: 2;
+  }
+
+  .chat-font-size-btn {
+    background: transparent;
+    border: 1px solid;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1;
+    padding: 2px 7px;
+    border-color: m($gray-medium);
+    color: m($gray-medium);
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.4;
+    }
+
+    &:first-child {
+      font-size: 12px;
+    }
+
+    &:last-child {
+      font-size: 16px;
     }
   }
 
   .entities {
     padding: 12px 24px 0px;
+    // Where the messages the user hasn't read begin, on opening a channel.
+    .new-messages-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 4px 0 12px;
+      color: m($primary-dark);
+      font-size: 12px;
+      &::before,
+      &::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid m($primary-dark);
+      }
+    }
+    // Multiply the message text size by the user's chat font-size setting
+    // (1 = default, so no visual change unless the user opts into a larger
+    // size). Applied here so it scales the whole message list uniformly.
+    font-size: calc(1em * var(--chat-font-scale, 1));
     .chat-entity {
       width: 100%;
       width: 100%;
@@ -305,9 +341,7 @@ p {
       .sender {
         font-weight: 800;
         margin: 0 6px 0 0;
-        @include colorModed() {
-          color: m($primary-dark);
-        }
+        color: m($primary-dark);
       }
       .message {
         line-height: normal;
@@ -335,9 +369,7 @@ p {
         line-height: 1.2em;
       }
       .special-sender {
-        @include colorModed() {
-          color: m($primary-dark);
-        }
+        color: m($primary-dark);
         span.user-context-menu.ant-dropdown-trigger {
           padding-right: 9px;
           margin: 0;
@@ -367,16 +399,14 @@ p {
       .sender-info {
         margin-bottom: 6px;
 
-        @include colorModed() {
-          color: m($gray-extreme);
-        }
+        color: m($gray-extreme);
       }
       .timestamp {
-        @include colorModed() {
-          color: m($secondary);
-        }
+        color: m($secondary);
         & {
-          visibility: hidden;
+          // Base visibility is driven by the "always show timestamps" pref
+          // (default hidden); the :hover rule above still reveals it on hover.
+          visibility: var(--chat-timestamp-visibility, hidden);
           float: right;
           font-size: 75%;
           margin: 3px 0;
@@ -387,14 +417,10 @@ p {
       }
     }
     .server-error {
-      @include colorModed() {
-        color: m($timer-out-dark);
-      }
+      color: m($timer-out-dark);
     }
     .server-message {
-      @include colorModed() {
-        color: m($timer-dark);
-      }
+      color: m($timer-dark);
     }
   }
 }
@@ -477,19 +503,59 @@ p {
   }
 }
 
-.chat input[name="chat-input"] {
+.chat textarea[name="chat-input"] {
   position: absolute;
   bottom: 0;
   left: 0;
   width: calc(100% - 12px);
   margin: 6px;
-  @include colorModed() {
-    background: m($card-background);
-    color: m($gray-extreme);
-  }
+  // Scale the input text with the same chat font-size setting the messages use
+  // (1 = default, so no change unless the user picks a larger size), so what you
+  // type matches what you read.
+  font-size: calc(1em * var(--chat-font-scale, 1));
+  // Auto-sizes up to a few rows so a full message can be read while typing;
+  // it grows upward from the bottom over the most recent messages and
+  // collapses back to one row after sending.
+  resize: none;
+  background: m($card-background);
+  color: m($gray-extreme);
   &::placeholder {
-    @include colorModed() {
-      color: m($gray-medium);
+    color: m($gray-medium);
+  }
+}
+
+// the chat giving up height to the analyzer's card below it
+// (grow_to_window_bottom.ts), keeping --give-height
+#chat.gives-room:not(.collapsed) {
+  height: var(--give-height);
+}
+
+// the chat collapsed to its tabs and its latest line (Chat's collapsible), in
+// the colors the chat gives a notice
+#chat.collapsed {
+  height: auto;
+
+  .ant-card-body {
+    padding: 0;
+  }
+
+  .ant-tabs-content-holder {
+    display: none;
+  }
+
+  .chat-latest {
+    cursor: pointer;
+    overflow: hidden;
+    padding: 0 12px 8px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &.error {
+      color: m($timer-out-dark);
+    }
+
+    &.notice {
+      color: m($timer-dark);
     }
   }
 }

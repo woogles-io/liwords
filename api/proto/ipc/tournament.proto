@@ -20,6 +20,9 @@ message TournamentGameEndedEvent {
     string username = 1;
     int32 score = 2;
     TournamentGameResult result = 3;
+    // Set in RecentGames responses only. Censored players get the censored
+    // username here too.
+    string user_id = 4;
   }
 
   string game_id = 1;
@@ -79,10 +82,17 @@ enum PairingMethod {
   SWISS = 6;
   QUICKPAIR = 7;
   MANUAL = 8;
+  // Retired: the top half of the seeds against the bottom half. Kept so that
+  // divisions already using it still pair; ASSIGNED_TEAM_ROUND_ROBIN replaces
+  // it.
   TEAM_ROUND_ROBIN = 9;
   INTERLEAVED_ROUND_ROBIN = 10;
   PAIRING_METHOD_COP = 11;
   AUSTRALIAN_DRAW = 12;
+  WIN_GROUPS = 13;
+  SNAKED_ROUND_ROBIN = 14;
+  // Two teams the director assigned (TournamentPerson.team) play each other.
+  ASSIGNED_TEAM_ROUND_ROBIN = 15;
 }
 
 enum FirstMethod {
@@ -96,6 +106,9 @@ message TournamentPerson {
   int32 rating = 2;
   bool suspended = 3;
   bool checked_in = 4;
+  // The player's team, for a team round robin between teams the director
+  // assigned (ASSIGNED_TEAM_ROUND_ROBIN). Empty for no team.
+  string team = 5;
 }
 
 message TournamentPersons {
@@ -131,7 +144,11 @@ message RoundControl {
   double control_loss_threshold = 15;
   int32 division_sims = 16;
   int32 control_loss_sims = 17;
-  // control_loss_activation_round is 0-indexed relative to the start of this COP round range.
+  // control_loss_activation_round is the 0-based round of the division (not
+  // of this COP round range) from which control loss runs: COP considers it
+  // once this many rounds are paired. It should be the first round of hot
+  // pairings, paired from the previous round's results rather than lagged.
+  // At or past the number of rounds, control loss never runs.
   int32 control_loss_activation_round = 18;
   int32 place_prizes = 19;
 
@@ -146,6 +163,24 @@ message RoundControl {
   // pairing is impossible the reset point is relaxed upward one round at a
   // time.
   uint32 reset_round = 20;
+
+  // pairing_lag is how many extra rounds of results this round's pairings
+  // lag behind: 0 (the default) pairs round R from results through round R-1,
+  // and 1 pairs it from results through round R-2, so that round R can be
+  // paired and opened while round R-1 is still being played. Only 0 and 1 are
+  // valid.
+  uint32 pairing_lag = 21;
+
+  // play_within_team is for the interleaved and snaked round robins, which
+  // split the division into two teams: when set, each team plays a round
+  // robin among itself instead of against the other team. (Not 11: that was
+  // interleave_team_round_robin, and old saved controls may still set it.)
+  bool play_within_team = 22;
+
+  // seed_order is for the round robin: when set, the players keep their
+  // seeds instead of being shuffled, and each cycle ends with seeds 1 and 2,
+  // 3 and 4, and so on, playing each other.
+  bool seed_order = 23;
 }
 
 message DivisionControls {

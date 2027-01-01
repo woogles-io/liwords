@@ -41,6 +41,10 @@ export type SoughtGame = {
   ratingKey: string;
   requireEstablishedRating: boolean;
   onlyFollowedPlayers: boolean;
+  // Set from a seek request; used to tell identical seeks apart.
+  timeBankMinutes?: number;
+  boardLayout?: string;
+  letterDistribution?: string;
 };
 
 type playerMeta = {
@@ -128,6 +132,9 @@ export const SeekRequestToSoughtGame = (
     gameMode: gameReq.gameMode ?? 0,
     requireEstablishedRating: req.requireEstablishedRating,
     onlyFollowedPlayers: req.onlyFollowedPlayers,
+    timeBankMinutes: gameReq.timeBankMinutes,
+    boardLayout: gameReq.rules?.boardLayoutName ?? "",
+    letterDistribution: gameReq.rules?.letterDistributionName ?? "",
     // this is inconsequential as bot match requests are never shown
     // to the user. change if this becomes the case some day.
     botType: 0,
@@ -210,8 +217,9 @@ export const hasEstablishedRating = (
 ): boolean => {
   const rating = ratings[ratingKey];
   if (!rating) return false;
-  // RatingDeviationConfidence = MinimumRatingDeviation(60) + 30 = 90
-  return rating.deviation <= 90;
+  // Matches rating system 2's EstablishedRatingDeviation in pkg/glicko. The
+  // server enforces it; this only filters seeks.
+  return rating.deviation <= 160;
 };
 
 export function LobbyReducer(state: LobbyState, action: Action): LobbyState {
@@ -342,13 +350,13 @@ export function LobbyReducer(state: LobbyState, action: Action): LobbyState {
       const p = action.payload as {
         activeGames: Array<ActiveGame>;
       };
-      // Route games based on game mode
+      // ONGOING_GAMES never contains correspondence games (the backend
+      // excludes them; they arrive via OUR_CORRESPONDENCE_GAMES), so leave
+      // state.correspondenceGames alone rather than wiping it.
       const realTimeGames = p.activeGames.filter((g) => g.gameMode !== 1);
-      const correspondenceGames = p.activeGames.filter((g) => g.gameMode === 1);
       return {
         ...state,
         activeGames: realTimeGames,
-        correspondenceGames,
       };
     }
 

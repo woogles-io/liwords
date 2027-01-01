@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/tournament"
 	tl "github.com/woogles-io/liwords/pkg/tournament"
 )
@@ -42,7 +43,11 @@ func main() {
 
 	// Initialize tournament store
 	// We pass nil for game store since we don't need it for this operation
-	tournamentStore, err := tournament.NewDBStore(cfg, nil)
+	pool, err := common.OpenDB(cfg.DBHost, cfg.DBPort, cfg.DBName, cfg.DBUser, cfg.DBPassword, cfg.DBSSLMode)
+	if err != nil {
+		log.Fatalf("Failed to open database: %v", err)
+	}
+	tournamentStore, err := tournament.NewDBStore(pool, nil)
 	if err != nil {
 		log.Fatalf("Failed to initialize tournament store: %v", err)
 	}
@@ -50,10 +55,16 @@ func main() {
 	ctx := context.Background()
 
 	// Get tournament by slug
-	tourney, err := tournamentStore.GetBySlug(ctx, slug)
+	tid, err := tournamentStore.GetUUIDBySlug(ctx, slug)
 	if err != nil {
 		log.Fatalf("Failed to get tournament %s: %v", slug, err)
 	}
+	// Held until the save, so a result recorded meanwhile isn't lost.
+	tourney, lk, err := tournamentStore.LockForChange(ctx, tid)
+	if err != nil {
+		log.Fatalf("Failed to get tournament %s: %v", slug, err)
+	}
+	defer lk.Release()
 
 	fmt.Printf("Found tournament: %s (UUID: %s)\n", tourney.Name, tourney.UUID)
 
@@ -124,9 +135,7 @@ func main() {
 
 	// Save the tournament back
 	fmt.Printf("\nSaving tournament...\n")
-	tourney.Lock()
-	err = tournamentStore.Set(ctx, tourney)
-	tourney.Unlock()
+	err = lk.Save(ctx)
 	if err != nil {
 		log.Fatalf("Failed to save tournament: %v", err)
 	}

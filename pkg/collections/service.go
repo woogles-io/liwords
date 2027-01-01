@@ -2,10 +2,11 @@ package collections
 
 import (
 	"context"
-	"strings"
+	"errors"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
@@ -17,7 +18,6 @@ import (
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/collections_service"
 	commentspb "github.com/woogles-io/liwords/rpc/api/proto/comments_service"
-	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 type CollectionsService struct {
@@ -225,6 +225,9 @@ func (cs *CollectionsService) AddGameToCollection(ctx context.Context, req *conn
 		ChapterTitle:  pgtype.Text{String: req.Msg.ChapterTitle, Valid: req.Msg.ChapterTitle != ""},
 		IsAnnotated:   pgtype.Bool{Bool: req.Msg.IsAnnotated, Valid: true},
 	})
+	if isDuplicateGame(err) {
+		return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("this game is already in the collection"))
+	}
 	if err != nil {
 		log.Error().Err(err).Str("collection_uuid", req.Msg.CollectionUuid).Str("game_id", req.Msg.GameId).Msg("failed to add game to collection")
 		return nil, apiserver.InternalErr(err)
@@ -585,11 +588,8 @@ func (cs *CollectionsService) GetCommentsForCollectionGames(ctx context.Context,
 
 	return lo.Map(comments, func(c models.GetCommentsForCollectionGamesRow, idx int) *commentspb.GameComment {
 		gameMeta := map[string]string{}
-		if c.Quickdata.PlayerInfo != nil {
-			playerNames := lo.Map(c.Quickdata.PlayerInfo, func(p *ipc.PlayerInfo, idx int) string {
-				return p.FullName
-			})
-			gameMeta["players"] = strings.Join(playerNames, " vs ")
+		if c.Player0Name != "" || c.Player1Name != "" {
+			gameMeta["players"] = c.Player0Name + " vs " + c.Player1Name
 		}
 		return &commentspb.GameComment{
 			CommentId:   c.ID.String(),
@@ -602,4 +602,13 @@ func (cs *CollectionsService) GetCommentsForCollectionGames(ctx context.Context,
 			GameMeta:    gameMeta,
 		}
 	}), nil
+}
+
+// isDuplicateGame reports whether err is the collection_games unique
+// violation on (collection_id, game_id): the game is already in the
+// collection, which is the caller's mistake (often a double click), not ours.
+func isDuplicateGame(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+		pgErr.ConstraintName == "collection_games_collection_id_game_id_key"
 }

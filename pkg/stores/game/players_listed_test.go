@@ -1,0 +1,82 @@
+package game
+
+import (
+	"testing"
+
+	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	"github.com/matryer/is"
+
+	"github.com/woogles-io/liwords/pkg/stores/user"
+	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
+)
+
+// The listings and a game's metadata: a live game
+// shows its players as they are now with the ratings it was made with, a
+// finished one its players in the order they moved -- even where its games
+// row has them the other way round, as in some old games -- with the scores
+// game_players keeps and no rating.
+func TestPlayersListed(t *testing.T) {
+	is := is.New(t)
+	ustore, gstore := recreateDB()
+	defer gstore.Disconnect()
+	defer ustore.(*user.DBStore).Disconnect()
+	ctx := testCtx()
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	jesse, err := ustore.Get(ctx, "jesse")
+	is.NoErr(err)
+
+	g := createGame(ustore, gstore, "cesar", "jesse", 600, is) // made with ratings 1500?
+	id := g.GameID()
+
+	want := []*pb.PlayerInfo{
+		{UserId: cesar.UUID, Nickname: "cesar", Rating: "1500?", First: true},
+		{UserId: jesse.UUID, Nickname: "jesse", Rating: "1500?"},
+	}
+	active, err := gstore.ListActive(ctx, "", true)
+	is.NoErr(err)
+	var listed *pb.GameInfoResponse
+	for _, gi := range active.GameInfo {
+		if gi.GameId == id {
+			listed = gi
+		}
+	}
+	is.True(listed != nil)
+	is.Equal(listed.Players, want)
+	meta, err := gstore.GetMetadata(ctx, id)
+	is.NoErr(err)
+	is.Equal(meta.Players, want)
+
+	// It ends, and the players' rows go in, as ending a game does.
+	g, err = gstore.Get(ctx, id)
+	is.NoErr(err)
+	g.SetGameEndReason(pb.GameEndReason_RESIGNED)
+	g.SetWinnerIdx(1)
+	g.SetLoserIdx(0)
+	g.AddFinalScoresToHistory()
+	g.History().PlayState = macondopb.PlayState_GAME_OVER
+	g.SetPlaying(macondopb.PlayState_GAME_OVER)
+	is.NoErr(gstore.Set(ctx, g))
+	is.NoErr(gstore.InsertGamePlayers(ctx, g))
+	// The official scores: a league penalty changes them in game_players.
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE game_players SET score = 7 WHERE game_uuid = $1 AND player_index = 1`, id)
+	is.NoErr(err)
+	// The games row with its players the other way round.
+	_, err = gstore.dbPool.Exec(ctx, `UPDATE games SET player0_id = player1_id, player1_id = player0_id
+		WHERE uuid = $1`, id)
+	is.NoErr(err)
+
+	finished := []*pb.PlayerInfo{
+		{UserId: cesar.UUID, Nickname: "cesar", First: true},
+		{UserId: jesse.UUID, Nickname: "jesse"},
+	}
+	meta, err = gstore.GetMetadata(ctx, id)
+	is.NoErr(err)
+	is.Equal(meta.Players, finished)
+	is.Equal(meta.Scores, []int32{0, 7})
+	recent, err := gstore.GetRecentGames(ctx, "jesse", 10, 0)
+	is.NoErr(err)
+	is.Equal(len(recent.GameInfo), 1)
+	is.Equal(recent.GameInfo[0].Players, finished)
+	is.Equal(recent.GameInfo[0].Scores, []int32{0, 7})
+}

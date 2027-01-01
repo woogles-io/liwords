@@ -11,10 +11,10 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -25,13 +25,14 @@ import (
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
-	"github.com/woogles-io/liwords/pkg/mod"
+	"github.com/woogles-io/liwords/pkg/entrants"
 	"github.com/woogles-io/liwords/pkg/notify"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/pkg/utilities"
 
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
+	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/tournament_service"
 )
 
@@ -46,11 +47,12 @@ type TournamentService struct {
 	cfg             *config.Config
 	lambdaClient    *lambda.Client
 	queries         *models.Queries
+	entrants        *entrants.Client
 }
 
 // NewTournamentService creates a TournamentService
 func NewTournamentService(ts TournamentStore, us user.Store, cfg *config.Config, lc *lambda.Client, q *models.Queries) *TournamentService {
-	return &TournamentService{ts, us, nil, cfg, lc, q}
+	return &TournamentService{ts, us, nil, cfg, lc, q, entrants.NewClient(entrants.DefaultSites)}
 }
 
 func (ts *TournamentService) SetEventChannel(c chan *entity.EventWrapper) {
@@ -103,23 +105,64 @@ func (ts *TournamentService) SetTournamentMetadata(ctx context.Context, req *con
 		return nil, err
 	}
 
+	_, oldSlug, oldErr := ts.nameAndSlug(ctx, req.Msg.Metadata.Id)
 	err = SetTournamentMetadata(ctx, ts.tournamentStore, req.Msg.Metadata, req.Msg.SetOnlySpecified)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
+	if oldErr == nil {
+		ts.announceSlugChange(ctx, req.Msg.Metadata.Id, oldSlug)
+	}
 	return connect.NewResponse(&pb.TournamentResponse{}), nil
 }
 
-func (ts *TournamentService) SetSingleRoundControls(ctx context.Context, req *connect.Request[pb.SingleRoundControlsRequest]) (*connect.Response[pb.TournamentResponse], error) {
+// nameAndSlug reads a tournament's name and slug.
+func (ts *TournamentService) nameAndSlug(ctx context.Context, id string) (string, string, error) {
+	t, err := ts.tournamentStore.GetHeader(ctx, id)
+	if err != nil {
+		return "", "", err
+	}
+	return t.Name, t.Slug, nil
+}
+
+// announceSlugChange tells the channel that hears of new tournaments when a
+// change of metadata moved a tournament to a new slug.
+func (ts *TournamentService) announceSlugChange(ctx context.Context, id, oldSlug string) {
+	name, newSlug, err := ts.nameAndSlug(ctx, id)
+	if err != nil {
+		log.Err(err).Str("tournament", id).Msg("slug-change-notice-get")
+		return
+	}
+	if newSlug == oldSlug {
+		return
+	}
+	cfg, err := config.Ctx(ctx)
+	if err != nil {
+		log.Err(err).Str("tournament", id).Msg("slug-change-notice-nil-config")
+		return
+	}
+	if cfg.DiscordToken == "" {
+		return
+	}
+	user, err := apiserver.AuthUser(ctx, ts.userStore)
+	if err != nil {
+		log.Err(err).Str("tournament", id).Msg("slug-change-notice-user")
+		return
+	}
+	notify.Post(fmt.Sprintf("A tournament's slug has been changed by %s: %s (from %s to %s)",
+		user.Username, name, oldSlug, newSlug), cfg.DiscordToken)
+}
+
+func (ts *TournamentService) SetSingleRoundControls(ctx context.Context, req *connect.Request[pb.SingleRoundControlsRequest]) (*connect.Response[pb.SingleRoundControlsResponse], error) {
 	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
 	if err != nil {
 		return nil, err
 	}
-	err = SetSingleRoundControls(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.RoundControls.Round), req.Msg.RoundControls)
+	paired, warnings, err := SetSingleRoundControls(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.RoundControls.Round), req.Msg.RoundControls)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
-	return connect.NewResponse(&pb.TournamentResponse{}), nil
+	return connect.NewResponse(&pb.SingleRoundControlsResponse{Paired: paired, Warnings: warnings}), nil
 }
 
 func (ts *TournamentService) SetRoundControls(ctx context.Context, req *connect.Request[ipc.DivisionRoundControls]) (*connect.Response[pb.TournamentResponse], error) {
@@ -231,7 +274,7 @@ func (ts *TournamentService) NewTournament(ctx context.Context, req *connect.Req
 	}
 
 	t, err := NewTournament(ctx, ts.tournamentStore, req.Msg.Name, req.Msg.Description, directors,
-		tt, "", req.Msg.Slug, scheduledStartTime, scheduledEndTime, user.ID)
+		tt, "", req.Msg.Slug, scheduledStartTime, scheduledEndTime, user.ID, req.Msg.IrlMode)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
@@ -288,12 +331,12 @@ func (ts *TournamentService) GetTournamentMetadata(ctx context.Context, req *con
 	var err error
 
 	if req.Msg.Id != "" {
-		t, err = ts.tournamentStore.Get(ctx, req.Msg.Id)
+		t, err = ts.tournamentStore.GetSummary(ctx, req.Msg.Id)
 		if err != nil {
 			return nil, apiserver.InvalidArg(err.Error())
 		}
 	} else if req.Msg.Slug != "" {
-		t, err = ts.tournamentStore.GetBySlug(ctx, req.Msg.Slug)
+		t, err = ts.tournamentStore.GetSummaryBySlug(ctx, req.Msg.Slug)
 		if err != nil {
 			return nil, apiserver.InvalidArg(err.Error())
 		}
@@ -448,6 +491,28 @@ func (ts *TournamentService) AddPlayers(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&pb.TournamentResponse{}), nil
 }
 
+// SyncEntrants syncs an IRL tournament's players from another site, or says
+// what that would do.
+func (ts *TournamentService) SyncEntrants(ctx context.Context, req *connect.Request[pb.SyncEntrantsRequest],
+) (*connect.Response[pb.SyncEntrantsResponse], error) {
+	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := SyncEntrants(ctx, ts.tournamentStore, ts.entrants, req.Msg)
+	var siteErr *entrantsSiteError
+	switch {
+	case errors.Is(err, entrants.ErrNotFound):
+		return nil, apiserver.NotFound(err.Error())
+	case errors.As(err, &siteErr):
+		log.Ctx(ctx).Err(err).Str("source", req.Msg.Source).Msg("sync-entrants")
+		return nil, connect.NewError(connect.CodeUnavailable, err)
+	case err != nil:
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return connect.NewResponse(resp), nil
+}
+
 func (ts *TournamentService) RemovePlayers(ctx context.Context, req *connect.Request[ipc.TournamentPersons]) (*connect.Response[pb.TournamentResponse], error) {
 	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
 	if err != nil {
@@ -459,6 +524,19 @@ func (ts *TournamentService) RemovePlayers(ctx context.Context, req *connect.Req
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 	return connect.NewResponse(&pb.TournamentResponse{}), nil
+}
+
+func (ts *TournamentService) EditPlayer(ctx context.Context, req *connect.Request[pb.EditPlayerRequest]) (*connect.Response[pb.EditPlayerResponse], error) {
+	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
+	if err != nil {
+		return nil, err
+	}
+
+	err = EditPlayer(ctx, ts.tournamentStore, ts.userStore, req.Msg.Id, req.Msg.Division, req.Msg.PlayerId, req.Msg.Rating, req.Msg.NewName, req.Msg.Team)
+	if err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return connect.NewResponse(&pb.EditPlayerResponse{}), nil
 }
 
 func (ts *TournamentService) MovePlayer(ctx context.Context, req *connect.Request[pb.MovePlayerRequest]) (*connect.Response[pb.TournamentResponse], error) {
@@ -481,12 +559,12 @@ func (ts *TournamentService) SetPairing(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 
-	err = SetPairings(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, req.Msg.Pairings)
+	warnings, err := SetPairings(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, req.Msg.Pairings)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 
-	return connect.NewResponse(&pb.TournamentResponse{}), nil
+	return connect.NewResponse(&pb.TournamentResponse{Warnings: warnings}), nil
 }
 
 func (ts *TournamentService) SetResult(ctx context.Context, req *connect.Request[pb.TournamentResultOverrideRequest],
@@ -494,7 +572,7 @@ func (ts *TournamentService) SetResult(ctx context.Context, req *connect.Request
 
 	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, true)
 	if err != nil {
-		t, err := ts.tournamentStore.Get(ctx, req.Msg.Id)
+		t, err := ts.tournamentStore.GetHeader(ctx, req.Msg.Id)
 		if err != nil {
 			return nil, apiserver.InternalErr(err)
 		}
@@ -538,15 +616,19 @@ func (ts *TournamentService) PairRound(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, err
 	}
+	var warnings []string
+	if req.Msg.DeletePairings && req.Msg.KeepPairings {
+		return nil, apiserver.InvalidArg("cannot both delete and keep the pairings")
+	}
 	if req.Msg.DeletePairings {
 		err = DeletePairings(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.Round))
 	} else {
-		err = PairRound(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.Round), req.Msg.PreserveByes)
+		warnings, err = PairRound(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.Round), req.Msg.PreserveByes, req.Msg.KeepPairings)
 	}
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
-	return connect.NewResponse(&pb.TournamentResponse{}), nil
+	return connect.NewResponse(&pb.TournamentResponse{Warnings: warnings}), nil
 }
 
 func (ts *TournamentService) RecentGames(ctx context.Context, req *connect.Request[pb.RecentGamesRequest]) (*connect.Response[pb.RecentGamesResponse], error) {
@@ -611,7 +693,7 @@ func (ts *TournamentService) CreateClubSession(ctx context.Context, req *connect
 		return nil, err
 	}
 	// Fetch the club
-	club, err := ts.tournamentStore.Get(ctx, req.Msg.ClubId)
+	club, err := ts.tournamentStore.GetHeader(ctx, req.Msg.ClubId)
 	if err != nil {
 		return nil, err
 	}
@@ -641,7 +723,7 @@ func (ts *TournamentService) CreateClubSession(ctx context.Context, req *connect
 	}
 	// Create a tournament / club session.
 	t, err := NewTournament(ctx, ts.tournamentStore, name, club.Description, club.Directors,
-		entity.TypeChild, club.UUID, slug, scheduledStartTime, nil, 0 /*fix me when we ever have club sessions*/)
+		entity.TypeChild, club.UUID, slug, scheduledStartTime, nil, 0 /*fix me when we ever have club sessions*/, false)
 
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
@@ -653,8 +735,20 @@ func (ts *TournamentService) CreateClubSession(ctx context.Context, req *connect
 
 }
 
+// The most rows GetPastTournaments and GetRecentClubSessions return. Each past
+// tournament is loaded in full.
+const (
+	maxPastTournaments = 100
+	maxClubSessions    = 100
+)
+
 func (ts *TournamentService) GetRecentClubSessions(ctx context.Context, req *connect.Request[pb.RecentClubSessionsRequest]) (*connect.Response[pb.ClubSessionsResponse], error) {
-	response, err := ts.tournamentStore.GetRecentClubSessions(ctx, req.Msg.Id, int(req.Msg.Count), int(req.Msg.Offset))
+	count := req.Msg.Count
+	if count <= 0 || count > maxClubSessions {
+		count = maxClubSessions
+	}
+	offset := max(req.Msg.Offset, 0)
+	response, err := ts.tournamentStore.GetRecentClubSessions(ctx, req.Msg.Id, int(count), int(offset))
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -684,8 +778,8 @@ func (ts *TournamentService) GetRecentAndUpcomingTournaments(ctx context.Context
 
 func (ts *TournamentService) GetPastTournaments(ctx context.Context, req *connect.Request[pb.GetPastTournamentsRequest]) (*connect.Response[pb.GetPastTournamentsResponse], error) {
 	limit := req.Msg.Limit
-	if limit == 0 {
-		limit = 100 // default limit
+	if limit <= 0 || limit > maxPastTournaments {
+		limit = maxPastTournaments
 	}
 	tournaments, err := ts.tournamentStore.GetPastTournaments(ctx, limit)
 	if err != nil {
@@ -707,13 +801,22 @@ func (ts *TournamentService) GetPastTournaments(ctx context.Context, req *connec
 	return connect.NewResponse(response), nil
 }
 
+// GetMyTournaments lists the tournaments and clubs the caller directs or, for
+// a caller who can see private user data (the admin user lookup), those that
+// the user named in the request directs.
 func (ts *TournamentService) GetMyTournaments(ctx context.Context, req *connect.Request[pb.GetMyTournamentsRequest]) (*connect.Response[pb.GetMyTournamentsResponse], error) {
 	user, err := apiserver.AuthUser(ctx, ts.userStore)
 	if err != nil {
 		return nil, err
 	}
+	director, err := listedUser(ctx, ts.userStore, user, req.Msg.Username, func() (bool, error) {
+		return rbac.HasPermission(ctx, ts.queries, user.ID, rbac.CanSeePrivateUserData)
+	})
+	if err != nil {
+		return nil, err
+	}
 
-	tournaments, err := ts.tournamentStore.GetTournamentsByDirector(ctx, user.ID)
+	tournaments, err := ts.tournamentStore.GetTournamentsByDirector(ctx, director.ID)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
@@ -731,6 +834,28 @@ func (ts *TournamentService) GetMyTournaments(ctx context.Context, req *connect.
 		response.Tournaments[i] = tMeta
 	}
 	return connect.NewResponse(response), nil
+}
+
+// listedUser picks whose tournaments to list: the viewer's own when no
+// other username is given, else that user's, if the viewer can see private
+// user data.
+func listedUser(ctx context.Context, us user.Store, viewer *entity.User,
+	username string, canSeePrivateUserData func() (bool, error)) (*entity.User, error) {
+	if username == "" || strings.EqualFold(username, viewer.Username) {
+		return viewer, nil
+	}
+	allowed, err := canSeePrivateUserData()
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
+	if !allowed {
+		return nil, apiserver.PermissionDenied("you can only list your own tournaments")
+	}
+	target, err := us.Get(ctx, username)
+	if err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return target, nil
 }
 
 func authenticateDirector(ctx context.Context, ts *TournamentService, id string, req proto.Message, requireFullDirector bool) error {
@@ -769,7 +894,7 @@ func authenticateDirector(ctx context.Context, ts *TournamentService, id string,
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Junction table row missing: fall back to JSON directors for the transition
 		// period between migration and full data sync. Remove once JSON column is dropped.
-		t, err := ts.tournamentStore.Get(ctx, id)
+		t, err := ts.tournamentStore.GetHeader(ctx, id)
 		if err != nil {
 			return apiserver.InternalErr(err)
 		}
@@ -802,37 +927,50 @@ func authenticateDirector(ctx context.Context, ts *TournamentService, id string,
 }
 
 func censorRecentGamesResponse(ctx context.Context, us user.Store, rgr *pb.RecentGamesResponse) error {
-	knownUsers := make(map[string]bool)
+	uuids := []string{}
+	seen := map[string]bool{}
+	for _, game := range rgr.Games {
+		for _, p := range game.Players {
+			if p.UserId == "" {
+				// Games without a stored user ID; look it up by username.
+				u, err := us.Get(ctx, p.Username)
+				if err != nil {
+					return err
+				}
+				p.UserId = u.UUID
+			}
+			if !seen[p.UserId] {
+				seen[p.UserId] = true
+				uuids = append(uuids, p.UserId)
+			}
+		}
+	}
+	userActions, err := us.GetActionsBatch(ctx, uuids)
+	if err != nil {
+		return err
+	}
+	// Same rule as mod.IsCensorable: only permanent suspensions are censored.
+	censorable := func(uuid string) bool {
+		a, ok := userActions[uuid][ms.ModActionType_SUSPEND_ACCOUNT.String()]
+		return ok && a.EndTime == nil
+	}
+	censor := func(p *ipc.TournamentGameEndedEvent_Player, name string) {
+		p.Username = name
+		p.UserId = name
+	}
 
 	for _, game := range rgr.Games {
-		playerOneUserEntity, err := us.Get(ctx, game.Players[0].Username)
-		if err != nil {
-			return err
+		playerOneCensored := censorable(game.Players[0].UserId)
+		playerTwoCensored := censorable(game.Players[1].UserId)
+		if playerOneCensored {
+			censor(game.Players[0], utilities.CensoredUsername)
 		}
-		playerTwoUserEntity, err := us.Get(ctx, game.Players[1].Username)
-		if err != nil {
-			return err
-		}
-		playerOne := playerOneUserEntity.UUID
-		playerTwo := playerTwoUserEntity.UUID
-
-		_, known := knownUsers[playerOne]
-		if !known {
-			knownUsers[playerOne] = mod.IsCensorable(ctx, us, playerOne)
-		}
-		if knownUsers[playerOne] {
-			game.Players[0].Username = utilities.CensoredUsername
-		}
-
-		_, known = knownUsers[playerTwo]
-		if !known {
-			knownUsers[playerTwo] = mod.IsCensorable(ctx, us, playerTwo)
-		}
-		if knownUsers[playerTwo] {
-			game.Players[1].Username = utilities.CensoredUsername
-			if knownUsers[playerOne] {
-				game.Players[1].Username = utilities.AnotherCensoredUsername
+		if playerTwoCensored {
+			name := utilities.CensoredUsername
+			if playerOneCensored {
+				name = utilities.AnotherCensoredUsername
 			}
+			censor(game.Players[1], name)
 		}
 	}
 	return nil
@@ -947,10 +1085,11 @@ func (ts *TournamentService) UnstartTournament(ctx context.Context, req *connect
 		return nil, err
 	}
 
-	t, err := ts.tournamentStore.Get(ctx, req.Msg.Id)
+	t, lk, err := ts.tournamentStore.LockForChange(ctx, req.Msg.Id)
 	if err != nil {
 		return nil, err
 	}
+	defer lk.Release()
 
 	for division := range t.Divisions {
 		dm := t.Divisions[division].DivisionManager
@@ -967,7 +1106,7 @@ func (ts *TournamentService) UnstartTournament(ctx context.Context, req *connect
 	t.ExtraMeta.CheckinsOpen = false
 	t.ExtraMeta.RegistrationOpen = false
 
-	err = ts.tournamentStore.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1054,6 +1193,24 @@ func (ts *TournamentService) RunCOP(ctx context.Context, req *connect.Request[pb
 	return connect.NewResponse(&ipc.PairResponse{}), nil
 }
 
+func (ts *TournamentService) PreviewPairings(ctx context.Context, req *connect.Request[pb.PreviewPairingsRequest],
+) (*connect.Response[pb.PreviewPairingsResponse], error) {
+	err := authenticateDirector(ctx, ts, req.Msg.Id, req.Msg, false)
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.Rounds < 1 || req.Msg.Rounds > 50 || req.Msg.ExpectedPlayers > 200 ||
+		req.Msg.RoundsPerOpponent < 0 || req.Msg.RoundsPerOpponent > 10 {
+		return nil, apiserver.InvalidArg("pre-pair between 1 and 50 rounds, for at most 200 players, at most 10 rounds against each opponent")
+	}
+	resp, err := PreviewPairings(ctx, ts.tournamentStore, req.Msg.Id, req.Msg.Division, int(req.Msg.Rounds),
+		int(req.Msg.ExpectedPlayers), req.Msg.Intent, int(req.Msg.RoundsPerOpponent))
+	if err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return connect.NewResponse(resp), nil
+}
+
 func (ts *TournamentService) InitializeMonitoringKeys(ctx context.Context, req *connect.Request[pb.InitializeMonitoringKeysRequest],
 ) (*connect.Response[pb.TournamentResponse], error) {
 
@@ -1063,7 +1220,7 @@ func (ts *TournamentService) InitializeMonitoringKeys(ctx context.Context, req *
 	}
 
 	// Check if user is registered in this tournament
-	t, err := ts.tournamentStore.Get(ctx, req.Msg.TournamentId)
+	t, err := ts.tournamentStore.GetSummary(ctx, req.Msg.TournamentId)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
@@ -1107,7 +1264,7 @@ func (ts *TournamentService) RequestMonitoringStream(ctx context.Context, req *c
 	}
 
 	// Check if user is registered in this tournament
-	t, err := ts.tournamentStore.Get(ctx, req.Msg.TournamentId)
+	t, err := ts.tournamentStore.GetSummary(ctx, req.Msg.TournamentId)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
@@ -1194,19 +1351,25 @@ func (ts *TournamentService) GetTournamentMonitoring(ctx context.Context, req *c
 	}), nil
 }
 
-func dbTournamentToTournamentMetadataResponse(ctx context.Context, t *entity.Tournament) (*pb.TournamentMetadata, error) {
-	var tt pb.TType
-	switch t.Type {
+// competitionTType is a tournament's type as the API names it.
+func competitionTType(ct entity.CompetitionType) (pb.TType, error) {
+	switch ct {
 	case entity.TypeStandard:
-		tt = pb.TType_STANDARD
+		return pb.TType_STANDARD, nil
 	case entity.TypeChild:
-		tt = pb.TType_CHILD
+		return pb.TType_CHILD, nil
 	case entity.TypeClub:
-		tt = pb.TType_CLUB
+		return pb.TType_CLUB, nil
 	case entity.TypeLegacy:
-		tt = pb.TType_LEGACY
-	default:
-		return nil, fmt.Errorf("unrecognized tournament type: %v", t.Type)
+		return pb.TType_LEGACY, nil
+	}
+	return pb.TType_STANDARD, fmt.Errorf("unrecognized tournament type: %v", ct)
+}
+
+func dbTournamentToTournamentMetadataResponse(ctx context.Context, t *entity.Tournament) (*pb.TournamentMetadata, error) {
+	tt, err := competitionTType(t.Type)
+	if err != nil {
+		return nil, err
 	}
 
 	var scheduledStartTime *timestamppb.Timestamp
@@ -1244,11 +1407,12 @@ func dbTournamentToTournamentMetadataResponse(ctx context.Context, t *entity.Tou
 		}
 		controls := division.DivisionManager.GetDivisionControls()
 		summary := &pb.TournamentDivisionSummary{
-			Name: divName,
+			Name:             divName,
+			RoundControls:    division.DivisionManager.GetRoundControls(),
+			DivisionControls: controls,
 		}
 		if controls != nil {
 			summary.GameRequest = controls.GameRequest
-			summary.RoundControls = division.DivisionManager.GetRoundControls()
 		}
 		divisionSummaries = append(divisionSummaries, summary)
 	}

@@ -16,22 +16,19 @@ import (
 
 // mockLeagueStore implements league.Store for testing
 type mockLeagueStore struct {
-	divisions      map[uuid.UUID]models.LeagueDivision
-	standings      map[uuid.UUID][]models.GetStandingsRow
-	gameResults    map[uuid.UUID][]models.GetDivisionGameResultsRow
-	registrations  map[uuid.UUID][]models.GetDivisionRegistrationsRow
-	gamesWithStats map[uuid.UUID][]models.GetDivisionGamesWithStatsRow
-	analyzedGames  map[uuid.UUID][]models.GetDivisionAnalyzedGamesRow
+	divisions     map[uuid.UUID]models.LeagueDivision
+	standings     map[uuid.UUID][]models.GetStandingsRow
+	gameResults   map[uuid.UUID][]models.GetDivisionGameResultsRow
+	registrations map[uuid.UUID][]models.GetDivisionRegistrationsRow
+	refreshedMI   []uuid.UUID
 }
 
 func newMockLeagueStore() *mockLeagueStore {
 	return &mockLeagueStore{
-		divisions:      make(map[uuid.UUID]models.LeagueDivision),
-		standings:      make(map[uuid.UUID][]models.GetStandingsRow),
-		gameResults:    make(map[uuid.UUID][]models.GetDivisionGameResultsRow),
-		registrations:  make(map[uuid.UUID][]models.GetDivisionRegistrationsRow),
-		gamesWithStats: make(map[uuid.UUID][]models.GetDivisionGamesWithStatsRow),
-		analyzedGames:  make(map[uuid.UUID][]models.GetDivisionAnalyzedGamesRow),
+		divisions:     make(map[uuid.UUID]models.LeagueDivision),
+		standings:     make(map[uuid.UUID][]models.GetStandingsRow),
+		gameResults:   make(map[uuid.UUID][]models.GetDivisionGameResultsRow),
+		registrations: make(map[uuid.UUID][]models.GetDivisionRegistrationsRow),
 	}
 }
 
@@ -53,12 +50,17 @@ func (m *mockLeagueStore) GetDivisionGameResults(ctx context.Context, divisionID
 	return m.gameResults[divisionID], nil
 }
 
-func (m *mockLeagueStore) GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error) {
-	return m.gamesWithStats[divisionID], nil
+func (m *mockLeagueStore) GetSeasonOpponentMistakeIndex(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonOpponentMistakeIndexRow, error) {
+	return nil, nil
 }
 
-func (m *mockLeagueStore) GetDivisionAnalyzedGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionAnalyzedGamesRow, error) {
-	return m.analyzedGames[divisionID], nil
+func (m *mockLeagueStore) GetDivisionCrosstableGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionCrosstableGamesRow, error) {
+	return nil, nil
+}
+
+func (m *mockLeagueStore) RefreshDivisionMistakeIndex(ctx context.Context, divisionID uuid.UUID) error {
+	m.refreshedMI = append(m.refreshedMI, divisionID)
+	return nil
 }
 
 func (m *mockLeagueStore) GetPreviousSeasonRegistrantsNotInCurrent(ctx context.Context, arg models.GetPreviousSeasonRegistrantsNotInCurrentParams) ([]models.GetPreviousSeasonRegistrantsNotInCurrentRow, error) {
@@ -79,8 +81,18 @@ func (m *mockLeagueStore) UpsertStanding(ctx context.Context, arg models.UpsertS
 			divStandings[i].Spread = arg.Spread
 			divStandings[i].GamesPlayed = arg.GamesPlayed
 			divStandings[i].Result = arg.Result
-			divStandings[i].TotalMistakeIndex = arg.TotalMistakeIndex
-			divStandings[i].GamesAnalyzed = arg.GamesAnalyzed
+			divStandings[i].TotalScore = arg.TotalScore
+			divStandings[i].TotalOpponentScore = arg.TotalOpponentScore
+			divStandings[i].TotalBingos = arg.TotalBingos
+			divStandings[i].TotalOpponentBingos = arg.TotalOpponentBingos
+			divStandings[i].TotalTurns = arg.TotalTurns
+			divStandings[i].HighTurn = arg.HighTurn
+			divStandings[i].HighGame = arg.HighGame
+			divStandings[i].Timeouts = arg.Timeouts
+			divStandings[i].BlanksPlayed = arg.BlanksPlayed
+			divStandings[i].TotalTilesPlayed = arg.TotalTilesPlayed
+			divStandings[i].TotalOpponentTilesPlayed = arg.TotalOpponentTilesPlayed
+			// Like the real query, an existing row keeps its MI columns.
 			found = true
 			break
 		}
@@ -88,16 +100,27 @@ func (m *mockLeagueStore) UpsertStanding(ctx context.Context, arg models.UpsertS
 	if !found {
 		// Add new
 		divStandings = append(divStandings, models.GetStandingsRow{
-			DivisionID:        arg.DivisionID,
-			UserID:            arg.UserID,
-			Wins:              arg.Wins,
-			Losses:            arg.Losses,
-			Draws:             arg.Draws,
-			Spread:            arg.Spread,
-			GamesPlayed:       arg.GamesPlayed,
-			Result:            arg.Result,
-			TotalMistakeIndex: arg.TotalMistakeIndex,
-			GamesAnalyzed:     arg.GamesAnalyzed,
+			DivisionID:               arg.DivisionID,
+			UserID:                   arg.UserID,
+			Wins:                     arg.Wins,
+			Losses:                   arg.Losses,
+			Draws:                    arg.Draws,
+			Spread:                   arg.Spread,
+			GamesPlayed:              arg.GamesPlayed,
+			Result:                   arg.Result,
+			TotalMistakeIndex:        arg.TotalMistakeIndex,
+			GamesAnalyzed:            arg.GamesAnalyzed,
+			TotalScore:               arg.TotalScore,
+			TotalOpponentScore:       arg.TotalOpponentScore,
+			TotalBingos:              arg.TotalBingos,
+			TotalOpponentBingos:      arg.TotalOpponentBingos,
+			TotalTurns:               arg.TotalTurns,
+			HighTurn:                 arg.HighTurn,
+			HighGame:                 arg.HighGame,
+			Timeouts:                 arg.Timeouts,
+			BlanksPlayed:             arg.BlanksPlayed,
+			TotalTilesPlayed:         arg.TotalTilesPlayed,
+			TotalOpponentTilesPlayed: arg.TotalOpponentTilesPlayed,
 		})
 	}
 	m.standings[arg.DivisionID] = divStandings
@@ -110,6 +133,13 @@ func (m *mockLeagueStore) GetStandings(ctx context.Context, divisionID uuid.UUID
 
 func (m *mockLeagueStore) GetGameLeagueInfo(ctx context.Context, gameUUID string) (models.GetGameLeagueInfoRow, error) {
 	return models.GetGameLeagueInfoRow{}, nil
+}
+
+func (m *mockLeagueStore) GetSeasonStandingsSnapshot(ctx context.Context, seasonID uuid.UUID) (*league.SeasonStandingsSnapshot, error) {
+	// Not exercised by the current tests. GetAllDivisionStandings assembly is
+	// covered via the groupByDivision unit tests; wire this up if a
+	// handler-level test needs it.
+	return nil, fmt.Errorf("GetSeasonStandingsSnapshot not implemented in mockLeagueStore")
 }
 
 // Stubs for other interface methods
@@ -249,10 +279,7 @@ func (m *mockLeagueStore) GetPlayerStanding(ctx context.Context, arg models.GetP
 func (m *mockLeagueStore) DeleteDivisionStandings(ctx context.Context, divisionID uuid.UUID) error {
 	return nil
 }
-func (m *mockLeagueStore) GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]models.Game, error) {
-	return nil, nil
-}
-func (m *mockLeagueStore) GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeagueGamesByStatusParams) ([]models.Game, error) {
+func (m *mockLeagueStore) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
 	return nil, nil
 }
 func (m *mockLeagueStore) CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error) {
@@ -267,10 +294,7 @@ func (m *mockLeagueStore) GetUnfinishedLeagueGames(ctx context.Context, seasonID
 func (m *mockLeagueStore) GetUnfinishedDivisionGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetUnfinishedDivisionGamesRow, error) {
 	return nil, nil
 }
-func (m *mockLeagueStore) ForceFinishGame(ctx context.Context, arg models.ForceFinishGameParams) error {
-	return nil
-}
-func (m *mockLeagueStore) GetForceFinishedGamesMissingPlayers(ctx context.Context, seasonID pgtype.UUID) ([]models.GetForceFinishedGamesMissingPlayersRow, error) {
+func (m *mockLeagueStore) GetDivisionGamePlayers(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamePlayersRow, error) {
 	return nil, nil
 }
 func (m *mockLeagueStore) GetPlayerSeasonOpponents(ctx context.Context, seasonID uuid.UUID, userUUID string) ([]string, error) {
@@ -332,18 +356,6 @@ func (m *mockLeagueStore) IncrementStandingsAtomic(ctx context.Context, arg mode
 	}
 	m.standings[arg.DivisionID] = divStandings
 	return nil
-}
-
-func (m *mockLeagueStore) AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockLeagueStore) AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	return 0, nil
-}
-
-func (m *mockLeagueStore) AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error) {
-	return 0, nil
 }
 
 var _ league.Store = (*mockLeagueStore)(nil) // Compile-time interface check
@@ -617,77 +629,16 @@ func TestRecalculateSeasonMistakeIndex(t *testing.T) {
 	store := newMockLeagueStore()
 	sm := NewStandingsManager(store)
 
-	divID := uuid.New()
-	seasonID := uuid.New()
+	div1, div2 := uuid.New(), uuid.New()
+	store.divisions[div1] = models.LeagueDivision{Uuid: div1, DivisionNumber: 1}
+	store.divisions[div2] = models.LeagueDivision{Uuid: div2, DivisionNumber: 2}
 
-	store.divisions[divID] = models.LeagueDivision{
-		Uuid:           divID,
-		DivisionNumber: 1,
-	}
-
-	// Two players with stale/NULL MI in standings
-	store.standings[divID] = []models.GetStandingsRow{
-		{
-			DivisionID:        divID,
-			UserID:            1,
-			Wins:              pgtype.Int4{Int32: 2, Valid: true},
-			Losses:            pgtype.Int4{Int32: 0, Valid: true},
-			TotalMistakeIndex: pgtype.Float8{Valid: false}, // NULL — the bug
-			GamesAnalyzed:     pgtype.Int4{Valid: false},   // NULL
-		},
-		{
-			DivisionID:        divID,
-			UserID:            2,
-			Wins:              pgtype.Int4{Int32: 0, Valid: true},
-			Losses:            pgtype.Int4{Int32: 2, Valid: true},
-			TotalMistakeIndex: pgtype.Float8{Float64: 99, Valid: true}, // stale
-			GamesAnalyzed:     pgtype.Int4{Int32: 99, Valid: true},     // stale
-		},
-	}
-
-	// Two analyzed games
-	store.analyzedGames[divID] = []models.GetDivisionAnalyzedGamesRow{
-		{
-			GameID:              "game1",
-			Player0ID:           pgtype.Int4{Int32: 1, Valid: true},
-			Player1ID:           pgtype.Int4{Int32: 2, Valid: true},
-			Player0MistakeIndex: 3.5,
-			Player1MistakeIndex: 7.2,
-		},
-		{
-			GameID:              "game2",
-			Player0ID:           pgtype.Int4{Int32: 1, Valid: true},
-			Player1ID:           pgtype.Int4{Int32: 2, Valid: true},
-			Player0MistakeIndex: 4.1,
-			Player1MistakeIndex: 6.3,
-		},
-	}
-
-	err := sm.RecalculateSeasonMistakeIndex(ctx, seasonID)
+	err := sm.RecalculateSeasonMistakeIndex(ctx, uuid.New())
 	require.NoError(t, err)
 
-	standings := store.standings[divID]
-	var p1, p2 *models.GetStandingsRow
-	for i := range standings {
-		if standings[i].UserID == 1 {
-			p1 = &standings[i]
-		}
-		if standings[i].UserID == 2 {
-			p2 = &standings[i]
-		}
-	}
-	require.NotNil(t, p1)
-	require.NotNil(t, p2)
-
-	// Player 1: MI = 3.5 + 4.1 = 7.6, games analyzed = 2
-	assert.True(t, p1.TotalMistakeIndex.Valid)
-	assert.InDelta(t, 7.6, p1.TotalMistakeIndex.Float64, 0.001)
-	assert.Equal(t, int32(2), p1.GamesAnalyzed.Int32)
-
-	// Player 2: MI = 7.2 + 6.3 = 13.5, games analyzed = 2
-	assert.True(t, p2.TotalMistakeIndex.Valid)
-	assert.InDelta(t, 13.5, p2.TotalMistakeIndex.Float64, 0.001)
-	assert.Equal(t, int32(2), p2.GamesAnalyzed.Int32)
+	// The rebuild itself is SQL (RefreshDivisionMistakeIndex, covered by
+	// pkg/analysis tests); every division must get one.
+	assert.ElementsMatch(t, []uuid.UUID{div1, div2}, store.refreshedMI)
 }
 
 func TestStandingsCalculation_TimeoutLoss(t *testing.T) {

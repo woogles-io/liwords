@@ -38,6 +38,8 @@ import {
   BroadcastGamesUpdatedEventSchema,
   LagMeasurement,
   LagMeasurementSchema,
+  LeagueGameUpdatedEvent,
+  LeagueGameUpdatedEventSchema,
   MessageType,
   ServerMessage,
   ServerMessageSchema,
@@ -139,6 +141,11 @@ import { GameDocumentEvent } from "../gen/api/proto/ipc/omgwords_pb";
 import { App } from "antd";
 import { fromBinary } from "@bufbuild/protobuf";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
+import { isCalledToRound } from "./selectors/round_selectors";
+import {
+  leagueGameQueryFilters,
+  scheduleLeagueRefresh,
+} from "../leagues/live_updates";
 // Feature flag.
 export const enableShowSocket =
   localStorage?.getItem("enableShowSocket") === "true";
@@ -205,7 +212,14 @@ const MsgTypesMap = {
   [MessageType.ANALYSIS_COMPLETE]: AnalysisCompleteEventSchema,
   [MessageType.BROADCAST_UPDATED]: BroadcastUpdatedEventSchema,
   [MessageType.BROADCAST_GAMES_UPDATED]: BroadcastGamesUpdatedEventSchema,
+  [MessageType.LEAGUE_GAME_UPDATED]: LeagueGameUpdatedEventSchema,
 };
+
+// A length of 0xffff means the real length follows the type byte, as four
+// big-endian bytes. Two bytes only reach 65,534, and some messages, such as a
+// whole division of a large tournament, are bigger. See ExtendedFrameLength in
+// pkg/entity/event.go.
+const EXTENDED_FRAME_LENGTH = 0xffff;
 
 export const parseMsgs = (
   msg: Uint8Array,
@@ -219,14 +233,27 @@ export const parseMsgs = (
   const msgs = [];
 
   while (msg.length > 0) {
-    // Extract message length from the first two bytes
-    const msgLength = msg[0] * 256 + msg[1];
+    // Extract message length from the first two bytes. It counts the type
+    // byte.
+    let msgLength = msg[0] * 256 + msg[1];
 
     // Extract message type from the third byte
     const msgType = msg[2] as MessageType;
 
+    let headerLength = 3;
+    if (msgLength === EXTENDED_FRAME_LENGTH) {
+      msgLength =
+        msg[3] * 2 ** 24 + msg[4] * 2 ** 16 + msg[5] * 2 ** 8 + msg[6];
+      headerLength = 7;
+    }
+    if (!(msgLength >= 1) || msg.length < headerLength + msgLength - 1) {
+      throw new Error(
+        `Truncated socket message: length ${msgLength}, ${msg.length} bytes`,
+      );
+    }
+
     // Extract the payload for the message
-    const msgBytes = msg.slice(3, 3 + (msgLength - 1));
+    const msgBytes = msg.slice(headerLength, headerLength + (msgLength - 1));
 
     // Parse the message using the appropriate schema
     const schema = MsgTypesMap[msgType];
@@ -244,7 +271,7 @@ export const parseMsgs = (
     });
 
     // Remove the processed message from the input buffer
-    msg = msg.slice(3 + (msgLength - 1));
+    msg = msg.slice(headerLength + (msgLength - 1));
   }
   return msgs;
 };
@@ -259,14 +286,14 @@ export const ReverseMessageType = (() => {
 
 export const useOnSocketMsg = () => {
   const { challengeResultEvent } = useChallengeResultEventStoreContext();
-  const { addChat, deleteChat } = useChatStoreContext();
+  const { addChat, deleteChat, setRefusedChat } = useChatStoreContext();
   const { excludedPlayers } = useExcludedPlayersStoreContext();
   const { dispatchGameContext, gameContext } = useGameContextStoreContext();
   const { gameMetaEventContext, setGameMetaEventContext } =
     useGameMetaEventContext();
   const { setGameEndMessage } = useGameEndMessageStoreContext();
   const { setCurrentLagMs } = useLagStoreContext();
-  const { dispatchLobbyContext } = useLobbyStoreContext();
+  const { queueLobbyAction } = useLobbyStoreContext();
   const { tournamentContext, dispatchTournamentContext } =
     useTournamentStoreContext();
   const { loginState } = useLoginStateStoreContext();
@@ -320,7 +347,7 @@ export const useOnSocketMsg = () => {
                 break;
               }
 
-              dispatchLobbyContext({
+              queueLobbyAction({
                 actionType: ActionType.AddSoughtGame,
                 payload: soughtGame,
               });
@@ -362,7 +389,7 @@ export const useOnSocketMsg = () => {
                       "matches this tourney, and we are not in a game",
                     );
 
-                    dispatchLobbyContext({
+                    queueLobbyAction({
                       actionType: ActionType.AddSoughtGame,
                       payload: soughtGame,
                     });
@@ -393,7 +420,7 @@ export const useOnSocketMsg = () => {
               }
 
               if (!inReceiverGameList) {
-                dispatchLobbyContext({
+                queueLobbyAction({
                   actionType: ActionType.AddSoughtGame,
                   payload: soughtGame,
                 });
@@ -418,7 +445,7 @@ export const useOnSocketMsg = () => {
               }
             });
 
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.AddSoughtGames,
               payload: soughtGames,
             });
@@ -477,6 +504,10 @@ export const useOnSocketMsg = () => {
               message: errorMessage,
               channel: "server",
             });
+            // a chat message refused (sent too soon, say) goes back to its box
+            if (err.refusedChat) {
+              setRefusedChat(err.refusedChat);
+            }
             break;
           }
 
@@ -619,7 +650,23 @@ export const useOnSocketMsg = () => {
               },
             });
             if (tourneyCompetitorState.division === trs.division) {
-              BoopSounds.playSound("startTourneyRoundSound");
+              const division = tournamentContext.divisions[trs.division];
+              const inGame = tournamentContext.activeGames.some(
+                (ag) =>
+                  ag.players[0].displayName === loginState.username ||
+                  ag.players[1].displayName === loginState.username,
+              );
+              if (
+                !division ||
+                isCalledToRound(
+                  division,
+                  trs.round,
+                  `${loginState.userID}:${loginState.username}`,
+                  inGame,
+                )
+              ) {
+                BoopSounds.playSound("startTourneyRoundSound");
+              }
             }
             break;
           }
@@ -821,7 +868,7 @@ export const useOnSocketMsg = () => {
 
           case MessageType.SOUGHT_GAME_PROCESS_EVENT: {
             const gae = parsedMsg as SoughtGameProcessEvent;
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.RemoveSoughtGame,
               payload: gae.requestId,
             });
@@ -831,7 +878,7 @@ export const useOnSocketMsg = () => {
 
           case MessageType.DECLINE_SEEK_REQUEST: {
             const dec = parsedMsg as DeclineSeekRequest;
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.RemoveSoughtGame,
               payload: dec.requestId,
             });
@@ -860,7 +907,7 @@ export const useOnSocketMsg = () => {
           case MessageType.GAME_DELETION: {
             // lobby context, remove active game
             const gde = parsedMsg as GameDeletion;
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.RemoveActiveGame,
               payload: gde.id,
             });
@@ -884,7 +931,7 @@ export const useOnSocketMsg = () => {
 
             // For correspondence games, use UpdateCorrespondenceGame to handle updates
             if (activeGame.gameMode === 1) {
-              dispatchLobbyContext({
+              queueLobbyAction({
                 actionType: ActionType.UpdateCorrespondenceGame,
                 payload: {
                   correspondenceGame: activeGame,
@@ -894,7 +941,7 @@ export const useOnSocketMsg = () => {
               // For regular games, use the existing AddActiveGame logic
               const dispatchFn = tournamentContext.metadata?.id
                 ? dispatchTournamentContext
-                : dispatchLobbyContext;
+                : queueLobbyAction;
               dispatchFn({
                 actionType: ActionType.AddActiveGame,
                 payload: {
@@ -927,7 +974,7 @@ export const useOnSocketMsg = () => {
             // https://github.com/woogles-io/liwords/issues/614
             const dispatchFn = inTourney
               ? dispatchTournamentContext
-              : dispatchLobbyContext;
+              : queueLobbyAction;
 
             dispatchFn({
               actionType: ActionType.AddActiveGames,
@@ -945,7 +992,7 @@ export const useOnSocketMsg = () => {
             const corresGames = parsedMsg as GameInfoResponses;
             console.log("got correspondence games", corresGames);
 
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.AddCorrespondenceGames,
               payload: {
                 correspondenceGames: corresGames.gameInfo.map((g) =>
@@ -964,7 +1011,7 @@ export const useOnSocketMsg = () => {
               .map((req) => SeekRequestToSoughtGame(req))
               .filter((sg) => sg !== null);
 
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.SetCorrespondenceSeeks,
               payload: {
                 correspondenceSeeks: soughtGames,
@@ -977,7 +1024,7 @@ export const useOnSocketMsg = () => {
             const leagueGames = parsedMsg as GameInfoResponses;
             console.log("got league correspondence games", leagueGames);
 
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.AddCorrespondenceGames,
               payload: {
                 correspondenceGames: leagueGames.gameInfo.map((g) =>
@@ -1040,7 +1087,7 @@ export const useOnSocketMsg = () => {
 
           case MessageType.PROFILE_UPDATE_EVENT: {
             const pue = parsedMsg as ProfileUpdate;
-            dispatchLobbyContext({
+            queueLobbyAction({
               actionType: ActionType.UpdateProfile,
               payload: pue,
             });
@@ -1071,14 +1118,36 @@ export const useOnSocketMsg = () => {
             });
             if (ev.gameId !== gameContext.gameID) {
               const key = `analysis-complete-${ev.gameId}`;
+              // ?analysis=computer opens the game with its computer analysis
+              // showing (table.tsx).
+              const analysisPath = `/game/${encodeURIComponent(ev.gameId)}?analysis=computer`;
               notification.success({
                 message: "Computer analysis ready",
                 description: "Click to view the analysis",
                 key,
                 duration: 0,
-                onClick: () => {
-                  navigate(`/game/${encodeURIComponent(ev.gameId)}`);
+                // antd types this as a zero-arg callback, but it is passed
+                // straight through to the notice div, so React does hand us the
+                // event. An optional parameter keeps that usable without a cast.
+                onClick: (event?: React.MouseEvent<HTMLDivElement>) => {
+                  if (event?.ctrlKey || event?.altKey || event?.metaKey) {
+                    window.open(analysisPath);
+                  } else {
+                    navigate(analysisPath);
+                  }
                   notification.destroy(key);
+                },
+                // antd spreads `props` onto the notice div and then sets its
+                // own onClick last, so an onClick here would be clobbered --
+                // onAuxClick is untouched and is the only way to get one.
+                props: {
+                  onAuxClick: (event: React.MouseEvent<HTMLDivElement>) => {
+                    if (event.button === 1) {
+                      // middle-click
+                      window.open(analysisPath);
+                      notification.destroy(key);
+                    }
+                  },
                 },
               });
             }
@@ -1117,6 +1186,12 @@ export const useOnSocketMsg = () => {
             console.log(`broadcast-games-updated slug=${ev.slug}`);
             break;
           }
+          case MessageType.LEAGUE_GAME_UPDATED: {
+            // A league page's game moved on or ended: reload what it changes.
+            const ev = parsedMsg as LeagueGameUpdatedEvent;
+            scheduleLeagueRefresh(queryClient, leagueGameQueryFilters(ev));
+            break;
+          }
         }
       });
     },
@@ -1126,7 +1201,7 @@ export const useOnSocketMsg = () => {
       challengeResultEvent,
       deleteChat,
       dispatchGameContext,
-      dispatchLobbyContext,
+      queueLobbyAction,
       dispatchTournamentContext,
       excludedPlayers,
       gameContext,
@@ -1137,6 +1212,7 @@ export const useOnSocketMsg = () => {
       setFriends,
       setCurrentLagMs,
       setGameEndMessage,
+      setRefusedChat,
       setGameMetaEventContext,
       setPresence,
       setRematchRequest,

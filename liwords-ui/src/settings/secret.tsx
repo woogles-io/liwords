@@ -1,5 +1,6 @@
 import React from "react";
 import { Switch } from "antd";
+import { ANALYZER_LAB_KEY } from "../gameroom/analyzer_lab";
 import { useLocalStorageBool } from "../utils/use_local_storage";
 
 export const Secret = React.memo(() => {
@@ -19,6 +20,9 @@ export const Secret = React.memo(() => {
     useLocalStorageBool("enableBicolorMode");
   const [showBonusLabels, setShowBonusLabels] =
     useLocalStorageBool("showBonusLabels");
+  const [flipBoardOffTurn, setFlipBoardOffTurn] =
+    useLocalStorageBool("flipBoardOffTurn");
+  const [analyzerLab, setAnalyzerLab] = useLocalStorageBool(ANALYZER_LAB_KEY);
 
   return (
     <div className="preferences secret">
@@ -131,6 +135,28 @@ export const Secret = React.memo(() => {
                 checked={showBonusLabels}
                 onChange={setShowBonusLabels}
                 className="bonus-labels-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">Turn the board around</div>
+            <div>
+              <div>In your games, it faces whoever is on turn</div>
+              <Switch
+                checked={flipBoardOffTurn}
+                onChange={setFlipBoardOffTurn}
+                className="flip-board-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">Analyzer lab</div>
+            <div>
+              <div>More ways to look at a position in the analyzer</div>
+              <Switch
+                checked={analyzerLab}
+                onChange={setAnalyzerLab}
+                className="analyzer-lab-toggle"
               />
             </div>
           </div>

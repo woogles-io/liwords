@@ -1,4 +1,4 @@
-import React, { useState, useRef, useLayoutEffect } from "react";
+import React, { useState } from "react";
 import {
   Button,
   InputNumber,
@@ -9,39 +9,22 @@ import {
   Typography,
   App,
 } from "antd";
-import { OBS_SUFFIXES, type OBSSuffix } from "./constants";
+import {
+  OBS_SUFFIXES,
+  OBS_FEED_SUFFIXES,
+  OBS_USER_ONLY_SUFFIXES,
+  type OBSSuffix,
+} from "./constants";
+import { OBSHelpButton } from "./OBSHelp";
+import {
+  OBSFieldPreview,
+  OBS_SUFFIX_LABELS,
+  FONT_FAMILY_MAP,
+  defaultSizeForSuffix,
+} from "./OBSFieldPreview";
 
-// Human-readable labels for each OBS suffix
-export const OBS_SUFFIX_LABELS: Record<OBSSuffix, string> = {
-  score: "Combined Score",
-  p1_score: "Player 1 Score",
-  p2_score: "Player 2 Score",
-  unseen_tiles: "Unseen Tiles",
-  unseen_count: "Unseen Count",
-  last_play: "Last Play (marquee)",
-  blank1: "Blank Word 1",
-  blank2: "Blank Word 2",
-  p1_name: "Player 1 Name",
-  p2_name: "Player 2 Name",
-  combined_names: "Both Names (P1 - P2)",
-};
-
-// Sample data shown in the preview (no real SSE needed)
-const OBS_SAMPLE_DATA: Record<OBSSuffix, string> = {
-  score: "345 - 298",
-  p1_score: "345",
-  p2_score: "298",
-  unseen_tiles: "AAEIOU BCDFG HKLMN PRSTT ?",
-  unseen_count: "28 tiles\n10 vowels | 17 consonants",
-  last_play:
-    "     LAST PLAY: Alice 8H GRAFTED 86 86 | to unite with a growing plant",
-  blank1: "CoSTARS",
-  blank2: "quiZzes",
-  p1_name: "Alice Smith",
-  p2_name: "Bob Jones",
-  combined_names: "Alice Smith - Bob Jones",
-};
-
+// Font choices offered by the builder's form. The values are keys into
+// FONT_FAMILY_MAP, which is what the preview and the emitted URL both use.
 const FONT_OPTIONS = [
   { value: "mono", label: "Monospace (default)" },
   { value: "serif", label: "Serif" },
@@ -50,79 +33,25 @@ const FONT_OPTIONS = [
   { value: "arial", label: "Arial" },
 ];
 
-export const FONT_FAMILY_MAP: Record<string, string> = {
-  mono: "'Courier New', monospace",
-  serif: "Georgia, serif",
-  sans: "system-ui, sans-serif",
-  inter: "Inter, system-ui, sans-serif",
-  arial: "Arial, sans-serif",
-};
-
-export function defaultSizeForSuffix(suffix: OBSSuffix): number {
-  if (suffix === "score" || suffix === "p1_score" || suffix === "p2_score")
-    return 48;
-  if (suffix === "blank1" || suffix === "blank2") return 36;
-  if (suffix === "last_play") return 24;
-  if (
-    suffix === "p1_name" ||
-    suffix === "p2_name" ||
-    suffix === "combined_names"
-  )
-    return 32;
-  return 20;
-}
-
-function wrapAtWidth(text: string, maxWidth: number): string {
-  if (!maxWidth) return text;
-  const tokens = text.split(" ").filter((t) => t.length > 0);
-  const lines: string[] = [];
-  let cur = "";
-  for (const tok of tokens) {
-    if (cur === "") {
-      cur = tok;
-    } else if (cur.length + 1 + tok.length <= maxWidth) {
-      cur += " " + tok;
-    } else {
-      lines.push(cur);
-      cur = tok;
-    }
-  }
-  if (cur) lines.push(cur);
-  return lines.join("\n");
-}
-
-function BlankPreview({
-  text,
-  blankColor,
-}: {
-  text: string;
-  blankColor: string;
-}) {
-  const parts: React.ReactNode[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch >= "a" && ch <= "z") {
-      parts.push(
-        <span key={i} style={{ color: blankColor }}>
-          {ch}
-        </span>,
-      );
-    } else {
-      parts.push(ch);
-    }
-  }
-  return <>{parts}</>;
-}
-
-type OBSMode = "game" | "slot" | "user";
+type OBSMode = "game" | "slot" | "streamSlot";
 
 type OBSPanelProps = {
   /** Game UUID for direct per-game URLs. */
   gameID?: string;
   broadcastSlug?: string;
   slotName?: string;
-  /** Username for user-alias URLs (follows the user's latest annotated game). */
+  /** Username — required for stream-slot URLs. */
   username?: string;
+  /**
+   * Name of one of the user's own stream slots. Produces a URL that survives
+   * across broadcasts, since it carries only the username and the slot name.
+   */
+  streamSlotName?: string;
+  /**
+   * True when that stream slot follows its owner's own latest annotation,
+   * which is the only case where "the opponent" is a well-defined player.
+   */
+  streamSlotFollowsSelf?: boolean;
   /** Which mode to default to. Inferred from props when not specified. */
   defaultMode?: OBSMode;
   /** When true renders only a button; when false (default) renders a Card wrapper. */
@@ -134,6 +63,8 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   broadcastSlug,
   slotName,
   username,
+  streamSlotName,
+  streamSlotFollowsSelf = false,
   defaultMode,
   compact = false,
 }) => {
@@ -143,6 +74,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
   const [bg, setBg] = useState("#ffffff");
   const [transparentBg, setTransparentBg] = useState(true);
   const [textColor, setTextColor] = useState("#000000");
+  const [align, setAlign] = useState<"left" | "center" | "right">("center");
   const [size, setSize] = useState(defaultSizeForSuffix("score"));
   const [font, setFont] = useState("mono");
   const [bold, setBold] = useState(true);
@@ -153,17 +85,20 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
 
   // Determine which modes are available based on props.
   const hasSlot = !!(broadcastSlug && slotName);
-  const hasUser = !!username;
+  const hasStreamSlot = !!(username && streamSlotName);
   const hasGame = !!gameID;
 
-  // Resolve the default mode: explicit prop > broadcast slot > game > user alias.
+  // Resolve the default mode: explicit prop > stream slot > broadcast slot > game.
+  // Stream slot wins because its URL is the one that survives the event ending.
   const resolvedDefault: OBSMode =
-    defaultMode ??
-    (hasSlot ? "slot" : hasGame ? "game" : hasUser ? "user" : "game");
+    defaultMode ?? (hasStreamSlot ? "streamSlot" : hasSlot ? "slot" : "game");
 
   const [mode, setMode] = useState<OBSMode>(resolvedDefault);
 
-  // Build the available mode options for the dropdown.
+  // Build the available mode options for the dropdown. The old "user alias"
+  // URL shape is gone: "whichever game this user touched last" is now the
+  // latest-annotation kind of a named stream slot, which resolves the same way
+  // but is explicit and can be re-pointed later.
   const modeOptions: { value: OBSMode; label: string }[] = [];
   if (hasGame) modeOptions.push({ value: "game", label: "This game" });
   if (hasSlot)
@@ -171,22 +106,47 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
       value: "slot",
       label: `Broadcast slot (${slotName})`,
     });
-  if (hasUser)
-    modeOptions.push({ value: "user", label: `My alias (${username})` });
+  if (hasStreamSlot)
+    modeOptions.push({
+      value: "streamSlot",
+      label: `My stream slot (${streamSlotName})`,
+    });
 
   const urlBase =
     mode === "slot"
       ? `/api/broadcasts/obs/${broadcastSlug}/${slotName}`
-      : mode === "user"
-        ? `/api/annotations/obs/user/${username}`
+      : mode === "streamSlot"
+        ? `/api/annotations/obs/user/${username}/${streamSlotName}`
         : `/api/annotations/obs/game/${gameID}`;
 
+  // Tournament-standings fields need a broadcast feed behind them, which both
+  // slot modes have and plain game mode doesn't. opponent_name is the mirror
+  // image: it needs a single tracked player, which only a stream slot
+  // following its own owner's annotations has.
+  const isSuffixAvailable = (val: OBSSuffix, forMode: OBSMode) => {
+    if (OBS_FEED_SUFFIXES.includes(val))
+      return forMode === "slot" || forMode === "streamSlot";
+    if (OBS_USER_ONLY_SUFFIXES.includes(val))
+      return forMode === "streamSlot" && streamSlotFollowsSelf;
+    return true;
+  };
+  const availableSuffixes = OBS_SUFFIXES.filter((s) =>
+    isSuffixAvailable(s, mode),
+  );
+
+  const handleModeChange = (val: OBSMode) => {
+    setMode(val);
+    if (!isSuffixAvailable(suffix, val)) {
+      setSuffix("score");
+      setSize(defaultSizeForSuffix("score"));
+    }
+  };
+
+  // Which optional controls to show, and which query params buildURL emits.
+  // The preview renders its own sample text from the same field name.
   const isMarquee = suffix === "last_play";
   const isBlankField = suffix === "blank1" || suffix === "blank2";
   const isWrappable = suffix === "unseen_tiles";
-  const rawSampleText = OBS_SAMPLE_DATA[suffix];
-  const sampleText =
-    isWrappable && wrap > 0 ? wrapAtWidth(rawSampleText, wrap) : rawSampleText;
 
   const handleSuffixChange = (val: OBSSuffix) => {
     setSuffix(val);
@@ -198,6 +158,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     if (transparentBg) params.set("bg", "transparent");
     else if (bg !== "#ffffff") params.set("bg", bg);
     if (textColor !== "#000000") params.set("color", textColor);
+    if (align !== "center") params.set("align", align);
     const defSize = defaultSizeForSuffix(suffix);
     if (size !== defSize) params.set("size", String(size));
     if (font !== "mono") params.set("font", FONT_FAMILY_MAP[font]);
@@ -222,55 +183,6 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
     });
   };
 
-  const previewContainerStyle: React.CSSProperties = {
-    background: transparentBg
-      ? "repeating-conic-gradient(#e0e0e0 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px"
-      : bg,
-    padding: `${padding}px`,
-    overflow: "hidden",
-    width: "100%",
-    minHeight: 80,
-    display: "flex",
-    alignItems: "center",
-    border: "1px solid #ccc",
-    borderRadius: 4,
-    marginTop: 16,
-    marginBottom: 8,
-  };
-
-  const previewTextStyle: React.CSSProperties = {
-    fontFamily: FONT_FAMILY_MAP[font],
-    fontWeight: bold ? "bold" : "normal",
-    color: textColor,
-    fontSize: size,
-    whiteSpace: "pre",
-    lineHeight: 1.2,
-    width: "100%",
-  };
-
-  // Measure the marquee span after it renders so we can derive the
-  // animation duration in px/s.  useLayoutEffect fires synchronously
-  // before the browser paints, so the two renders (first with
-  // duration=null → animation off, second with computed duration) are
-  // batched into a single paint by the browser.
-  const marqueeSpanRef = useRef<HTMLSpanElement>(null);
-  const [marqueeDuration, setMarqueeDuration] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    if (!isMarquee || !marqueeSpanRef.current) {
-      setMarqueeDuration(null);
-      return;
-    }
-    const w = marqueeSpanRef.current.offsetWidth;
-    if (w > 0) setMarqueeDuration(w / speed);
-  }, [isMarquee, speed, sampleText]);
-
-  const marqueeKeyframes = `
-    @keyframes obs-mq-scroll {
-      from { transform: translateX(0); }
-      to   { transform: translateX(-100%); }
-    }
-  `;
-
   const openButton = (
     <Button
       size={compact ? "small" : "middle"}
@@ -286,7 +198,12 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
 
       <Modal
         open={modalOpen}
-        title="OBS URL Builder"
+        title={
+          <Space>
+            OBS URL Builder
+            <OBSHelpButton section="fields" />
+          </Space>
+        }
         width={720}
         zIndex={1100}
         onCancel={() => setModalOpen(false)}
@@ -307,7 +224,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
               <br />
               <Select<OBSMode>
                 value={mode}
-                onChange={setMode}
+                onChange={handleModeChange}
                 style={{ width: "100%", marginTop: 4 }}
                 options={modeOptions}
               />
@@ -321,7 +238,7 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
               value={suffix}
               onChange={handleSuffixChange}
               style={{ width: "100%", marginTop: 4 }}
-              options={OBS_SUFFIXES.map((s) => ({
+              options={availableSuffixes.map((s) => ({
                 value: s,
                 label: OBS_SUFFIX_LABELS[s],
               }))}
@@ -371,6 +288,23 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
                 value={textColor}
                 onChange={(e) => setTextColor(e.target.value)}
                 style={{ width: 60, height: 32, cursor: "pointer", padding: 2 }}
+              />
+            </div>
+            <div>
+              <Typography.Text
+                style={{ fontSize: 12, display: "block", marginBottom: 4 }}
+              >
+                Alignment
+              </Typography.Text>
+              <Select
+                value={align}
+                onChange={setAlign}
+                options={[
+                  { value: "left", label: "Left" },
+                  { value: "center", label: "Center" },
+                  { value: "right", label: "Right" },
+                ]}
+                style={{ width: 110 }}
               />
             </div>
             <div>
@@ -486,36 +420,20 @@ export const OBSPanel: React.FC<OBSPanelProps> = ({
             >
               (sample data, not live)
             </Typography.Text>
-            <div style={previewContainerStyle}>
-              {isMarquee ? (
-                <>
-                  <style>{marqueeKeyframes}</style>
-                  <div style={{ width: "100%", overflow: "hidden" }}>
-                    <span
-                      ref={marqueeSpanRef}
-                      style={{
-                        ...previewTextStyle,
-                        width: "auto",
-                        display: "inline-block",
-                        whiteSpace: "nowrap",
-                        paddingLeft: "100%",
-                        ...(marqueeDuration !== null && {
-                          animation: `obs-mq-scroll ${marqueeDuration}s linear infinite`,
-                        }),
-                      }}
-                    >
-                      {sampleText}
-                    </span>
-                  </div>
-                </>
-              ) : isBlankField ? (
-                <span style={previewTextStyle}>
-                  <BlankPreview text={sampleText} blankColor={blankColor} />
-                </span>
-              ) : (
-                <span style={previewTextStyle}>{sampleText}</span>
-              )}
-            </div>
+            <OBSFieldPreview
+              field={suffix}
+              transparent={transparentBg}
+              bg={bg}
+              color={textColor}
+              align={align}
+              size={size}
+              font={font}
+              bold={bold}
+              padding={padding}
+              speed={speed}
+              blankColor={blankColor}
+              wrap={wrap}
+            />
           </div>
 
           {/* URL display */}

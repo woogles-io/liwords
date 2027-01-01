@@ -364,26 +364,30 @@ func TestHiatusWeight_HalvesEveryTenSeasons(t *testing.T) {
 
 func TestCeilingForStatus(t *testing.T) {
 	tests := []struct {
-		name          string
-		status        ipc.PlacementStatus
-		prevDiv       int32
-		wantCeiling   int32
-		wantGuarantee bool
+		name                 string
+		status               ipc.PlacementStatus
+		prevDiv              int32
+		highestPrevDivNumber int32
+		wantCeiling          int32
+		wantGuarantee        bool
 	}{
-		{"promoted from div 3", ipc.PlacementStatus_PLACEMENT_PROMOTED, 3, 2, true},
-		{"promoted from div 2", ipc.PlacementStatus_PLACEMENT_PROMOTED, 2, 1, true},
-		{"promoted from div 1 (should not occur)", ipc.PlacementStatus_PLACEMENT_PROMOTED, 1, 1, false},
-		{"stayed in div 1", ipc.PlacementStatus_PLACEMENT_STAYED, 1, 1, true},
-		{"stayed in div 4", ipc.PlacementStatus_PLACEMENT_STAYED, 4, 4, true},
-		{"relegated from div 2 (no ceiling)", ipc.PlacementStatus_PLACEMENT_RELEGATED, 2, 0, false},
-		{"new player (no ceiling)", ipc.PlacementStatus_PLACEMENT_NEW, 0, 0, false},
-		{"short hiatus (no ceiling)", ipc.PlacementStatus_PLACEMENT_SHORT_HIATUS_RETURNING, 3, 0, false},
-		{"long hiatus (no ceiling)", ipc.PlacementStatus_PLACEMENT_LONG_HIATUS_RETURNING, 3, 0, false},
+		{"promoted from div 3", ipc.PlacementStatus_PLACEMENT_PROMOTED, 3, 7, 2, true},
+		{"promoted from div 2", ipc.PlacementStatus_PLACEMENT_PROMOTED, 2, 7, 1, true},
+		{"promoted from div 1 (should not occur)", ipc.PlacementStatus_PLACEMENT_PROMOTED, 1, 7, 1, false},
+		{"stayed in div 1", ipc.PlacementStatus_PLACEMENT_STAYED, 1, 7, 1, true},
+		{"stayed in div 4", ipc.PlacementStatus_PLACEMENT_STAYED, 4, 7, 4, true},
+		{"stayed in previous season's bottom division (no ceiling)", ipc.PlacementStatus_PLACEMENT_STAYED, 7, 7, 0, false},
+		{"stayed in div 1 when div 1 was also the bottom division (no ceiling)", ipc.PlacementStatus_PLACEMENT_STAYED, 1, 1, 0, false},
+		{"stayed with no previous-season division info (highestPrevDivNumber unset)", ipc.PlacementStatus_PLACEMENT_STAYED, 4, 0, 4, true},
+		{"relegated from div 2 (no ceiling)", ipc.PlacementStatus_PLACEMENT_RELEGATED, 2, 7, 0, false},
+		{"new player (no ceiling)", ipc.PlacementStatus_PLACEMENT_NEW, 0, 7, 0, false},
+		{"short hiatus (no ceiling)", ipc.PlacementStatus_PLACEMENT_SHORT_HIATUS_RETURNING, 3, 7, 0, false},
+		{"long hiatus (no ceiling)", ipc.PlacementStatus_PLACEMENT_LONG_HIATUS_RETURNING, 3, 7, 0, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ceiling, hasGuarantee := ceilingForStatus(tt.status, tt.prevDiv)
+			ceiling, hasGuarantee := ceilingForStatus(tt.status, tt.prevDiv, tt.highestPrevDivNumber)
 			assert.Equal(t, tt.wantGuarantee, hasGuarantee)
 			if tt.wantGuarantee {
 				assert.Equal(t, tt.wantCeiling, ceiling)
@@ -421,6 +425,84 @@ func TestNewRookieSplitting(t *testing.T) {
 				assert.Equal(t, bottom, tt.expectedBotHalf,
 					"Bottom half should go to Div %d", bottom)
 			}
+		})
+	}
+}
+
+// TestDeutschSeason20_BottomDivisionRetention reproduces the Deutsch season 20
+// incident, which shipped a 3-player Division 5 on 2026-09-10.
+//
+// The maintenance task was running an image built before c817963c ("Don't pin
+// STAYED players to the previous season's bottom division"), so the deployed
+// ceilingForStatus had no bottom-division exemption for STAYED players. This
+// test pins the deployed-vs-fixed difference using the real production inputs,
+// so we know the deploy alone accounts for the outcome.
+//
+// Season 19 had 4 divisions, so highestPrevDivNumber was 4. Season 20 drew 73
+// registrations, needing round(73/15)=5 divisions, and priority bucketing put
+// these 13 players in the new bottom Division 5. Their (status, prevDiv) values
+// are taken verbatim from the division-preparation log at 2026-09-10T06:02:04Z.
+//
+// Division 5's final size is fully determined by these 13 players: enforcement
+// only ever moves a player to a LOWER-numbered division, so nobody can be moved
+// into the highest-numbered one. Retention is therefore exactly the count of
+// these players whose ceiling does not sit above Division 5.
+func TestDeutschSeason20_BottomDivisionRetention(t *testing.T) {
+	const (
+		bucketedDivision     = int32(5)
+		highestPrevDivNumber = int32(4) // season 19 had 4 divisions
+	)
+
+	// The 13 players bucketed into Division 5, from the production log.
+	div5 := []struct {
+		username string
+		status   ipc.PlacementStatus
+		prevDiv  int32
+	}{
+		{"aero", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"MrsLollypop", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"Anna12", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"peperoth", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"ANFAENGER", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"farmerobama", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"Claudine", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"janonym", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"Clodette", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"Friedusch", ipc.PlacementStatus_PLACEMENT_STAYED, 4},
+		{"MarkusK", ipc.PlacementStatus_PLACEMENT_NEW, 4},
+		{"dundunPokert", ipc.PlacementStatus_PLACEMENT_NEW, 4},
+		{"AH1959", ipc.PlacementStatus_PLACEMENT_SHORT_HIATUS_RETURNING, 4},
+	}
+	require.Len(t, div5, 13, "production bucketed 13 players into Division 5")
+
+	// retained mirrors the enforceGuarantees decision: a player is pulled out of
+	// their bucketed division when they hold a ceiling above it.
+	retained := []string{}
+	for _, p := range div5 {
+		ceiling, hasGuarantee := ceilingForStatus(p.status, p.prevDiv, highestPrevDivNumber)
+		if hasGuarantee && bucketedDivision > ceiling {
+			continue // enforcement moves this player up and out
+		}
+		retained = append(retained, p.username)
+	}
+
+	// With c817963c the 10 STAYED players were already in the previous season's
+	// bottom division (prevDiv 4 == highestPrevDivNumber 4), so they carry no
+	// ceiling and stay put to seed the new division. NEW and hiatus returners
+	// never carry one. All 13 are retained -- a viable division.
+	//
+	// On the image actually deployed, those 10 got a ceiling of Division 4 and
+	// were pulled out, leaving only the 3 players production shipped with:
+	// MarkusK, dundunPokert and AH1959.
+	assert.Len(t, retained, 13,
+		"all 13 bucketed players should stay in Division 5; got %v", retained)
+
+	for _, p := range div5 {
+		t.Run(p.username, func(t *testing.T) {
+			_, hasGuarantee := ceilingForStatus(p.status, p.prevDiv, highestPrevDivNumber)
+			assert.False(t, hasGuarantee,
+				"%s (%s from div %d) must not carry a ceiling that empties the new bottom division",
+				p.username, p.status, p.prevDiv)
 		})
 	}
 }

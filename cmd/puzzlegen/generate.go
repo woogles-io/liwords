@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	"github.com/rs/zerolog"
@@ -19,6 +21,7 @@ import (
 	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	puzzlesstore "github.com/woogles-io/liwords/pkg/stores/puzzles"
 	"github.com/woogles-io/liwords/pkg/stores/user"
+	"github.com/woogles-io/liwords/pkg/utilities"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 )
 
@@ -55,14 +58,22 @@ func main() {
 		panic(err)
 	}
 
-	gs := gamestore.NewCache(tempgs)
-	if err != nil {
-		panic(err)
-	}
+	gs := tempgs
 
 	ps, err := puzzlesstore.NewDBStore(pool)
 	if err != nil {
 		panic(err)
+	}
+
+	// A finished game's turns are only in its S3 copy.
+	if bucket := os.Getenv("GAMEHISTORY_UPLOAD_BUCKET"); bucket != "" {
+		awscfg, err := awsconfig.LoadDefaultConfig(ctx)
+		if err != nil {
+			panic(err)
+		}
+		gs.SetHistoryFetcher(gamestore.NewHistoryArchiver(bucket, s3.NewFromConfig(awscfg, utilities.CustomClientOptions), nil))
+	} else {
+		log.Warn().Msg("GAMEHISTORY_UPLOAD_BUCKET is not set: archived games can't be read")
 	}
 
 	id, err := puzzles.Generate(ctx, cfg, gs, ps, req)

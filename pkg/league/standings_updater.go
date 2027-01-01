@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 
+	wglconfig "github.com/domino14/word-golib/config"
+	"github.com/rs/zerolog/log"
+
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/gamestats"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -22,7 +26,7 @@ type GameStats struct {
 }
 
 // extractGameStats extracts stats from a game entity for both players
-func extractGameStats(g *entity.Game) (p0Stats, p1Stats GameStats) {
+func extractGameStats(g *entity.Game, wgl *wglconfig.Config) (p0Stats, p1Stats GameStats) {
 	// Extract scores from final scores
 	if len(g.History().FinalScores) >= 2 {
 		p0Stats.Score = g.History().FinalScores[0]
@@ -40,43 +44,21 @@ func extractGameStats(g *entity.Game) (p0Stats, p1Stats GameStats) {
 		}
 	}
 
-	// Extract stats from computed game stats if available
-	if g.Stats != nil {
-		// Player 0 stats (PlayerOneData = player who went first = player index 0)
-		if bingoStat, ok := g.Stats.PlayerOneData[entity.BINGOS_STAT]; ok {
-			p0Stats.Bingos = int32(bingoStat.Total)
-		}
-		if turnsStat, ok := g.Stats.PlayerOneData[entity.TURNS_STAT]; ok {
-			p0Stats.Turns = int32(turnsStat.Total)
-		}
-		if highTurnStat, ok := g.Stats.PlayerOneData[entity.HIGH_TURN_STAT]; ok {
-			p0Stats.HighTurn = int32(highTurnStat.Total)
-		}
-		if tilesStat, ok := g.Stats.PlayerOneData[entity.TILES_PLAYED_STAT]; ok {
-			p0Stats.TilesPlayed = int32(tilesStat.Total)
-			// Blanks are tracked in Subitems["?"]
-			if tilesStat.Subitems != nil {
-				p0Stats.BlanksPlayed = int32(tilesStat.Subitems["?"])
-			}
-		}
-
-		// Player 1 stats (PlayerTwoData = player who went second = player index 1)
-		if bingoStat, ok := g.Stats.PlayerTwoData[entity.BINGOS_STAT]; ok {
-			p1Stats.Bingos = int32(bingoStat.Total)
-		}
-		if turnsStat, ok := g.Stats.PlayerTwoData[entity.TURNS_STAT]; ok {
-			p1Stats.Turns = int32(turnsStat.Total)
-		}
-		if highTurnStat, ok := g.Stats.PlayerTwoData[entity.HIGH_TURN_STAT]; ok {
-			p1Stats.HighTurn = int32(highTurnStat.Total)
-		}
-		if tilesStat, ok := g.Stats.PlayerTwoData[entity.TILES_PLAYED_STAT]; ok {
-			p1Stats.TilesPlayed = int32(tilesStat.Total)
-			// Blanks are tracked in Subitems["?"]
-			if tilesStat.Subitems != nil {
-				p1Stats.BlanksPlayed = int32(tilesStat.Subitems["?"])
-			}
-		}
+	// The rest is counted from the moves. No word list is needed: only which
+	// plays were challenged off matters here, and the history says that.
+	rows, _, err := gamestats.OfGame(g, wgl, nil)
+	if err != nil {
+		// The result still counts. RecalculateSeasonExtendedStats can add
+		// these later.
+		log.Err(err).Str("gid", g.GameID()).Msg("league-game-stats")
+		return p0Stats, p1Stats
+	}
+	for i, s := range []*GameStats{&p0Stats, &p1Stats} {
+		s.Bingos = int32(rows[i].Bingos)
+		s.Turns = int32(rows[i].Turns)
+		s.HighTurn = int32(rows[i].HighTurn)
+		s.TilesPlayed = int32(rows[i].TilesPlayed)
+		s.BlanksPlayed = int32(rows[i].BlanksPlayed)
 	}
 
 	return p0Stats, p1Stats
@@ -84,7 +66,7 @@ func extractGameStats(g *entity.Game) (p0Stats, p1Stats GameStats) {
 
 // UpdateGameStandingsWithGame updates standings for a completed league game using the game entity
 // This is called from gameplay/end.go when a game completes
-func UpdateGameStandingsWithGame(ctx context.Context, store league.Store, g *entity.Game) error {
+func UpdateGameStandingsWithGame(ctx context.Context, store league.Store, wgl *wglconfig.Config, g *entity.Game) error {
 	// Check if this is a league game
 	if g.LeagueDivisionID == nil {
 		// Not a league game, nothing to do
@@ -107,7 +89,7 @@ func UpdateGameStandingsWithGame(ctx context.Context, store league.Store, g *ent
 	player1ID := int32(g.PlayerDBIDs[1])
 
 	// Extract stats from game
-	p0Stats, p1Stats := extractGameStats(g)
+	p0Stats, p1Stats := extractGameStats(g, wgl)
 
 	// Update standings using StandingsManager
 	standingsMgr := NewStandingsManager(store)

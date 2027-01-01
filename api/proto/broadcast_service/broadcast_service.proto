@@ -21,6 +21,110 @@ message Broadcast {
   bool active = 15;
   string creator_username = 16;
   google.protobuf.Timestamp created_at = 17;
+  // Whether the home page shows it: only if its creator can add broadcasts of
+  // outside feeds. Set by GetAllBroadcasts and GetActiveBroadcasts.
+  bool announced = 18;
+  // Every lexicon its feeds and their divisions use. Set by GetAllBroadcasts
+  // and GetActiveBroadcasts.
+  repeated string lexicons = 19;
+}
+
+// Where a broadcast's pairings, scores and standings come from. A broadcast can
+// have several, each with its own divisions, so a table is known by its feed,
+// division, round and number. In requests, a feed_id of 0 is the first feed.
+//
+// The feed fields of Broadcast, CreateBroadcastRequest and
+// UpdateBroadcastRequest are the first feed's.
+message BroadcastFeed {
+  int32 id = 1;
+  FeedSettings settings = 2;
+  // Those in the stored feed.
+  repeated string divisions = 3;
+  int32 current_round = 4;
+  // When it was last fetched, and the last fetch error, if the fetches since
+  // have failed. Pages keep showing the stored feed.
+  google.protobuf.Timestamp fetched_at = 5;
+  string error = 6;
+  google.protobuf.Timestamp error_at = 7;
+}
+
+message FeedSettings {
+  // Tells the feeds of a broadcast apart. Can only be empty if it is the only one.
+  string label = 1;
+  // The address of a file, or of the page of an in-person tournament on
+  // Woogles. For a feed of such a tournament, whose format is
+  // "woogles_tournament", it is the tournament's ID, and can't be changed.
+  string url = 2;
+  string url_format = 3;
+  int32 poll_interval_seconds = 4;
+  google.protobuf.Timestamp poll_start_time = 5;
+  google.protobuf.Timestamp poll_end_time = 6;
+  // What games claimed from it start with, unless their division has its own.
+  string lexicon = 7;
+  string letter_distribution = 8;
+  int32 challenge_rule = 9;
+}
+
+message AddFeedRequest {
+  string slug = 1;
+  FeedSettings settings = 2;
+  // The label the broadcast's only feed gets, if it has none.
+  string first_label = 3;
+}
+message AddFeedResponse { int32 feed_id = 1; }
+
+message UpdateFeedRequest {
+  string slug = 1;
+  int32 feed_id = 2;
+  FeedSettings settings = 3;
+}
+message UpdateFeedResponse {}
+
+// Fails if the feed has games, slots or submissions, or is the only one.
+message RemoveFeedRequest {
+  string slug = 1;
+  int32 feed_id = 2;
+}
+message RemoveFeedResponse {}
+
+// What games claimed in a division start with.
+message DivisionSettings {
+  enum Source {
+    FEED = 0;       // those of the feed
+    TOURNAMENT = 1; // those of the division in its tournament on Woogles
+    DIVISION = 2;   // set for this division of the broadcast
+  }
+  int32 feed_id = 1;
+  string division = 2;
+  string lexicon = 3;
+  string letter_distribution = 4;
+  int32 challenge_rule = 5;
+  Source source = 6;
+  // The feed doesn't have this division, at least yet.
+  bool missing = 7;
+}
+
+// For the broadcast's directors and annotators.
+message GetDivisionSettingsRequest { string slug = 1; }
+message GetDivisionSettingsResponse { repeated DivisionSettings divisions = 1; }
+
+// Without a lexicon, the division goes back to its tournament's or feed's.
+message SetDivisionSettingsRequest {
+  string slug = 1;
+  int32 feed_id = 2;
+  string division = 3;
+  string lexicon = 4;
+  string letter_distribution = 5;
+  int32 challenge_rule = 6;
+}
+message SetDivisionSettingsResponse {}
+
+// The lexicon and challenge rule of an in-person tournament here, for its
+// directors. Empty and 0 if its divisions don't say, or don't agree.
+message GetTournamentGameSettingsRequest { string tournament_id = 1; }
+message GetTournamentGameSettingsResponse {
+  string lexicon = 1;
+  int32 challenge_rule = 2;
 }
 
 // A game pairing within a round, derived from the feed data.
@@ -37,6 +141,10 @@ message BroadcastRoundGame {
   string annotator_username = 9;
   bool annotation_done = 10;
   string division = 11;
+  // Its annotator's own game, submitted to the broadcast, rather than one
+  // claimed and made here.
+  bool submitted = 12;
+  int32 feed_id = 13;
 }
 
 // A player entry from the feed, for standings display.
@@ -51,9 +159,7 @@ message BroadcastPlayer {
 }
 
 message CreateBroadcastRequest {
-  string slug = 1;
-  string name = 2;
-  string description = 3;
+  reserved 1, 2, 3;
   string broadcast_url = 4;
   string broadcast_url_format = 5;
   int32 poll_interval_seconds = 6;
@@ -63,6 +169,9 @@ message CreateBroadcastRequest {
   string board_layout = 10;
   string letter_distribution = 11;
   int32 challenge_rule = 12;
+  // The event it broadcasts, which it takes its name and slug from. Required.
+  // An event has one broadcast at most.
+  string event_uuid = 13;
 }
 
 message CreateBroadcastResponse {
@@ -73,6 +182,7 @@ message CreateBroadcastResponse {
 message GetBroadcastRequest {
   string slug = 1;
   string division = 2; // empty = first available division
+  int32 feed_id = 3;
 }
 
 message GetBroadcastResponse {
@@ -82,12 +192,26 @@ message GetBroadcastResponse {
   repeated string annotator_usernames = 4;
   int32 total_rounds = 5;
   repeated string divisions = 6; // all available divisions from the feed
+  // The stored feed: when it was last fetched, and the last fetch error, if
+  // the fetches since have failed. Pages keep showing the stored feed.
+  google.protobuf.Timestamp feed_fetched_at = 7;
+  string feed_error = 8;
+  google.protobuf.Timestamp feed_error_at = 9;
+  // It was switched off, its time is up, or its tournament here has finished.
+  bool ended = 10;
+  // Those of director_usernames who direct its tournament here, and so can't be
+  // removed.
+  repeated string tournament_director_usernames = 11;
+  // Players, total_rounds, divisions and the feed_ fields are of the one asked
+  // for.
+  repeated BroadcastFeed feeds = 12;
 }
 
 message GetBroadcastGamesRequest {
   string slug = 1;
   int32 round = 2;
   string division = 3; // empty = first available division
+  int32 feed_id = 4;
 }
 
 message GetBroadcastGamesResponse {
@@ -110,6 +234,7 @@ message UpdateBroadcastRequest {
   string letter_distribution = 11;
   int32 challenge_rule = 12;
   bool active = 13;
+  // The feed fields are only used if there is a broadcast_url.
 }
 
 message UpdateBroadcastResponse {}
@@ -119,6 +244,7 @@ message ClaimGameRequest {
   int32 round = 2;
   int32 table_number = 3;
   string division = 4;
+  int32 feed_id = 5;
 }
 
 message ClaimGameResponse {
@@ -130,6 +256,7 @@ message UnclaimGameRequest {
   int32 round = 2;
   int32 table_number = 3;
   string division = 4;
+  int32 feed_id = 5;
 }
 
 message UnclaimGameResponse {}
@@ -176,6 +303,7 @@ message GetAllBroadcastsResponse {
 
 message TriggerPollRequest {
   string slug = 1;
+  int32 feed_id = 2;
 }
 
 message TriggerPollResponse {
@@ -203,6 +331,8 @@ message GetBroadcastGameContextResponse {
   string division = 5;
   string slot_name = 6; // empty if no slot is currently assigned to this game
   bool annotation_done = 7;
+  int32 feed_id = 8;
+  string feed_label = 9;
 }
 
 message BroadcastSlot {
@@ -210,7 +340,83 @@ message BroadcastSlot {
   string division = 2;    // empty string = use first division from feed
   int32 round = 3;
   int32 table_number = 4;
+  // How many user stream slots currently mirror this slot. Surfaced as a tag on
+  // the slot, and as a warning before deleting one somebody is streaming from.
+  //
+  // Deletion only, deliberately. Re-pointing a slot at the next round's table is
+  // routine and happens to every slot every round — and it is not a hazard but
+  // the mechanism itself, since stream slots mirror a broadcast slot precisely
+  // so that directors can move it and everyone downstream follows. Warning there
+  // would be warning that the feature works. Deleting is the opposite: rare, and
+  // it permanently breaks browser sources somebody has already configured.
+  int32 stream_slot_count = 5;
+  int32 feed_id = 6;
 }
+
+// What a StreamSlot currently follows.
+enum StreamSlotTargetKind {
+  STREAM_SLOT_TARGET_KIND_UNSPECIFIED = 0;
+  // Nothing pointed yet — the OBS URL renders the placeholder.
+  STREAM_SLOT_TARGET_KIND_NONE = 1;
+  // Mirrors a broadcast slot, so it follows whatever table that event features.
+  STREAM_SLOT_TARGET_KIND_BROADCAST_SLOT = 2;
+  // Follows the owner's most recently started annotated game. Lets someone
+  // stream without creating a broadcast at all. Started, not edited: playing a
+  // move does not re-order it, so returning to an older game does not bring it
+  // back to the front.
+  STREAM_SLOT_TARGET_KIND_LATEST_ANNOTATION = 3;
+}
+
+// A StreamSlot is a user-owned, permanent OBS pointer.
+// Its URL (/api/annotations/obs/user/<username>/<slot_name>/<field>) contains
+// only the owner's username and the slot name, so it survives across
+// broadcasts: switching what a stream covers is a re-point here, not an edit
+// in OBS. Because the target kind is part of the slot rather than part of the
+// URL, a slot can move between following your own annotations and mirroring a
+// broadcast slot without the browser source changing.
+message StreamSlot {
+  string slot_name = 1;
+  string target_broadcast_slug = 2;   // set only for BROADCAST_SLOT
+  string target_broadcast_name = 3;
+  string target_slot_name = 4;
+  // Resolved target, for display in the management UI. Zero-valued when the
+  // slot is unpointed or its target broadcast slot no longer exists.
+  string division = 5;
+  int32 round = 6;
+  int32 table_number = 7;
+  string game_uuid = 8;               // empty if no game claimed at the target
+  string player1_name = 9;
+  string player2_name = 10;
+  StreamSlotTargetKind target_kind = 11;
+}
+
+message ListMyStreamSlotsRequest {}
+
+message ListMyStreamSlotsResponse {
+  repeated StreamSlot slots = 1;
+}
+
+message CreateStreamSlotRequest {
+  string slot_name = 1;
+}
+
+message CreateStreamSlotResponse {}
+
+message PointStreamSlotRequest {
+  string slot_name = 1;
+  // Required only for target_kind = BROADCAST_SLOT; ignored otherwise.
+  string target_broadcast_slug = 2;
+  string target_slot_name = 3;
+  StreamSlotTargetKind target_kind = 4;
+}
+
+message PointStreamSlotResponse {}
+
+message DeleteStreamSlotRequest {
+  string slot_name = 1;
+}
+
+message DeleteStreamSlotResponse {}
 
 message ListSlotsRequest {
   string slug = 1;
@@ -226,6 +432,7 @@ message CreateSlotRequest {
   string division = 3;   // required; must be non-empty
   int32 round = 4;
   int32 table_number = 5;
+  int32 feed_id = 6;
 }
 
 message CreateSlotResponse {}
@@ -236,6 +443,7 @@ message AssignSlotRequest {
   string division = 3;    // empty = use first division from feed
   int32 round = 4;
   int32 table_number = 5;
+  int32 feed_id = 6;
 }
 
 message AssignSlotResponse {}
@@ -253,6 +461,7 @@ message GetSlotCurrentGameResponse {
   int32 round = 5;
   int32 table_number = 6;
   bool annotation_done = 7;
+  int32 feed_id = 8;
 }
 
 message DeleteSlotRequest {
@@ -288,6 +497,7 @@ message BroadcastGameStat {
   int32 current_score2 = 20;
   // true if player1 went first; false if player2 went first; false if unknown
   bool player1_goes_first = 21;
+  int32 feed_id = 22;
 }
 
 message GetBroadcastGameStatsRequest {
@@ -306,8 +516,130 @@ message GetBroadcastAllGamesResponse {
   repeated BroadcastGameStat stats = 1;
 }
 
+// Submitting a game: whoever annotated it asks for a broadcast to show it at
+// the table it was played at. If the players and the result are those of the
+// feed, and the table has no annotation, it is shown at once. If not, it waits
+// for a director.
+
+message SubmitGameRequest {
+  string slug = 1;
+  string game_uuid = 2;
+  string division = 3;
+  int32 round = 4;
+  int32 table_number = 5;
+  int32 feed_id = 6;
+}
+message SubmitGameResponse {
+  bool shown = 1;
+  // Why it waits for a director, if it isn't shown.
+  string reason = 2;
+}
+
+// Deletes a broadcast, for its directors. Overlays on its slots go blank. The
+// games it shows are not deleted, and stay in its event.
+message DeleteBroadcastRequest { string slug = 1; }
+message DeleteBroadcastResponse {}
+
+// Broadcasts an in-person tournament run on Woogles, for one of its directors.
+// Its pairings, scores and standings come from the tournament. If it already
+// has a broadcast, gives that one.
+message BroadcastTournamentRequest {
+  string tournament_id = 1;
+  // For annotating its games.
+  string lexicon = 2;
+  string letter_distribution = 3;
+  int32 challenge_rule = 4;
+}
+message BroadcastTournamentResponse { string slug = 1; }
+
+message GetTournamentLinksRequest { string tournament_id = 1; }
+// Where else an in-person tournament's games are. Slugs are empty if there is
+// no such page.
+message GetTournamentLinksResponse {
+  string broadcast_slug = 1;
+  bool broadcast_ended = 2;
+  string event_slug = 3;
+  // How many annotated games the event has.
+  int32 event_games = 4;
+}
+
+message BroadcastSubmission {
+  string game_uuid = 1;
+  string broadcast_slug = 2;
+  string broadcast_name = 3;
+  string reason = 4;
+  // A director declined it. It can be submitted again.
+  bool declined = 5;
+  string submitter_username = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // What the annotation says. Only in ListSubmissions.
+  string player1_name = 8;
+  string player2_name = 9;
+  int32 player1_score = 10;
+  int32 player2_score = 11;
+  // The table it is for: what the feed says of it, and the game the
+  // broadcast shows there now, if any.
+  BroadcastRoundGame table = 12;
+}
+
+// What the annotator of a game can do about showing it in a broadcast.
+message GetSubmissionOptionsRequest { string game_uuid = 1; }
+message GetSubmissionOptionsResponse {
+  // Only a finished annotation can be submitted.
+  bool finished = 1;
+  // The broadcast that shows it, if one does.
+  GetBroadcastGameContextResponse shown_in = 2;
+  bool shown_by_submission = 3;
+  // Unset if it isn't waiting, and wasn't declined.
+  BroadcastSubmission submission = 4;
+  // The broadcasts of its event, if none shows it.
+  repeated SubmissionBroadcast broadcasts = 5;
+  // How the score of a shown submission differs from the feed's, if it does.
+  string score_difference = 6;
+}
+message SubmissionBroadcast {
+  string slug = 1;
+  string name = 2;
+  repeated string divisions = 3;
+  // The tables where its two players met, those with its result first.
+  repeated BroadcastRoundGame matches = 4;
+  // Its feeds that have pairings. divisions are those of the first.
+  repeated BroadcastFeed feeds = 5;
+}
+
+// For directors.
+message ListSubmissionsRequest { string slug = 1; }
+message ListSubmissionsResponse { repeated BroadcastSubmission submissions = 1; }
+
+message ReviewSubmissionRequest {
+  string slug = 1;
+  string game_uuid = 2;
+  bool approve = 3;
+  // The game the table shows now, which this one is to replace; "" if none.
+  // It isn't deleted. Approving fails if the table shows something else.
+  string replaces_game_uuid = 4;
+}
+message ReviewSubmissionResponse {}
+
+message WithdrawSubmissionRequest { string game_uuid = 1; }
+message WithdrawSubmissionResponse {}
+
 service BroadcastService {
+  rpc SubmitGame(SubmitGameRequest) returns (SubmitGameResponse);
+  rpc GetSubmissionOptions(GetSubmissionOptionsRequest) returns (GetSubmissionOptionsResponse);
+  rpc ListSubmissions(ListSubmissionsRequest) returns (ListSubmissionsResponse);
+  rpc ReviewSubmission(ReviewSubmissionRequest) returns (ReviewSubmissionResponse);
+  rpc WithdrawSubmission(WithdrawSubmissionRequest) returns (WithdrawSubmissionResponse);
   rpc CreateBroadcast(CreateBroadcastRequest) returns (CreateBroadcastResponse);
+  rpc DeleteBroadcast(DeleteBroadcastRequest) returns (DeleteBroadcastResponse);
+  rpc BroadcastTournament(BroadcastTournamentRequest) returns (BroadcastTournamentResponse);
+  rpc GetTournamentLinks(GetTournamentLinksRequest) returns (GetTournamentLinksResponse);
+  rpc AddFeed(AddFeedRequest) returns (AddFeedResponse);
+  rpc UpdateFeed(UpdateFeedRequest) returns (UpdateFeedResponse);
+  rpc RemoveFeed(RemoveFeedRequest) returns (RemoveFeedResponse);
+  rpc GetDivisionSettings(GetDivisionSettingsRequest) returns (GetDivisionSettingsResponse);
+  rpc SetDivisionSettings(SetDivisionSettingsRequest) returns (SetDivisionSettingsResponse);
+  rpc GetTournamentGameSettings(GetTournamentGameSettingsRequest) returns (GetTournamentGameSettingsResponse);
   rpc GetBroadcast(GetBroadcastRequest) returns (GetBroadcastResponse);
   rpc GetBroadcastGames(GetBroadcastGamesRequest) returns (GetBroadcastGamesResponse);
   rpc UpdateBroadcast(UpdateBroadcastRequest) returns (UpdateBroadcastResponse);
@@ -329,4 +661,8 @@ service BroadcastService {
   rpc DeleteSlot(DeleteSlotRequest) returns (DeleteSlotResponse);
   rpc GetBroadcastGameStats(GetBroadcastGameStatsRequest) returns (GetBroadcastGameStatsResponse);
   rpc GetBroadcastAllGames(GetBroadcastAllGamesRequest) returns (GetBroadcastAllGamesResponse);
+  rpc ListMyStreamSlots(ListMyStreamSlotsRequest) returns (ListMyStreamSlotsResponse);
+  rpc CreateStreamSlot(CreateStreamSlotRequest) returns (CreateStreamSlotResponse);
+  rpc PointStreamSlot(PointStreamSlotRequest) returns (PointStreamSlotResponse);
+  rpc DeleteStreamSlot(DeleteStreamSlotRequest) returns (DeleteStreamSlotResponse);
 }

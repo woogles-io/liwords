@@ -10,6 +10,7 @@ import {
   Typography,
   Card,
   Space,
+  Divider,
   message,
 } from "antd";
 import { BookOutlined, CloseOutlined, SwapOutlined } from "@ant-design/icons";
@@ -34,6 +35,11 @@ import {
   unclaimGame,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import { OBSPanel } from "../broadcasts/OBSPanel";
+import { StreamSlotsPanel } from "../broadcasts/StreamSlotsPanel";
+import { VariantFormItem } from "./variants";
+import { GamePlace } from "../events/events";
+import { PlaceFields } from "../events/PlaceFields";
+import { GameEventPanel } from "../events/GameEventPanel";
 
 type Props = {
   gameID?: string;
@@ -42,6 +48,8 @@ type Props = {
     p2name: string,
     lex: string,
     chrule: ChallengeRule,
+    variant: string,
+    place?: GamePlace,
   ) => void;
   deleteGame: (gid: string) => void;
   editGame: (p1name: string, p2name: string, description: string) => void;
@@ -150,6 +158,17 @@ export const EditorControl = (props: Props) => {
       ),
     },
     {
+      key: "event",
+      label: "Event",
+      children: (
+        <GameEventPanel
+          key={props.gameID}
+          gameID={props.gameID}
+          isBroadcastGame={!!broadcastCtx}
+        />
+      ),
+    },
+    {
       key: "share",
       label: "Share & broadcast",
       children: (
@@ -170,13 +189,23 @@ export const EditorControl = (props: Props) => {
             gameID={props.gameID}
             broadcastSlug={broadcastCtx?.broadcastSlug}
             slotName={broadcastCtx?.slotName}
-            username={loginState.loggedIn ? loginState.username : undefined}
             defaultMode={
               broadcastCtx?.broadcastSlug && broadcastCtx?.slotName
                 ? "slot"
                 : "game"
             }
           />
+          {/* Stream slots are reachable here, not just from a broadcast's
+              director panel — streaming your own annotated games must not
+              require creating a broadcast first. */}
+          {loginState.loggedIn && (
+            <>
+              <Divider orientation="left" plain style={{ marginBottom: 8 }}>
+                My stream slots
+              </Divider>
+              <StreamSlotsPanel username={loginState.username} />
+            </>
+          )}
         </Space>
       ),
     },
@@ -257,6 +286,7 @@ export const EditorControl = (props: Props) => {
                 round: broadcastCtx.round,
                 tableNumber: broadcastCtx.tableNumber,
                 division: broadcastCtx.division,
+                feedId: broadcastCtx.feedId,
               })
             }
             okText="Unclaim"
@@ -309,6 +339,8 @@ type CreationFormProps = {
     p2name: string,
     lex: string,
     chrule: ChallengeRule,
+    variant: string,
+    place?: GamePlace,
   ) => void;
 };
 const CreationForm = (props: CreationFormProps) => {
@@ -321,6 +353,8 @@ const CreationForm = (props: CreationFormProps) => {
           vals.p2name,
           vals.lexicon,
           vals.challengerule,
+          vals.variant,
+          vals.place,
         )
       }
     >
@@ -353,6 +387,7 @@ const CreationForm = (props: CreationFormProps) => {
         excludedLexica={new Set(["ECWL"])}
         additionalLexica={historicalLexica}
       />
+      <VariantFormItem />
       <Form.Item
         label="Challenge rule"
         name="challengerule"
@@ -377,6 +412,10 @@ const CreationForm = (props: CreationFormProps) => {
             Single
           </Select.Option>
         </Select>
+      </Form.Item>
+
+      <Form.Item label="Event it was played in (optional)" name="place">
+        <PlaceFields />
       </Form.Item>
 
       <Form.Item>

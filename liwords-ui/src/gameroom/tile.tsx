@@ -10,7 +10,11 @@ import {
   uniqueTileIdx,
 } from "../utils/cwgame/common";
 import { Popover } from "antd";
-import { Alphabet, machineLetterToDisplayedTile } from "../constants/alphabets";
+import {
+  Alphabet,
+  machineLetterToDisplayedTile,
+  rackTileOf,
+} from "../constants/alphabets";
 
 let bicolorMode = localStorage.getItem("enableBicolorMode") === "true";
 
@@ -37,6 +41,22 @@ export const TileLetter = React.memo((props: TileLetterProps) => {
   return (
     <p className="rune">
       <span>{rune}</span>
+    </p>
+  );
+});
+
+// In the corner of a choice tile played (OMGNums' ± as +), the tile it is, so
+// that it isn't taken for the tile it's played as.
+const ChoiceMark = React.memo((props: TileLetterProps) => {
+  const { letter, alphabet } = props;
+  const rackTile = rackTileOf(letter, alphabet);
+  if (rackTile === letter || isDesignatedBlankMachineLetter(letter)) {
+    return null;
+  }
+  const mark = machineLetterToDisplayedTile(rackTile, alphabet);
+  return (
+    <p className="choice-mark" data-length={mark.length}>
+      {mark}
     </p>
   );
 });
@@ -118,7 +138,11 @@ export const TilePreview = React.memo((props: TilePreviewProps) => {
       top,
       left,
     };
+    // Over a flipped board, show the tile the way it will land.
+    const flipped = overBoard && !!boardElement.closest(".board-flipped");
     const computedClass = `tile preview${overBoard ? " over-board" : ""}${
+      flipped ? " flipped" : ""
+    }${
       letter && isDesignatedBlankMachineLetter(letter) ? " blank" : ""
     }${playerOfTile ? " tile-p1" : " tile-p0"}`;
     return (
@@ -142,18 +166,18 @@ type TileProps = {
   tentativeScore?: number;
   tentativeScoreIsHorizontal?: boolean | undefined;
   grabbable: boolean;
+  // a tile that is not dragged but clicked, as in the exchange modal, takes
+  // the hand cursor
+  clickable?: boolean;
   rackIndex?: number | undefined;
   selected?: boolean;
-  moveRackTile?: (
-    indexA: number | undefined,
-    indexB: number | undefined,
-  ) => void;
-  returnToRack?: (
-    rackIndex: number | undefined,
-    tileIndex: number | undefined,
-  ) => void;
+  onDragEnd?: (didDrop: boolean, dropResult: unknown) => void;
   onClick?: (evt: React.MouseEvent<HTMLElement>) => void;
   onContextMenu?: (evt: React.MouseEvent<HTMLElement>) => void;
+  onPointerDown?: (evt: React.PointerEvent<HTMLElement>) => void;
+  // the premium square under a played tile (2WS, 3LS, ...), marked while
+  // a played tile is held down
+  premium?: string;
   onMouseEnter?: (evt: React.MouseEvent<HTMLElement>) => void;
   onMouseLeave?: (evt: React.MouseEvent<HTMLElement>) => void;
   x?: number | undefined;
@@ -200,12 +224,7 @@ const Tile = React.memo((props: TileProps) => {
     canDrag: (monitor) => canDrag,
     type: TILE_TYPE,
     end: (item, monitor) => {
-      const dropResult = monitor.getDropResult();
-      if (!dropResult) {
-        // Item was dropped outside a valid target
-        // React-dnd will handle returning to source, but this fires immediately
-        // when the drag ends, which should make the tile selectable faster
-      }
+      props.onDragEnd?.(monitor.didDrop(), monitor.getDropResult());
     },
   });
 
@@ -224,12 +243,6 @@ const Tile = React.memo((props: TileProps) => {
           parseInt(item.rackIndex, 10),
           parseInt(item.tileIndex, 10),
         );
-        return;
-      }
-      if (props.moveRackTile && item.rackIndex) {
-        props.moveRackTile(props.rackIndex, parseInt(item.rackIndex, 10));
-      } else if (props.returnToRack && item.tileIndex) {
-        props.returnToRack(props.rackIndex, parseInt(item.tileIndex, 10));
       }
     },
     collect: (monitor) => ({
@@ -254,6 +267,8 @@ const Tile = React.memo((props: TileProps) => {
     }
   }, [canDrop, drop]);
 
+  // A tentative tile keeps its own look in bicolor mode too, as the second
+  // color would make player 1's tiles being placed look already played.
   const computedClassName = `tile${
     isDragging ? " dragging" : ""
   }${canDrag ? " droppable" : ""}${props.selected ? " selected" : ""}${
@@ -261,7 +276,11 @@ const Tile = React.memo((props: TileProps) => {
   }${props.lastPlayed ? " last-played" : ""}${
     isDesignatedBlankMachineLetter(props.letter) ? " blank" : ""
   }${props.playerOfTile ? " tile-p1" : " tile-p0"}${
-    (bicolorMode ? props.playerOfTile : props.lastPlayed) ? " second-color" : ""
+    props.premium ? ` on-${props.premium}` : ""
+  }${
+    (bicolorMode ? props.playerOfTile && !props.tentative : props.lastPlayed)
+      ? " second-color"
+      : ""
   }`;
   let ret = (
     <div ref={tileRef}>
@@ -271,19 +290,21 @@ const Tile = React.memo((props: TileProps) => {
         data-length={rune.length}
         data-bnjy={bnjyable ? "1" : "0"}
         style={{
-          cursor: canDrag ? "grab" : "default",
+          cursor: canDrag ? "grab" : props.clickable ? "pointer" : "default",
           ...(props.letter === EmptyRackSpaceMachineLetter
             ? { visibility: "hidden" }
             : null),
         }}
         onClick={props.onClick}
         onContextMenu={props.onContextMenu}
+        onPointerDown={props.onPointerDown}
         onMouseEnter={props.onMouseEnter}
         onMouseLeave={props.onMouseLeave}
       >
         {props.letter !== EmptyRackSpaceMachineLetter && (
           <React.Fragment>
             <TileLetter letter={props.letter} alphabet={props.alphabet} />
+            <ChoiceMark letter={props.letter} alphabet={props.alphabet} />
             <PointValue value={props.value} />
           </React.Fragment>
         )}

@@ -33,9 +33,51 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// BroadcastServiceSubmitGameProcedure is the fully-qualified name of the BroadcastService's
+	// SubmitGame RPC.
+	BroadcastServiceSubmitGameProcedure = "/broadcast_service.BroadcastService/SubmitGame"
+	// BroadcastServiceGetSubmissionOptionsProcedure is the fully-qualified name of the
+	// BroadcastService's GetSubmissionOptions RPC.
+	BroadcastServiceGetSubmissionOptionsProcedure = "/broadcast_service.BroadcastService/GetSubmissionOptions"
+	// BroadcastServiceListSubmissionsProcedure is the fully-qualified name of the BroadcastService's
+	// ListSubmissions RPC.
+	BroadcastServiceListSubmissionsProcedure = "/broadcast_service.BroadcastService/ListSubmissions"
+	// BroadcastServiceReviewSubmissionProcedure is the fully-qualified name of the BroadcastService's
+	// ReviewSubmission RPC.
+	BroadcastServiceReviewSubmissionProcedure = "/broadcast_service.BroadcastService/ReviewSubmission"
+	// BroadcastServiceWithdrawSubmissionProcedure is the fully-qualified name of the BroadcastService's
+	// WithdrawSubmission RPC.
+	BroadcastServiceWithdrawSubmissionProcedure = "/broadcast_service.BroadcastService/WithdrawSubmission"
 	// BroadcastServiceCreateBroadcastProcedure is the fully-qualified name of the BroadcastService's
 	// CreateBroadcast RPC.
 	BroadcastServiceCreateBroadcastProcedure = "/broadcast_service.BroadcastService/CreateBroadcast"
+	// BroadcastServiceDeleteBroadcastProcedure is the fully-qualified name of the BroadcastService's
+	// DeleteBroadcast RPC.
+	BroadcastServiceDeleteBroadcastProcedure = "/broadcast_service.BroadcastService/DeleteBroadcast"
+	// BroadcastServiceBroadcastTournamentProcedure is the fully-qualified name of the
+	// BroadcastService's BroadcastTournament RPC.
+	BroadcastServiceBroadcastTournamentProcedure = "/broadcast_service.BroadcastService/BroadcastTournament"
+	// BroadcastServiceGetTournamentLinksProcedure is the fully-qualified name of the BroadcastService's
+	// GetTournamentLinks RPC.
+	BroadcastServiceGetTournamentLinksProcedure = "/broadcast_service.BroadcastService/GetTournamentLinks"
+	// BroadcastServiceAddFeedProcedure is the fully-qualified name of the BroadcastService's AddFeed
+	// RPC.
+	BroadcastServiceAddFeedProcedure = "/broadcast_service.BroadcastService/AddFeed"
+	// BroadcastServiceUpdateFeedProcedure is the fully-qualified name of the BroadcastService's
+	// UpdateFeed RPC.
+	BroadcastServiceUpdateFeedProcedure = "/broadcast_service.BroadcastService/UpdateFeed"
+	// BroadcastServiceRemoveFeedProcedure is the fully-qualified name of the BroadcastService's
+	// RemoveFeed RPC.
+	BroadcastServiceRemoveFeedProcedure = "/broadcast_service.BroadcastService/RemoveFeed"
+	// BroadcastServiceGetDivisionSettingsProcedure is the fully-qualified name of the
+	// BroadcastService's GetDivisionSettings RPC.
+	BroadcastServiceGetDivisionSettingsProcedure = "/broadcast_service.BroadcastService/GetDivisionSettings"
+	// BroadcastServiceSetDivisionSettingsProcedure is the fully-qualified name of the
+	// BroadcastService's SetDivisionSettings RPC.
+	BroadcastServiceSetDivisionSettingsProcedure = "/broadcast_service.BroadcastService/SetDivisionSettings"
+	// BroadcastServiceGetTournamentGameSettingsProcedure is the fully-qualified name of the
+	// BroadcastService's GetTournamentGameSettings RPC.
+	BroadcastServiceGetTournamentGameSettingsProcedure = "/broadcast_service.BroadcastService/GetTournamentGameSettings"
 	// BroadcastServiceGetBroadcastProcedure is the fully-qualified name of the BroadcastService's
 	// GetBroadcast RPC.
 	BroadcastServiceGetBroadcastProcedure = "/broadcast_service.BroadcastService/GetBroadcast"
@@ -99,11 +141,37 @@ const (
 	// BroadcastServiceGetBroadcastAllGamesProcedure is the fully-qualified name of the
 	// BroadcastService's GetBroadcastAllGames RPC.
 	BroadcastServiceGetBroadcastAllGamesProcedure = "/broadcast_service.BroadcastService/GetBroadcastAllGames"
+	// BroadcastServiceListMyStreamSlotsProcedure is the fully-qualified name of the BroadcastService's
+	// ListMyStreamSlots RPC.
+	BroadcastServiceListMyStreamSlotsProcedure = "/broadcast_service.BroadcastService/ListMyStreamSlots"
+	// BroadcastServiceCreateStreamSlotProcedure is the fully-qualified name of the BroadcastService's
+	// CreateStreamSlot RPC.
+	BroadcastServiceCreateStreamSlotProcedure = "/broadcast_service.BroadcastService/CreateStreamSlot"
+	// BroadcastServicePointStreamSlotProcedure is the fully-qualified name of the BroadcastService's
+	// PointStreamSlot RPC.
+	BroadcastServicePointStreamSlotProcedure = "/broadcast_service.BroadcastService/PointStreamSlot"
+	// BroadcastServiceDeleteStreamSlotProcedure is the fully-qualified name of the BroadcastService's
+	// DeleteStreamSlot RPC.
+	BroadcastServiceDeleteStreamSlotProcedure = "/broadcast_service.BroadcastService/DeleteStreamSlot"
 )
 
 // BroadcastServiceClient is a client for the broadcast_service.BroadcastService service.
 type BroadcastServiceClient interface {
+	SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error)
+	GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error)
+	ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error)
+	ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error)
+	WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error)
 	CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error)
+	DeleteBroadcast(context.Context, *connect.Request[broadcast_service.DeleteBroadcastRequest]) (*connect.Response[broadcast_service.DeleteBroadcastResponse], error)
+	BroadcastTournament(context.Context, *connect.Request[broadcast_service.BroadcastTournamentRequest]) (*connect.Response[broadcast_service.BroadcastTournamentResponse], error)
+	GetTournamentLinks(context.Context, *connect.Request[broadcast_service.GetTournamentLinksRequest]) (*connect.Response[broadcast_service.GetTournamentLinksResponse], error)
+	AddFeed(context.Context, *connect.Request[broadcast_service.AddFeedRequest]) (*connect.Response[broadcast_service.AddFeedResponse], error)
+	UpdateFeed(context.Context, *connect.Request[broadcast_service.UpdateFeedRequest]) (*connect.Response[broadcast_service.UpdateFeedResponse], error)
+	RemoveFeed(context.Context, *connect.Request[broadcast_service.RemoveFeedRequest]) (*connect.Response[broadcast_service.RemoveFeedResponse], error)
+	GetDivisionSettings(context.Context, *connect.Request[broadcast_service.GetDivisionSettingsRequest]) (*connect.Response[broadcast_service.GetDivisionSettingsResponse], error)
+	SetDivisionSettings(context.Context, *connect.Request[broadcast_service.SetDivisionSettingsRequest]) (*connect.Response[broadcast_service.SetDivisionSettingsResponse], error)
+	GetTournamentGameSettings(context.Context, *connect.Request[broadcast_service.GetTournamentGameSettingsRequest]) (*connect.Response[broadcast_service.GetTournamentGameSettingsResponse], error)
 	GetBroadcast(context.Context, *connect.Request[broadcast_service.GetBroadcastRequest]) (*connect.Response[broadcast_service.GetBroadcastResponse], error)
 	GetBroadcastGames(context.Context, *connect.Request[broadcast_service.GetBroadcastGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastGamesResponse], error)
 	UpdateBroadcast(context.Context, *connect.Request[broadcast_service.UpdateBroadcastRequest]) (*connect.Response[broadcast_service.UpdateBroadcastResponse], error)
@@ -125,6 +193,10 @@ type BroadcastServiceClient interface {
 	DeleteSlot(context.Context, *connect.Request[broadcast_service.DeleteSlotRequest]) (*connect.Response[broadcast_service.DeleteSlotResponse], error)
 	GetBroadcastGameStats(context.Context, *connect.Request[broadcast_service.GetBroadcastGameStatsRequest]) (*connect.Response[broadcast_service.GetBroadcastGameStatsResponse], error)
 	GetBroadcastAllGames(context.Context, *connect.Request[broadcast_service.GetBroadcastAllGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastAllGamesResponse], error)
+	ListMyStreamSlots(context.Context, *connect.Request[broadcast_service.ListMyStreamSlotsRequest]) (*connect.Response[broadcast_service.ListMyStreamSlotsResponse], error)
+	CreateStreamSlot(context.Context, *connect.Request[broadcast_service.CreateStreamSlotRequest]) (*connect.Response[broadcast_service.CreateStreamSlotResponse], error)
+	PointStreamSlot(context.Context, *connect.Request[broadcast_service.PointStreamSlotRequest]) (*connect.Response[broadcast_service.PointStreamSlotResponse], error)
+	DeleteStreamSlot(context.Context, *connect.Request[broadcast_service.DeleteStreamSlotRequest]) (*connect.Response[broadcast_service.DeleteStreamSlotResponse], error)
 }
 
 // NewBroadcastServiceClient constructs a client for the broadcast_service.BroadcastService service.
@@ -138,10 +210,94 @@ func NewBroadcastServiceClient(httpClient connect.HTTPClient, baseURL string, op
 	baseURL = strings.TrimRight(baseURL, "/")
 	broadcastServiceMethods := broadcast_service.File_proto_broadcast_service_broadcast_service_proto.Services().ByName("BroadcastService").Methods()
 	return &broadcastServiceClient{
+		submitGame: connect.NewClient[broadcast_service.SubmitGameRequest, broadcast_service.SubmitGameResponse](
+			httpClient,
+			baseURL+BroadcastServiceSubmitGameProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("SubmitGame")),
+			connect.WithClientOptions(opts...),
+		),
+		getSubmissionOptions: connect.NewClient[broadcast_service.GetSubmissionOptionsRequest, broadcast_service.GetSubmissionOptionsResponse](
+			httpClient,
+			baseURL+BroadcastServiceGetSubmissionOptionsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("GetSubmissionOptions")),
+			connect.WithClientOptions(opts...),
+		),
+		listSubmissions: connect.NewClient[broadcast_service.ListSubmissionsRequest, broadcast_service.ListSubmissionsResponse](
+			httpClient,
+			baseURL+BroadcastServiceListSubmissionsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("ListSubmissions")),
+			connect.WithClientOptions(opts...),
+		),
+		reviewSubmission: connect.NewClient[broadcast_service.ReviewSubmissionRequest, broadcast_service.ReviewSubmissionResponse](
+			httpClient,
+			baseURL+BroadcastServiceReviewSubmissionProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("ReviewSubmission")),
+			connect.WithClientOptions(opts...),
+		),
+		withdrawSubmission: connect.NewClient[broadcast_service.WithdrawSubmissionRequest, broadcast_service.WithdrawSubmissionResponse](
+			httpClient,
+			baseURL+BroadcastServiceWithdrawSubmissionProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("WithdrawSubmission")),
+			connect.WithClientOptions(opts...),
+		),
 		createBroadcast: connect.NewClient[broadcast_service.CreateBroadcastRequest, broadcast_service.CreateBroadcastResponse](
 			httpClient,
 			baseURL+BroadcastServiceCreateBroadcastProcedure,
 			connect.WithSchema(broadcastServiceMethods.ByName("CreateBroadcast")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteBroadcast: connect.NewClient[broadcast_service.DeleteBroadcastRequest, broadcast_service.DeleteBroadcastResponse](
+			httpClient,
+			baseURL+BroadcastServiceDeleteBroadcastProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("DeleteBroadcast")),
+			connect.WithClientOptions(opts...),
+		),
+		broadcastTournament: connect.NewClient[broadcast_service.BroadcastTournamentRequest, broadcast_service.BroadcastTournamentResponse](
+			httpClient,
+			baseURL+BroadcastServiceBroadcastTournamentProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("BroadcastTournament")),
+			connect.WithClientOptions(opts...),
+		),
+		getTournamentLinks: connect.NewClient[broadcast_service.GetTournamentLinksRequest, broadcast_service.GetTournamentLinksResponse](
+			httpClient,
+			baseURL+BroadcastServiceGetTournamentLinksProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("GetTournamentLinks")),
+			connect.WithClientOptions(opts...),
+		),
+		addFeed: connect.NewClient[broadcast_service.AddFeedRequest, broadcast_service.AddFeedResponse](
+			httpClient,
+			baseURL+BroadcastServiceAddFeedProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("AddFeed")),
+			connect.WithClientOptions(opts...),
+		),
+		updateFeed: connect.NewClient[broadcast_service.UpdateFeedRequest, broadcast_service.UpdateFeedResponse](
+			httpClient,
+			baseURL+BroadcastServiceUpdateFeedProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("UpdateFeed")),
+			connect.WithClientOptions(opts...),
+		),
+		removeFeed: connect.NewClient[broadcast_service.RemoveFeedRequest, broadcast_service.RemoveFeedResponse](
+			httpClient,
+			baseURL+BroadcastServiceRemoveFeedProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("RemoveFeed")),
+			connect.WithClientOptions(opts...),
+		),
+		getDivisionSettings: connect.NewClient[broadcast_service.GetDivisionSettingsRequest, broadcast_service.GetDivisionSettingsResponse](
+			httpClient,
+			baseURL+BroadcastServiceGetDivisionSettingsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("GetDivisionSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		setDivisionSettings: connect.NewClient[broadcast_service.SetDivisionSettingsRequest, broadcast_service.SetDivisionSettingsResponse](
+			httpClient,
+			baseURL+BroadcastServiceSetDivisionSettingsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("SetDivisionSettings")),
+			connect.WithClientOptions(opts...),
+		),
+		getTournamentGameSettings: connect.NewClient[broadcast_service.GetTournamentGameSettingsRequest, broadcast_service.GetTournamentGameSettingsResponse](
+			httpClient,
+			baseURL+BroadcastServiceGetTournamentGameSettingsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("GetTournamentGameSettings")),
 			connect.WithClientOptions(opts...),
 		),
 		getBroadcast: connect.NewClient[broadcast_service.GetBroadcastRequest, broadcast_service.GetBroadcastResponse](
@@ -270,12 +426,50 @@ func NewBroadcastServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(broadcastServiceMethods.ByName("GetBroadcastAllGames")),
 			connect.WithClientOptions(opts...),
 		),
+		listMyStreamSlots: connect.NewClient[broadcast_service.ListMyStreamSlotsRequest, broadcast_service.ListMyStreamSlotsResponse](
+			httpClient,
+			baseURL+BroadcastServiceListMyStreamSlotsProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("ListMyStreamSlots")),
+			connect.WithClientOptions(opts...),
+		),
+		createStreamSlot: connect.NewClient[broadcast_service.CreateStreamSlotRequest, broadcast_service.CreateStreamSlotResponse](
+			httpClient,
+			baseURL+BroadcastServiceCreateStreamSlotProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("CreateStreamSlot")),
+			connect.WithClientOptions(opts...),
+		),
+		pointStreamSlot: connect.NewClient[broadcast_service.PointStreamSlotRequest, broadcast_service.PointStreamSlotResponse](
+			httpClient,
+			baseURL+BroadcastServicePointStreamSlotProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("PointStreamSlot")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteStreamSlot: connect.NewClient[broadcast_service.DeleteStreamSlotRequest, broadcast_service.DeleteStreamSlotResponse](
+			httpClient,
+			baseURL+BroadcastServiceDeleteStreamSlotProcedure,
+			connect.WithSchema(broadcastServiceMethods.ByName("DeleteStreamSlot")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // broadcastServiceClient implements BroadcastServiceClient.
 type broadcastServiceClient struct {
+	submitGame                *connect.Client[broadcast_service.SubmitGameRequest, broadcast_service.SubmitGameResponse]
+	getSubmissionOptions      *connect.Client[broadcast_service.GetSubmissionOptionsRequest, broadcast_service.GetSubmissionOptionsResponse]
+	listSubmissions           *connect.Client[broadcast_service.ListSubmissionsRequest, broadcast_service.ListSubmissionsResponse]
+	reviewSubmission          *connect.Client[broadcast_service.ReviewSubmissionRequest, broadcast_service.ReviewSubmissionResponse]
+	withdrawSubmission        *connect.Client[broadcast_service.WithdrawSubmissionRequest, broadcast_service.WithdrawSubmissionResponse]
 	createBroadcast           *connect.Client[broadcast_service.CreateBroadcastRequest, broadcast_service.CreateBroadcastResponse]
+	deleteBroadcast           *connect.Client[broadcast_service.DeleteBroadcastRequest, broadcast_service.DeleteBroadcastResponse]
+	broadcastTournament       *connect.Client[broadcast_service.BroadcastTournamentRequest, broadcast_service.BroadcastTournamentResponse]
+	getTournamentLinks        *connect.Client[broadcast_service.GetTournamentLinksRequest, broadcast_service.GetTournamentLinksResponse]
+	addFeed                   *connect.Client[broadcast_service.AddFeedRequest, broadcast_service.AddFeedResponse]
+	updateFeed                *connect.Client[broadcast_service.UpdateFeedRequest, broadcast_service.UpdateFeedResponse]
+	removeFeed                *connect.Client[broadcast_service.RemoveFeedRequest, broadcast_service.RemoveFeedResponse]
+	getDivisionSettings       *connect.Client[broadcast_service.GetDivisionSettingsRequest, broadcast_service.GetDivisionSettingsResponse]
+	setDivisionSettings       *connect.Client[broadcast_service.SetDivisionSettingsRequest, broadcast_service.SetDivisionSettingsResponse]
+	getTournamentGameSettings *connect.Client[broadcast_service.GetTournamentGameSettingsRequest, broadcast_service.GetTournamentGameSettingsResponse]
 	getBroadcast              *connect.Client[broadcast_service.GetBroadcastRequest, broadcast_service.GetBroadcastResponse]
 	getBroadcastGames         *connect.Client[broadcast_service.GetBroadcastGamesRequest, broadcast_service.GetBroadcastGamesResponse]
 	updateBroadcast           *connect.Client[broadcast_service.UpdateBroadcastRequest, broadcast_service.UpdateBroadcastResponse]
@@ -297,11 +491,85 @@ type broadcastServiceClient struct {
 	deleteSlot                *connect.Client[broadcast_service.DeleteSlotRequest, broadcast_service.DeleteSlotResponse]
 	getBroadcastGameStats     *connect.Client[broadcast_service.GetBroadcastGameStatsRequest, broadcast_service.GetBroadcastGameStatsResponse]
 	getBroadcastAllGames      *connect.Client[broadcast_service.GetBroadcastAllGamesRequest, broadcast_service.GetBroadcastAllGamesResponse]
+	listMyStreamSlots         *connect.Client[broadcast_service.ListMyStreamSlotsRequest, broadcast_service.ListMyStreamSlotsResponse]
+	createStreamSlot          *connect.Client[broadcast_service.CreateStreamSlotRequest, broadcast_service.CreateStreamSlotResponse]
+	pointStreamSlot           *connect.Client[broadcast_service.PointStreamSlotRequest, broadcast_service.PointStreamSlotResponse]
+	deleteStreamSlot          *connect.Client[broadcast_service.DeleteStreamSlotRequest, broadcast_service.DeleteStreamSlotResponse]
+}
+
+// SubmitGame calls broadcast_service.BroadcastService.SubmitGame.
+func (c *broadcastServiceClient) SubmitGame(ctx context.Context, req *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error) {
+	return c.submitGame.CallUnary(ctx, req)
+}
+
+// GetSubmissionOptions calls broadcast_service.BroadcastService.GetSubmissionOptions.
+func (c *broadcastServiceClient) GetSubmissionOptions(ctx context.Context, req *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error) {
+	return c.getSubmissionOptions.CallUnary(ctx, req)
+}
+
+// ListSubmissions calls broadcast_service.BroadcastService.ListSubmissions.
+func (c *broadcastServiceClient) ListSubmissions(ctx context.Context, req *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error) {
+	return c.listSubmissions.CallUnary(ctx, req)
+}
+
+// ReviewSubmission calls broadcast_service.BroadcastService.ReviewSubmission.
+func (c *broadcastServiceClient) ReviewSubmission(ctx context.Context, req *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error) {
+	return c.reviewSubmission.CallUnary(ctx, req)
+}
+
+// WithdrawSubmission calls broadcast_service.BroadcastService.WithdrawSubmission.
+func (c *broadcastServiceClient) WithdrawSubmission(ctx context.Context, req *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error) {
+	return c.withdrawSubmission.CallUnary(ctx, req)
 }
 
 // CreateBroadcast calls broadcast_service.BroadcastService.CreateBroadcast.
 func (c *broadcastServiceClient) CreateBroadcast(ctx context.Context, req *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error) {
 	return c.createBroadcast.CallUnary(ctx, req)
+}
+
+// DeleteBroadcast calls broadcast_service.BroadcastService.DeleteBroadcast.
+func (c *broadcastServiceClient) DeleteBroadcast(ctx context.Context, req *connect.Request[broadcast_service.DeleteBroadcastRequest]) (*connect.Response[broadcast_service.DeleteBroadcastResponse], error) {
+	return c.deleteBroadcast.CallUnary(ctx, req)
+}
+
+// BroadcastTournament calls broadcast_service.BroadcastService.BroadcastTournament.
+func (c *broadcastServiceClient) BroadcastTournament(ctx context.Context, req *connect.Request[broadcast_service.BroadcastTournamentRequest]) (*connect.Response[broadcast_service.BroadcastTournamentResponse], error) {
+	return c.broadcastTournament.CallUnary(ctx, req)
+}
+
+// GetTournamentLinks calls broadcast_service.BroadcastService.GetTournamentLinks.
+func (c *broadcastServiceClient) GetTournamentLinks(ctx context.Context, req *connect.Request[broadcast_service.GetTournamentLinksRequest]) (*connect.Response[broadcast_service.GetTournamentLinksResponse], error) {
+	return c.getTournamentLinks.CallUnary(ctx, req)
+}
+
+// AddFeed calls broadcast_service.BroadcastService.AddFeed.
+func (c *broadcastServiceClient) AddFeed(ctx context.Context, req *connect.Request[broadcast_service.AddFeedRequest]) (*connect.Response[broadcast_service.AddFeedResponse], error) {
+	return c.addFeed.CallUnary(ctx, req)
+}
+
+// UpdateFeed calls broadcast_service.BroadcastService.UpdateFeed.
+func (c *broadcastServiceClient) UpdateFeed(ctx context.Context, req *connect.Request[broadcast_service.UpdateFeedRequest]) (*connect.Response[broadcast_service.UpdateFeedResponse], error) {
+	return c.updateFeed.CallUnary(ctx, req)
+}
+
+// RemoveFeed calls broadcast_service.BroadcastService.RemoveFeed.
+func (c *broadcastServiceClient) RemoveFeed(ctx context.Context, req *connect.Request[broadcast_service.RemoveFeedRequest]) (*connect.Response[broadcast_service.RemoveFeedResponse], error) {
+	return c.removeFeed.CallUnary(ctx, req)
+}
+
+// GetDivisionSettings calls broadcast_service.BroadcastService.GetDivisionSettings.
+func (c *broadcastServiceClient) GetDivisionSettings(ctx context.Context, req *connect.Request[broadcast_service.GetDivisionSettingsRequest]) (*connect.Response[broadcast_service.GetDivisionSettingsResponse], error) {
+	return c.getDivisionSettings.CallUnary(ctx, req)
+}
+
+// SetDivisionSettings calls broadcast_service.BroadcastService.SetDivisionSettings.
+func (c *broadcastServiceClient) SetDivisionSettings(ctx context.Context, req *connect.Request[broadcast_service.SetDivisionSettingsRequest]) (*connect.Response[broadcast_service.SetDivisionSettingsResponse], error) {
+	return c.setDivisionSettings.CallUnary(ctx, req)
+}
+
+// GetTournamentGameSettings calls broadcast_service.BroadcastService.GetTournamentGameSettings.
+func (c *broadcastServiceClient) GetTournamentGameSettings(ctx context.Context, req *connect.Request[broadcast_service.GetTournamentGameSettingsRequest]) (*connect.Response[broadcast_service.GetTournamentGameSettingsResponse], error) {
+	return c.getTournamentGameSettings.CallUnary(ctx, req)
 }
 
 // GetBroadcast calls broadcast_service.BroadcastService.GetBroadcast.
@@ -409,9 +677,43 @@ func (c *broadcastServiceClient) GetBroadcastAllGames(ctx context.Context, req *
 	return c.getBroadcastAllGames.CallUnary(ctx, req)
 }
 
+// ListMyStreamSlots calls broadcast_service.BroadcastService.ListMyStreamSlots.
+func (c *broadcastServiceClient) ListMyStreamSlots(ctx context.Context, req *connect.Request[broadcast_service.ListMyStreamSlotsRequest]) (*connect.Response[broadcast_service.ListMyStreamSlotsResponse], error) {
+	return c.listMyStreamSlots.CallUnary(ctx, req)
+}
+
+// CreateStreamSlot calls broadcast_service.BroadcastService.CreateStreamSlot.
+func (c *broadcastServiceClient) CreateStreamSlot(ctx context.Context, req *connect.Request[broadcast_service.CreateStreamSlotRequest]) (*connect.Response[broadcast_service.CreateStreamSlotResponse], error) {
+	return c.createStreamSlot.CallUnary(ctx, req)
+}
+
+// PointStreamSlot calls broadcast_service.BroadcastService.PointStreamSlot.
+func (c *broadcastServiceClient) PointStreamSlot(ctx context.Context, req *connect.Request[broadcast_service.PointStreamSlotRequest]) (*connect.Response[broadcast_service.PointStreamSlotResponse], error) {
+	return c.pointStreamSlot.CallUnary(ctx, req)
+}
+
+// DeleteStreamSlot calls broadcast_service.BroadcastService.DeleteStreamSlot.
+func (c *broadcastServiceClient) DeleteStreamSlot(ctx context.Context, req *connect.Request[broadcast_service.DeleteStreamSlotRequest]) (*connect.Response[broadcast_service.DeleteStreamSlotResponse], error) {
+	return c.deleteStreamSlot.CallUnary(ctx, req)
+}
+
 // BroadcastServiceHandler is an implementation of the broadcast_service.BroadcastService service.
 type BroadcastServiceHandler interface {
+	SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error)
+	GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error)
+	ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error)
+	ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error)
+	WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error)
 	CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error)
+	DeleteBroadcast(context.Context, *connect.Request[broadcast_service.DeleteBroadcastRequest]) (*connect.Response[broadcast_service.DeleteBroadcastResponse], error)
+	BroadcastTournament(context.Context, *connect.Request[broadcast_service.BroadcastTournamentRequest]) (*connect.Response[broadcast_service.BroadcastTournamentResponse], error)
+	GetTournamentLinks(context.Context, *connect.Request[broadcast_service.GetTournamentLinksRequest]) (*connect.Response[broadcast_service.GetTournamentLinksResponse], error)
+	AddFeed(context.Context, *connect.Request[broadcast_service.AddFeedRequest]) (*connect.Response[broadcast_service.AddFeedResponse], error)
+	UpdateFeed(context.Context, *connect.Request[broadcast_service.UpdateFeedRequest]) (*connect.Response[broadcast_service.UpdateFeedResponse], error)
+	RemoveFeed(context.Context, *connect.Request[broadcast_service.RemoveFeedRequest]) (*connect.Response[broadcast_service.RemoveFeedResponse], error)
+	GetDivisionSettings(context.Context, *connect.Request[broadcast_service.GetDivisionSettingsRequest]) (*connect.Response[broadcast_service.GetDivisionSettingsResponse], error)
+	SetDivisionSettings(context.Context, *connect.Request[broadcast_service.SetDivisionSettingsRequest]) (*connect.Response[broadcast_service.SetDivisionSettingsResponse], error)
+	GetTournamentGameSettings(context.Context, *connect.Request[broadcast_service.GetTournamentGameSettingsRequest]) (*connect.Response[broadcast_service.GetTournamentGameSettingsResponse], error)
 	GetBroadcast(context.Context, *connect.Request[broadcast_service.GetBroadcastRequest]) (*connect.Response[broadcast_service.GetBroadcastResponse], error)
 	GetBroadcastGames(context.Context, *connect.Request[broadcast_service.GetBroadcastGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastGamesResponse], error)
 	UpdateBroadcast(context.Context, *connect.Request[broadcast_service.UpdateBroadcastRequest]) (*connect.Response[broadcast_service.UpdateBroadcastResponse], error)
@@ -433,6 +735,10 @@ type BroadcastServiceHandler interface {
 	DeleteSlot(context.Context, *connect.Request[broadcast_service.DeleteSlotRequest]) (*connect.Response[broadcast_service.DeleteSlotResponse], error)
 	GetBroadcastGameStats(context.Context, *connect.Request[broadcast_service.GetBroadcastGameStatsRequest]) (*connect.Response[broadcast_service.GetBroadcastGameStatsResponse], error)
 	GetBroadcastAllGames(context.Context, *connect.Request[broadcast_service.GetBroadcastAllGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastAllGamesResponse], error)
+	ListMyStreamSlots(context.Context, *connect.Request[broadcast_service.ListMyStreamSlotsRequest]) (*connect.Response[broadcast_service.ListMyStreamSlotsResponse], error)
+	CreateStreamSlot(context.Context, *connect.Request[broadcast_service.CreateStreamSlotRequest]) (*connect.Response[broadcast_service.CreateStreamSlotResponse], error)
+	PointStreamSlot(context.Context, *connect.Request[broadcast_service.PointStreamSlotRequest]) (*connect.Response[broadcast_service.PointStreamSlotResponse], error)
+	DeleteStreamSlot(context.Context, *connect.Request[broadcast_service.DeleteStreamSlotRequest]) (*connect.Response[broadcast_service.DeleteStreamSlotResponse], error)
 }
 
 // NewBroadcastServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -442,10 +748,94 @@ type BroadcastServiceHandler interface {
 // and JSON codecs. They also support gzip compression.
 func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	broadcastServiceMethods := broadcast_service.File_proto_broadcast_service_broadcast_service_proto.Services().ByName("BroadcastService").Methods()
+	broadcastServiceSubmitGameHandler := connect.NewUnaryHandler(
+		BroadcastServiceSubmitGameProcedure,
+		svc.SubmitGame,
+		connect.WithSchema(broadcastServiceMethods.ByName("SubmitGame")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceGetSubmissionOptionsHandler := connect.NewUnaryHandler(
+		BroadcastServiceGetSubmissionOptionsProcedure,
+		svc.GetSubmissionOptions,
+		connect.WithSchema(broadcastServiceMethods.ByName("GetSubmissionOptions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceListSubmissionsHandler := connect.NewUnaryHandler(
+		BroadcastServiceListSubmissionsProcedure,
+		svc.ListSubmissions,
+		connect.WithSchema(broadcastServiceMethods.ByName("ListSubmissions")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceReviewSubmissionHandler := connect.NewUnaryHandler(
+		BroadcastServiceReviewSubmissionProcedure,
+		svc.ReviewSubmission,
+		connect.WithSchema(broadcastServiceMethods.ByName("ReviewSubmission")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceWithdrawSubmissionHandler := connect.NewUnaryHandler(
+		BroadcastServiceWithdrawSubmissionProcedure,
+		svc.WithdrawSubmission,
+		connect.WithSchema(broadcastServiceMethods.ByName("WithdrawSubmission")),
+		connect.WithHandlerOptions(opts...),
+	)
 	broadcastServiceCreateBroadcastHandler := connect.NewUnaryHandler(
 		BroadcastServiceCreateBroadcastProcedure,
 		svc.CreateBroadcast,
 		connect.WithSchema(broadcastServiceMethods.ByName("CreateBroadcast")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceDeleteBroadcastHandler := connect.NewUnaryHandler(
+		BroadcastServiceDeleteBroadcastProcedure,
+		svc.DeleteBroadcast,
+		connect.WithSchema(broadcastServiceMethods.ByName("DeleteBroadcast")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceBroadcastTournamentHandler := connect.NewUnaryHandler(
+		BroadcastServiceBroadcastTournamentProcedure,
+		svc.BroadcastTournament,
+		connect.WithSchema(broadcastServiceMethods.ByName("BroadcastTournament")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceGetTournamentLinksHandler := connect.NewUnaryHandler(
+		BroadcastServiceGetTournamentLinksProcedure,
+		svc.GetTournamentLinks,
+		connect.WithSchema(broadcastServiceMethods.ByName("GetTournamentLinks")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceAddFeedHandler := connect.NewUnaryHandler(
+		BroadcastServiceAddFeedProcedure,
+		svc.AddFeed,
+		connect.WithSchema(broadcastServiceMethods.ByName("AddFeed")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceUpdateFeedHandler := connect.NewUnaryHandler(
+		BroadcastServiceUpdateFeedProcedure,
+		svc.UpdateFeed,
+		connect.WithSchema(broadcastServiceMethods.ByName("UpdateFeed")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceRemoveFeedHandler := connect.NewUnaryHandler(
+		BroadcastServiceRemoveFeedProcedure,
+		svc.RemoveFeed,
+		connect.WithSchema(broadcastServiceMethods.ByName("RemoveFeed")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceGetDivisionSettingsHandler := connect.NewUnaryHandler(
+		BroadcastServiceGetDivisionSettingsProcedure,
+		svc.GetDivisionSettings,
+		connect.WithSchema(broadcastServiceMethods.ByName("GetDivisionSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceSetDivisionSettingsHandler := connect.NewUnaryHandler(
+		BroadcastServiceSetDivisionSettingsProcedure,
+		svc.SetDivisionSettings,
+		connect.WithSchema(broadcastServiceMethods.ByName("SetDivisionSettings")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceGetTournamentGameSettingsHandler := connect.NewUnaryHandler(
+		BroadcastServiceGetTournamentGameSettingsProcedure,
+		svc.GetTournamentGameSettings,
+		connect.WithSchema(broadcastServiceMethods.ByName("GetTournamentGameSettings")),
 		connect.WithHandlerOptions(opts...),
 	)
 	broadcastServiceGetBroadcastHandler := connect.NewUnaryHandler(
@@ -574,10 +964,62 @@ func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.Han
 		connect.WithSchema(broadcastServiceMethods.ByName("GetBroadcastAllGames")),
 		connect.WithHandlerOptions(opts...),
 	)
+	broadcastServiceListMyStreamSlotsHandler := connect.NewUnaryHandler(
+		BroadcastServiceListMyStreamSlotsProcedure,
+		svc.ListMyStreamSlots,
+		connect.WithSchema(broadcastServiceMethods.ByName("ListMyStreamSlots")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceCreateStreamSlotHandler := connect.NewUnaryHandler(
+		BroadcastServiceCreateStreamSlotProcedure,
+		svc.CreateStreamSlot,
+		connect.WithSchema(broadcastServiceMethods.ByName("CreateStreamSlot")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServicePointStreamSlotHandler := connect.NewUnaryHandler(
+		BroadcastServicePointStreamSlotProcedure,
+		svc.PointStreamSlot,
+		connect.WithSchema(broadcastServiceMethods.ByName("PointStreamSlot")),
+		connect.WithHandlerOptions(opts...),
+	)
+	broadcastServiceDeleteStreamSlotHandler := connect.NewUnaryHandler(
+		BroadcastServiceDeleteStreamSlotProcedure,
+		svc.DeleteStreamSlot,
+		connect.WithSchema(broadcastServiceMethods.ByName("DeleteStreamSlot")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/broadcast_service.BroadcastService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case BroadcastServiceSubmitGameProcedure:
+			broadcastServiceSubmitGameHandler.ServeHTTP(w, r)
+		case BroadcastServiceGetSubmissionOptionsProcedure:
+			broadcastServiceGetSubmissionOptionsHandler.ServeHTTP(w, r)
+		case BroadcastServiceListSubmissionsProcedure:
+			broadcastServiceListSubmissionsHandler.ServeHTTP(w, r)
+		case BroadcastServiceReviewSubmissionProcedure:
+			broadcastServiceReviewSubmissionHandler.ServeHTTP(w, r)
+		case BroadcastServiceWithdrawSubmissionProcedure:
+			broadcastServiceWithdrawSubmissionHandler.ServeHTTP(w, r)
 		case BroadcastServiceCreateBroadcastProcedure:
 			broadcastServiceCreateBroadcastHandler.ServeHTTP(w, r)
+		case BroadcastServiceDeleteBroadcastProcedure:
+			broadcastServiceDeleteBroadcastHandler.ServeHTTP(w, r)
+		case BroadcastServiceBroadcastTournamentProcedure:
+			broadcastServiceBroadcastTournamentHandler.ServeHTTP(w, r)
+		case BroadcastServiceGetTournamentLinksProcedure:
+			broadcastServiceGetTournamentLinksHandler.ServeHTTP(w, r)
+		case BroadcastServiceAddFeedProcedure:
+			broadcastServiceAddFeedHandler.ServeHTTP(w, r)
+		case BroadcastServiceUpdateFeedProcedure:
+			broadcastServiceUpdateFeedHandler.ServeHTTP(w, r)
+		case BroadcastServiceRemoveFeedProcedure:
+			broadcastServiceRemoveFeedHandler.ServeHTTP(w, r)
+		case BroadcastServiceGetDivisionSettingsProcedure:
+			broadcastServiceGetDivisionSettingsHandler.ServeHTTP(w, r)
+		case BroadcastServiceSetDivisionSettingsProcedure:
+			broadcastServiceSetDivisionSettingsHandler.ServeHTTP(w, r)
+		case BroadcastServiceGetTournamentGameSettingsProcedure:
+			broadcastServiceGetTournamentGameSettingsHandler.ServeHTTP(w, r)
 		case BroadcastServiceGetBroadcastProcedure:
 			broadcastServiceGetBroadcastHandler.ServeHTTP(w, r)
 		case BroadcastServiceGetBroadcastGamesProcedure:
@@ -620,6 +1062,14 @@ func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.Han
 			broadcastServiceGetBroadcastGameStatsHandler.ServeHTTP(w, r)
 		case BroadcastServiceGetBroadcastAllGamesProcedure:
 			broadcastServiceGetBroadcastAllGamesHandler.ServeHTTP(w, r)
+		case BroadcastServiceListMyStreamSlotsProcedure:
+			broadcastServiceListMyStreamSlotsHandler.ServeHTTP(w, r)
+		case BroadcastServiceCreateStreamSlotProcedure:
+			broadcastServiceCreateStreamSlotHandler.ServeHTTP(w, r)
+		case BroadcastServicePointStreamSlotProcedure:
+			broadcastServicePointStreamSlotHandler.ServeHTTP(w, r)
+		case BroadcastServiceDeleteStreamSlotProcedure:
+			broadcastServiceDeleteStreamSlotHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -629,8 +1079,64 @@ func NewBroadcastServiceHandler(svc BroadcastServiceHandler, opts ...connect.Han
 // UnimplementedBroadcastServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedBroadcastServiceHandler struct{}
 
+func (UnimplementedBroadcastServiceHandler) SubmitGame(context.Context, *connect.Request[broadcast_service.SubmitGameRequest]) (*connect.Response[broadcast_service.SubmitGameResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.SubmitGame is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) GetSubmissionOptions(context.Context, *connect.Request[broadcast_service.GetSubmissionOptionsRequest]) (*connect.Response[broadcast_service.GetSubmissionOptionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetSubmissionOptions is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) ListSubmissions(context.Context, *connect.Request[broadcast_service.ListSubmissionsRequest]) (*connect.Response[broadcast_service.ListSubmissionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.ListSubmissions is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) ReviewSubmission(context.Context, *connect.Request[broadcast_service.ReviewSubmissionRequest]) (*connect.Response[broadcast_service.ReviewSubmissionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.ReviewSubmission is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) WithdrawSubmission(context.Context, *connect.Request[broadcast_service.WithdrawSubmissionRequest]) (*connect.Response[broadcast_service.WithdrawSubmissionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.WithdrawSubmission is not implemented"))
+}
+
 func (UnimplementedBroadcastServiceHandler) CreateBroadcast(context.Context, *connect.Request[broadcast_service.CreateBroadcastRequest]) (*connect.Response[broadcast_service.CreateBroadcastResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.CreateBroadcast is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) DeleteBroadcast(context.Context, *connect.Request[broadcast_service.DeleteBroadcastRequest]) (*connect.Response[broadcast_service.DeleteBroadcastResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.DeleteBroadcast is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) BroadcastTournament(context.Context, *connect.Request[broadcast_service.BroadcastTournamentRequest]) (*connect.Response[broadcast_service.BroadcastTournamentResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.BroadcastTournament is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) GetTournamentLinks(context.Context, *connect.Request[broadcast_service.GetTournamentLinksRequest]) (*connect.Response[broadcast_service.GetTournamentLinksResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetTournamentLinks is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) AddFeed(context.Context, *connect.Request[broadcast_service.AddFeedRequest]) (*connect.Response[broadcast_service.AddFeedResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.AddFeed is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) UpdateFeed(context.Context, *connect.Request[broadcast_service.UpdateFeedRequest]) (*connect.Response[broadcast_service.UpdateFeedResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.UpdateFeed is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) RemoveFeed(context.Context, *connect.Request[broadcast_service.RemoveFeedRequest]) (*connect.Response[broadcast_service.RemoveFeedResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.RemoveFeed is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) GetDivisionSettings(context.Context, *connect.Request[broadcast_service.GetDivisionSettingsRequest]) (*connect.Response[broadcast_service.GetDivisionSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetDivisionSettings is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) SetDivisionSettings(context.Context, *connect.Request[broadcast_service.SetDivisionSettingsRequest]) (*connect.Response[broadcast_service.SetDivisionSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.SetDivisionSettings is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) GetTournamentGameSettings(context.Context, *connect.Request[broadcast_service.GetTournamentGameSettingsRequest]) (*connect.Response[broadcast_service.GetTournamentGameSettingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetTournamentGameSettings is not implemented"))
 }
 
 func (UnimplementedBroadcastServiceHandler) GetBroadcast(context.Context, *connect.Request[broadcast_service.GetBroadcastRequest]) (*connect.Response[broadcast_service.GetBroadcastResponse], error) {
@@ -715,4 +1221,20 @@ func (UnimplementedBroadcastServiceHandler) GetBroadcastGameStats(context.Contex
 
 func (UnimplementedBroadcastServiceHandler) GetBroadcastAllGames(context.Context, *connect.Request[broadcast_service.GetBroadcastAllGamesRequest]) (*connect.Response[broadcast_service.GetBroadcastAllGamesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.GetBroadcastAllGames is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) ListMyStreamSlots(context.Context, *connect.Request[broadcast_service.ListMyStreamSlotsRequest]) (*connect.Response[broadcast_service.ListMyStreamSlotsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.ListMyStreamSlots is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) CreateStreamSlot(context.Context, *connect.Request[broadcast_service.CreateStreamSlotRequest]) (*connect.Response[broadcast_service.CreateStreamSlotResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.CreateStreamSlot is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) PointStreamSlot(context.Context, *connect.Request[broadcast_service.PointStreamSlotRequest]) (*connect.Response[broadcast_service.PointStreamSlotResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.PointStreamSlot is not implemented"))
+}
+
+func (UnimplementedBroadcastServiceHandler) DeleteStreamSlot(context.Context, *connect.Request[broadcast_service.DeleteStreamSlotRequest]) (*connect.Response[broadcast_service.DeleteStreamSlotResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("broadcast_service.BroadcastService.DeleteStreamSlot is not implemented"))
 }

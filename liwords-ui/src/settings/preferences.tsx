@@ -1,6 +1,21 @@
 import React, { useCallback, useState } from "react";
 import { Col, Row, Select, Switch } from "antd";
 import {
+  useLocalStorage,
+  useLocalStorageBool,
+} from "../utils/use_local_storage";
+import {
+  CHAT_ALWAYS_TIMESTAMPS_KEY,
+  CHAT_FONT_SCALE_KEY,
+  CHAT_FONT_SCALE_OPTIONS,
+} from "../chat/chat_prefs";
+import { ABSOLUTE_TIMES_KEY } from "../profile/history_prefs";
+import {
+  BLANK_LETTERS_KEY,
+  CONFIRM_PLAY_KEY,
+  DRAWN_APART_KEY,
+} from "../gameroom/play_prefs";
+import {
   preferredSortOrder,
   setPreferredSortOrder,
   setSharedEnableAutoShuffle,
@@ -8,6 +23,9 @@ import {
 } from "../store/constants";
 import "../gameroom/scss/gameroom.scss";
 import { BoardPreview } from "./board_preview";
+import { syncWebPush } from "./web_push_setting";
+import { PushService } from "../gen/api/proto/push_service/push_service_pb";
+import { useClient } from "../utils/hooks/connect";
 import { MatchLexiconDisplay, puzzleLexica } from "../shared/lexicon_display";
 import { TouchBackend } from "react-dnd-touch-backend";
 import { DndProvider } from "react-dnd";
@@ -179,6 +197,19 @@ export const Preferences = React.memo(() => {
   const tileMode = useUIStore(selectTileMode);
   const setTileMode = useUIStore((state) => state.setTileMode);
 
+  const [chatFontScale, setChatFontScale] = useLocalStorage(
+    CHAT_FONT_SCALE_KEY,
+    "1",
+  );
+  const [alwaysShowChatTimestamps, setAlwaysShowChatTimestamps] =
+    useLocalStorageBool(CHAT_ALWAYS_TIMESTAMPS_KEY);
+  const [gameHistoryDates, setGameHistoryDates] =
+    useLocalStorageBool(ABSOLUTE_TIMES_KEY);
+  const [confirmPlay, setConfirmPlay] = useLocalStorageBool(CONFIRM_PLAY_KEY);
+  const [blankLetters, setBlankLetters] =
+    useLocalStorageBool(BLANK_LETTERS_KEY);
+  const [drawnApart, setDrawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
+
   const initialPuzzleLexicon =
     localStorage?.getItem("puzzleLexicon") || undefined;
   const [puzzleLexicon, setPuzzleLexicon] = useState<string | undefined>(
@@ -205,35 +236,22 @@ export const Preferences = React.memo(() => {
     setPuzzleLexicon(lexicon);
   }, []);
 
-  // Auto-request permission on mount if not already decided
-  React.useEffect(() => {
-    const currentPermission = getNotificationPermissionState();
+  // The switch also subscribes this device to web push, or unsubscribes it.
+  // A failure there is only logged: the switch still works for notifications
+  // in an open tab, and a server without web push is not an error.
+  const pushClient = useClient(PushService);
+  const syncPush = useCallback(
+    (on: boolean) => {
+      syncWebPush(pushClient, on).catch((e) =>
+        console.log("Updating this device's web push failed:", e),
+      );
+    },
+    [pushClient],
+  );
 
-    // If permission is default (not yet decided), auto-request
-    if (currentPermission === "default") {
-      requestNotificationPermission().then((granted) => {
-        if (granted) {
-          setTurnNotificationPreference(true);
-          setTurnNotifications(true);
-          setPermissionState("granted");
-        } else {
-          setPermissionState("denied");
-        }
-      });
-    } else if (currentPermission === "granted") {
-      // Check if user previously denied but then re-enabled in browser settings
-      // If so, and we don't have the preference set, auto-enable
-      const currentPref = getTurnNotificationPreference();
-      if (!currentPref) {
-        // Permission is granted but preference is off - could be newly granted
-        // Don't auto-enable in this case, let user control it
-      }
-      setPermissionState("granted");
-    } else {
-      setPermissionState(currentPermission);
-    }
-  }, []);
-
+  // Permission is asked for only when the switch is turned on: browsers expect
+  // a click behind the prompt (Firefox refuses one without), and a prompt on
+  // opening the page was easy to miss or dismiss.
   const handleTurnNotificationsChange = useCallback(
     async (checked: boolean) => {
       if (checked) {
@@ -250,26 +268,26 @@ export const Preferences = React.memo(() => {
         if (currentPermission === "default") {
           // Request permission first
           const granted = await requestNotificationPermission();
-          if (granted) {
-            setTurnNotificationPreference(true);
-            setTurnNotifications(true);
-            setPermissionState("granted");
-          } else {
-            setTurnNotificationPreference(false);
-            setTurnNotifications(false);
-            setPermissionState("denied");
-          }
+          setTurnNotificationPreference(granted);
+          setTurnNotifications(granted);
+          syncPush(granted);
+          // Whatever the browser now says: a dismissed prompt leaves it
+          // undecided, so the switch can be tried again rather than show as
+          // blocked.
+          setPermissionState(getNotificationPermissionState());
         } else if (currentPermission === "granted") {
           // Permission already granted, just update preference
           setTurnNotificationPreference(true);
           setTurnNotifications(true);
+          syncPush(true);
         }
       } else {
         setTurnNotificationPreference(false);
         setTurnNotifications(false);
+        syncPush(false);
       }
     },
-    [],
+    [syncPush],
   );
 
   const handleUserBoardChange = useCallback(
@@ -367,7 +385,7 @@ export const Preferences = React.memo(() => {
       <h3>Preferences</h3>
       <div className="section-header">Display</div>
       <div className="toggles-section">
-        <div>
+        <div className="toggle-fill">
           <div className="toggle-section">
             <div className="title">Dark mode</div>
             <div>
@@ -382,11 +400,35 @@ export const Preferences = React.memo(() => {
             </div>
           </div>
           <div className="toggle-section">
-            <div className="title">Turn notifications</div>
+            <div className="title">Notifications</div>
             <div>
               <div>
-                Get a notification when it's your turn (works when tab is
-                unfocused)
+                Let Woogles notify you on this device, such as when it's your
+                turn
+                {permissionState === "denied" && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#ff4d4f" }}>
+                    Permission blocked.{" "}
+                    <a
+                      href="#"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        alert(
+                          "To enable notifications:\n\n" +
+                            "Chrome/Edge: Click the icon at the left of the address bar > Site settings > Notifications > Allow. (Chrome always blocks them in incognito windows.)\n\n" +
+                            "Firefox: Click the lock icon > Clear permissions > Refresh page\n\n" +
+                            "Safari: Safari menu > Settings > Websites > Notifications > woogles.io > Allow",
+                        );
+                      }}
+                    >
+                      How to enable in browser settings
+                    </a>
+                  </div>
+                )}
+                {permissionState === "unsupported" && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#8c8c8c" }}>
+                    Your browser doesn't support notifications
+                  </div>
+                )}
               </div>
               <Switch
                 checked={turnNotifications}
@@ -397,30 +439,20 @@ export const Preferences = React.memo(() => {
                 }
                 className="notification-toggle"
               />
-              {permissionState === "denied" && (
-                <div style={{ marginTop: 8, fontSize: 12, color: "#ff4d4f" }}>
-                  Permission blocked.{" "}
-                  <a
-                    href="#"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      alert(
-                        "To enable notifications:\n\n" +
-                          "Chrome/Edge: Click the lock icon in the address bar → Site settings → Notifications → Allow\n\n" +
-                          "Firefox: Click the lock icon → Clear permissions → Refresh page\n\n" +
-                          "Safari: Safari menu → Settings → Websites → Notifications → woogles.io → Allow",
-                      );
-                    }}
-                  >
-                    How to enable in browser settings
-                  </a>
-                </div>
-              )}
-              {permissionState === "unsupported" && (
-                <div style={{ marginTop: 8, fontSize: 12, color: "#8c8c8c" }}>
-                  Your browser doesn't support notifications
-                </div>
-              )}
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">Dates in game history</div>
+            <div>
+              <div>
+                Show when profile games were played as dates instead of &quot;13
+                days ago&quot;
+              </div>
+              <Switch
+                checked={gameHistoryDates}
+                onChange={setGameHistoryDates}
+                className="game-history-dates-toggle"
+              />
             </div>
           </div>
         </div>
@@ -485,6 +517,49 @@ export const Preferences = React.memo(() => {
           </div>
         </Col>
       </Row>
+      <div className="toggles-section">
+        <div className="toggle-fill">
+          <div className="toggle-section">
+            <div className="title">Confirm plays</div>
+            <div>
+              <div>Ask before each play</div>
+              <Switch
+                checked={confirmPlay}
+                onChange={setConfirmPlay}
+                className="confirm-play-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">Letters on blanks</div>
+            <div>
+              <div>
+                Tap or hold a blank on the rack to show a letter on it, two
+                fingers or right-click to go back
+              </div>
+              <Switch
+                checked={blankLetters}
+                onChange={setBlankLetters}
+                className="blank-letters-toggle"
+              />
+            </div>
+          </div>
+          <div className="toggle-section">
+            <div className="title">New tiles apart</div>
+            <div>
+              <div>
+                After a play or a recall, keep the tiles left as arranged and
+                put the others after them
+              </div>
+              <Switch
+                checked={drawnApart}
+                onChange={setDrawnApart}
+                className="drawn-apart-toggle"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
       <div className="section-header">OMGWords Puzzle Mode settings</div>
       <Row>
         <Col span={12}>
@@ -502,6 +577,41 @@ export const Preferences = React.memo(() => {
           </Select>
         </Col>
       </Row>
+      <div className="section-header">Chat</div>
+      <Row>
+        <Col span={12}>
+          <div className="chat-text-size">Chat text size</div>
+          <div className="chat-size-selection">
+            <Select
+              className="chat-font-size-select"
+              size="large"
+              value={chatFontScale}
+              onChange={setChatFontScale}
+            >
+              {CHAT_FONT_SCALE_OPTIONS.map(({ label, value }) => (
+                <Select.Option value={value} key={value}>
+                  {label}
+                </Select.Option>
+              ))}
+            </Select>
+          </div>
+        </Col>
+      </Row>
+      <div className="toggles-section">
+        <div className="toggle-fill">
+          <div className="toggle-section">
+            <div className="title">Always show chat timestamps</div>
+            <div>
+              <div>Show chat timestamps instead of only on hover</div>
+              <Switch
+                checked={alwaysShowChatTimestamps}
+                onChange={setAlwaysShowChatTimestamps}
+                className="chat-timestamps-toggle"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 });

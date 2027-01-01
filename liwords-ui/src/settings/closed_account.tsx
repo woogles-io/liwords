@@ -1,4 +1,5 @@
 import React from "react";
+import { PettableDog } from "../shared/pettable_dog";
 import woogles from "../assets/woogles.png";
 import { Row, Col } from "antd";
 
@@ -12,7 +13,7 @@ export const ClosedAccount = React.memo(() => {
       </div>
       <Row>
         <Col>
-          <img src={woogles} className="woogles" alt="Woogles" />
+          <PettableDog src={woogles} className="woogles" alt="Woogles" />
         </Col>
         <Col className="thanks">Thanks for using Woogles.io!</Col>
       </Row>

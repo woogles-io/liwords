@@ -2,9 +2,11 @@ package user
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/glicko"
 	"github.com/woogles-io/liwords/pkg/stores/common"
+	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 	"github.com/woogles-io/liwords/rpc/api/proto/user_service"
 )
@@ -255,7 +258,9 @@ func TestSet(t *testing.T) {
 	newEmail := "cesar@wolges.io"
 	newLastName := "del lunar"
 	newAbout := "manegar of wolges"
-	err = ustore.SetPersonalInfo(ctx, cesar.UUID, newEmail, "", newLastName, "", "", newAbout)
+	err = ustore.ChangeEmail(ctx, cesar.UUID, newEmail, cesar.UUID)
+	is.NoErr(err)
+	err = ustore.SetPersonalInfo(ctx, cesar.UUID, "", newLastName, "", "", newAbout)
 	is.NoErr(err)
 	cesar, err = ustore.Get(ctx, "cesar")
 	is.NoErr(err)
@@ -282,7 +287,10 @@ func TestSet(t *testing.T) {
 		Volatility:        0.06,
 		LastGameTimestamp: 0,
 	}
-	err = ustore.SetRatings(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), newCesarSingleRating, newMinaSingleRating)
+	err = ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{newCesarSingleRating, newMinaSingleRating}}, nil
+		})
 	is.NoErr(err)
 	mina, err = ustore.Get(ctx, "mina")
 	is.NoErr(err)
@@ -298,43 +306,14 @@ func TestSet(t *testing.T) {
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(newMinaRating, actualMinaRating.Rating))
 
-	// stats
-
-	newCesarStats := &entity.Stats{
-		PlayerOneId: "cesar",
-	}
-	newMinaStats := &entity.Stats{
-		PlayerOneId: "mina",
-	}
-	err = ustore.SetStats(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), newCesarStats, newMinaStats)
-	is.NoErr(err)
-	mina, err = ustore.Get(ctx, "mina")
-	is.NoErr(err)
-
-	actualCesarStats, err := common.GetUserStatsWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(newCesarStats.PlayerOneId, actualCesarStats.PlayerOneId)
-	actualMinaStats, err := common.GetUserStatsWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(newMinaStats.PlayerOneId, actualMinaStats.PlayerOneId)
-
-	err = ustore.ResetStats(ctx, cesar.UUID)
-	is.NoErr(err)
-	actualCesarStats, err = common.GetUserStatsWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(actualCesarStats.PlayerOneId, "")
-
 	err = ustore.ResetRatings(ctx, cesar.UUID)
 	is.NoErr(err)
 	actualCesarRating, err = common.GetUserRatingWithPool(ctx, pool, cesarDBID, entity.VariantKey(variantKey))
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(actualCesarRating.Rating, float64(glicko.InitialRating)))
 
-	err = ustore.ResetStatsAndRatings(ctx, mina.UUID)
+	err = ustore.ResetRatings(ctx, mina.UUID)
 	is.NoErr(err)
-	actualMinaStats, err = common.GetUserStatsWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(actualMinaStats.PlayerOneId, "")
 	actualMinaRating, err = common.GetUserRatingWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
 	is.NoErr(err)
 	is.True(commontest.WithinEpsilon(actualMinaRating.Rating, float64(glicko.InitialRating)))
@@ -349,30 +328,6 @@ func TestSet(t *testing.T) {
 	is.Equal(cesar.Profile.CountryCode, "")
 	is.Equal(cesar.Profile.About, "")
 	is.Equal(cesar.Profile.Title, "")
-
-	err = ustore.SetRatings(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), newCesarSingleRating, newMinaSingleRating)
-	is.NoErr(err)
-	err = ustore.SetStats(ctx, cesar.UUID, mina.UUID, entity.VariantKey(variantKey), newCesarStats, newMinaStats)
-	is.NoErr(err)
-
-	err = ustore.ResetProfile(ctx, mina.UUID)
-	is.NoErr(err)
-
-	actualMinaStats, err = common.GetUserStatsWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.Equal(actualMinaStats.PlayerOneId, "")
-
-	actualMinaRating, err = common.GetUserRatingWithPool(ctx, pool, minaDBID, entity.VariantKey(variantKey))
-	is.NoErr(err)
-	is.True(commontest.WithinEpsilon(actualMinaRating.Rating, float64(glicko.InitialRating)))
-
-	mina, err = ustore.Get(ctx, "mina")
-	is.NoErr(err)
-	is.Equal(mina.Email, "mina@gmail.com")
-	is.Equal(mina.Profile.FirstName, "")
-	is.Equal(mina.Profile.LastName, "")
-	is.Equal(mina.Profile.CountryCode, "")
-	is.Equal(mina.Profile.About, "")
 	ustore.Disconnect()
 }
 
@@ -438,6 +393,11 @@ func TestMisc(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(len(users), 0)
 
+	// Every user would match an empty prefix; return none rather than all.
+	users, err = ustore.UsersByPrefix(ctx, "")
+	is.NoErr(err)
+	is.Equal(len(users), 0)
+
 	// ListAllIDs
 	allUsers, err := ustore.ListAllIDs(ctx)
 	is.NoErr(err)
@@ -451,6 +411,41 @@ func TestMisc(t *testing.T) {
 	is.NoErr(err)
 	is.Equal(count, int64(19))
 	ustore.Disconnect()
+}
+
+// The prefix is matched as a byte range, not with LIKE: "_" is an ordinary
+// character, case is ignored, non-ASCII names match, and the answer is capped
+// and comes back in order.
+func TestUsersByPrefixMatching(t *testing.T) {
+	is := is.New(t)
+	ustore, _, ctx := recreateDB()
+	defer ustore.Disconnect()
+
+	for _, name := range []string{"Snake_Case", "snakeXcase", "ÉclairFan", "éclat"} {
+		is.NoErr(ustore.New(ctx, &entity.User{Username: name, Email: name + "@woogles.io", UUID: name + "_uuid"}))
+	}
+
+	users, err := ustore.UsersByPrefix(ctx, "snake_")
+	is.NoErr(err)
+	is.Equal(getUsernamesFromBasicUsers(users), []string{"Snake_Case"})
+
+	users, err = ustore.UsersByPrefix(ctx, "SNAKE")
+	is.NoErr(err)
+	is.Equal(getUsernamesFromBasicUsers(users), []string{"Snake_Case", "snakeXcase"})
+
+	users, err = ustore.UsersByPrefix(ctx, "Écl")
+	is.NoErr(err)
+	is.Equal(getUsernamesFromBasicUsers(users), []string{"ÉclairFan", "éclat"})
+
+	for i := 0; i < maxPrefixResults+5; i++ {
+		name := fmt.Sprintf("bulk%03d", i)
+		is.NoErr(ustore.New(ctx, &entity.User{Username: name, Email: name + "@woogles.io", UUID: name + "_uuid"}))
+	}
+	users, err = ustore.UsersByPrefix(ctx, "bulk")
+	is.NoErr(err)
+	is.Equal(len(users), maxPrefixResults)
+	is.Equal(users[0].Username, "bulk000")
+	is.Equal(users[maxPrefixResults-1].Username, fmt.Sprintf("bulk%03d", maxPrefixResults-1))
 }
 
 func TestBlocks(t *testing.T) {
@@ -700,7 +695,7 @@ func setNullValues(ctx context.Context, pool *pgxpool.Pool, uuid string) {
 		panic(err)
 	}
 
-	_, err = tx.Exec(ctx, `UPDATE profiles SET first_name = NULL, last_name = NULL, country_code = NULL, title = NULL, about = NULL, ratings = NULL, stats = NULL, avatar_url = NULL, birth_date = NULL WHERE id = $1`, id)
+	_, err = tx.Exec(ctx, `UPDATE profiles SET first_name = NULL, last_name = NULL, country_code = NULL, title = NULL, about = NULL, ratings = NULL, avatar_url = NULL, birth_date = NULL WHERE id = $1`, id)
 	if err != nil {
 		panic(err)
 	}
@@ -731,8 +726,8 @@ func createDummyProfile(ctx context.Context, pool *pgxpool.Pool, userId int) err
 	}
 	defer tx.Rollback(ctx)
 
-	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, ratings, stats, created_at, updated_at) VALUES ($1, $2, $3, $4, NOW(), NOW())`,
-		userId, fmt.Sprintf("firstname-%d", userId), entity.Ratings{}, entity.ProfileStats{})
+	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, ratings, created_at, updated_at) VALUES ($1, $2, $3, NOW(), NOW())`,
+		userId, fmt.Sprintf("firstname-%d", userId), entity.Ratings{})
 	if err != nil {
 		return err
 	}
@@ -742,4 +737,376 @@ func createDummyProfile(ctx context.Context, pool *pgxpool.Pool, userId int) err
 	}
 
 	return nil
+}
+
+func TestClientRecords(t *testing.T) {
+	is := is.New(t)
+	ustore, pool, ctx := recreateDB()
+	defer ustore.Disconnect()
+	const uuid = "mozEwaVMvTfUA2oxZfYN8k"
+
+	count := func() int {
+		var n int
+		err := pool.QueryRow(ctx, `SELECT count(*) FROM user_clients uc JOIN users u ON u.id = uc.user_id WHERE u.uuid = $1`, uuid).Scan(&n)
+		is.NoErr(err)
+		return n
+	}
+	lastSeen := func(ip, cid string) time.Time {
+		var ts time.Time
+		err := pool.QueryRow(ctx, `SELECT uc.last_seen FROM user_clients uc JOIN users u ON u.id = uc.user_id
+			WHERE u.uuid = $1 AND uc.ip = $2::inet AND uc.client_id = $3`, uuid, ip, cid).Scan(&ts)
+		is.NoErr(err)
+		return ts
+	}
+
+	is.NoErr(ustore.SetRegistrationClient(ctx, uuid, "203.0.113.7", "client-a"))
+	var regIP, regCID string
+	err := pool.QueryRow(ctx, `SELECT host(registration_ip), registration_client_id FROM users WHERE uuid = $1`, uuid).Scan(&regIP, &regCID)
+	is.NoErr(err)
+	is.Equal(regIP, "203.0.113.7")
+	is.Equal(regCID, "client-a")
+
+	// Repeat visits from the same IP and client collapse into one row, and
+	// last_seen isn't rewritten within the hour.
+	is.NoErr(ustore.RecordClient(ctx, uuid, "203.0.113.7", "client-a"))
+	first := lastSeen("203.0.113.7", "client-a")
+	is.NoErr(ustore.RecordClient(ctx, uuid, "203.0.113.7", "client-a"))
+	is.Equal(count(), 1)
+	is.True(lastSeen("203.0.113.7", "client-a").Equal(first))
+
+	// A second device or address is a separate row; a missing client ID is allowed.
+	is.NoErr(ustore.RecordClient(ctx, uuid, "198.51.100.9", "client-b"))
+	is.NoErr(ustore.RecordClient(ctx, uuid, "2001:db8::1", ""))
+	is.Equal(count(), 3)
+
+	// Stale rows are refreshed on the next visit.
+	_, err = pool.Exec(ctx, `UPDATE user_clients SET last_seen = now() - interval '2 hours' WHERE ip = '198.51.100.9'`)
+	is.NoErr(err)
+	is.NoErr(ustore.RecordClient(ctx, uuid, "198.51.100.9", "client-b"))
+	is.True(time.Since(lastSeen("198.51.100.9", "client-b")) < time.Minute)
+
+	// Pruning removes only rows last seen before the cutoff.
+	_, err = pool.Exec(ctx, `UPDATE user_clients SET last_seen = now() - interval '200 days' WHERE ip = '2001:db8::1'`)
+	is.NoErr(err)
+	n, err := ustore.PruneClients(ctx, time.Now().Add(-180*24*time.Hour))
+	is.NoErr(err)
+	is.Equal(n, int64(1))
+	is.Equal(count(), 2)
+}
+
+func TestLinkedAccounts(t *testing.T) {
+	is := is.New(t)
+	ustore, pool, ctx := recreateDB()
+	defer ustore.Disconnect()
+	q := models.New(pool)
+
+	const (
+		cesar = "mozEwaVMvTfUA2oxZfYN8k"
+		mina  = "iW7AaqNJDuaxgcYnrFfcJF"
+		jesse = "3xpEkpRAy3AizbVmDg3kdi"
+	)
+	// cesar and mina share a browser (on different networks); jesse registered
+	// from cesar's IP. adult shares nothing.
+	is.NoErr(ustore.RecordClient(ctx, cesar, "203.0.113.7", "browser-1"))
+	is.NoErr(ustore.RecordClient(ctx, mina, "198.51.100.9", "browser-1"))
+	is.NoErr(ustore.SetRegistrationClient(ctx, jesse, "203.0.113.7", "browser-2"))
+	is.NoErr(ustore.RecordClient(ctx, "adult_uuid", "192.0.2.1", "browser-3"))
+
+	var cesarID int32
+	is.NoErr(pool.QueryRow(ctx, "SELECT id FROM users WHERE uuid = $1", cesar).Scan(&cesarID))
+
+	rows, err := q.GetLinkedAccounts(ctx, cesarID)
+	is.NoErr(err)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.Username+"/"+r.MatchedOn] = r.Value
+		is.True(!r.Suspended)
+	}
+	is.Equal(got, map[string]string{
+		"mina/client_id":        "browser-1",
+		"jesse/registration_ip": "203.0.113.7",
+	})
+
+	clients, err := q.GetUserClients(ctx, cesarID)
+	is.NoErr(err)
+	is.Equal(len(clients), 1)
+	is.Equal(clients[0].Ip, "203.0.113.7")
+	is.Equal(clients[0].ClientID, "browser-1")
+}
+
+func TestGetUsersOnEmailDomains(t *testing.T) {
+	is := is.New(t)
+	ustore, pool, ctx := recreateDB()
+	defer ustore.Disconnect()
+	q := models.New(pool)
+
+	joined := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, u := range []*entity.User{
+		{Username: "drop1", Email: "drop1@mailinator.com", UUID: "drop1_uuid"},
+		// A subdomain of a listed domain, in capitals.
+		{Username: "drop2", Email: "Drop2@Inbox.MAILINATOR.com", UUID: "drop2_uuid"},
+		{Username: "drop3", Email: "drop3@trashmail.de", UUID: "drop3_uuid"},
+		// Only the end of the domain matches.
+		{Username: "keep1", Email: "keep1@notmailinator.com", UUID: "keep1_uuid"},
+		// The domain is what comes after the last @.
+		{Username: "keep2", Email: "mailinator.com@gmail.com", UUID: "keep2_uuid"},
+	} {
+		is.NoErr(ustore.New(ctx, u))
+		is.NoErr(common.UpdateTableByUUID(ctx, pool, "users", u.UUID,
+			[]string{"created_at"}, []interface{}{joined.AddDate(0, i, 0)}))
+	}
+
+	rows, err := q.GetUsersOnEmailDomains(ctx, []string{"mailinator.com", "trashmail.de"})
+	is.NoErr(err)
+	usernames := []string{}
+	for _, r := range rows {
+		usernames = append(usernames, r.Username)
+	}
+	// Newest first.
+	is.Equal(usernames, []string{"drop3", "drop2", "drop1"})
+
+	// A bare top-level domain never matches, though every address here
+	// ends in one.
+	rows, err = q.GetUsersOnEmailDomains(ctx, []string{"com", "io", "de"})
+	is.NoErr(err)
+	is.Equal(len(rows), 0)
+}
+
+func TestLookupsHaveRatings(t *testing.T) {
+	is := is.New(t)
+	ustore, _, ctx := recreateDB()
+	defer ustore.Disconnect()
+
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	variant := entity.VariantKey("burrito")
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06}, &entity.SingleRating{Rating: 1500, RatingDeviation: 60, Volatility: 0.06}}}, nil
+		}))
+
+	u, err := ustore.GetByUUID(ctx, cesar.UUID)
+	is.NoErr(err)
+	is.True(commontest.WithinEpsilon(u.Profile.Ratings.Data[variant].Rating, 1700))
+	users, err := ustore.GetByUUIDs(ctx, []string{cesar.UUID, mina.UUID, "nobody"})
+	is.NoErr(err)
+	is.Equal(len(users), 2)
+	is.True(commontest.WithinEpsilon(users[mina.UUID].Profile.Ratings.Data[variant].Rating, 1500))
+}
+
+// Updates for the same players, at once, all count: each waits for the one
+// before and builds on its result, instead of reading the same old values and
+// saving over each other.
+func TestUpdatesForSamePlayersAllCount(t *testing.T) {
+	is := is.New(t)
+	ustore, _, ctx := recreateDB()
+	defer ustore.Disconnect()
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	variant := entity.VariantKey("burrito")
+
+	rating := func(r *entity.SingleRating) float64 {
+		if r == nil {
+			return 0
+		}
+		return r.Rating
+	}
+
+	const n = 20
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		// Half with the players one way round, half the other, as two
+		// games between them could be.
+		p0, p1 := cesar.UUID, mina.UUID
+		if i%2 == 1 {
+			p0, p1 = p1, p0
+		}
+		go func() {
+			defer wg.Done()
+			errs <- ustore.UpdateRatings(ctx, p0, p1, variant, nil,
+				func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
+					time.Sleep(time.Millisecond)
+					return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{Rating: rating(r0) + 1}, &entity.SingleRating{Rating: rating(r1) + 1}}}, nil
+				})
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		is.NoErr(err)
+	}
+
+	for _, uuid := range []string{cesar.UUID, mina.UUID} {
+		u, err := ustore.GetByUUID(ctx, uuid)
+		is.NoErr(err)
+		is.Equal(u.Profile.Ratings.Data[variant].Rating, float64(n))
+	}
+}
+
+// An update waits while another for one of the same players is between
+// reading and saving, then starts from what that one saved.
+func TestUpdateWaitsForTheOneBefore(t *testing.T) {
+	is := is.New(t)
+	ustore, _, ctx := recreateDB()
+	defer ustore.Disconnect()
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	jesse, err := ustore.Get(ctx, "jesse")
+	is.NoErr(err)
+	variant := entity.VariantKey("burrito")
+	r := func(v float64) *entity.SingleRating { return &entity.SingleRating{Rating: v} }
+
+	inFirst := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan error, 1)
+	go func() {
+		firstDone <- ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+			func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
+				close(inFirst)
+				<-release
+				return entity.RatedGame{After: [2]*entity.SingleRating{r(1600), r(1400)}}, nil
+			})
+	}()
+	<-inFirst
+
+	// Mina's next game, against someone else, starts while the first is
+	// still open.
+	var sawMina *entity.SingleRating
+	secondRan := make(chan struct{})
+	secondDone := make(chan error, 1)
+	go func() {
+		secondDone <- ustore.UpdateRatings(ctx, jesse.UUID, mina.UUID, variant, nil,
+			func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
+				sawMina = r1
+				close(secondRan)
+				return entity.RatedGame{After: [2]*entity.SingleRating{r(1500), r(r1.Rating - 10)}}, nil
+			})
+	}()
+	select {
+	case <-secondRan:
+		t.Fatal("the second update read Mina's rating while the first was still changing it")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	close(release)
+	is.NoErr(<-firstDone)
+	is.NoErr(<-secondDone)
+	is.Equal(sawMina.Rating, 1400.0)
+	u, err := ustore.GetByUUID(ctx, mina.UUID)
+	is.NoErr(err)
+	is.Equal(u.Profile.Ratings.Data[variant].Rating, 1390.0)
+}
+
+// A nil rating from the rate function leaves that player's rating alone: the
+// way a bot with a fixed rating is skipped.
+func TestUpdateRatingsSkipsNil(t *testing.T) {
+	is := is.New(t)
+	ustore, _, ctx := recreateDB()
+	defer ustore.Disconnect()
+
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	variant := entity.VariantKey("NWL18.classic.regular")
+	set := func(r0, r1 *entity.SingleRating) {
+		is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+			func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+				return entity.RatedGame{After: [2]*entity.SingleRating{r0, r1}}, nil
+			}))
+	}
+	set(&entity.SingleRating{Rating: 1700, RatingDeviation: 60, Volatility: 0.06},
+		&entity.SingleRating{Rating: 2050, RatingDeviation: 60, Volatility: 0.06})
+	set(&entity.SingleRating{Rating: 1720, RatingDeviation: 60, Volatility: 0.06}, nil)
+
+	users, err := ustore.GetByUUIDs(ctx, []string{cesar.UUID, mina.UUID})
+	is.NoErr(err)
+	is.True(commontest.WithinEpsilon(users[cesar.UUID].Profile.Ratings.Data[variant].Rating, 1720))
+	is.True(commontest.WithinEpsilon(users[mina.UUID].Profile.Ratings.Data[variant].Rating, 2050))
+}
+
+// Given a record, a rating change goes to the ratings outbox in the same
+// transaction: one row per player whose rating changed, none if rating
+// fails, none without a record.
+func TestUpdateRatingsWritesTheOutbox(t *testing.T) {
+	is := is.New(t)
+	ustore, pool, ctx := recreateDB()
+	defer ustore.Disconnect()
+
+	cesar, err := ustore.Get(ctx, "cesar")
+	is.NoErr(err)
+	mina, err := ustore.Get(ctx, "mina")
+	is.NoErr(err)
+	variant := entity.VariantKey("NWL23.classic.blitz")
+	r := func(x float64) *entity.SingleRating {
+		return &entity.SingleRating{Rating: x, RatingDeviation: 80, Volatility: 0.06}
+	}
+	ended := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
+	record := &entity.RatingRecord{GameUUID: "g1", SystemVersion: 2, Lexicon: "NWL23",
+		Variant: "classic", TimeControl: "blitz", EndedAt: ended}
+	rate := func(rg entity.RatedGame, err error) func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+		return func(_, _ *entity.SingleRating) (entity.RatedGame, error) { return rg, err }
+	}
+	type row struct {
+		Game          string
+		User          int32
+		System        int16
+		Key           string
+		Before, After float64
+		RD            float64
+		Ended         time.Time
+	}
+	outbox := func() []row {
+		rows, err := pool.Query(ctx, `SELECT game_uuid, user_id, system_version, rating_key,
+			rating_before, rating_after, rd_after, ended_at FROM rating_outbox ORDER BY id`)
+		is.NoErr(err)
+		var out []row
+		for rows.Next() {
+			var x row
+			is.NoErr(rows.Scan(&x.Game, &x.User, &x.System, &x.Key, &x.Before, &x.After, &x.RD, &x.Ended))
+			out = append(out, x)
+		}
+		return out
+	}
+
+	// Both players' ratings changed.
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1500), r(1600)},
+			After: [2]*entity.SingleRating{r(1510), r(1590)}}, nil)))
+	got := outbox()
+	is.Equal(len(got), 2)
+	is.Equal(got[0].Game, "g1")
+	is.Equal(got[0].System, int16(2))
+	is.Equal(got[0].Key, string(variant))
+	is.Equal([2]float64{got[0].Before, got[0].After}, [2]float64{1500, 1510})
+	is.Equal([2]float64{got[1].Before, got[1].After}, [2]float64{1600, 1590})
+	is.Equal(got[0].RD, 80.0)
+	is.True(got[0].Ended.Equal(ended))
+	cesarID, err := common.GetUserDBIDByUUID(ctx, pool, cesar.UUID)
+	is.NoErr(err)
+	is.Equal(int64(got[0].User), int64(cesarID))
+
+	// A player whose rating doesn't change (a fixed-rating bot) gets no row.
+	record.GameUUID = "g2"
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1510), r(2050)},
+			After: [2]*entity.SingleRating{r(1500), nil}}, nil)))
+	is.Equal(len(outbox()), 3)
+
+	// Rating that fails writes nothing; nor does an update without a record.
+	record.GameUUID = "g3"
+	is.True(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, record,
+		rate(entity.RatedGame{}, errors.New("no"))) != nil)
+	is.NoErr(ustore.UpdateRatings(ctx, cesar.UUID, mina.UUID, variant, nil,
+		rate(entity.RatedGame{Before: [2]*entity.SingleRating{r(1500), r(1590)},
+			After: [2]*entity.SingleRating{r(1490), r(1600)}}, nil)))
+	is.Equal(len(outbox()), 3)
 }

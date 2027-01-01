@@ -32,6 +32,8 @@ type UsernameWithContextProps = {
   showDeleteMessage?: boolean;
   moderate?: (modal: HookAPI, uuid: string, username: string) => void;
   deleteMessage?: () => void;
+  // "Report this message", for a name on a chat message
+  reportMessage?: () => void;
   iconOnly?: boolean;
   currentActiveGames?: Array<string>;
   currentWatchedGames?: Array<string>;
@@ -41,6 +43,8 @@ type UsernameWithContextProps = {
   omitBadges?: boolean;
   infoText?: string;
   handleInfoText?: () => void;
+  // More page-specific entries, listed after infoText's.
+  extraItems?: Array<{ key: string; label: string; onClick: () => void }>;
 };
 
 export const UsernameWithContext = (props: UsernameWithContextProps) => {
@@ -120,6 +124,12 @@ export const UsernameWithContext = (props: UsernameWithContextProps) => {
       label: props.infoText,
     });
   }
+  for (const item of props.extraItems ?? []) {
+    userMenuOptions.push({
+      key: `extra-${item.key}-${props.userID}`,
+      label: item.label,
+    });
+  }
   if (isPettable) {
     userMenuOptions.push({
       key: `pettable-${userID}`,
@@ -196,6 +206,13 @@ export const UsernameWithContext = (props: UsernameWithContextProps) => {
       ),
     });
   }
+  // Anyone signed in can report any chat message they see.
+  if (props.reportMessage && loggedIn) {
+    userMenuOptions.push({
+      key: `report-${props.userID}`,
+      label: "Report this message",
+    });
+  }
   if (props.showModTools && hasPermission(permissions, Perm.CanModerateUsers)) {
     userMenuOptions.push({
       key: `mod-${props.userID}`,
@@ -211,6 +228,42 @@ export const UsernameWithContext = (props: UsernameWithContextProps) => {
       label: "Delete this message",
     });
   }
+  // The admin user lookup, for those allowed to see it. The server checks the
+  // same permission; the link carries only the (public) username.
+  if (
+    props.username &&
+    hasPermission(permissions, Perm.CanSeePrivateUserData)
+  ) {
+    userMenuOptions.push({
+      key: `userdetails-${props.userID}`,
+      label: (
+        <Link
+          to={`/admin?tab=user-details&username=${encodeURIComponent(
+            props.username,
+          )}`}
+          target="_blank"
+        >
+          User details
+        </Link>
+      ),
+    });
+  }
+  // The user's chats in the admin chat review, for mods.
+  if (props.username && hasPermission(permissions, Perm.CanModerateUsers)) {
+    userMenuOptions.push({
+      key: `chatreview-${props.userID}`,
+      label: (
+        <Link
+          to={`/admin?tab=chat-review&username=${encodeURIComponent(
+            props.username,
+          )}`}
+          target="_blank"
+        >
+          Chat review
+        </Link>
+      ),
+    });
+  }
   const { modal } = App.useApp();
   // const userMenu = <ul>{userMenuOptions}</ul>;
   return (
@@ -223,6 +276,9 @@ export const UsernameWithContext = (props: UsernameWithContextProps) => {
           switch (key) {
             case `delete-${props.userID}`:
               if (props.deleteMessage) props.deleteMessage();
+              break;
+            case `report-${props.userID}`:
+              props.reportMessage?.();
               break;
             case `mod-${props.userID}`:
               if (props.moderate && props.userID)
@@ -250,6 +306,10 @@ export const UsernameWithContext = (props: UsernameWithContextProps) => {
             case `info-${props.userID}`:
               props.handleInfoText?.();
               break;
+            default:
+              props.extraItems
+                ?.find((item) => key === `extra-${item.key}-${props.userID}`)
+                ?.onClick();
           }
         },
       }}

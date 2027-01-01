@@ -43,7 +43,7 @@ func NewDefaultRating(lastGameIsNow bool) *SingleRating {
 const PuzzleVariant = "puzzle"
 
 func ToVariantKey(lexiconName string, variantName game.Variant, timeControl TimeControl) VariantKey {
-	return VariantKey(transformLexiconName(lexiconName) + "." + string(variantName) + "." + string(timeControl))
+	return VariantKey(RatingPool(lexiconName) + "." + string(variantName) + "." + string(timeControl))
 }
 
 func LexiconToPuzzleVariantKey(lexicon string) VariantKey {
@@ -92,33 +92,57 @@ func (r *SingleRating) Scan(value interface{}) error {
 
 }
 
-func transformLexiconName(lexiconName string) string {
-	var newlex string
-	switch {
-	case strings.HasPrefix(lexiconName, "NWL"):
-		// Internally we're always going to represent the lexicon as this
-		// until we do a data migration.
-		newlex = "NWL18"
-	case strings.HasPrefix(lexiconName, "CSW"):
-		newlex = "CSW19"
-	case strings.HasPrefix(lexiconName, "ECWL"):
-		// This is user-visible as CEL, but we still call it ECWL internally.
-		// This is the Common English List.
-		newlex = "ECWL"
-	case strings.HasPrefix(lexiconName, "NSF"):
-		newlex = "NSF21"
-	case strings.HasPrefix(lexiconName, "RD"):
-		newlex = "RD28"
-	case strings.HasPrefix(lexiconName, "FRA"):
-		newlex = "FRA20"
-	case strings.HasPrefix(lexiconName, "DISC"):
-		newlex = "DISC"
-	case strings.HasPrefix(lexiconName, "OSPS"):
-		newlex = "OSPS"
-	case strings.HasPrefix(lexiconName, "FILE"):
-		newlex = "FILE"
-	default:
-		newlex = lexiconName
+// RatingPools names the rating pool of each lexicon family, by the prefix
+// every edition's code starts with. All editions of a family share a pool, so
+// players keep their rating across editions. The older families' pools are
+// named after the edition that was current when the pool was created; saved
+// ratings are keyed by those names, so they stay.
+//
+// A lexicon that matches no prefix is its own pool. Every lexicon offered for
+// new games must match one (TestRatingPoolsCoverNewGameLexica), and
+// liwords-ui/src/shared/lexica.ts has a copy (TestRatingPoolsMatchFrontend).
+var RatingPools = []struct{ Prefix, Pool string }{
+	{"NWL", "NWL18"},
+	{"CSW", "CSW19"},
+	{"NSWL", "NSWL20"},
+	{"ECWL", "ECWL"}, // shown as CEL, the Common English List
+	{"NSF", "NSF21"},
+	{"RD", "RD28"},
+	{"FRA", "FRA20"},
+	{"DISC", "DISC"},
+	{"OSPS", "OSPS"},
+	{"FILE", "FILE"},
+	{"SLV", "SLV"},
+	{"OMGNums", "OMGNums"}, // equations, not words
+}
+
+// RatingPool is the rating pool a lexicon's games are rated in.
+func RatingPool(lexicon string) string {
+	for _, f := range RatingPools {
+		if strings.HasPrefix(lexicon, f.Prefix) {
+			return f.Pool
+		}
 	}
-	return newlex
+	return lexicon
+}
+
+// RatedGame is a rated game's change, as UpdateRatings' rate function gives
+// it: each player's rating before and after. Before is what the game was
+// rated from (for a player new to the pool, the start the rating system
+// gave them); After is nil for a player whose rating doesn't change (a bot
+// with a fixed rating).
+type RatedGame struct {
+	Before, After [2]*SingleRating
+}
+
+// RatingRecord says which game a rating change is for. UpdateRatings writes
+// the change to the ratings outbox with it, in the same transaction, and
+// pkg/statsexport moves it to the rating history in ClickHouse.
+type RatingRecord struct {
+	GameUUID      string
+	SystemVersion int
+	Lexicon       string
+	Variant       string
+	TimeControl   string
+	EndedAt       time.Time
 }

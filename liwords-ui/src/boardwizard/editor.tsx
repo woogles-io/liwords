@@ -2,7 +2,7 @@
 
 import { HomeOutlined } from "@ant-design/icons";
 import { App, Card } from "antd";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@connectrpc/connect-query";
 import { getBroadcastGameContext } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -18,14 +18,14 @@ import { GameInfo } from "../gameroom/game_info";
 
 import {
   ClientGameplayEvent,
+  ClientGameplayEvent_EventType,
+  ClientGameplayEventSchema,
   PlayerInfoSchema as OMGPlayerInfoSchema,
   ChallengeRule as OMGChallengeRule,
   GameDocumentSchema,
   GameDocument_MinimalPlayerInfoSchema,
-  GameRulesSchema,
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { GameEventService } from "../gen/api/proto/omgwords_service/omgwords_pb";
-import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import { TopBar } from "../navigation/topbar";
 import { sortTiles } from "../store/constants";
 import {
@@ -37,14 +37,19 @@ import {
 import { useClient, flashError } from "../utils/hooks/connect";
 import { useDefinitionAndPhonyChecker } from "../utils/hooks/definitions";
 import { EditorControl } from "./editor_control";
+import { EndOfGameModal } from "./time_penalty";
 import { PlayState } from "../gen/api/proto/ipc/omgwords_pb";
 import { syntheticGameInfo } from "./synthetic_game_info";
 import { EditorLandingPage } from "./new_game";
+import { annotatedGameRules } from "./variants";
 import { MachineLetter, MachineWord } from "../utils/cwgame/common";
 import { create } from "@bufbuild/protobuf";
 import { useComments } from "../utils/hooks/comments";
 import { GameCommentService } from "../gen/api/proto/comments_service/comments_service_pb";
 import { gameEventsToTurns } from "../store/reducers/turns";
+import { GamePlace } from "../events/events";
+import { useAttachGame } from "../events/useAttachGame";
+import { GameEvent_Type } from "../gen/api/proto/vendored/macondo/macondo_pb";
 
 const doNothing = () => {};
 
@@ -268,6 +273,61 @@ export const BoardEditor = () => {
     }
   }, [gameContext.playState, notification]);
 
+  // Pop up the end-of-game modal whenever the annotator arrives at the final
+  // position of a finished game. Appending a time penalty moves the end, so
+  // it does not count as arriving there.
+  const [endOfGameOpen, setEndOfGameOpen] = useState(false);
+  const [endOfGameKey, setEndOfGameKey] = useState(0);
+  const atEnd =
+    gameContext.playState === PlayState.GAME_OVER &&
+    examinableGameContext.turns.length === gameContext.turns.length;
+  const prevAtEnd = useRef(false);
+  const prevOver = useRef(false);
+  const prevTurnCount = useRef(gameContext.turns.length);
+  const prevGameID = useRef(gameContext.gameID);
+  useEffect(() => {
+    const sameGame = prevGameID.current === gameContext.gameID;
+    const over = gameContext.playState === PlayState.GAME_OVER;
+    const justEnded = sameGame && !prevOver.current && over;
+    const turnsAppended =
+      sameGame && prevTurnCount.current !== gameContext.turns.length;
+    if (
+      atEnd &&
+      gameContext.gameID &&
+      (!sameGame || justEnded || (!prevAtEnd.current && !turnsAppended))
+    ) {
+      setEndOfGameKey((k) => k + 1);
+      setEndOfGameOpen(true);
+    }
+    prevAtEnd.current = atEnd;
+    prevOver.current = over;
+    prevTurnCount.current = gameContext.turns.length;
+    prevGameID.current = gameContext.gameID;
+  }, [
+    atEnd,
+    gameContext.playState,
+    gameContext.gameID,
+    gameContext.turns.length,
+  ]);
+
+  const endOfGamePlayers = useMemo(() => {
+    const penalties = gameContext.gameDocument.players.map(() => 0);
+    gameContext.turns.forEach((evt) => {
+      if (evt.type === GameEvent_Type.TIME_PENALTY) {
+        penalties[evt.playerIndex] += evt.lostScore;
+      }
+    });
+    return gameContext.gameDocument.players.map((p, idx) => ({
+      name: p.realName || p.nickname,
+      score: gameContext.players[idx]?.score ?? 0,
+      penalty: penalties[idx],
+    }));
+  }, [
+    gameContext.gameDocument.players,
+    gameContext.players,
+    gameContext.turns,
+  ]);
+
   const sortedRack = useMemo(() => {
     const rack =
       examinableGameContext.players.find((p) => p.onturn)?.currentRack ??
@@ -336,6 +396,29 @@ export const BoardEditor = () => {
     }
   };
 
+  // A time penalty sets the player's total penalty (zero removes it). It is
+  // never sent as an amendment.
+  const addTimePenalty = async (playerIndex: number, points: number) => {
+    try {
+      await eventClient.sendGameEvent({
+        event: create(ClientGameplayEventSchema, {
+          type: ClientGameplayEvent_EventType.TIME_PENALTY,
+          gameId: gameContext.gameID,
+          penaltyPoints: points,
+          penaltyPlayerIndex: playerIndex,
+        }),
+        userId: gameContext.gameDocument.players[playerIndex].userId,
+        amendment: false,
+        eventNumber: gameContext.turns.length,
+      });
+      handleExamineLast();
+    } catch (e) {
+      flashError(e);
+      // Keep the end-of-game modal open so the annotator can retry.
+      throw e;
+    }
+  };
+
   const omgPlayerInfo = (pname: string, idx: number) => {
     const collapsed = pname.replaceAll(" ", "");
     return create(OMGPlayerInfoSchema, {
@@ -346,26 +429,26 @@ export const BoardEditor = () => {
     });
   };
 
+  const attachGame = useAttachGame();
+
   const createNewGame = async (
     p1name: string,
     p2name: string,
     lex: string,
     chrule: OMGChallengeRule,
+    variant: string,
+    place?: GamePlace,
   ) => {
-    // the lexicon and letter distribution are tied together.
-    const ld = defaultLetterDistribution(lex);
     try {
       const resp = await eventClient.createAnnotatedGame({
         playersInfo: [p1name, p2name].map(omgPlayerInfo),
         lexicon: lex,
-        rules: create(GameRulesSchema, {
-          boardLayoutName: "CrosswordGame", // for now
-          letterDistributionName: ld,
-          variantName: "classic", // for now
-        }),
+        // the variant picks the board, and the lexicon the tiles.
+        rules: annotatedGameRules(lex, variant),
         challengeRule: chrule,
         public: false,
       });
+      if (place) await attachGame(resp.gameId, place);
       fetchAndDispatchDocument(resp.gameId, true);
     } catch (e) {
       flashError(e);
@@ -451,7 +534,7 @@ export const BoardEditor = () => {
             tournamentID={gameInfo.tournamentId}
           /> */}
           <Card></Card>
-          <Analyzer includeCard />
+          <Analyzer includeCard boardEditingMode />
 
           <Card
             title="Editor controls"
@@ -465,6 +548,13 @@ export const BoardEditor = () => {
               editGame={editGame}
             />
           </Card>
+          <EndOfGameModal
+            key={endOfGameKey}
+            open={endOfGameOpen}
+            players={endOfGamePlayers}
+            onClose={() => setEndOfGameOpen(false)}
+            onSubmit={addTimePenalty}
+          />
         </div>
         <div className="sticky-player-card-container">
           <PlayerCards
@@ -561,6 +651,7 @@ export const BoardEditor = () => {
       children={ret}
       lexicon={gameContext.gameDocument.lexicon}
       variant={gameContext.gameDocument.variant}
+      challengeRule={macChallengeRule}
     />
   );
   return ret;

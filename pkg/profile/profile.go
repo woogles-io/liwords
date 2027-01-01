@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/woogles-io/liwords/pkg/apiserver"
+	"github.com/woogles-io/liwords/pkg/auth"
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/mod"
+	"github.com/woogles-io/liwords/pkg/registration"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	userservices "github.com/woogles-io/liwords/pkg/user/services"
@@ -23,22 +26,40 @@ import (
 )
 
 // badgesCacheTTL is the duration for which GetBadgesMetadata results are
-// cached in-process. Badge definitions change only when the hourly
-// sub-badge-updater maintenance task runs, so 60 seconds of staleness is fine.
+// cached in-process. Badge definitions change only via the admin-only
+// ConfigService.AddBadge RPC, which appends a row and is used a handful of
+// times a year, so 60 seconds of staleness is fine.
+//
+// Note: the hourly sub-badge-updater maintenance task does NOT invalidate this
+// cache's data — BulkRemoveBadges and UpsertPatreonBadges write only to
+// user_badges (the assignment join table), never to badges.
+//
+// The web frontend no longer calls GetBadgesMetadata on the hot path; it
+// compiles the map in at build time via cmd/gen-badges. This endpoint remains
+// the source of truth for the admin UI and any other client.
 const badgesCacheTTL = 60 * time.Second
 
 type ProfileService struct {
 	userStore     user.Store
 	avatarService userservices.UploadService
 	queries       *models.Queries
+	// emailDebugMode logs emails instead of sending them.
+	emailDebugMode bool
+	// disposable refuses new emails on disposable domains; it may be nil.
+	disposable user.DisposableDomains
 
 	badgesCacheMu      sync.RWMutex
 	badgesCache        *pb.BadgeMetadataResponse
 	badgesCacheFetched time.Time
 }
 
-func NewProfileService(u user.Store, us userservices.UploadService, q *models.Queries) *ProfileService {
-	return &ProfileService{userStore: u, avatarService: us, queries: q}
+// NewProfileService makes a ProfileService. With emailDebugMode, emails such
+// as the link to confirm a new address are logged instead of sent. A new
+// email on a domain in disposable is refused; it may be nil.
+func NewProfileService(u user.Store, us userservices.UploadService, q *models.Queries,
+	emailDebugMode bool, disposable user.DisposableDomains) *ProfileService {
+	return &ProfileService{userStore: u, avatarService: us, queries: q,
+		emailDebugMode: emailDebugMode, disposable: disposable}
 }
 
 func modActionExistsErr(err error) error {
@@ -62,23 +83,6 @@ func (ps *ProfileService) GetRatings(ctx context.Context, r *connect.Request[pb.
 		return nil, apiserver.InternalErr(err)
 	}
 	return connect.NewResponse(&pb.RatingsResponse{
-		Json: string(b),
-	}), nil
-}
-
-func (ps *ProfileService) GetStats(ctx context.Context, r *connect.Request[pb.StatsRequest],
-) (*connect.Response[pb.StatsResponse], error) {
-	user, err := ps.userStore.Get(ctx, r.Msg.Username)
-	if err != nil {
-		return nil, apiserver.InvalidArg(err.Error())
-	}
-	stats := user.Profile.Stats
-
-	b, err := json.Marshal(stats)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-	return connect.NewResponse(&pb.StatsResponse{
 		Json: string(b),
 	}), nil
 }
@@ -137,12 +141,6 @@ func (ps *ProfileService) GetProfile(ctx context.Context, r *connect.Request[pb.
 		return nil, apiserver.InternalErr(err)
 	}
 
-	stats := user.Profile.Stats
-	statjson, err := json.Marshal(stats)
-	if err != nil {
-		return nil, apiserver.InternalErr(err)
-	}
-
 	subjectIsAdult := entity.IsAdult(user.Profile.BirthDate, time.Now())
 	concealIf := func(b bool, s string) string {
 		if b {
@@ -167,7 +165,6 @@ func (ps *ProfileService) GetProfile(ctx context.Context, r *connect.Request[pb.
 		Title:           user.Profile.Title,
 		About:           childProof(user.Profile.About),
 		RatingsJson:     string(ratjson),
-		StatsJson:       string(statjson),
 		UserId:          user.UUID,
 		AvatarUrl:       childProof(user.AvatarUrl()),
 		AvatarsEditable: ps.avatarService != nil,
@@ -211,7 +208,7 @@ func (ps *ProfileService) UpdatePersonalInfo(ctx context.Context, r *connect.Req
 		return nil, err
 	}
 
-	user, err := ps.userStore.Get(ctx, sess.Username)
+	u, err := ps.userStore.Get(ctx, sess.Username)
 	if err != nil {
 		log.Err(err).Msg("getting-user")
 		// The username should maybe not be in the session? We can't change
@@ -219,13 +216,43 @@ func (ps *ProfileService) UpdatePersonalInfo(ctx context.Context, r *connect.Req
 		return nil, apiserver.InternalErr(err)
 	}
 
-	updateErr := ps.userStore.SetPersonalInfo(ctx, user.UUID, r.Msg.Email, r.Msg.FirstName,
+	// Password resets go to the email on file, so changing it takes the
+	// current password, as changing the password does.
+	email := r.Msg.Email
+	if email != u.Email {
+		if err := auth.CheckPassword(r.Msg.Password, u.Password); err != nil {
+			return nil, err
+		}
+		email, err = user.CheckNewEmail(ctx, ps.userStore, u.UUID, email)
+		if err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
+	}
+
+	// The email first: it is the step that can be refused, and a refusal
+	// should leave the rest of the profile as it was. It changes only once
+	// the user follows the link sent to the new address.
+	pendingEmail := ""
+	if email != u.Email {
+		err := registration.RequestEmailChange(ctx, ps.userStore, ps.disposable, u.Username, u.UUID, email,
+			ps.emailDebugMode)
+		if err != nil {
+			if errors.Is(err, user.ErrEmailNotAllowed) || errors.Is(err, user.ErrEmailTaken) ||
+				errors.Is(err, user.ErrDisposableEmail) {
+				return nil, apiserver.InvalidArg(err.Error())
+			}
+			log.Err(err).Str("userID", u.UUID).Msg("request-email-change")
+			return nil, apiserver.InternalErr(err)
+		}
+		pendingEmail = email
+	}
+	updateErr := ps.userStore.SetPersonalInfo(ctx, u.UUID, r.Msg.FirstName,
 		r.Msg.LastName, r.Msg.BirthDate, r.Msg.CountryCode, r.Msg.About)
 	if updateErr != nil {
 		return nil, apiserver.InternalErr(updateErr)
 	}
 
-	return connect.NewResponse(&pb.UpdatePersonalInfoResponse{}), nil
+	return connect.NewResponse(&pb.UpdatePersonalInfoResponse{PendingEmail: pendingEmail}), nil
 }
 
 func (ps *ProfileService) UpdateAvatar(ctx context.Context, r *connect.Request[pb.UpdateAvatarRequest],
@@ -321,6 +348,10 @@ func (ps *ProfileService) RemoveAvatar(ctx context.Context, r *connect.Request[p
 	return connect.NewResponse(&pb.RemoveAvatarResponse{}), nil
 }
 
+// MaxBriefProfiles is the most users GetBriefProfiles looks up at once. The
+// frontend sends at most 100.
+const MaxBriefProfiles = 500
+
 func (ps *ProfileService) GetBriefProfiles(ctx context.Context, r *connect.Request[pb.BriefProfilesRequest],
 ) (*connect.Response[pb.BriefProfilesResponse], error) {
 	// this endpoint should work without login
@@ -336,6 +367,9 @@ func (ps *ProfileService) GetBriefProfiles(ctx context.Context, r *connect.Reque
 	// 	defer span.End()
 	// }
 	// span.AddEvent("fetching-profiles")
+	if len(r.Msg.UserIds) > MaxBriefProfiles {
+		return nil, apiserver.InvalidArg(fmt.Sprintf("at most %d users per request", MaxBriefProfiles))
+	}
 	response, err := ps.userStore.GetBriefProfiles(ctx, r.Msg.UserIds)
 	if err != nil {
 		return nil, err

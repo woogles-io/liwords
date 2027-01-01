@@ -6,11 +6,11 @@ import (
 	"expvar"
 	"fmt"
 	"net/http"
-	"net/http/pprof"
 	"os"
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -53,18 +53,32 @@ import (
 	"github.com/woogles-io/liwords/pkg/collections"
 	"github.com/woogles-io/liwords/pkg/comments"
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/crosstables"
+	"github.com/woogles-io/liwords/pkg/debugserver"
+	"github.com/woogles-io/liwords/pkg/disposableemail"
 	"github.com/woogles-io/liwords/pkg/embed"
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/humancheck"
 	"github.com/woogles-io/liwords/pkg/integrations"
+	"github.com/woogles-io/liwords/pkg/irlevents"
+	"github.com/woogles-io/liwords/pkg/irlevents/sources"
+	"github.com/woogles-io/liwords/pkg/jobs"
 	"github.com/woogles-io/liwords/pkg/league"
+	"github.com/woogles-io/liwords/pkg/maintenance"
 	"github.com/woogles-io/liwords/pkg/memento"
 	"github.com/woogles-io/liwords/pkg/mod"
+	"github.com/woogles-io/liwords/pkg/natsopts"
 	"github.com/woogles-io/liwords/pkg/omgwords"
 	"github.com/woogles-io/liwords/pkg/organization"
+	"github.com/woogles-io/liwords/pkg/outbox"
 	"github.com/woogles-io/liwords/pkg/pair"
 	pkgprofile "github.com/woogles-io/liwords/pkg/profile"
+	"github.com/woogles-io/liwords/pkg/push"
 	"github.com/woogles-io/liwords/pkg/puzzles"
+	"github.com/woogles-io/liwords/pkg/ratelimit"
 	"github.com/woogles-io/liwords/pkg/registration"
+	"github.com/woogles-io/liwords/pkg/sessions"
+	"github.com/woogles-io/liwords/pkg/statsservice"
 	"github.com/woogles-io/liwords/pkg/stores"
 	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/tournament"
@@ -78,19 +92,27 @@ import (
 	"github.com/woogles-io/liwords/rpc/api/proto/collections_service/collections_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/comments_service/comments_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/config_service/config_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/crosstables_service/crosstables_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/game_service/game_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/irl_event_service/irl_event_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/league_service/league_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/mod_service/mod_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/omgwords_service/omgwords_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/pair_service/pair_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/push_service/push_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/puzzle_service/puzzle_serviceconnect"
+	"github.com/woogles-io/liwords/rpc/api/proto/stats_service/stats_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/tournament_service/tournament_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/user_service/user_serviceconnect"
 	"github.com/woogles-io/liwords/rpc/api/proto/word_service/word_serviceconnect"
 )
 
 const (
-	GracefulShutdownTimeout = 30 * time.Second
+	// GracefulShutdownTimeout bounds the shutdown after SIGTERM. ECS kills
+	// the container stopTimeout after SIGTERM (30s unless the task
+	// definition sets it), so this, plus the NATS flush and the span export
+	// (2s each), stays under that.
+	GracefulShutdownTimeout = 25 * time.Second
 )
 
 var (
@@ -119,8 +141,17 @@ func newPool(addr string) *redis.Pool {
 	}
 }
 
+// shuttingDown is set on SIGTERM. /ping then fails, so a health check sees
+// the server going away while it finishes the work it has.
+var shuttingDown atomic.Bool
+
 func pingEndpoint(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Content-Type", "application/json")
+	if shuttingDown.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(`{"status":"shutting down"}`))
+		return
+	}
 	w.WriteHeader(200)
 	w.Write([]byte(`{"status":"copacetic"}`))
 }
@@ -187,6 +218,13 @@ func main() {
 		panic("secret key must be non blank")
 	}
 
+	pushSettings, pushProblems := push.NewSettings(cfg)
+	if pushSettings == nil {
+		log.Info().Strs("problems", pushProblems).Msg("web-push-off")
+	} else {
+		log.Info().Msg("web-push-on")
+	}
+
 	ctx, pubsubCancel := context.WithCancel(context.Background())
 
 	// Set up OpenTelemetry.
@@ -197,7 +235,11 @@ func main() {
 
 	// Handle shutdown properly so nothing leaks.
 	defer func() {
-		err = errors.Join(err, otelShutdown(context.Background()))
+		// Exports the spans still buffered, including the shutdown's own.
+		// Bounded: ECS kills the container stopTimeout after SIGTERM.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		err = errors.Join(err, otelShutdown(ctx))
 	}()
 
 	// TODO(metrics-leak): disabled — see comment on setupOTelSDK in otel.go.
@@ -209,7 +251,13 @@ func main() {
 		panic(err)
 	}
 	dbCfg.MaxConns = 25
-	dbCfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithIncludeQueryParameters())
+	dbCfg.ConnConfig.Tracer = otelpgx.NewTracer(
+		otelpgx.WithIncludeQueryParameters(),
+		// Name spans "query ListActiveGames" rather than after the whole SQL,
+		// which Jaeger cannot index past 256 characters.
+		otelpgx.WithTrimSQLInSpanName(),
+		otelpgx.WithSpanNameFunc(pgxSpanName),
+	)
 	dbPool, err := pgxpool.NewWithConfig(ctx, dbCfg)
 
 	router := http.NewServeMux()
@@ -218,14 +266,30 @@ func main() {
 		panic(err)
 	}
 
+	// Finished games are rated under the rating system set in config_settings.
+	gameplay.SetRatingSystemSettings(stores.ConfigStore)
+
 	// Wire up the league standings updater to avoid circular dependencies
-	stores.SetLeagueStandingsUpdater(league.NewStandingsUpdaterImpl(stores.LeagueStore))
+	stores.SetLeagueStandingsUpdater(league.NewStandingsUpdaterImpl(stores.LeagueStore, cfg.WGLConfig()))
+
+	// The stats database, if configured. The site doesn't wait for it.
+	if cfg.ClickHouseAddr != "" {
+		stores.ClickHouse, stores.ClickHouseReader = openClickHouse(ctx, cfg)
+	}
+
+	// Left nil, and so off, unless every web push setting is set.
+	var pushSender *push.Sender
+	if pushSettings != nil {
+		pushSender = push.NewSender(pushSettings, stores.Queries)
+		stores.PushSender = pushSender
+	}
 
 	middlewares := alice.New(
 		WithTiming("hlog", hlog.NewHandler(log.With().Str("service", "liwords").Logger())),
 		WithTiming("exposeRW", apiserver.ExposeResponseWriterMiddleware),
 		WithTiming("auth", apiserver.AuthenticationMiddlewareGenerator(stores.SessionStore, cfg.SecureCookies)),
 		WithTiming("apikey", apiserver.APIKeyMiddlewareGenerator()),
+		WithTiming("clientInfo", apiserver.ClientInfoMiddlewareGenerator(cfg.SecureCookies)),
 		WithTiming("config", config.CtxMiddlewareGenerator(cfg)),
 		WithTiming("accessLog", hlog.AccessHandler(func(r *http.Request, status int, size int, d time.Duration) {
 			path := strings.Split(r.URL.Path, "/")
@@ -237,6 +301,16 @@ func main() {
 				Msg("")
 		})),
 		// WithTiming("errorLogging", ErrorReqResLoggingMiddleware), // disabled: blocks on reading entire request body upfront
+		// Last, so the access log records the requests it refuses.
+		WithTiming("ratelimit", ratelimit.Middleware(
+			ratelimit.NewLimiter(cfg.RedisURL),
+			ratelimit.CachedAPIKeyUser(func(ctx context.Context, key string) (string, error) {
+				u, err := stores.UserStore.GetByAPIKey(ctx, key)
+				if err != nil {
+					return "", err
+				}
+				return u.UUID, nil
+			}))),
 	)
 
 	// s3 config
@@ -276,6 +350,7 @@ func main() {
 	if bucket := os.Getenv("GAMEHISTORY_UPLOAD_BUCKET"); bucket != "" {
 		stores.GameHistoryArchiver = gamestore.NewHistoryArchiver(bucket, s3Client, stores.GameStore)
 		stores.GameStore.SetHistoryFetcher(stores.GameHistoryArchiver)
+		stores.PuzzleStore.SetHistoryFetcher(stores.GameHistoryArchiver)
 	}
 
 	mementoService := memento.NewMementoService(stores.UserStore, stores.GameStore,
@@ -286,9 +361,12 @@ func main() {
 	authenticationService := auth.NewAuthenticationService(stores.UserStore, stores.SessionStore, stores.ConfigStore,
 		cfg.SecretKey, cfg.EmailDebugMode, cfg.DiscordToken, cfg.ArgonConfig, cfg.SecureCookies, stores.Queries)
 	authorizationService := auth.NewAuthorizationService(stores.UserStore, stores.Queries)
-	registrationService := registration.NewRegistrationService(stores.UserStore, cfg.ArgonConfig, cfg.EmailDebugMode, cfg.SkipEmailVerification)
+	// One copy of the disposable-email list, downloaded when first needed.
+	disposableEmails := disposableemail.NewList(disposableemail.ListURL)
+	registrationService := registration.NewRegistrationService(stores.UserStore, disposableEmails,
+		cfg.ArgonConfig, cfg.EmailDebugMode, cfg.SkipEmailVerification)
 	gameService := gameplay.NewGameService(stores.UserStore, stores.GameStore, stores.GameDocumentStore, cfg, stores.Queries)
-	profileService := pkgprofile.NewProfileService(stores.UserStore, userservices.NewS3Uploader(os.Getenv("AVATAR_UPLOAD_BUCKET"), s3Client), stores.Queries)
+	profileService := pkgprofile.NewProfileService(stores.UserStore, userservices.NewS3Uploader(os.Getenv("AVATAR_UPLOAD_BUCKET"), s3Client), stores.Queries, cfg.EmailDebugMode, disposableEmails)
 
 	// Organization and verification services
 	verificationS3Uploader := userservices.NewS3Uploader(os.Getenv("IDENTITY_VERIFICATION_UPLOAD_BUCKET"), s3Client)
@@ -296,9 +374,11 @@ func main() {
 	organizationService := organization.NewOrganizationService(stores.UserStore, stores.Queries, verificationService)
 
 	wordService := words.NewWordService(cfg)
+	crossTablesService := crosstables.NewService(crosstables.NewClient(crosstables.API, crosstables.Functions))
 	autocompleteService := userservices.NewAutocompleteService(stores.UserStore)
 	socializeService := userservices.NewSocializeService(stores.UserStore, stores.ChatStore, stores.PresenceStore, stores.Queries)
-	configService := config.NewConfigService(stores.ConfigStore, stores.UserStore, stores.Queries)
+	configService := config.NewConfigService(stores.ConfigStore, stores.UserStore, stores.Queries,
+		disposableEmails)
 	tournamentService := tournament.NewTournamentService(stores.TournamentStore, stores.UserStore, cfg, lambdaClient, stores.Queries)
 	gameCreatorAdapter := &GameCreatorAdapter{
 		stores:    stores,
@@ -307,15 +387,32 @@ func main() {
 	}
 	leagueService := league.NewLeagueService(stores.LeagueStore, stores.UserStore, cfg, stores.Queries, stores, gameCreatorAdapter)
 	modService := mod.NewModService(stores.UserStore, stores.ChatStore, stores.Queries)
-	puzzleService := puzzles.NewPuzzleService(stores.PuzzleStore, stores.UserStore, cfg.PuzzleGenerationSecretKey, cfg.ECSClusterName, cfg.PuzzleGenerationTaskDefinition, stores.Queries)
+	puzzleGenTask := puzzles.ECSTask{
+		Cluster:        cfg.ECSClusterName,
+		TaskDefinition: cfg.PuzzleGenerationTaskDefinition,
+		Subnets:        splitList(cfg.PuzzleGenerationSubnets),
+		SecurityGroups: splitList(cfg.PuzzleGenerationSecurityGroups),
+	}
+	puzzleService := puzzles.NewPuzzleService(stores.PuzzleStore, stores.UserStore, cfg.PuzzleGenerationSecretKey, puzzleGenTask, stores.Queries)
 	omgwordsService := omgwords.NewOMGWordsService(stores.UserStore, cfg, stores.GameDocumentStore, stores.AnnotatedGameStore)
 	commentService := comments.NewCommentsService(stores.UserStore, stores.GameStore, stores.CommentsStore, stores.Queries)
 	collectionsService := collections.NewCollectionsService(stores.UserStore, stores.Queries, dbPool)
 	broadcastService := broadcasts.NewBroadcastService(stores.UserStore, stores.Queries, cfg, stores.GameDocumentStore, stores.AnnotatedGameStore)
+	broadcastService.SetTournamentStore(stores.TournamentStore)
+	irlEventService := irlevents.NewService(stores.UserStore, stores.Queries, dbPool, sources.NewClient(sources.DefaultSites))
+	broadcastService.SetTournamentEvents(irlEventService)
 	omgwordsService.SetAnnotatedGameDoneHook(broadcastService.HandleAnnotatedGameDone)
 	pairService := pair.NewPairService(cfg, lambdaClient)
+	pushService := push.NewService(pushSender)
 	vdoWebhookService := vdowebhook.NewVDOWebhookService(stores.TournamentStore, cfg.VDOPollingIntervalSeconds)
 	analysisService := analysis.NewAnalysisService(stores.UserStore, stores.GameStore, stores.Queries, dbPool)
+	analysisService.SetGameDocumentStore(stores.GameDocumentStore)
+	if bucket := os.Getenv("ANALYSIS_UPLOAD_BUCKET"); bucket != "" {
+		analysisService.SetResultStore(analysis.NewS3ResultStore(s3Client, bucket))
+	} else {
+		log.Warn().Msg("ANALYSIS_UPLOAD_BUCKET not set: analysis results can be neither stored nor served")
+	}
+	statsService := statsservice.New(stores.UserStore, stores.Queries, stores.ClickHouseReader, stores.ConfigStore)
 	analysisAdminService := analysis.NewAnalysisAdminService(stores.UserStore, stores.Queries)
 	router.Handle("/ping", http.HandlerFunc(pingEndpoint))
 
@@ -350,6 +447,15 @@ func main() {
 		"vdo-webhook-api",
 		otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter),
 	))
+
+	if hc := humancheck.NewService(cfg.TurnstileSecret, cfg.HumanCheckCookieKey,
+		cfg.SecureCookies, []string{"woogles.io", "www.woogles.io", "localhost"}); hc != nil {
+		router.Handle(humancheck.Prefix, otelhttp.NewHandler(
+			hc,
+			"human-check-api",
+			otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter),
+		))
+	}
 
 	interceptors := connect.WithInterceptors(otcInterceptor)
 	// We want to emit default values for backwards compatibility.
@@ -391,6 +497,9 @@ func main() {
 		word_serviceconnect.NewWordServiceHandler(wordService, options),
 	)
 	connectapi.Handle(
+		crosstables_serviceconnect.NewCrossTablesServiceHandler(crossTablesService, options),
+	)
+	connectapi.Handle(
 		config_serviceconnect.NewConfigServiceHandler(configService, options),
 	)
 	connectapi.Handle(
@@ -418,19 +527,31 @@ func main() {
 		pair_serviceconnect.NewPairServiceHandler(pairService, options),
 	)
 	connectapi.Handle(
+		push_serviceconnect.NewPushServiceHandler(pushService, options),
+	)
+	connectapi.Handle(
 		user_serviceconnect.NewAuthorizationServiceHandler(authorizationService, options),
 	)
 	connectapi.Handle(
-		analysis_serviceconnect.NewAnalysisQueueServiceHandler(analysisService, options),
+		// Workers upload results here; cap the request so an account can't
+		// send arbitrarily large payloads (read into memory, then stored).
+		analysis_serviceconnect.NewAnalysisQueueServiceHandler(analysisService, options,
+			connect.WithReadMaxBytes(analysis.MaxSubmitResultBytes)),
 	)
 	connectapi.Handle(
 		analysis_serviceconnect.NewAnalysisServiceHandler(analysisService, options),
+	)
+	connectapi.Handle(
+		stats_serviceconnect.NewStatsServiceHandler(statsService, options),
 	)
 	connectapi.Handle(
 		analysis_serviceconnect.NewAnalysisAdminServiceHandler(analysisAdminService, options),
 	)
 	connectapi.Handle(
 		broadcast_serviceconnect.NewBroadcastServiceHandler(broadcastService, options),
+	)
+	connectapi.Handle(
+		irl_event_serviceconnect.NewIRLEventServiceHandler(irlEventService, options),
 	)
 
 	connectapichain := middlewares.Then(connectapi)
@@ -439,43 +560,22 @@ func main() {
 		"api",
 		otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter)))
 
-	router.Handle("/debug/pprof/", http.HandlerFunc(pprof.Index))
-	router.Handle(
-		"/debug/pprof/profile", http.HandlerFunc(pprof.Profile))
-	router.Handle(
-		"/debug/pprof/trace", pprof.Handler("trace"),
-	)
-	router.Handle(
-		"/debug/pprof/goroutine", pprof.Handler("goroutine"),
-	)
-	router.Handle(
-		"/debug/pprof/heap", pprof.Handler("heap"),
-	)
-	router.Handle(
-		"/debug/vars", http.DefaultServeMux,
-	)
+	// pprof and expvar listen apart from the public router.
+	debugserver.Start(cfg.DebugAddr)
 
 	expvar.Publish("goroutines", expvar.Func(func() interface{} {
 		return fmt.Sprintf("%d", runtime.NumGoroutine())
 	}))
 
-	expvar.Publish("gameCacheSize", expvar.Func(func() interface{} {
-		ct := stores.GameStore.CachedCount(context.Background())
-		return fmt.Sprintf("%d", ct)
-	}))
-
-	expvar.Publish("userCacheSize", expvar.Func(func() interface{} {
-		ct := stores.UserStore.CachedCount(context.Background())
-		return fmt.Sprintf("%d", ct)
-	}))
-
 	idleConnsClosed := make(chan struct{})
 	sig := make(chan os.Signal, 1)
 
-	natsconn, err := nats.Connect(cfg.NatsURL)
+	natsconn, err := nats.Connect(cfg.NatsURL, natsopts.Options("liwords-api")...)
 	if err != nil {
 		panic(err)
 	}
+
+	mod.SetSessionRevoker(sessions.NewRevoker(stores.SessionStore, natsconn))
 
 	// Handle bus.
 	pubsubBus, err := bus.NewBus(cfg, natsconn, stores, redisPool)
@@ -490,50 +590,121 @@ func main() {
 	broadcastService.SetEventChannel(pubsubBus.GameEventChannel())
 	broadcastService.SetNatsConn(natsconn)
 
-	obsHandler := broadcasts.NewOBSHandler(stores.Queries, stores.GameDocumentStore, cfg, natsconn, wordService)
-	router.Handle(broadcasts.OBSHandlerPrefix, otelhttp.NewHandler(
+	srv := &http.Server{
+		Addr:         cfg.ListenAddr,
+		Handler:      apiserver.ReadTimeoutAs408(router),
+		WriteTimeout: 120 * time.Second,
+		// A body that hasn't arrived by now gets a 408 (ReadTimeoutAs408).
+		ReadTimeout: 10 * time.Second,
+		IdleTimeout: 90 * time.Second}
+
+	// The streaming routes end when the server shuts down (shutdown.go).
+	streamRoute := endStreamsOnShutdown(srv)
+
+	obsHandler := broadcasts.NewOBSHandler(stores.Queries, stores.GameDocumentStore, cfg, natsconn, wordService, broadcastService)
+	router.Handle(broadcasts.OBSHandlerPrefix, streamRoute(otelhttp.NewHandler(
 		obsHandler,
 		"obs-broadcast-api",
 		otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter),
-	))
-	router.Handle(broadcasts.OBSGameHandlerPrefix, otelhttp.NewHandler(
+	)))
+	router.Handle(broadcasts.OBSGameHandlerPrefix, streamRoute(otelhttp.NewHandler(
 		http.HandlerFunc(obsHandler.ServeGameHTTP),
 		"obs-game-api",
 		otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter),
-	))
-	router.Handle(broadcasts.OBSUserHandlerPrefix, otelhttp.NewHandler(
+	)))
+	router.Handle(broadcasts.OBSUserHandlerPrefix, streamRoute(otelhttp.NewHandler(
 		http.HandlerFunc(obsHandler.ServeUserHTTP),
 		"obs-user-api",
 		otelhttp.WithSpanNameFormatter(customHTTPSpanNameFormatter),
-	))
+	)))
 
 	router.Handle(bus.GameEventStreamPrefix,
-		middlewares.Then(pubsubBus.EventAPIServerInstance()))
-
-	srv := &http.Server{
-		Addr:         cfg.ListenAddr,
-		Handler:      router,
-		WriteTimeout: 120 * time.Second,
-		ReadTimeout:  10 * time.Second,
-		IdleTimeout:  90 * time.Second}
+		streamRoute(middlewares.Then(pubsubBus.EventAPIServerInstance())))
 
 	go pubsubBus.ProcessMessages(ctx)
-	go vdoWebhookService.Start(ctx)
-	go analysisService.StartReclaimWorker(ctx)
-	broadcastService.StartPoller(ctx)
+
+	// COP rounds are paired by pair_round jobs, outside the tournament lock.
+	// On even with -run-jobs=false: another server's runner pairs them.
+	tournament.DeferCOPPairing(true)
+
+	var jobRunner *jobs.Runner
+	if cfg.RunJobs {
+		jobRunner = jobs.NewRunner(stores.Queries, jobs.Options{})
+		if err := registerJobs(jobRunner, jobDeps{
+			bus:         pubsubBus,
+			analysis:    analysisService,
+			broadcasts:  broadcastService,
+			irlEvents:   irlEventService,
+			vdo:         vdoWebhookService,
+			users:       stores.UserStore,
+			outbox:      outbox.NewSender(stores.Queries, outboxChannels(cfg), 0),
+			stores:      stores,
+			maintenance: maintenance.New(cfg, stores, gameCreatorAdapter, oauthIntegrationService),
+			tournaments: stores.TournamentStore,
+			copPairer:   copPairer(cfg, lambdaClient),
+			finished:    finishedGames(stores, cfg),
+
+			weeklyPuzzleLexica: splitList(cfg.WeeklyPuzzleLexica),
+			puzzleGenTask:      puzzleGenTask,
+		}); err != nil {
+			log.Fatal().Err(err).Msg("register-jobs")
+		}
+		stores.TournamentStore.SetJobsWake(jobRunner.Wake)
+		go func() {
+			jobsCtx := log.Logger.WithContext(cfg.WithContext(ctx))
+			if err := jobRunner.Run(jobsCtx); err != nil {
+				log.Error().Err(err).Msg("jobs-runner-failed")
+			}
+		}()
+	}
 
 	go func() {
 		signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 		<-sig
 		log.Info().Msg("got quit signal...")
+		shuttingDown.Store(true)
 		ctx, shutdownCancel := context.WithTimeout(context.Background(), GracefulShutdownTimeout)
-		if err := srv.Shutdown(ctx); err != nil {
+		ctx, shutdownSpan := startShutdownSpan(ctx)
+		// HTTP first: the load balancer has stopped sending requests by now,
+		// and the ones still running send events through the bus, which
+		// the drain below then publishes.
+		if err := shutdownStep(ctx, "http.shutdown", func(ctx context.Context) error {
+			return shutdownHTTP(ctx, srv)
+		}); err != nil {
 			// Error from closing listeners, or context timeout:
 			log.Error().Msgf("HTTP server Shutdown: %v", err)
 		}
-		shutdownCancel()
+		// Then jobs, which send events through the bus too.
+		if jobRunner != nil {
+			jobsCtx, cancelJobs := context.WithTimeout(ctx, jobsDrainBudget)
+			if err := jobRunner.Drain(jobsCtx); err != nil {
+				log.Error().Err(err).Msg("jobs-drain-on-shutdown")
+			}
+			cancelJobs()
+		}
+		// Then moves and other socket messages: stop taking them, and
+		// finish the ones in progress (see pkg/bus/drain.go).
+		drainStart := time.Now()
+		if err := pubsubBus.Drain(ctx); err != nil {
+			log.Error().Err(err).Msg("bus-drain-on-shutdown")
+		}
+		log.Info().Dur("took", time.Since(drainStart)).Msg("bus-drained")
+		// Games that ended just before the signal may still be uploading.
+		if stores.GameHistoryArchiver != nil {
+			if err := shutdownStep(ctx, "archive.wait", stores.GameHistoryArchiver.Wait); err != nil {
+				log.Error().Err(err).Msg("archive-wait-on-shutdown")
+			}
+		}
 		pubsubCancel()
-		stores.GameStore.StopCleanup()
+		// Send what the handlers published before closing the connection.
+		if err := shutdownStep(ctx, "nats.flush", func(context.Context) error {
+			return natsconn.FlushTimeout(2 * time.Second)
+		}); err != nil {
+			log.Error().Err(err).Msg("nats-flush-on-shutdown")
+		}
+		natsconn.Close()
+		shutdownSpan.End()
+		shutdownCancel()
 		close(idleConnsClosed)
 	}()
 	log.Info().Msg("starting listening...")
@@ -567,3 +738,14 @@ func main() {
 // 	}
 // 	return connect.UnaryInterceptorFunc(interceptor)
 // }
+
+// splitList splits a comma-separated flag value, dropping empty items.
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}

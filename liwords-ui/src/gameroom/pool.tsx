@@ -2,7 +2,12 @@ import React from "react";
 import { Card, Dropdown } from "antd";
 import { PoolFormatType, PoolFormats } from "../constants/pool_formats";
 import { singularCount } from "../utils/plural";
-import { Alphabet, machineLetterToRune } from "../constants/alphabets";
+import {
+  Alphabet,
+  isOMGNums,
+  machineLetterToRune,
+} from "../constants/alphabets";
+import { tileRules } from "../constants/game_rules";
 import { Blank, MachineLetter, MachineWord } from "../utils/cwgame/common";
 import { useLocalStorageBool } from "../utils/use_local_storage";
 
@@ -70,6 +75,9 @@ function getPoolCount(
 type Props = {
   omitCard?: boolean;
   tilesHidden?: boolean;
+  // With tiles hidden, how many tiles both racks hold together, when the
+  // server says (GameHistoryRefresher.hiddenRackSizes).
+  hiddenRackTotal?: number;
   pool: poolType;
   poolFormat: PoolFormatType;
   setPoolFormat: (format: PoolFormatType) => void;
@@ -95,7 +103,12 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
   const letterSections = letterOrder.map((section, idx) => {
     return renderLetters(pool, props.alphabet, section, idx);
   });
-  const poolMenuItems = PoolFormats.map((pf) => ({
+  const poolMenuItems = PoolFormats.filter(
+    // nothing in OMGNums is a vowel
+    (pf) =>
+      !isOMGNums(props.alphabet) ||
+      pf.poolFormatType !== PoolFormatType.VowelConsonant,
+  ).map((pf) => ({
     label: pf.displayName,
     key: pf.poolFormatType.toString(),
   }));
@@ -144,6 +157,16 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
     }, new Array<MachineLetter>());
   };
 
+  // OMGNums' tiles are numbers and symbols, not vowels and consonants.
+  const equations = isOMGNums(props.alphabet);
+  const isNumber = (rune: string) => /^\[?[0-9]+\]?$/.test(rune);
+  const numbers = (a: Alphabet): Array<MachineLetter> =>
+    a.letters.flatMap((l, idx) => (isNumber(l.rune) ? [idx] : []));
+  const symbols = (a: Alphabet): Array<MachineLetter> =>
+    a.letters.flatMap((l, idx) =>
+      isNumber(l.rune) || l.rune === Blank ? [] : [idx],
+    );
+
   const renderContents = (title?: string) =>
     (!props.hidePool || title) && (
       <div className="pool">
@@ -154,16 +177,24 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
             <div className="vc-distribution">
               <div>
                 {singularCount(
-                  getPoolCount(pool, props.alphabet, vowels),
-                  "vowel",
-                  "vowels",
+                  getPoolCount(
+                    pool,
+                    props.alphabet,
+                    equations ? numbers : vowels,
+                  ),
+                  equations ? "number" : "vowel",
+                  equations ? "numbers" : "vowels",
                 )}
               </div>
               <div>
                 {singularCount(
-                  getPoolCount(pool, props.alphabet, consonants),
-                  "consonant",
-                  "consonants",
+                  getPoolCount(
+                    pool,
+                    props.alphabet,
+                    equations ? symbols : consonants,
+                  ),
+                  equations ? "symbol" : "consonant",
+                  equations ? "symbols" : "consonants",
                 )}
               </div>
             </div>
@@ -175,7 +206,12 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
   const unseen = getPoolCount(pool, props.alphabet, (a: Alphabet) =>
     a.letters.map((l, idx) => idx),
   );
-  const inbag = Math.max(unseen - 7, 0);
+  // Both racks are full (7, or OMGNums' 8) while the bag has tiles. An annotated rack can be
+  // shorter; its unknown tiles are in the unseen pool, not the bag.
+  const inbag = Math.max(
+    unseen + props.currentRack.length - 2 * tileRules(props.alphabet).rackSize,
+    0,
+  );
 
   let title: string;
   if (props.tilesHidden) {
@@ -184,9 +220,13 @@ const ActualPool = React.memo((props: Props & { hidePool: boolean }) => {
     // receives blanked racks -- the pool is every unseen tile, both players'
     // racks plus the bag, so it can't be split into "in bag": subtracting one
     // 7-tile rack is meaningless when the viewer holds no rack of their own.
-    // Report the unseen total, which matches the tiles listed below. A player
+    // Report the unseen total, which matches the tiles listed below -- or,
+    // when the server says how many tiles the racks hold, the bag. A player
     // always has their own rack, so this branch never applies to them.
-    title = `${singularCount(unseen, "tile", "tiles")} unseen`;
+    title =
+      props.hiddenRackTotal === undefined
+        ? `${singularCount(unseen, "tile", "tiles")} unseen`
+        : `${singularCount(Math.max(unseen - props.hiddenRackTotal, 0), "tile", "tiles")} in bag`;
   } else if (inbag === 0) {
     title = `Opponent has ${singularCount(unseen, "tile", "tiles")}`;
   } else {

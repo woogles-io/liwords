@@ -2,7 +2,6 @@ package bus
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,24 +9,24 @@ import (
 
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"lukechampine.com/frand"
 
-	"github.com/domino14/macondo/game"
 	"github.com/domino14/macondo/gen/api/proto/macondo"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/mod"
+	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/tournament"
+	"github.com/woogles-io/liwords/pkg/xwordbridge"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
 var (
 	errGamesDisabled = errors.New("new games are temporarily disabled while we update Woogles; please try again in a few minutes")
-)
-
-const (
-	TournamentReadyExpire = 3600
 )
 
 func (b *Bus) errIfGamesDisabled(ctx context.Context) error {
@@ -70,8 +69,8 @@ func (b *Bus) instantiateAndStartGame(ctx context.Context, accUser *entity.User,
 	if sg.SeekRequest.ReceiverIsPermanent {
 		if sg.SeekRequest.RematchFor != "" {
 			// Assign firsts to be the other player.
-			// GetMetadata reads Players from the Quickdata blob (not player0_id/player1_id
-			// columns), which is populated by InstantiateNewGame in order of who goes first.
+			// GetMetadata lists the players in order of who went first:
+			// game_players' player_index for a finished game.
 			gameID := sg.SeekRequest.RematchFor
 			meta, err := b.stores.GameStore.GetMetadata(ctx, gameID)
 			if err != nil {
@@ -88,7 +87,7 @@ func (b *Bus) instantiateAndStartGame(ctx context.Context, accUser *entity.User,
 			}
 		}
 		if sg.SeekRequest.TournamentId != "" {
-			t, err := b.stores.TournamentStore.Get(ctx, sg.SeekRequest.TournamentId)
+			t, err := b.stores.TournamentStore.GetHeader(ctx, sg.SeekRequest.TournamentId)
 			if err != nil {
 				return errors.New("tournament not found")
 			}
@@ -125,7 +124,7 @@ func (b *Bus) instantiateAndStartGame(ctx context.Context, accUser *entity.User,
 		}
 	}
 
-	err = b.broadcastGameCreation(g, accUser, reqUser)
+	err = b.broadcastGameCreation(ctx, g, accUser, reqUser)
 	if err != nil {
 		log.Err(err).Str("gid", g.GameID()).Msg("broadcasting-game-creation")
 	}
@@ -175,7 +174,14 @@ func (b *Bus) instantiateAndStartGame(ctx context.Context, accUser *entity.User,
 func (b *Bus) goHandleBotMove(ctx context.Context, resp *macondo.BotResponse,
 	gid, replyChan string) {
 
+	done := b.trackHandler()
 	go func() {
+		defer done()
+		// Its own trace, so a bot move's database work and lock show up in
+		// Jaeger under one span rather than loose.
+		ctx, span := otel.Tracer("bus-message-processor").Start(ctx, "bus.HandleBotMove",
+			trace.WithAttributes(attribute.String("game.id", gid)))
+		defer span.End()
 		defer func() {
 			// acknowledge the NATS message - empty response is fine.
 			err := b.natsconn.Publish(replyChan, []byte{})
@@ -184,25 +190,47 @@ func (b *Bus) goHandleBotMove(ctx context.Context, resp *macondo.BotResponse,
 			}
 		}()
 
-		// Lock at the cache level first for correspondence game safety
-		b.stores.GameStore.LockGame(gid)
-		defer b.stores.GameStore.UnlockGame(gid)
+		// Before the load: a bot move is a read-modify-write like any other.
+		gameLock, err := b.stores.GameStore.LockGame(ctx, gid)
+		if err != nil {
+			log.Err(err).Str("gid", gid).Msg("cant-lock-for-bot-move")
+			return
+		}
+		defer gameLock.Unlock(ctx)
 
 		g, err := b.stores.GameStore.Get(ctx, gid)
 		if err != nil {
 			log.Err(err).Str("gid", gid).Msg("cant-handle-bot-move")
 			return
 		}
-		g.Lock()
-		defer g.Unlock()
 		// These should both be the bot:
-		onTurn := g.Game.PlayerOnTurn()
-		userID := g.Game.PlayerIDOnTurn()
+		onTurn := g.PlayerOnTurn()
+		userID := g.PlayerIDOnTurn()
+		// A request can be answered twice (the bot watchdog resends ones it
+		// thinks were lost) or after the game has moved on. Without this a
+		// late answer would be played for whoever is on turn now.
+		onTurnUser, err := b.stores.UserStore.GetByUUID(ctx, userID)
+		if err != nil {
+			log.Err(err).Str("gid", gid).Msg("cant-get-user-on-turn-for-bot-move")
+			return
+		}
+		if why := gameplay.StaleBotResponse(resp, g, onTurnUser.IsBot); why != "" {
+			log.Info().Str("gid", gid).Str("reason", why).
+				Str("request-id", gameplay.BotResponseRequestID(resp)).
+				Str("current-id", gameplay.BotRequestID(g)).Msg("dropping-stale-bot-move")
+			return
+		}
 		switch r := resp.Response.(type) {
 		case *macondo.BotResponse_Move:
 			timeRemaining := g.TimeRemaining(onTurn)
 
-			m, err := game.MoveFromEvent(r.Move, g.Alphabet(), g.Board())
+			// A replayed event may record an exchange by its count alone;
+			// a bot's move must name its tiles.
+			if r.Move.Type == macondopb.GameEvent_EXCHANGE && r.Move.Exchanged == "" {
+				log.Error().Str("gid", gid).Msg("bot-exchange-without-tiles")
+				return
+			}
+			m, err := xwordbridge.MoveFromEvent(g.Referee.State, r.Move, g.Alphabet())
 			if err != nil {
 				log.Err(err).Str("gid", gid).Msg("move-from-event-error")
 				return
@@ -226,21 +254,30 @@ func (b *Bus) goHandleBotMove(ctx context.Context, resp *macondo.BotResponse,
 }
 
 func (b *Bus) readyForGame(ctx context.Context, evt *pb.ReadyForGame, userID string) error {
-	// Lock at the cache level first for correspondence game safety
-	b.stores.GameStore.LockGame(evt.GameId)
-	defer b.stores.GameStore.UnlockGame(evt.GameId)
+	gameLock, err := b.stores.GameStore.LockGame(ctx, evt.GameId)
+	if err != nil {
+		return err
+	}
+	defer gameLock.Unlock(ctx)
 
 	g, err := b.stores.GameStore.Get(ctx, evt.GameId)
 	if err != nil {
 		log.Err(err).Str("gid", evt.GameId).Msg("ready-for-game-get-failed")
 		return err
 	}
-	g.Lock()
-	defer g.Unlock()
 
 	log.Debug().Str("userID", userID).Interface("playing", g.Playing()).Msg("ready-for-game")
 	if g.Playing() == macondopb.PlayState_GAME_OVER {
 		return errors.New("game is over")
+	}
+	// The client sends this every time a player opens the game room, not only
+	// before the start. Once the game has started there is nothing to do, and
+	// going on would try to start it again: a bot game on every page load, and
+	// a correspondence game (started without the ready step) the first time
+	// both players have opened it.
+	if g.Started {
+		log.Debug().Str("gameID", evt.GameId).Msg("ready-for-started-game")
+		return nil
 	}
 
 	var readyID int
@@ -268,8 +305,7 @@ func (b *Bus) readyForGame(ctx context.Context, evt *pb.ReadyForGame, userID str
 		if err != nil {
 			log.Err(err).Msg("starting-game")
 		} else {
-			// Note: for PlayerVsBot, readyForGame is called twice when player is ready and every time player refreshes, why? :-(
-			g.SendChange(g.NewActiveGameEntry(true))
+			g.SendChange(ctx, g.NewActiveGameEntry(true))
 		}
 
 	}
@@ -344,25 +380,11 @@ func (b *Bus) readyForTournamentGame(ctx context.Context, evt *pb.ReadyForTourna
 		}
 		b.pubToUser(s[0], ngevt, "")
 	}
+	b.pubReadyToDirectors(t.Directors, evt.TournamentId, ngevt, playerIDs)
 
 	if !bothReady {
-		if !evt.Unready {
-			// Store temporary ready state in Redis.
-			conn := b.redisPool.Get()
-			defer conn.Close()
-			bts, err := json.Marshal(evt)
-			if err != nil {
-				return err
-			}
-			_, err = conn.Do("SET", "tready:"+connID, bts, "EX", TournamentReadyExpire)
-			if err != nil {
-				return err
-			}
-		}
 		return nil
 	}
-	redisConn := b.redisPool.Get()
-	defer redisConn.Close()
 
 	// Both players are ready! Instantiate and start a new game.
 	log.Ctx(ctx).Info().
@@ -394,11 +416,6 @@ func (b *Bus) readyForTournamentGame(ctx context.Context, evt *pb.ReadyForTourna
 			otherUserIdx = idx
 		}
 		connIDs[idx] = splitid[2]
-		// Delete the ready state if it existed in Redis.
-		_, err = redisConn.Do("DEL", "tready:"+connIDs[idx])
-		if err != nil {
-			return err
-		}
 	}
 	if !foundUs {
 		return errors.New("unexpected behavior; did not find us")
@@ -449,7 +466,7 @@ func (b *Bus) readyForTournamentGame(ctx context.Context, evt *pb.ReadyForTourna
 		Int32("round", evt.Round).
 		Msg("tournament-game-created")
 
-	err = b.broadcastGameCreation(g, reqUser, users[otherUserIdx])
+	err = b.broadcastGameCreation(ctx, g, reqUser, users[otherUserIdx])
 	if err != nil {
 		log.Err(err).Str("gid", g.GameID()).Msg("broadcasting-game-creation")
 	}
@@ -480,27 +497,21 @@ func (b *Bus) readyForTournamentGame(ctx context.Context, evt *pb.ReadyForTourna
 		Str("onturn", g.NickOnTurn()).Msg("tournament-game-started")
 
 	// This is untested.
-	g.SendChange(g.NewActiveGameEntry(true))
+	g.SendChange(ctx, g.NewActiveGameEntry(true))
 	return nil
 }
 
 func (b *Bus) sendGameRefresher(ctx context.Context, gameID, connID, userID string) error {
 	// Get a game refresher event.
 	entGame, err := b.stores.GameStore.Get(ctx, string(gameID))
+	if errors.Is(err, gamestore.ErrAnnotatedGame) {
+		// Annotated games have no refresher; the front-end fetches their
+		// GameDocument instead.
+		return nil
+	}
 	if err != nil {
 		log.Err(err).Str("gid", gameID).Msg("send-game-refresher-get-failed")
 		return err
-	}
-	entGame.RLock()
-	defer entGame.RUnlock()
-
-	if entGame.Type == pb.GameType_ANNOTATED {
-		// Temporary solution for using a different game store to fetch these.
-		// In the future, we will use the same game store for all games,
-		// as all games will be GameDocuments.
-		// For now we will not send a game refresher for annotated games, but
-		// instead the front-end should request the GameDocument in this case.
-		return nil
 	}
 
 	var evt *entity.EventWrapper
@@ -532,93 +543,123 @@ func (b *Bus) adjudicateGames(ctx context.Context, correspondenceOnly bool) erro
 		return b.adjudicateCorrespondenceGames(ctx)
 	}
 
-	// Original path for realtime games
-	var gs *pb.GameInfoResponses
-	var err error
-
-	gs, err = b.stores.GameStore.ListActive(ctx, "", true)
-
+	// Decide from the games rows alone. Loading every ongoing game every few
+	// seconds would rebuild each one only to find, nearly always, that there
+	// is nothing to do. The rows may be a moment old; that is fine, because
+	// TimedOut and cancelIfStillUnstarted both load the game again inside its
+	// lock and check again before changing anything.
+	games, err := b.stores.GameStore.ListActiveRealTimeRaw(ctx)
 	if err != nil {
 		return err
 	}
 	now := time.Now()
-	log.Debug().Bool("correspondence", correspondenceOnly).Interface("active-games", gs).Msg("maybe-adjudicating...")
-	for _, g := range gs.GameInfo {
-		// These will likely be in the cache.
-		entGame, err := b.stores.GameStore.Get(ctx, g.GameId)
-		if err != nil {
-			log.Err(err).Str("gid", g.GameId).Msg("adjudicate-get-game-failed")
+	log.Debug().Bool("correspondence", correspondenceOnly).Int("num-games", len(games)).Msg("maybe-adjudicating...")
+	for _, g := range games {
+		// A job, which a shutdown can cut off: stop between games, so the
+		// events of the ones handled are sent before the bus drains.
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		entGame.RLock()
-		onTurn := entGame.Game.PlayerOnTurn()
-		started := entGame.Started
-		timeRanOut := entGame.TimeRanOut(onTurn)
-		entGame.RUnlock()
+		gameID := g.Uuid.String
+		if g.Type.Valid && g.Type.Int32 == int32(pb.GameType_ANNOTATED) {
+			continue
+		}
+		started := g.Started
 
-		if started && timeRanOut {
-			log.Debug().Str("gid", g.GameId).Msg("adjudicating-time-ran-out")
-			err = gameplay.TimedOut(ctx, b.stores, entGame.Game.PlayerIDOnTurn(), g.GameId)
-			log.Err(err).Str("gid", g.GameId).Msg("adjudicating-after-gameplay-timed-out")
-		} else if !started && !entGame.IsCorrespondence() {
+		if started {
+			if !g.PlayerOnTurn.Valid {
+				continue
+			}
+			onTurn := int(g.PlayerOnTurn.Int16)
+			g.Timers.FillIncrement(g.GameRequest.GameRequest)
+			if !g.Timers.RanOut(onTurn, now.UnixMilli()) {
+				continue
+			}
+			if onTurn != 0 && onTurn != 1 {
+				log.Error().Str("gid", gameID).Int("playerOnTurn", onTurn).Msg("invalid-player-on-turn")
+				continue
+			}
+			log.Debug().Str("gid", gameID).Msg("adjudicating-time-ran-out")
+			err = gameplay.TimedOut(ctx, b.stores, [2]string{g.Player0Uuid, g.Player1Uuid}[onTurn], gameID)
+			log.Err(err).Str("gid", gameID).Msg("adjudicating-after-gameplay-timed-out")
+		} else {
 			// Only real-time games can be "not started" - correspondence games
 			// are auto-started immediately when accepted, so they never enter this state.
 			cancelThreshold := CancelAfter // 60 seconds for real-time
 
-			if now.Sub(entGame.CreatedAt) > cancelThreshold {
-				log.Debug().Str("gid", g.GameId).
-					Str("tid", g.TournamentId).
+			if now.Sub(g.CreatedAt.Time) > cancelThreshold {
+				log.Debug().Str("gid", gameID).
+					Str("tid", g.TournamentID.String).
 					Str("threshold", cancelThreshold.String()).
-					Bool("correspondence", entGame.IsCorrespondence()).
 					Interface("now", now).
-					Interface("created", entGame.CreatedAt).
+					Interface("created", g.CreatedAt.Time).
 					Msg("canceling-never-started")
 
-					// need to lock game to abort? maybe lock inside AbortGame?
-				log.Debug().Str("gid", g.GameId).Msg("locking")
-				// Lock at the cache level first for correspondence game safety
-				b.stores.GameStore.LockGame(g.GameId)
-				entGame.Lock()
-				err = gameplay.AbortGame(ctx, b.stores, entGame, pb.GameEndReason_CANCELLED)
-				log.Err(err).Str("gid", g.GameId).Msg("adjudicating-after-abort-game")
-				entGame.Unlock()
-				b.stores.GameStore.UnlockGame(g.GameId)
-				log.Debug().Str("gid", g.GameId).Msg("unlocking")
+				if !b.cancelIfStillUnstarted(ctx, gameID) {
+					continue
+				}
 
 				// Delete the game from the lobby. We do this here instead
 				// of inside the gameplay package because the game event channel
 				// was never registered with an unstarted game.
-				wrapped := entity.WrapEvent(&pb.GameDeletion{Id: g.GameId},
+				wrapped := entity.WrapEvent(&pb.GameDeletion{Id: gameID},
 					pb.MessageType_GAME_DELETION)
 				wrapped.AddAudience(entity.AudLobby, "gameEnded")
 				// send it to the tournament channel too if it's in one
-				if g.TournamentId != "" {
-					wrapped.AddAudience(entity.AudTournament, g.TournamentId)
+				if g.TournamentID.String != "" {
+					wrapped.AddAudience(entity.AudTournament, g.TournamentID.String)
 				}
 				b.gameEventChan <- wrapped
 			}
 		}
 	}
-	log.Debug().Interface("active-games", gs).Msg("exiting-adjudication...")
+	log.Debug().Int("num-games", len(games)).Msg("exiting-adjudication...")
 
 	return nil
+}
+
+// cancelIfStillUnstarted cancels a game that never started, reporting whether
+// it did. The game is loaded again inside its lock: the caller's copy was read
+// without it, and the game may have started or ended since.
+func (b *Bus) cancelIfStillUnstarted(ctx context.Context, gameID string) bool {
+	gameLock, err := b.stores.GameStore.LockGame(ctx, gameID)
+	if err != nil {
+		log.Err(err).Str("gid", gameID).Msg("cant-lock-for-abort")
+		return false
+	}
+	defer gameLock.Unlock(ctx)
+
+	g, err := b.stores.GameStore.Get(ctx, gameID)
+	if err != nil {
+		log.Err(err).Str("gid", gameID).Msg("cant-reload-for-abort")
+		return false
+	}
+	if g.Started || g.GameEndReason != pb.GameEndReason_NONE {
+		return false
+	}
+	err = gameplay.AbortGame(ctx, b.stores, g, pb.GameEndReason_CANCELLED)
+	log.Err(err).Str("gid", gameID).Msg("adjudicating-after-abort-game")
+	return true
 }
 
 // adjudicateCorrespondenceGames is an optimized version for correspondence games
 // that checks for timeouts without loading the full game from the database.
 func (b *Bus) adjudicateCorrespondenceGames(ctx context.Context) error {
-	// Get active correspondence games with timers
-	games, err := b.stores.GameStore.ListActiveCorrespondenceRaw(ctx)
+	// The games that may have run out of time: only those whose timers say
+	// so, decided in SQL from ongoing_games. RanOut below decides each one.
+	now := time.Now().UnixMilli()
+	games, err := b.stores.GameStore.ListCorrespondenceTimeoutCandidates(ctx, now)
 	if err != nil {
 		return err
 	}
-
-	now := time.Now().UnixMilli()
 	log.Debug().Int("num-games", len(games)).Msg("adjudicating-correspondence-games")
 
 	for _, g := range games {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Skip if not started
-		if !g.Started.Valid || !g.Started.Bool {
+		if !g.Started {
 			continue
 		}
 
@@ -627,45 +668,26 @@ func (b *Bus) adjudicateCorrespondenceGames(ctx context.Context) error {
 			continue
 		}
 
-		playerOnTurn := int(g.PlayerOnTurn.Int32)
-
-		// Check if time ran out using only DB columns
-		// This mirrors the logic in entity.Game.TimeRanOut()
+		playerOnTurn := int(g.PlayerOnTurn.Int16)
 
 		// Skip annotated games
 		if g.Type.Valid && g.Type.Int32 == int32(pb.GameType_ANNOTATED) {
 			continue
 		}
 
-		// For correspondence games, check time bank before declaring timeout
-		// Correspondence games use ResetToIncrementAfterTurn behavior
-		turnTime := now - g.Timers.TimeOfLastUpdate
-		allowedTime := int64(g.GameRequest.IncrementSeconds) * 1000
-
-		// If within allowed time, no timeout
-		if turnTime <= allowedTime {
+		g.Timers.FillIncrement(g.GameRequest.GameRequest)
+		if !g.Timers.RanOut(playerOnTurn, now) {
 			continue
 		}
 
-		// Player took too long, check if time bank can cover the deficit
-		deficit := turnTime - allowedTime
-		if len(g.Timers.TimeBank) > playerOnTurn && g.Timers.TimeBank[playerOnTurn] >= deficit {
-			// Time bank covers it, no timeout
-			continue
-		}
-
-		// Time bank exhausted, player timed out!
 		gameID := g.Uuid.String
-		log.Debug().Str("gid", gameID).Int64("deficit", deficit).
-			Int64("timeBank", g.Timers.TimeBank[playerOnTurn]).
-			Msg("adjudicating-time-ran-out")
+		log.Debug().Str("gid", gameID).Msg("adjudicating-time-ran-out")
 
-		// Get the player ID from quickdata
-		if playerOnTurn < 0 || playerOnTurn >= len(g.Quickdata.PlayerInfo) {
+		if playerOnTurn != 0 && playerOnTurn != 1 {
 			log.Error().Str("gid", gameID).Int("playerOnTurn", playerOnTurn).Msg("invalid-player-on-turn")
 			continue
 		}
-		playerID := g.Quickdata.PlayerInfo[playerOnTurn].UserId
+		playerID := [2]string{g.Player0Uuid, g.Player1Uuid}[playerOnTurn]
 
 		err = gameplay.TimedOut(ctx, b.stores, playerID, gameID)
 		log.Err(err).Str("gid", gameID).Msg("adjudicating-after-gameplay-timed-out")

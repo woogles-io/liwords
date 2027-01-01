@@ -1,16 +1,22 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { Input, Select, Space, Table, Typography } from "antd";
-import type { BroadcastGameStat } from "../../gen/api/proto/broadcast_service/broadcast_service_pb";
+import type {
+  BroadcastFeed,
+  BroadcastGameStat,
+} from "../../gen/api/proto/broadcast_service/broadcast_service_pb";
+import { AlignedScorePair } from "../../shared/score_pair";
+import { feedLabel } from "../feeds";
 import { GameLink } from "./GameLink";
 
 const { Text } = Typography;
 
 type Props = {
   stats: BroadcastGameStat[];
-  totalRounds: number;
+  totalRounds: number; // of the feed shown
+  feeds: BroadcastFeed[];
 };
 
-export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
+export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds, feeds }) => {
   const [roundFilter, setRoundFilter] = useState<number>(0);
   const [playerFilter, setPlayerFilter] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -33,9 +39,11 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
     return rows;
   }, [stats, roundFilter, playerFilter]);
 
+  // Another feed can have had more.
+  const rounds = stats.reduce((n, s) => Math.max(n, s.round), totalRounds);
   const roundOptions = [
     { value: 0, label: "All rounds" },
-    ...Array.from({ length: totalRounds }, (_, i) => ({
+    ...Array.from({ length: rounds }, (_, i) => ({
       value: i + 1,
       label: `Round ${i + 1}`,
     })),
@@ -61,7 +69,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
         <Text type="secondary">{filtered.length} games</Text>
       </Space>
       <Table
-        rowKey={(r) => `${r.division}-${r.round}-${r.tableNumber}`}
+        rowKey={(r) => `${r.feedId}-${r.division}-${r.round}-${r.tableNumber}`}
         dataSource={filtered}
         pagination={{
           pageSize: 50,
@@ -72,10 +80,27 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
         }}
         size="small"
         columns={[
+          ...(feeds.length > 1
+            ? [
+                {
+                  title: "Feed",
+                  key: "feed",
+                  filters: feeds.map((f) => ({
+                    text: feedLabel(feeds, f.id),
+                    value: f.id,
+                  })),
+                  onFilter: (id: unknown, r: BroadcastGameStat) =>
+                    r.feedId === id,
+                  render: (_: unknown, r: BroadcastGameStat) =>
+                    feedLabel(feeds, r.feedId),
+                },
+              ]
+            : []),
           {
             title: "Rd",
             dataIndex: "round",
             key: "round",
+            align: "right" as const,
             width: 45,
             sorter: (a, b) =>
               a.round !== b.round
@@ -87,6 +112,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
             title: "Tbl",
             dataIndex: "tableNumber",
             key: "tableNumber",
+            align: "right" as const,
             width: 45,
             render: (n: number) => `#${n}`,
           },
@@ -112,7 +138,12 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
             title: "Score",
             key: "score",
             width: 120,
-            render: (_, r) => `${r.player1Score} – ${r.player2Score}`,
+            render: (_, r) => (
+              <AlignedScorePair
+                first={r.player1Score}
+                second={r.player2Score}
+              />
+            ),
             sorter: (a, b) =>
               Math.max(a.player1Score, a.player2Score) -
               Math.max(b.player1Score, b.player2Score),
@@ -120,6 +151,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
           {
             title: "Spread",
             key: "spread",
+            align: "right" as const,
             width: 65,
             sorter: (a, b) =>
               Math.abs(a.player1Score - a.player2Score) -
@@ -129,6 +161,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
           {
             title: "Combined",
             key: "combined",
+            align: "right" as const,
             width: 80,
             sorter: (a, b) =>
               a.player1Score +
@@ -139,6 +172,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
           {
             title: "Bingos",
             key: "bingos",
+            align: "right" as const,
             width: 65,
             sorter: (a, b) =>
               a.player1Bingos +
@@ -150,6 +184,7 @@ export const ArchiveTab: React.FC<Props> = ({ stats, totalRounds }) => {
             title: "Moves",
             dataIndex: "moveCount",
             key: "moves",
+            align: "right" as const,
             width: 60,
             sorter: (a, b) => a.moveCount - b.moveCount,
             render: (n: number) => n || "—",

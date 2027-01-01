@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { Card, Tabs, Tooltip } from "antd";
+import React, { useCallback, useEffect, useState } from "react";
+import { Button, Card, Tabs, Tooltip } from "antd";
 import ReactMarkdown from "react-markdown";
 import { Link } from "react-router";
 import {
-  GlobalOutlined,
+  BookOutlined,
+  EnvironmentOutlined,
   DesktopOutlined,
   TeamOutlined,
   TrophyOutlined,
@@ -17,8 +18,10 @@ import type { TournamentMetadata } from "../gen/api/proto/tournament_service/tou
 import { LeagueService } from "../gen/api/proto/league_service/league_service_pb";
 import type { League, Season } from "../gen/api/proto/ipc/league_pb";
 import { useQuery } from "@connectrpc/connect-query";
+import { lexiconsOf } from "../broadcasts/feeds";
 import { getAllBroadcasts } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import type { Broadcast } from "../gen/api/proto/broadcast_service/broadcast_service_pb";
+import { MatchLexiconDisplay } from "../shared/lexicon_display";
 import "./upcoming_tournaments.scss";
 
 export type Announcements = {
@@ -99,9 +102,12 @@ const BroadcastCard = ({ broadcast }: { broadcast: Broadcast }) => {
           ) : (
             <span className="registration-badge closed">Ended</span>
           )}
-          {broadcast.lexicon && (
-            <span className="tournament-director">{broadcast.lexicon}</span>
-          )}
+          {lexiconsOf(broadcast).map((lexicon, i) => (
+            <span className="tournament-lexicon" key={lexicon}>
+              {i === 0 && <BookOutlined className="lexicon-icon" />}
+              <MatchLexiconDisplay lexiconCode={lexicon} />
+            </span>
+          ))}
         </div>
         {isUpcoming && startDate && (
           <div className="tournament-time">
@@ -130,6 +136,16 @@ export const TournamentCard = ({
   const isOngoing = startDate && endDate && now >= startDate && now <= endDate;
   const isUpcoming = startDate && now < startDate;
 
+  // Distinct lexica configured across the tournament's divisions. Empty for
+  // IRL-mode or not-yet-configured tournaments, in which case we show nothing.
+  const lexica = Array.from(
+    new Set(
+      (tournament.divisions ?? [])
+        .map((d) => d.gameRequest?.lexicon)
+        .filter((l): l is string => !!l),
+    ),
+  );
+
   return (
     <div className="tournament-card">
       <div className="tournament-header">
@@ -137,7 +153,7 @@ export const TournamentCard = ({
           {tournament.name}
           {tournament.irlMode && (
             <Tooltip title="In Real Life Tournament">
-              <GlobalOutlined className="tournament-icon" />
+              <EnvironmentOutlined className="tournament-icon" />
             </Tooltip>
           )}
           {tournament.monitored && (
@@ -159,6 +175,17 @@ export const TournamentCard = ({
             <TeamOutlined className="registrants-icon" />
             {tournament.registrantCount}
           </span>
+          {lexica.length > 0 && (
+            <span className="tournament-lexicon">
+              <BookOutlined className="lexicon-icon" />
+              {lexica.map((lex, i) => (
+                <span key={lex}>
+                  {i > 0 ? ", " : ""}
+                  <MatchLexiconDisplay lexiconCode={lex} />
+                </span>
+              ))}
+            </span>
+          )}
           {isUpcoming && (
             <Tooltip
               title={`Registrations are ${tournament.registrationOpen ? "open" : "closed"}`}
@@ -324,11 +351,56 @@ const LeagueStatusCard = ({ leagueData }: { leagueData: LeagueWithSeason }) => {
   );
 };
 
+// Live tournaments can pile up (some misconfigured to run for months, which
+// domino edits by hand), so cap the Live Tournaments list and offer a "show
+// all" toggle instead of letting it push everything else down.
+const LIVE_TOURNAMENTS_CAP = 5;
+
+// A section's tournaments, the online ones under "Online" above the in-person
+// ones under "In person": only the online ones can be joined from here. A kind
+// keeps its header even when the list has no other kind. cap caps each kind on
+// its own, so many online ones cannot push the few in-person ones out of view.
+const TournamentList = (props: {
+  tournaments: Array<TournamentMetadata>;
+  cap?: number;
+}) => {
+  const capped = (ts: Array<TournamentMetadata>) =>
+    props.cap === undefined ? ts : ts.slice(0, props.cap);
+  const online = capped(props.tournaments.filter((t) => !t.irlMode));
+  const inPerson = capped(props.tournaments.filter((t) => t.irlMode));
+  const cards = (ts: Array<TournamentMetadata>) => (
+    <div className="tournaments-list">
+      {ts.map((t) => (
+        <TournamentCard key={t.id} tournament={t} />
+      ))}
+    </div>
+  );
+  return (
+    <>
+      {online.length > 0 && (
+        <>
+          <div className="tournaments-sublabel">Online</div>
+          {cards(online)}
+        </>
+      )}
+      {inPerson.length > 0 && (
+        <>
+          <div className="tournaments-sublabel">In person</div>
+          {cards(inPerson)}
+        </>
+      )}
+    </>
+  );
+};
+
+// Whether a capped list hides any of its tournaments.
+const overCap = (tournaments: Array<TournamentMetadata>, cap: number) =>
+  tournaments.filter((t) => !t.irlMode).length > cap ||
+  tournaments.filter((t) => t.irlMode).length > cap;
+
 export const TournamentsAndLeaguesContent = ({
-  showLeagues = true,
   showBroadcasts = true,
 }: {
-  showLeagues?: boolean;
   showBroadcasts?: boolean;
 } = {}) => {
   const [upcomingTournaments, setUpcomingTournaments] = useState<
@@ -337,9 +409,8 @@ export const TournamentsAndLeaguesContent = ({
   const [pastTournaments, setPastTournaments] = useState<
     Array<TournamentMetadata>
   >([]);
-  const [leagueStatuses, setLeagueStatuses] = useState<LeagueWithSeason[]>([]);
+  const [showAllLive, setShowAllLive] = useState(false);
   const tournamentClient = useClient(TournamentService);
-  const leagueClient = useClient(LeagueService);
   const { data: broadcastsData } = useQuery(getAllBroadcasts, {});
 
   useEffect(() => {
@@ -369,6 +440,168 @@ export const TournamentsAndLeaguesContent = ({
       }
     })();
   }, [tournamentClient]);
+
+  const now = new Date();
+  const in14Days = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+  const allBroadcasts = (broadcastsData?.broadcasts ?? []).filter(
+    (b) => b.announced,
+  );
+  const activeBroadcasts = allBroadcasts.filter((b) => b.active);
+  const pastBroadcasts = allBroadcasts.filter((b) => !b.active).slice(0, 3);
+  const liveBroadcasts = activeBroadcasts.filter((b) => {
+    const s = b.pollStartTime?.seconds;
+    return s == null || new Date(Number(s) * 1000) <= now;
+  });
+  // Only show upcoming broadcasts starting within the next 14 days.
+  const upcomingBroadcasts = activeBroadcasts.filter((b) => {
+    const s = b.pollStartTime?.seconds;
+    if (s == null) return false;
+    const start = new Date(Number(s) * 1000);
+    return start > now && start <= in14Days;
+  });
+
+  // upcomingTournaments holds tournaments that have not yet ended (or have no
+  // end time). Split them: not-yet-started ones stay "Upcoming", while
+  // already-started ones become "Live". Tournaments with a start time in the
+  // past but no end time are treated as live (ongoing indefinitely), and any
+  // not-ended tournament without a start time is also shown as live so it is
+  // not silently dropped.
+  const notStartedTournaments = upcomingTournaments.filter((t) => {
+    if (!t.scheduledStartTime) return false;
+    const start = new Date(Number(t.scheduledStartTime.seconds) * 1000);
+    return now < start;
+  });
+  // Source list is ordered by start time ascending; reversing yields
+  // descending (latest start first) for the live section.
+  const liveTournaments = upcomingTournaments
+    .filter((t) => {
+      if (!t.scheduledStartTime) return true;
+      const start = new Date(Number(t.scheduledStartTime.seconds) * 1000);
+      return now >= start;
+    })
+    .slice()
+    .reverse();
+
+  const isEmpty =
+    (!showBroadcasts ||
+      (activeBroadcasts.length === 0 && pastBroadcasts.length === 0)) &&
+    upcomingTournaments.length === 0 &&
+    pastTournaments.length === 0;
+
+  return (
+    <div className="tournaments-leagues-content">
+      {showBroadcasts && liveBroadcasts.length > 0 && (
+        <>
+          <h4>Live Broadcasts</h4>
+          <div className="tournaments-list">
+            {liveBroadcasts.map((b) => (
+              <BroadcastCard key={b.uuid} broadcast={b} />
+            ))}
+          </div>
+        </>
+      )}
+
+      {liveTournaments.length > 0 && (
+        <>
+          <h4>Live Tournaments</h4>
+          <TournamentList
+            tournaments={liveTournaments}
+            cap={showAllLive ? undefined : LIVE_TOURNAMENTS_CAP}
+          />
+          {!showAllLive && overCap(liveTournaments, LIVE_TOURNAMENTS_CAP) && (
+            <Button
+              type="link"
+              className="show-more-live"
+              onClick={() => setShowAllLive(true)}
+            >
+              Show all {liveTournaments.length} live tournaments
+            </Button>
+          )}
+        </>
+      )}
+
+      {showBroadcasts && upcomingBroadcasts.length > 0 && (
+        <>
+          <h4>Upcoming Broadcasts</h4>
+          <div className="tournaments-list">
+            {upcomingBroadcasts.map((b) => (
+              <BroadcastCard key={b.uuid} broadcast={b} />
+            ))}
+          </div>
+        </>
+      )}
+
+      {notStartedTournaments.length > 0 && (
+        <>
+          <h4>Upcoming Tournaments</h4>
+          <TournamentList tournaments={notStartedTournaments} />
+        </>
+      )}
+
+      {isEmpty && <div className="empty-state">No tournaments</div>}
+
+      {pastTournaments.length > 0 && (
+        <>
+          <h4>Past Tournaments</h4>
+          <TournamentList tournaments={pastTournaments} />
+        </>
+      )}
+
+      {showBroadcasts && pastBroadcasts.length > 0 && (
+        <>
+          <h4>Past Broadcasts</h4>
+          <div className="tournaments-list">
+            {pastBroadcasts.map((b) => (
+              <BroadcastCard key={b.uuid} broadcast={b} />
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+const AnnouncementsContent = () => {
+  const [announcements, setAnnouncements] = useState<Array<Announcement>>([]);
+  const configClient = useClient(ConfigService);
+
+  useEffect(() => {
+    (async () => {
+      const resp = await configClient.getAnnouncements({});
+      setAnnouncements(resp.announcements);
+    })();
+  }, [configClient]);
+
+  const renderAnnouncements = announcements.map((a, idx) => (
+    <a href={a.link} target="_blank" rel="noopener noreferrer" key={idx}>
+      <li>
+        <h4>
+          {a.pinned && (
+            <span role="img" aria-label="Pinned" title="Pinned">
+              📌{" "}
+            </span>
+          )}
+          {a.title}
+        </h4>
+        <div>
+          <ReactMarkdown
+            components={{
+              img: ({ src }) => <img src={src} style={{ maxWidth: 300 }} />,
+            }}
+          >
+            {a.body}
+          </ReactMarkdown>
+        </div>
+      </li>
+    </a>
+  ));
+
+  return <ul className="announcements-list">{renderAnnouncements}</ul>;
+};
+
+export const LeaguesContent = () => {
+  const [leagueStatuses, setLeagueStatuses] = useState<LeagueWithSeason[]>([]);
+  const leagueClient = useClient(LeagueService);
 
   useEffect(() => {
     (async () => {
@@ -497,6 +730,8 @@ export const TournamentsAndLeaguesContent = ({
     })();
   }, [leagueClient]);
 
+  // GetAllLeagues already returns leagues ORDER BY name and filter() preserves
+  // that order, so Collins (CSW) stays first with no extra sort.
   const activeLeagues = leagueStatuses.filter((ls) => {
     if (!ls.currentSeason) return false;
     // Show if active, registration open, or recently completed with champion
@@ -508,88 +743,9 @@ export const TournamentsAndLeaguesContent = ({
     return false;
   });
 
-  const now = new Date();
-  const in14Days = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
-  const allBroadcasts = broadcastsData?.broadcasts ?? [];
-  const activeBroadcasts = allBroadcasts.filter((b) => b.active);
-  const pastBroadcasts = allBroadcasts.filter((b) => !b.active).slice(0, 3);
-  const liveBroadcasts = activeBroadcasts.filter((b) => {
-    const s = b.pollStartTime?.seconds;
-    return s == null || new Date(Number(s) * 1000) <= now;
-  });
-  // Only show upcoming broadcasts starting within the next 14 days.
-  const upcomingBroadcasts = activeBroadcasts.filter((b) => {
-    const s = b.pollStartTime?.seconds;
-    if (s == null) return false;
-    const start = new Date(Number(s) * 1000);
-    return start > now && start <= in14Days;
-  });
-
-  // upcomingTournaments holds tournaments that have not yet ended (or have no
-  // end time). Split them: not-yet-started ones stay "Upcoming", while
-  // already-started ones become "Live". Tournaments with a start time in the
-  // past but no end time are treated as live (ongoing indefinitely), and any
-  // not-ended tournament without a start time is also shown as live so it is
-  // not silently dropped.
-  const notStartedTournaments = upcomingTournaments.filter((t) => {
-    if (!t.scheduledStartTime) return false;
-    const start = new Date(Number(t.scheduledStartTime.seconds) * 1000);
-    return now < start;
-  });
-  // Source list is ordered by start time ascending; reversing yields
-  // descending (latest start first) for the live section.
-  const liveTournaments = upcomingTournaments
-    .filter((t) => {
-      if (!t.scheduledStartTime) return true;
-      const start = new Date(Number(t.scheduledStartTime.seconds) * 1000);
-      return now >= start;
-    })
-    .slice()
-    .reverse();
-
-  const isEmpty =
-    (!showBroadcasts ||
-      (activeBroadcasts.length === 0 && pastBroadcasts.length === 0)) &&
-    upcomingTournaments.length === 0 &&
-    pastTournaments.length === 0 &&
-    (!showLeagues || activeLeagues.length === 0);
-
   return (
     <div className="tournaments-leagues-content">
-      {showBroadcasts && liveBroadcasts.length > 0 && (
-        <>
-          <h4>Live Broadcasts</h4>
-          <div className="tournaments-list">
-            {liveBroadcasts.map((b) => (
-              <BroadcastCard key={b.uuid} broadcast={b} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {showBroadcasts && upcomingBroadcasts.length > 0 && (
-        <>
-          <h4>Upcoming Broadcasts</h4>
-          <div className="tournaments-list">
-            {upcomingBroadcasts.map((b) => (
-              <BroadcastCard key={b.uuid} broadcast={b} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {notStartedTournaments.length > 0 && (
-        <>
-          <h4>Upcoming Tournaments</h4>
-          <div className="tournaments-list">
-            {notStartedTournaments.map((t) => (
-              <TournamentCard key={t.id} tournament={t} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {showLeagues && activeLeagues.length > 0 && (
+      {activeLeagues.length > 0 ? (
         <>
           <h4>Leagues</h4>
           <div className="leagues-list">
@@ -598,76 +754,15 @@ export const TournamentsAndLeaguesContent = ({
             ))}
           </div>
         </>
-      )}
-
-      {liveTournaments.length > 0 && (
-        <>
-          <h4>Live Tournaments</h4>
-          <div className="tournaments-list">
-            {liveTournaments.map((t) => (
-              <TournamentCard key={t.id} tournament={t} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {isEmpty && <div className="empty-state">No tournaments or leagues</div>}
-
-      {pastTournaments.length > 0 && (
-        <>
-          <h4>Past Tournaments</h4>
-          <div className="tournaments-list">
-            {pastTournaments.map((t) => (
-              <TournamentCard key={t.id} tournament={t} />
-            ))}
-          </div>
-        </>
-      )}
-
-      {showBroadcasts && pastBroadcasts.length > 0 && (
-        <>
-          <h4>Past Broadcasts</h4>
-          <div className="tournaments-list">
-            {pastBroadcasts.map((b) => (
-              <BroadcastCard key={b.uuid} broadcast={b} />
-            ))}
-          </div>
-        </>
+      ) : (
+        <div className="empty-state">No leagues</div>
       )}
     </div>
   );
 };
 
-const AnnouncementsContent = () => {
-  const [announcements, setAnnouncements] = useState<Array<Announcement>>([]);
-  const configClient = useClient(ConfigService);
-
-  useEffect(() => {
-    (async () => {
-      const resp = await configClient.getAnnouncements({});
-      setAnnouncements(resp.announcements);
-    })();
-  }, [configClient]);
-
-  const renderAnnouncements = announcements.map((a, idx) => (
-    <a href={a.link} target="_blank" rel="noopener noreferrer" key={idx}>
-      <li>
-        <h4>{a.title}</h4>
-        <div>
-          <ReactMarkdown
-            components={{
-              img: ({ src }) => <img src={src} style={{ maxWidth: 300 }} />,
-            }}
-          >
-            {a.body}
-          </ReactMarkdown>
-        </div>
-      </li>
-    </a>
-  ));
-
-  return <ul className="announcements-list">{renderAnnouncements}</ul>;
-};
+const WIDGET_TAB_STORAGE_KEY = "lastAnnouncementsWidgetTab";
+const DEFAULT_WIDGET_TAB = "tournaments-leagues";
 
 export const AnnouncementsWidget = () => {
   const items = [
@@ -677,15 +772,35 @@ export const AnnouncementsWidget = () => {
       children: <TournamentsAndLeaguesContent />,
     },
     {
+      key: "leagues",
+      label: "Leagues",
+      children: <LeaguesContent />,
+    },
+    {
       key: "announcements",
       label: "Announcements",
       children: <AnnouncementsContent />,
     },
   ];
 
+  // Open on the tab last picked in this browser, if it still exists.
+  const [activeTab, setActiveTab] = useState(() => {
+    const saved = localStorage.getItem(WIDGET_TAB_STORAGE_KEY);
+    return items.find((item) => item.key === saved)?.key ?? DEFAULT_WIDGET_TAB;
+  });
+  const onTabChange = useCallback((tab: string) => {
+    setActiveTab(tab);
+    localStorage.setItem(WIDGET_TAB_STORAGE_KEY, tab);
+  }, []);
+
   return (
     <Card className="announcements-card">
-      <Tabs defaultActiveKey="tournaments-leagues" items={items} centered />
+      <Tabs
+        activeKey={activeTab}
+        onChange={onTabChange}
+        items={items}
+        centered
+      />
     </Card>
   );
 };

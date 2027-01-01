@@ -17,11 +17,14 @@ func CensorRacks(sge *pb.ServerGameplayEvent) {
 	}
 }
 
-// CensorHistoryRacks strips all rack information from a GameHistoryRefresher.
-func CensorHistoryRacks(ghr *pb.GameHistoryRefresher) {
+// CensorHistoryRacks strips all rack information from a GameHistoryRefresher,
+// for a spectator who may not see the racks, and says instead how many tiles
+// each player holds (sizes, from Game.RackSizes).
+func CensorHistoryRacks(ghr *pb.GameHistoryRefresher, sizes [2]int32) {
 	if ghr.History == nil {
 		return
 	}
+	ghr.HiddenRackSizes = []int32{sizes[0], sizes[1]}
 	for _, evt := range ghr.History.Events {
 		evt.Rack = ""
 		if evt.Type == macondopb.GameEvent_EXCHANGE {

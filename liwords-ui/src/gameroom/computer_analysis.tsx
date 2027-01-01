@@ -1,9 +1,16 @@
 import React, { useCallback, useMemo, useState } from "react";
-import { Button, Modal, Table, Tag, Typography } from "antd";
-import { QuestionCircleOutlined } from "@ant-design/icons";
+import { Alert, Button, Modal, Popover, Table, Tag, Typography } from "antd";
+import {
+  ExportOutlined,
+  InfoCircleOutlined,
+  QuestionCircleOutlined,
+} from "@ant-design/icons";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
+import { Link } from "react-router";
 import { fromJsonString } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
 import { getAnalysisResult } from "../gen/api/proto/analysis_service/analysis_service-AnalysisService_connectquery";
+import { AnalysisRunInfo } from "../gen/api/proto/analysis_service/analysis_service_pb";
 import {
   EndgameMove,
   EndgameVariation,
@@ -13,12 +20,12 @@ import {
   MistakeSize,
   PEGOutcomeType,
   PEGPlayInfo,
-  PlyStats,
   SimmedPlayInfo,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import {
   Alphabet,
   machineLetterToRune,
+  playedTilesToMachineWord,
   runesToMachineWord,
 } from "../constants/alphabets";
 import { MachineLetter, MachineWord } from "../utils/cwgame/common";
@@ -28,6 +35,7 @@ import {
   usePlaceMoveCallback,
 } from "./analyzer";
 import { useExaminableGameContextStoreContext } from "../store/store";
+import { lineEndsGame } from "./endgame_line";
 import { RedoOutlined } from "@ant-design/icons";
 import {
   LineChart,
@@ -328,7 +336,8 @@ type BoardContext = {
   alphabet: Alphabet;
 };
 
-// parseMoveDescription parses a moveDescription string like "7A QUITc." into
+// parseMoveDescription parses a moveDescription string like "7A QUI(T)c" (or
+// "7A QUI.c", as analyses before macondo v1.0.4 wrote it) into
 // an AnalyzerMove that can be placed on the board and displayed with
 // through-tile parenthesization (e.g. "QUI(T)c").
 const parseMoveDescription = (
@@ -396,7 +405,7 @@ const parseMoveDescription = (
   }
 
   const liwordsTiles: MachineWord = tilesStr
-    ? runesToMachineWord(tilesStr, alphabet)
+    ? playedTilesToMachineWord(tilesStr, alphabet)
     : [];
   const leaveNum = runesToMachineWord(leave, alphabet);
 
@@ -475,46 +484,121 @@ const pegOutcomeColor = (outcome: PEGOutcomeType): string => {
   }
 };
 
+// A duration in milliseconds, e.g. "812 ms", "8.9 s".
+const formatMs = (ms: number): string =>
+  ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
+
+// The time one rollout took, e.g. "0.75 ms", "180 µs".
+const formatPerRollout = (ms: number): string =>
+  ms >= 1 ? `${ms.toFixed(2)} ms` : `${Math.round(ms * 1000)} µs`;
+
+const plural = (n: number, word: string): string =>
+  `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
 const PlyDetailsRow: React.FC<{
-  plyStats: PlyStats[];
+  play: SimmedPlayInfo;
   colSpan: number;
-  iterations: number;
-}> = ({ plyStats, colSpan, iterations }) => {
-  // Skip plies where the simulation didn't run (mean and stdev both 0)
+  endgamePlies: number;
+}> = ({ play, colSpan, endgamePlies }) => {
+  const { plyStats, iterations, endgameRollouts, endgameWinProb, rolloutMs } =
+    play;
+  // Skip plies no rollout reached (older results have no counts: there, mean
+  // and stdev both 0)
   const activePlies = plyStats.filter(
-    (ps) => ps.scoreMean !== 0 || ps.scoreStdev !== 0,
+    (ps) => ps.rollouts > 0 || ps.scoreMean !== 0 || ps.scoreStdev !== 0,
+  );
+  // Each ply's count only when some ply has fewer than all the rollouts:
+  // otherwise every row would repeat the total above the table.
+  const showReached = activePlies.some(
+    (ps) => ps.rollouts > 0 && ps.rollouts < iterations,
   );
   return (
     <tr>
       <td colSpan={colSpan} className="ca-ply-details">
-        <div className="ca-ply-iters">
-          {iterations.toLocaleString()} iterations
-        </div>
-        <table className="ca-ply-table">
-          <tbody>
-            {activePlies.map((ps) => (
-              <tr key={ps.ply}>
-                <td>
-                  Ply {ps.ply} ({ps.ply % 2 === 1 ? "Opp" : "You"})
-                </td>
-                <td>
-                  Avg {ps.scoreMean.toFixed(1)}, σ {ps.scoreStdev.toFixed(1)}
-                </td>
-                <td>Bingo {(ps.bingoPct * 100).toFixed(1)}%</td>
+        {/* Never wider than the table: a wide row here would push its last
+            columns, and the button that closes this, out of the panel. */}
+        <div className="ca-ply-details-body">
+          <div className="ca-ply-iters">
+            {plural(iterations, "rollout")}
+            {rolloutMs > 0 && iterations > 0
+              ? `, ${formatPerRollout(rolloutMs / iterations)} each`
+              : ""}
+          </div>
+          {endgameRollouts > 0 && (
+            <div className="ca-ply-iters">
+              The bag emptied in {endgameRollouts.toLocaleString()} of these (
+              {((endgameRollouts / Math.max(iterations, 1)) * 100).toFixed(0)}
+              %). Those endgames were solved
+              {endgamePlies > 0
+                ? ` (${endgamePlies}-ply search, then greedy playout)`
+                : ""}
+              : won {(endgameWinProb * 100).toFixed(1)}%.
+              {endgameRollouts < iterations
+                ? " The others played on with static moves."
+                : ""}
+            </div>
+          )}
+          <table className="ca-ply-table">
+            <thead>
+              <tr>
+                <th>Ply</th>
+                <th className="ca-num">Avg</th>
+                <th className="ca-num">σ</th>
+                <th className="ca-num">Bingo</th>
+                {showReached && (
+                  <th
+                    className="ca-num"
+                    title="Rollouts that reached this ply. The rest had gone to an endgame search, or the game had ended."
+                  >
+                    Reached
+                  </th>
+                )}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {activePlies.map((ps) => (
+                <tr key={ps.ply}>
+                  <td>
+                    {ps.ply} {ps.ply % 2 === 1 ? "Opp" : "You"}
+                  </td>
+                  <td className="ca-num">{ps.scoreMean.toFixed(1)}</td>
+                  <td className="ca-num">{ps.scoreStdev.toFixed(1)}</td>
+                  <td className="ca-num">{(ps.bingoPct * 100).toFixed(1)}%</td>
+                  {showReached && (
+                    <td className="ca-num">
+                      {ps.rollouts < iterations
+                        ? ps.rollouts.toLocaleString()
+                        : "all"}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </td>
     </tr>
   );
 };
 
-const SimPlaysTable: React.FC<{
+export const SimPlaysTable: React.FC<{
   plays: SimmedPlayInfo[];
   boardCtx: BoardContext;
   onClickPlay: (move: AnalyzerMove) => void;
-}> = ({ plays, boardCtx, onClickPlay }) => {
+  // The sim as a whole (0 in results from before the analyzer reported it).
+  simRollouts: number;
+  simMs: number;
+  simThreads: number;
+  simEndgamePlies: number;
+}> = ({
+  plays,
+  boardCtx,
+  onClickPlay,
+  simRollouts,
+  simMs,
+  simThreads,
+  simEndgamePlies,
+}) => {
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(
     new Set(),
   );
@@ -537,8 +621,9 @@ const SimPlaysTable: React.FC<{
     [plays],
   );
 
-  // Calculate total iterations from the played move's iteration count
-  const iterations = useMemo(() => {
+  // Older results have no total: there the header shows the played move's
+  // rollouts, as before.
+  const playedIterations = useMemo(() => {
     const playedMove = plays.find((p) => p.isPlayedMove);
     return playedMove?.iterations || 0;
   }, [plays]);
@@ -562,17 +647,19 @@ const SimPlaysTable: React.FC<{
     <div className="ca-enriched-section ca-sim-table">
       <div className="ca-enriched-header">
         Simulation
-        {iterations > 0 ? ` (${iterations.toLocaleString()} iters)` : ""}
+        {simRollouts === 0 && playedIterations > 0
+          ? ` (${playedIterations.toLocaleString()} iters)`
+          : ""}
       </div>
       <table className="ca-clickable-table">
         <thead>
           <tr>
             <th>Coord</th>
             <th>Move</th>
-            <th>Score</th>
+            <th className="ca-num">Score</th>
             <th>Leave</th>
-            <th>Win%</th>
-            <th>Equity</th>
+            <th className="ca-num">Win%</th>
+            <th className="ca-num">Equity</th>
             <th></th>
           </tr>
         </thead>
@@ -580,7 +667,10 @@ const SimPlaysTable: React.FC<{
           {sortedPlays.map((p, i) => {
             const parsed = parsedPlays[i];
             const expanded = expandedIndices.has(i);
-            const hasPlies = p.plyStats.length > 0;
+            // A play whose rollouts all went straight to an endgame search
+            // has no plies, but still its counts.
+            const hasPlies =
+              p.plyStats.length > 0 || p.endgameRollouts > 0 || p.rolloutMs > 0;
             return (
               <React.Fragment key={i}>
                 <tr
@@ -589,10 +679,10 @@ const SimPlaysTable: React.FC<{
                 >
                   <td className="ca-coord">{parsed.coordinates}</td>
                   <td className="ca-move-word">{parsed.displayMove}</td>
-                  <td className="ca-bold">{p.score}</td>
+                  <td className="ca-bold ca-num">{p.score}</td>
                   <td>{p.leave}</td>
-                  <td>{(p.winProb * 100).toFixed(1)}%</td>
-                  <td>
+                  <td className="ca-num">{(p.winProb * 100).toFixed(1)}%</td>
+                  <td className="ca-num">
                     {p.equity >= 0 ? "+" : ""}
                     {p.equity.toFixed(1)}
                   </td>
@@ -623,9 +713,9 @@ const SimPlaysTable: React.FC<{
                 </tr>
                 {expanded && hasPlies && (
                   <PlyDetailsRow
-                    plyStats={p.plyStats}
+                    play={p}
                     colSpan={7}
-                    iterations={p.iterations}
+                    endgamePlies={simEndgamePlies}
                   />
                 )}
               </React.Fragment>
@@ -636,6 +726,10 @@ const SimPlaysTable: React.FC<{
       <div className="ca-sim-note">
         ≥5-ply simulation; stops early when the best play is identified with 99%
         confidence.
+        {simRollouts > 0 &&
+          ` ${plural(simRollouts, "rollout")} in all${simMs > 0 ? `, ${formatMs(simMs)}` : ""}${simThreads > 0 ? ` on ${plural(simThreads, "thread")}` : ""}.`}
+        {simEndgamePlies > 0 &&
+          ` Rollouts that emptied the bag had their endgame solved (${simEndgamePlies}-ply search, then greedy playout).`}
       </div>
     </div>
   );
@@ -670,9 +764,9 @@ const PEGPlaysTable: React.FC<{
           <tr>
             <th>Coord</th>
             <th>Move</th>
-            <th>Score</th>
-            <th>Win%</th>
-            {hasSpread && <th>Spread</th>}
+            <th className="ca-num">Score</th>
+            <th className="ca-num">Win%</th>
+            {hasSpread && <th className="ca-num">Spread</th>}
             <th></th>
           </tr>
         </thead>
@@ -688,10 +782,10 @@ const PEGPlaysTable: React.FC<{
                 >
                   <td className="ca-coord">{parsed.coordinates}</td>
                   <td className="ca-move-word">{parsed.displayMove}</td>
-                  <td className="ca-bold">{p.score}</td>
-                  <td>{(p.winProb * 100).toFixed(1)}%</td>
+                  <td className="ca-bold ca-num">{p.score}</td>
+                  <td className="ca-num">{(p.winProb * 100).toFixed(1)}%</td>
                   {hasSpread && (
-                    <td>
+                    <td className="ca-num">
                       {p.hasSpread
                         ? `${p.avgSpread >= 0 ? "+" : ""}${p.avgSpread.toFixed(1)}`
                         : "—"}
@@ -765,7 +859,7 @@ const parseEndgameVariation = (
       const spaceIdx = trimmed.indexOf(" ");
       const tilesStr = spaceIdx >= 0 ? trimmed.slice(spaceIdx + 1) : "";
       const liwordsTiles = tilesStr
-        ? runesToMachineWord(tilesStr, boardCtx.alphabet)
+        ? playedTilesToMachineWord(tilesStr, boardCtx.alphabet)
         : [];
       currentBoard = applyMoveToBoard(
         currentBoard,
@@ -780,38 +874,96 @@ const parseEndgameVariation = (
   return results;
 };
 
+// Explanation shown on hover wherever we flag past-the-horizon output.
+const CUT_SHORT_TOOLTIP =
+  "The solver returned this line without its last moves, so it stops before " +
+  "the game ends. The spread is still for the whole endgame; adding up the " +
+  "moves shown will not reach it.";
+
+// The tiles each side holds as an endgame line starts, for telling whether
+// the line plays the game out. Undefined when they aren't known.
+type RackCounts = { mover: number; opp: number };
+
+// endgameRackCounts is undefined unless the turn is a solved endgame, where
+// the bag is empty and the opponent holds every tile the mover doesn't.
+const endgameRackCounts = (
+  turn: GameAnalysisResult["turns"][0],
+  ctx: BoardContext,
+  tilesOffBoard: number,
+): RackCounts | undefined => {
+  if (turn.phase !== GamePhase.PHASE_ENDGAME || !turn.rack) return undefined;
+  const mover = runesToMachineWord(turn.rack, ctx.alphabet).length;
+  const opp = tilesOffBoard - mover;
+  if (mover === 0 || opp <= 0) return undefined;
+  return { mover, opp };
+};
+
+const ESTIMATED_PLAYOUT_TOOLTIP =
+  "Past this point the endgame solver ran out of search depth and played the " +
+  "position out greedily. These moves — and the resulting spread — are a " +
+  "plausible continuation, not a proven line.";
+
+// A move in a line is placed after the moves before it in the line, which the
+// board shows as played.
 const EndgameVariationMoves: React.FC<{
   moves: EndgameMove[];
   boardCtx: BoardContext;
-  onClickPlay: (move: AnalyzerMove) => void;
-}> = ({ moves, boardCtx, onClickPlay }) => {
+  rackCounts?: RackCounts;
+  onClickPlay: (move: AnalyzerMove, earlierMoves: AnalyzerMove[]) => void;
+}> = ({ moves, boardCtx, rackCounts, onClickPlay }) => {
   const parsedMoves = useMemo(
     () => parseEndgameVariation(moves, boardCtx),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [moves, boardCtx.dim, boardCtx.boardLetters, boardCtx.alphabet],
   );
+  const cutShort =
+    rackCounts !== undefined &&
+    parsedMoves.length > 0 &&
+    !lineEndsGame(parsedMoves, rackCounts.mover, rackCounts.opp);
+  // Moves past the search horizon are always a contiguous tail, so a single
+  // divider before the first of them marks the boundary. When the whole line
+  // came from the playout (nothing was searched) the divider lands at the top
+  // and reads as a caption for the list.
+  const firstEstimatedIdx = moves.findIndex((m) => m.isEstimated);
+  // Numbered explicitly rather than with <ol>, so the divider can be a list
+  // item without consuming a counter and shifting every number after it.
   return (
-    <ol className="ca-endgame-moves">
+    <ul className="ca-endgame-moves">
       {moves.map((m, i) => {
         const parsed = parsedMoves[i];
         return (
-          <li
-            key={m.moveNumber}
-            className="ca-endgame-move-clickable"
-            onClick={() => onClickPlay(parsed)}
-          >
-            <Text code>
-              {parsed
-                ? parsed.coordinates
-                  ? `${parsed.coordinates} ${parsed.displayMove}`
-                  : parsed.displayMove
-                : m.moveDescription}
-            </Text>{" "}
-            <span className="ca-endgame-score">({m.score})</span>
-          </li>
+          <React.Fragment key={m.moveNumber}>
+            {i === firstEstimatedIdx && (
+              <li
+                className="ca-endgame-horizon"
+                title={ESTIMATED_PLAYOUT_TOOLTIP}
+              >
+                <span>estimated playout</span>
+              </li>
+            )}
+            <li
+              className="ca-endgame-move-clickable"
+              onClick={() => onClickPlay(parsed, parsedMoves.slice(0, i))}
+            >
+              <span className="ca-endgame-num">{m.moveNumber})</span>{" "}
+              <Text code>
+                {parsed
+                  ? parsed.coordinates
+                    ? `${parsed.coordinates} ${parsed.displayMove}`
+                    : parsed.displayMove
+                  : m.moveDescription}
+              </Text>{" "}
+              <span className="ca-endgame-score">({m.score})</span>
+            </li>
+          </React.Fragment>
         );
       })}
-    </ol>
+      {cutShort && (
+        <li className="ca-endgame-horizon" title={CUT_SHORT_TOOLTIP}>
+          <span>line cut short</span>
+        </li>
+      )}
+    </ul>
   );
 };
 
@@ -819,8 +971,15 @@ const EndgameSequence: React.FC<{
   principalVariation?: EndgameVariation;
   otherVariations: EndgameVariation[];
   boardCtx: BoardContext;
-  onClickPlay: (move: AnalyzerMove) => void;
-}> = ({ principalVariation, otherVariations, boardCtx, onClickPlay }) => {
+  rackCounts?: RackCounts;
+  onClickPlay: (move: AnalyzerMove, earlierMoves: AnalyzerMove[]) => void;
+}> = ({
+  principalVariation,
+  otherVariations,
+  boardCtx,
+  rackCounts,
+  onClickPlay,
+}) => {
   const [showOthers, setShowOthers] = useState(false);
   if (!principalVariation) return null;
 
@@ -833,16 +992,30 @@ const EndgameSequence: React.FC<{
         principalVariation.moves[0]?.moveDescription,
   );
 
-  const spreadSign = principalVariation.finalSpread >= 0 ? "+" : "";
+  // A variation that ends in a greedy playout has an approximate final spread,
+  // since the moves that produced it were never actually solved.
+  const spread = (v: EndgameVariation) => {
+    const isApprox = v.moves.some((m) => m.isEstimated);
+    const sign = v.finalSpread >= 0 ? "+" : "";
+    const text = `${isApprox ? "≈" : ""}${sign}${v.finalSpread}`;
+    return isApprox ? (
+      <span className="ca-endgame-approx" title={ESTIMATED_PLAYOUT_TOOLTIP}>
+        {text}
+      </span>
+    ) : (
+      text
+    );
+  };
+
   return (
     <div className="ca-enriched-section ca-endgame-seq">
       <div className="ca-enriched-header">
-        Endgame (best spread: {spreadSign}
-        {principalVariation.finalSpread})
+        Endgame (best spread: {spread(principalVariation)})
       </div>
       <EndgameVariationMoves
         moves={principalVariation.moves}
         boardCtx={boardCtx}
+        rackCounts={rackCounts}
         onClickPlay={onClickPlay}
       />
       {dedupedVariations.length > 0 && (
@@ -855,25 +1028,106 @@ const EndgameSequence: React.FC<{
             {dedupedVariations.length})
           </button>
           {showOthers &&
-            dedupedVariations.map((v, i) => {
-              const vSign = v.finalSpread >= 0 ? "+" : "";
-              return (
-                <div key={i} className="ca-endgame-alt">
-                  <span className="ca-endgame-alt-spread">
-                    Spread: {vSign}
-                    {v.finalSpread}
-                  </span>
-                  <EndgameVariationMoves
-                    moves={v.moves}
-                    boardCtx={boardCtx}
-                    onClickPlay={onClickPlay}
-                  />
-                </div>
-              );
-            })}
+            dedupedVariations.map((v, i) => (
+              <div key={i} className="ca-endgame-alt">
+                <span className="ca-endgame-alt-spread">
+                  Spread: {spread(v)}
+                </span>
+                <EndgameVariationMoves
+                  moves={v.moves}
+                  boardCtx={boardCtx}
+                  rackCounts={rackCounts}
+                  onClickPlay={onClickPlay}
+                />
+              </div>
+            ))}
         </div>
       )}
     </div>
+  );
+};
+
+// formatRunDuration renders a millisecond span as a compact human duration.
+const formatRunDuration = (ms: number): string => {
+  if (ms < 1000) return "<1s";
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (minutes < 60) return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  const remainingMinutes = minutes % 60;
+  return remainingMinutes ? `${hours}h ${remainingMinutes}m` : `${hours}h`;
+};
+
+const formatRunTimestamp = (ms: bigint): string =>
+  new Date(Number(ms)).toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+// AnalysisRunInfoCard shows who produced an analysis and what it cost them.
+// Every row is optional: jobs predating worker tracking carry no timings, and
+// legacy (v0/v1) results carry no engine version, so the card renders only
+// what the job actually recorded.
+const AnalysisRunInfoCard: React.FC<{
+  runInfo?: AnalysisRunInfo;
+  analyzerVersion: string;
+}> = ({ runInfo, analyzerVersion }) => {
+  const rows: Array<[string, React.ReactNode]> = [];
+  if (runInfo?.completedAtMs) {
+    rows.push(["Analyzed", formatRunTimestamp(runInfo.completedAtMs)]);
+  }
+  if (analyzerVersion) {
+    rows.push(["Engine", `macondo ${analyzerVersion}`]);
+  }
+  if (runInfo?.analyzedByUsername) {
+    rows.push([
+      "Run by",
+      <Link
+        key="run-by"
+        to={`/profile/${encodeURIComponent(runInfo.analyzedByUsername)}`}
+        target="_blank"
+      >
+        {runInfo.analyzedByUsername}
+      </Link>,
+    ]);
+  }
+  if (runInfo?.durationMs) {
+    rows.push(["Took", formatRunDuration(Number(runInfo.durationMs))]);
+  }
+  if (runInfo?.queueWaitMs) {
+    rows.push([
+      "Waited in queue",
+      formatRunDuration(Number(runInfo.queueWaitMs)),
+    ]);
+  }
+
+  if (rows.length === 0) {
+    return (
+      <div className="ca-run-info-empty">No run details were recorded.</div>
+    );
+  }
+
+  return (
+    <>
+      <dl className="ca-run-info">
+        {rows.map(([label, value]) => (
+          <React.Fragment key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </React.Fragment>
+        ))}
+      </dl>
+      {runInfo?.analyzedByUsername && (
+        <div className="ca-run-info-note">
+          Analyses are donated by volunteers running the BestBot worker.
+        </div>
+      )}
+    </>
   );
 };
 
@@ -910,22 +1164,40 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
     ],
   );
 
-  const { data: result, isLoading } = useQuery(
+  // With the bag empty, every tile off the board is on one of the two racks.
+  const pool = examinableGameContext.pool;
+  const tilesOffBoard = useMemo(
+    () => Object.values(pool).reduce((sum, n) => sum + n, 0),
+    [pool],
+  );
+
+  const { data, isLoading } = useQuery(
     getAnalysisResult,
     { gameId: gameID },
     {
       select: (resp) => {
-        if (!resp.found) return null;
-        // Prefer typed result (v2+), fall back to deprecated bytes
-        if (resp.result && resp.result.turns.length > 0) return resp.result;
-        if (resp.resultProto.length) {
-          const jsonStr = new TextDecoder().decode(resp.resultProto);
-          return fromJsonString(GameAnalysisResultSchema, jsonStr);
-        }
-        return null;
+        // runInfo is carried alongside the analysis rather than merged into it:
+        // it describes the job that produced the result, not the game.
+        const runInfo = resp.found ? resp.runInfo : undefined;
+        // The game was edited after it was analyzed (annotated games only).
+        const gameChanged = resp.found && resp.gameChanged;
+        const analysis = (() => {
+          if (!resp.found) return null;
+          // Prefer typed result (v2+), fall back to deprecated bytes
+          if (resp.result && resp.result.turns.length > 0) return resp.result;
+          if (resp.resultProto.length) {
+            const jsonStr = new TextDecoder().decode(resp.resultProto);
+            return fromJsonString(GameAnalysisResultSchema, jsonStr);
+          }
+          return null;
+        })();
+        return { analysis, runInfo, gameChanged };
       },
     },
   );
+  const result = data?.analysis ?? null;
+  const runInfo = data?.runInfo;
+  const gameChanged = data?.gameChanged ?? false;
 
   const turnsForCurrentPosition = result?.turns.filter(
     (t) => t.turnNumber === currentTurn + 1,
@@ -955,6 +1227,16 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
             <Tag color={mistakeColor(turn.mistakeSize)} className="ca-tag">
               {mistakeLabel(turn.mistakeSize)}
             </Tag>
+            <Button
+              title="Open this turn in Macondo: sim the plays yourself, solve the endgame, read the opponent's rack"
+              className="ca-macondo"
+              size="small"
+              type="link"
+              icon={<ExportOutlined />}
+              onClick={() => openAnalysisBoard(gameID, turn.turnNumber - 1)}
+            >
+              Open in Macondo
+            </Button>
           </div>
           {(() => {
             // Find leaves from sim plays so rack updates correctly on click
@@ -1030,6 +1312,10 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               plays={turn.topSimPlays}
               boardCtx={ctx}
               onClickPlay={placeMove}
+              simRollouts={Number(turn.simRollouts)}
+              simMs={Number(turn.simMs)}
+              simThreads={turn.simThreads}
+              simEndgamePlies={turn.simEndgamePlies}
             />
           )}
           {isV2 && turn.topPegPlays.length > 0 && (
@@ -1044,13 +1330,14 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               principalVariation={turn.principalVariation}
               otherVariations={turn.otherVariations}
               boardCtx={ctx}
+              rackCounts={endgameRackCounts(turn, ctx, tilesOffBoard)}
               onClickPlay={placeMove}
             />
           )}
         </div>
       );
     },
-    [isV2, placeMove],
+    [gameID, isV2, placeMove, tilesOffBoard],
   );
 
   const toolbar = (
@@ -1064,8 +1351,8 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
 
   const playerSummaryBar = result ? (
     <div className="ca-summary-bar">
-      {result.playerSummaries.map((ps) => (
-        <div key={ps.playerName} className="ca-summary-player">
+      {result.playerSummaries.map((ps, idx) => (
+        <div key={idx} className="ca-summary-player">
           <span className="ca-summary-name">{ps.playerName}</span>
           <span className="ca-summary-mi">
             Mistakes <strong>{ps.mistakeIndex.toFixed(1)}</strong>
@@ -1085,6 +1372,23 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
       >
         <QuestionCircleOutlined />
       </button>
+      <Popover
+        title="How this analysis was run"
+        trigger={["hover", "click"]}
+        content={
+          <AnalysisRunInfoCard
+            runInfo={runInfo}
+            analyzerVersion={result.analyzerVersion}
+          />
+        }
+      >
+        <button
+          className="ca-help-btn ca-info-btn"
+          aria-label="How this analysis was run"
+        >
+          <InfoCircleOutlined />
+        </button>
+      </Popover>
     </div>
   ) : null;
 
@@ -1115,7 +1419,23 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
       ) : (
         <div className="computer-analysis">
           {toolbar}
-          {isLegacy && (
+          {gameChanged && (
+            <Alert
+              className="ca-game-changed"
+              type="warning"
+              showIcon
+              message="This game was edited after it was analyzed"
+              description="Moves, racks or scores changed since the analysis ran, so it may describe plays or positions that are no longer in the game."
+              action={
+                onRequestReanalysis && (
+                  <Button size="small" onClick={onRequestReanalysis}>
+                    Re-analyze
+                  </Button>
+                )
+              }
+            />
+          )}
+          {isLegacy && !gameChanged && (
             <div className="ca-legacy-banner">
               <span>Analyzed with older engine</span>
               <Button size="small" type="link" onClick={onRequestReanalysis}>
@@ -1123,7 +1443,7 @@ export const ComputerAnalysis: React.FC<ComputerAnalysisProps> = ({
               </Button>
             </div>
           )}
-          <div className="ca-turns">
+          <div className={`ca-turns${gameChanged ? " ca-turns-stale" : ""}`}>
             {turnsForCurrentPosition && turnsForCurrentPosition.length > 0 ? (
               turnsForCurrentPosition.map((t) => renderTurnRow(t, boardCtx))
             ) : (

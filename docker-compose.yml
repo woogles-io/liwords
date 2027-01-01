@@ -21,6 +21,9 @@ services:
       EMAIL_DEBUG: "true"
       DISCORD_TOKEN: ${DISCORD_TOKEN:-default}
       REDIS_URL: "redis://redis:6379"
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_WRITER_USER: default
+      CLICKHOUSE_READER_USER: default
       GORACE: history_size=7
       ARGON_MEMORY: 1024
       AWS_REGION: ${AWS_REGION:-"us-east-2"}
@@ -29,6 +32,7 @@ services:
       AVATAR_UPLOAD_BUCKET: woogles-uploads
       IDENTITY_VERIFICATION_UPLOAD_BUCKET: woogles-verifications
       GAMEHISTORY_UPLOAD_BUCKET: woogles-gamehistories
+      ANALYSIS_UPLOAD_BUCKET: woogles-analyses
       USE_MINIO_S3: 1
       MINIO_S3_ENDPOINT: http://minio:9000
       DB_MIGRATIONS_PATH: file:///opt/program/db/migrations
@@ -43,17 +47,19 @@ services:
       TWITCH_CLIENT_ID: ${TWITCH_CLIENT_ID:-}
       TWITCH_CLIENT_SECRET: ${TWITCH_CLIENT_SECRET:-}
       TWITCH_REDIRECT_URI: http://localhost/integrations/twitch/callback
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      PUSH_TTL: ${PUSH_TTL:-}
       SKIP_EMAIL_VERIFICATION: 1
       RUN_MIGRATIONS: 1
-      DUAL_WRITE_TURNS: 1
-      SHADOW_TURNS: 1
 
     volumes:
       - .:/opt/program:rw
       - ./data/lexica/gaddag:/opt/program/data/lexica/gaddag
       - ../macondo/data/strategy:/opt/program/data/strategy
       - ${AWS_CREDENTIALS_PATH:-~/.aws}:/root/.aws:ro
-    command: sh -c "go run -race cmd/liwords-api/*.go"
+    command: sh -c "go run -race ./cmd/liwords-api"
     depends_on: ["db", "proxy", "nats", "socket", "redis", "minio"]
     networks:
       - aeronet
@@ -69,18 +75,35 @@ services:
   bot:
     build:
       context: ../macondo
-      dockerfile: Dockerfile-bot-dev
+      # Go and Zig: the bot plays through macondo's Zig engine, which the
+      # command below builds from the mounted checkout.
+      dockerfile_inline: |
+        FROM golang:alpine
+        ARG ZIG_VERSION=0.17.1
+        RUN apk add --no-cache git make build-base curl xz
+        RUN curl -sSfL https://ziglang.org/download/$${ZIG_VERSION}/zig-$$(uname -m)-linux-$${ZIG_VERSION}.tar.xz | tar -xJ -C /opt \
+          && ln -s /opt/zig-*-linux-$${ZIG_VERSION}/zig /usr/local/bin/zig
+        COPY go.mod go.sum /opt/
+        RUN cd /opt && go mod download
+        WORKDIR /opt/program
     environment:
       MACONDO_DATA_PATH: /opt/program/data
       MACONDO_NATS_URL: nats://nats:4222
       MACONDO_DEBUG: 1
       MACONDO_WOLGES_AWSM_URL: http://wolges_awsm:4500
+      MACONDO_ZIG_ENGINE: /opt/zig-out/bin/macondo-zig
     volumes:
       - ../macondo:/opt/program:rw
       # Use the same gaddag files we use for the WASM integration.
       - ./data/lexica/gaddag:/opt/program/data/lexica/gaddag
       - ${AWS_CREDENTIALS_PATH:-~/.aws}:/root/.aws:ro
-    command: sh -c "go run -race cmd/bot/*.go"
+      # Keep the Zig and Go build caches and the built engine across container
+      # recreation, so startup only rebuilds what changed.
+      - bot-cache:/root/.cache
+      - bot-zig-out:/opt/zig-out
+    # The engine's build goes outside the mounted checkout, so it doesn't
+    # mix with a host build.
+    command: sh -c "cd zigcore && zig build -Doptimize=ReleaseFast -p /opt/zig-out --cache-dir /root/.cache/zig-local && cd .. && go run -race cmd/bot/*.go"
     depends_on: ["nats"]
     networks:
       - aeronet
@@ -93,7 +116,7 @@ services:
   #     context: ../wolges-awsm
   #     dockerfile: Dockerfile
   #   volumes:
-  #     - ./liwords-ui/public/wasm/2024:/app/data
+  #     - ./liwords-ui/public/wasm/2026:/app/data
   #   ports:
   #     - "4500:4500"
   #   networks:
@@ -107,8 +130,8 @@ services:
       SECRET_KEY: jqxztripletriple
       DEBUG: 1
       NATS_URL: nats://nats:4222
-      FOLLOWERS_CACHE_SIZE: 0
-      FOLLOWERS_CACHE_TTL: 1m
+      OTEL_RESOURCE_ATTRIBUTES: "service.name=liwords-socket,service.version=0.1.0"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     volumes:
       - .:/opt/program:rw
     command: ["go", "run", "-race", "cmd/socketsrv/main.go"]
@@ -173,13 +196,37 @@ services:
       - aeronet
 
   redis:
-    image: "redis:alpine"
+    image: "valkey/valkey:9.0.7"
     volumes:
       - redis-data-volume:/data
     ports:
       - 16379:6379
     networks:
       - aeronet
+
+  # The stats database (pkg/stores/clickhouse). Tests use it through
+  # TEST_CLICKHOUSE_ADDR=localhost:19000.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    environment:
+      CLICKHOUSE_DB: woogles
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - clickhouse-data-volume:/var/lib/clickhouse
+    ports:
+      - 19000:9000
+      - 18123:8123
+    networks:
+      - aeronet
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   db:
     image: postgres:17
@@ -202,7 +249,7 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     ports:
       - 9000:9000
       - 9001:9001
@@ -221,7 +268,7 @@ services:
       retries: 3
 
   createbuckets:
-    image: minio/mc
+    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
     depends_on:
       minio:
         condition: service_healthy
@@ -232,6 +279,7 @@ services:
       /usr/bin/mc anonymous set public myminio/woogles-uploads;
       /usr/bin/mc mb myminio/woogles-verifications --ignore-existing;
       /usr/bin/mc mb myminio/woogles-gamehistories --ignore-existing;
+      /usr/bin/mc mb myminio/woogles-analyses --ignore-existing;
       exit 0;
       "
     networks:
@@ -265,8 +313,11 @@ services:
     volumes:
       - .:/opt/code/liwords:rw
       - ../macondo:/opt/code/macondo
-    networks:
-      - aeronet
+    # Code generation talks to no other service. On Docker's default bridge
+    # it doesn't create a network per checkout: each worktree's directory is
+    # its own Compose project, and `run --rm` leaves that project's network
+    # behind, which uses up Docker's address pools.
+    network_mode: bridge
 
 networks:
   aeronet:
@@ -277,5 +328,9 @@ volumes:
     external: false
   redis-data-volume:
     external: false
+  clickhouse-data-volume:
+    external: false
   minio_data:
     driver: local
+  bot-cache:
+  bot-zig-out:

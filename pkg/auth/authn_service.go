@@ -58,6 +58,7 @@ Email: %s
 `
 
 var errPasswordTooShort = errors.New("your password is too short, use 8 or more characters")
+var errTooManyFailedLogins = errors.New("too many failed login attempts, please try again later. If you've forgotten your password, you can reset it")
 
 type AuthenticationService struct {
 	userStore      user.Store
@@ -69,6 +70,7 @@ type AuthenticationService struct {
 	argonConfig    config.ArgonConfig
 	secureCookies  bool
 	q              *models.Queries
+	loginLimit     *loginLimiter
 }
 
 func NewAuthenticationService(u user.Store, ss sessions.SessionStore, cs config.ConfigStore,
@@ -83,7 +85,49 @@ func NewAuthenticationService(u user.Store, ss sessions.SessionStore, cs config.
 		discordToken:   discordToken,
 		argonConfig:    cfg,
 		secureCookies:  secureCookies,
-		q:              q}
+		q:              q,
+		loginLimit:     newLoginLimiter(q)}
+}
+
+func (as *AuthenticationService) passwordConfig() *PasswordConfig {
+	return NewPasswordConfig(as.argonConfig.Time, as.argonConfig.Memory, as.argonConfig.Threads, as.argonConfig.Keylen)
+}
+
+// passwordErr maps an error from hashing or checking a password.
+func passwordErr(err error) error {
+	if errors.Is(err, ErrHasherBusy) {
+		return connect.NewError(connect.CodeUnavailable, err)
+	}
+	return apiserver.InternalErr(err)
+}
+
+// CheckPassword returns nil when password matches the stored hash, an invalid
+// argument when it does not, and passwordErr's mapping when the check fails.
+func CheckPassword(password, hash string) error {
+	matches, err := ComparePassword(password, hash)
+	if err != nil {
+		return passwordErr(err)
+	}
+	if !matches {
+		return apiserver.InvalidArg("your password is incorrect")
+	}
+	return nil
+}
+
+// rehash stores a password again with the current settings. It runs after the
+// login response and gives up quietly if the hasher is busy; the next login
+// tries again.
+func (as *AuthenticationService) rehash(uuid, password string) {
+	hash, err := GeneratePassword(as.passwordConfig(), password)
+	if err != nil {
+		log.Debug().Err(err).Str("userID", uuid).Msg("rehash-password")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := as.userStore.SetPassword(ctx, uuid, hash); err != nil {
+		log.Err(err).Str("userID", uuid).Msg("rehash-password")
+	}
 }
 
 func modActionExistsErr(err error) error {
@@ -99,10 +143,16 @@ func (as *AuthenticationService) Login(ctx context.Context, r *connect.Request[p
 ) (*connect.Response[pb.LoginResponse], error) {
 
 	r.Msg.Username = strings.TrimSpace(r.Msg.Username)
+	ip, clientID := apiserver.ClientIP(ctx), apiserver.ClientID(ctx)
+	if !as.loginLimit.allowed(ctx, r.Msg.Username, ip, clientID) {
+		log.Info().Str("username", r.Msg.Username).Msg("login-rate-limited")
+		return nil, connect.NewError(connect.CodeResourceExhausted, errTooManyFailedLogins)
+	}
 	log.Debug().Str("username", r.Msg.Username).Msg("Login: about to get user")
 	user, err := as.userStore.Get(ctx, r.Msg.Username)
 	if err != nil {
 		log.Err(err).Str("username", r.Msg.Username).Msg("getting-user")
+		as.loginLimit.failed(ctx, r.Msg.Username, ip)
 		return nil, apiserver.Unauthenticated("bad login")
 	}
 	log.Debug().Str("username", r.Msg.Username).Msg("Login: user retrieved successfully")
@@ -110,11 +160,13 @@ func (as *AuthenticationService) Login(ctx context.Context, r *connect.Request[p
 	matches, err := ComparePassword(r.Msg.Password, user.Password)
 	if err != nil {
 		log.Error().Err(err).Msg("Login: error comparing password")
-		return nil, apiserver.InternalErr(err)
+		return nil, passwordErr(err)
 	}
 	if !matches {
+		as.loginLimit.failed(ctx, r.Msg.Username, ip)
 		return nil, apiserver.Unauthenticated("password incorrect")
 	}
+	as.loginLimit.succeeded(ctx, r.Msg.Username, ip, clientID)
 	log.Debug().Msg("Login: password matched, checking mod actions")
 
 	// Check if email is verified
@@ -141,6 +193,10 @@ func (as *AuthenticationService) Login(ctx context.Context, r *connect.Request[p
 	log.Info().Str("value", sess.ID).Msg("setting-cookie")
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
+	}
+	apiserver.RecordClient(ctx, as.userStore, user.UUID)
+	if NeedsRehash(as.passwordConfig(), user.Password) {
+		go as.rehash(user.UUID, r.Msg.Password)
 	}
 	return connect.NewResponse(&pb.LoginResponse{}), nil
 }
@@ -179,6 +235,21 @@ func (as *AuthenticationService) GetSocketToken(ctx context.Context, r *connect.
 	}
 
 	u, err := apiserver.AuthUser(ctx, as.userStore)
+	if err == nil {
+		if _, banErr := mod.ActionExists(ctx, as.userStore, u.UUID, false,
+			[]ms.ModActionType{ms.ModActionType_SUSPEND_ACCOUNT}); banErr != nil {
+			// A suspended account can't keep using a session it had beforehand.
+			// End it and continue as a logged-out visitor.
+			log.Info().Err(banErr).Str("userID", u.UUID).Msg("socket-token-session-ended")
+			if sess, sessErr := apiserver.GetSession(ctx); sessErr == nil {
+				if delErr := as.sessionStore.Delete(ctx, sess); delErr != nil {
+					log.Err(delErr).Msg("delete-session")
+				}
+				apiserver.ExpireCookie(ctx, sess.ID, as.secureCookies)
+			}
+			err = banErr
+		}
+	}
 	if err != nil {
 		// Auth failed - log comprehensive details for debugging
 		log.Warn().
@@ -204,19 +275,24 @@ func (as *AuthenticationService) GetSocketToken(ctx context.Context, r *connect.
 	uuid = u.UUID
 	unn = u.Username
 
+	// A random ID for the connection this token opens. It's signed into the
+	// token: the socket server takes it from there, so a client can't choose
+	// it (or take another connection's).
+	cid := shortuuid.New()[1:10]
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
 		"exp": time.Now().Add(WebSocketTokenExpiration).Unix(),
 		"uid": uuid,
 		"unn": unn,
 		"a":   authed,
 		"cs":  u.IsChild(),
+		"cid": cid,
 	})
 	tokenString, err := token.SignedString([]byte(as.secretKey))
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
-	// create a random connection ID.
-	cid := shortuuid.New()[1:10]
+
+	apiserver.RecordClient(ctx, as.userStore, uuid)
 
 	log.Info().
 		Str("username", unn).
@@ -241,6 +317,7 @@ func (as *AuthenticationService) unauthedToken(ctx context.Context, feHash strin
 		"unn": uid,
 		"a":   false, // not authed
 		"cs":  ipc.ChildStatus_UNKNOWN,
+		"cid": cid,
 	})
 	tokenString, err := token.SignedString([]byte(as.secretKey))
 	if err != nil {
@@ -371,13 +448,12 @@ func (as *AuthenticationService) ResetPasswordStep2(ctx context.Context, r *conn
 			return nil, modActionExistsErr(err)
 		}
 
-		config := NewPasswordConfig(as.argonConfig.Time, as.argonConfig.Memory, as.argonConfig.Threads, as.argonConfig.Keylen)
 		if len(r.Msg.Password) < 8 {
 			return nil, apiserver.InvalidArg(errPasswordTooShort.Error())
 		}
-		hashPass, err := GeneratePassword(config, r.Msg.Password)
+		hashPass, err := GeneratePassword(as.passwordConfig(), r.Msg.Password)
 		if err != nil {
-			return nil, apiserver.InternalErr(err)
+			return nil, passwordErr(err)
 		}
 		err = as.userStore.SetPassword(ctx, uuid, hashPass)
 		if err != nil {
@@ -411,22 +487,17 @@ func (as *AuthenticationService) ChangePassword(ctx context.Context, r *connect.
 		return nil, modActionExistsErr(err)
 	}
 
-	matches, err := ComparePassword(r.Msg.OldPassword, user.Password)
-	if err != nil {
+	if err := CheckPassword(r.Msg.OldPassword, user.Password); err != nil {
 		return nil, err
-	}
-	if !matches {
-		return nil, apiserver.InvalidArg("your password is incorrect")
 	}
 
 	if len(r.Msg.NewPassword) < 8 {
 		return nil, apiserver.InvalidArg(errPasswordTooShort.Error())
 	}
 
-	config := NewPasswordConfig(as.argonConfig.Time, as.argonConfig.Memory, as.argonConfig.Threads, as.argonConfig.Keylen)
-	hashPass, err := GeneratePassword(config, r.Msg.NewPassword)
+	hashPass, err := GeneratePassword(as.passwordConfig(), r.Msg.NewPassword)
 	if err != nil {
-		return nil, apiserver.InternalErr(err)
+		return nil, passwordErr(err)
 	}
 	err = as.userStore.SetPassword(ctx, user.UUID, hashPass)
 	if err != nil {
@@ -456,7 +527,7 @@ func (as *AuthenticationService) NotifyAccountClosure(ctx context.Context, r *co
 
 	matches, err := ComparePassword(r.Msg.Password, user.Password)
 	if err != nil {
-		return nil, apiserver.InternalErr(err)
+		return nil, passwordErr(err)
 	}
 	if !matches {
 		return nil, apiserver.Unauthenticated("password incorrect")

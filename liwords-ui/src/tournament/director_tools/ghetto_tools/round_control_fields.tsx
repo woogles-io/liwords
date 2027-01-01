@@ -8,10 +8,13 @@ import {
   PairingMethod,
   RoundControl,
   RoundControlSchema,
+  TournamentPerson,
 } from "../../../gen/api/proto/ipc/tournament_pb";
 import { HelptipLabel } from "../helptip_label";
 import {
+  assignedTeamsProblem,
   fieldsForMethod,
+  isPrePaired,
   PairingMethodField,
   RoundSetting,
 } from "../pairing_methods";
@@ -21,6 +24,89 @@ import {
   getCOPDefaults,
 } from "./cop_fields";
 
+// The rounds from beginRound to endRound (1-based) that can have a pairing
+// lag with the given pairing method, as [first, last], or undefined if none
+// can. The first round has nothing before it, Elimination needs the previous
+// round's results, and so do COP's last two rounds. The server enforces the
+// same rules for each round.
+export const laggableRounds = (
+  pairingMethod: PairingMethod,
+  beginRound?: number,
+  endRound?: number,
+  totalRounds?: number,
+): [number, number] | undefined => {
+  if (pairingMethod === PairingMethod.ELIMINATION) {
+    return undefined;
+  }
+  const first = Math.max(beginRound ?? 2, 2);
+  let last = endRound ?? first;
+  if (
+    pairingMethod === PairingMethod.PAIRING_METHOD_COP &&
+    totalRounds !== undefined
+  ) {
+    last = Math.min(last, totalRounds - 2);
+  }
+  return first <= last ? [first, last] : undefined;
+};
+
+// Why none of rounds beginRound..endRound (1-based) can have a pairing lag
+// with the given pairing method, or undefined if some can.
+export const pairingLagDisabledReason = (
+  pairingMethod: PairingMethod,
+  beginRound?: number,
+  endRound?: number,
+  totalRounds?: number,
+): string | undefined => {
+  if (laggableRounds(pairingMethod, beginRound, endRound, totalRounds)) {
+    return undefined;
+  }
+  if (pairingMethod === PairingMethod.ELIMINATION) {
+    return "Elimination rounds cannot be lagged, because they need the previous round's results.";
+  }
+  if ((endRound ?? beginRound) === 1) {
+    return isPrePaired(pairingMethod)
+      ? "The first round can't start early, because there is no round before it."
+      : "The first round cannot be lagged, because there are no earlier results to pair from.";
+  }
+  return "COP rounds in the last two rounds of a division cannot be lagged, because they must use the previous round's results.";
+};
+
+// Which rounds of a range a pairing lag applies to, when it can't apply to
+// all of them, or undefined if it applies to every round (or none).
+export const pairingLagAppliesTo = (
+  pairingMethod: PairingMethod,
+  beginRound?: number,
+  endRound?: number,
+  totalRounds?: number,
+): string | undefined => {
+  const rounds = laggableRounds(
+    pairingMethod,
+    beginRound,
+    endRound,
+    totalRounds,
+  );
+  if (
+    !rounds ||
+    beginRound === undefined ||
+    endRound === undefined ||
+    (rounds[0] === beginRound && rounds[1] === endRound)
+  ) {
+    return undefined;
+  }
+  const which =
+    rounds[0] === rounds[1]
+      ? `round ${rounds[0]}`
+      : `rounds ${rounds[0]}–${rounds[1]}`;
+  const skipped = [];
+  if (beginRound <= 1) {
+    skipped.push("round 1 has no round before it");
+  }
+  if (rounds[1] < endRound) {
+    skipped.push("COP's last two rounds use the previous round's results");
+  }
+  return `This applies to ${which}: ${skipped.join(", and ")}.`;
+};
+
 export type RdCtrlFieldsProps = {
   setting: RoundSetting;
   onChange: (
@@ -29,22 +115,48 @@ export type RdCtrlFieldsProps = {
   ) => void;
   onRemove: () => void;
   totalRounds?: number;
+  players?: TournamentPerson[];
 };
 
-export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
-  const { setting, beginRound, endRound, totalRounds } = props;
+type SingleRoundControlFieldsProps = SingleRdCtrlFieldsProps & {
+  // The 1-based round being edited, when editing a single round rather than a
+  // range. Only used to decide whether the round can be lagged.
+  round?: number;
+};
+
+export const SingleRoundControlFields = (
+  props: SingleRoundControlFieldsProps,
+) => {
+  const { setting, beginRound, endRound, totalRounds, round, players } = props;
   const addlFields = fieldsForMethod(setting.pairingMethod);
 
-  // Determine if COP should be disabled (only allowed for second half)
-  const isCOPDisabled = React.useMemo(() => {
-    if (beginRound === undefined || totalRounds === undefined) {
-      // If we don't have round information, allow COP (e.g., in single round controls)
-      return false;
-    }
-    // COP is only allowed if the BEGIN round is in the second half or later
-    const halfwayPoint = Math.ceil(totalRounds / 2);
-    return beginRound <= halfwayPoint;
-  }, [beginRound, totalRounds]);
+  // Pre-paired rounds don't use results, so for them the pairing lag only
+  // decides whether the round can start before the previous one ends.
+  const prePaired = isPrePaired(setting.pairingMethod);
+  const lagDisabledReason = pairingLagDisabledReason(
+    setting.pairingMethod,
+    beginRound ?? round,
+    endRound ?? round,
+    totalRounds,
+  );
+  // A range can include rounds the lag can't apply to, such as round 1;
+  // those rounds are saved without it.
+  const lagAppliesTo = setting.pairingLag
+    ? pairingLagAppliesTo(
+        setting.pairingMethod,
+        beginRound,
+        endRound,
+        totalRounds,
+      )
+    : undefined;
+  // With no results yet, COP pairs by seed: 1v2, 3v4, and so on.
+  const teamsProblem =
+    setting.pairingMethod === PairingMethod.ASSIGNED_TEAM_ROUND_ROBIN && players
+      ? assignedTeamsProblem(players)
+      : undefined;
+  const copStartsFirstRound =
+    setting.pairingMethod === PairingMethod.PAIRING_METHOD_COP &&
+    (beginRound ?? round) === 1;
 
   const formItemLayout = {
     labelCol: {
@@ -64,7 +176,14 @@ export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
         </li>
         <li>
           - <strong>Swiss:</strong> Swiss pairings by default try to match
-          players who are performing similarly.
+          players who are performing similarly. Not recommended anymore: use COP
+          or Win Groups instead.
+        </li>
+        <li>
+          - <strong>Win Groups:</strong> Players on the same number of wins form
+          a group, and each group&apos;s top half plays its bottom half (1v5,
+          2v6, and so on) while avoiding earlier repeat meetings. Every pairing
+          can be checked by hand.
         </li>
         <li>
           - <strong>Round Robin:</strong> These pairings match everyone in the
@@ -83,15 +202,31 @@ export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
           round robin against every player in the other half.
         </li>
         <li>
+          - <strong>Snaked:</strong> These pairings split the division into two
+          halves the way a snake draft picks teams (seeds 1, 4, 5, 8, 9, ...
+          against 2, 3, 6, 7, 10, ...), so the halves are evenly matched. Each
+          player in one half plays a round robin against every player in the
+          other half.
+        </li>
+        <li>
+          - <strong>Team Round Robin:</strong> Each player on one team plays a
+          round robin against every player on the other team, using the teams
+          you give players (for example, Portland vs Seattle). Teammates never
+          play each other. If one team is bigger, its players sit out the
+          difference in byes. Once players have teams, every round must use this
+          or Manual pairings.
+        </li>
+        <li>
           - <strong>King of the hill:</strong> These pairings pair 1v2, 3v4,
           5v6, and so forth. It is a good format for the very last round of a
           tournament.
         </li>
         <li>
-          - <strong>Australian Draw:</strong> These pairings pair adjacent
-          players by standing (1v2, 3v4, and so on) while avoiding earlier
-          repeat meetings. Use the Reset Round field to choose from which round
-          repeats start being avoided.
+          - <strong>Australian Draw:</strong> The first round pairs the top half
+          against the bottom half by seed; later rounds pair adjacent players by
+          standing (1v2, 3v4, and so on) while avoiding earlier repeat meetings.
+          Use the Reset Round field to choose from which round repeats start
+          being avoided.
         </li>
         <li>
           - <strong>Factor:</strong> Factor 1 pairs 1 vs 2 and the rest Swiss.
@@ -113,6 +248,40 @@ export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
     </>
   );
 
+  const pairingLagHelptip = (
+    <>
+      <p>
+        Which results this round's pairings are based on. Rounds are normally
+        paired from the results through the previous round, so they cannot be
+        paired until every game of the previous round is over.
+      </p>
+      <p>
+        A round paired from the results through two rounds back is paired as
+        soon as the round before the previous one is complete. It can then be
+        opened while the previous round is still being played, so players who
+        finish early do not wait for the slowest game. Each player still has to
+        finish their previous game before starting this one.
+      </p>
+      <p>
+        This cannot be used for the first round, for Elimination rounds, or for
+        COP rounds that are one of the last two rounds.
+      </p>
+    </>
+  );
+
+  const startEarlyHelptip = (
+    <>
+      <p>
+        These rounds are paired in advance, so they don't wait for results. With
+        this on, the round can be started once the round before the previous one
+        is complete, while some games of the previous round are still being
+        played. Players who finish early don't wait for the slowest game. Each
+        player still has to finish their previous game before starting this one.
+      </p>
+      <p>You still start the round yourself.</p>
+    </>
+  );
+
   return (
     <>
       <Form.Item
@@ -128,13 +297,11 @@ export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
           }}
         >
           <Select.Option value={PairingMethod.RANDOM}>Random</Select.Option>
-          <Select.Option value={PairingMethod.SWISS}>Swiss</Select.Option>
-          <Select.Option
-            value={PairingMethod.PAIRING_METHOD_COP}
-            disabled={isCOPDisabled}
-          >
+          <Select.Option value={PairingMethod.WIN_GROUPS}>
+            Win Groups
+          </Select.Option>
+          <Select.Option value={PairingMethod.PAIRING_METHOD_COP}>
             COP (Castellano O'Connor Pairings)
-            {isCOPDisabled && " - Only for 2nd half"}
           </Select.Option>
           <Select.Option value={PairingMethod.ROUND_ROBIN}>
             Round Robin
@@ -149,31 +316,135 @@ export const SingleRoundControlFields = (props: SingleRdCtrlFieldsProps) => {
             Australian Draw
           </Select.Option>
           <Select.Option value={PairingMethod.INTERLEAVED_ROUND_ROBIN}>
-            Shirts and Skins
+            Shirts and Skins Round Robin
+          </Select.Option>
+          <Select.Option value={PairingMethod.SNAKED_ROUND_ROBIN}>
+            Snaked (Boustrophedonic) Round Robin
           </Select.Option>
           <Select.Option value={PairingMethod.FACTOR}>Factor</Select.Option>
           <Select.Option value={PairingMethod.MANUAL}>Manual</Select.Option>
-          <Select.Option value={PairingMethod.TEAM_ROUND_ROBIN}>
+          <Select.Option value={PairingMethod.ASSIGNED_TEAM_ROUND_ROBIN}>
             Team Round Robin
+          </Select.Option>
+          {/* Retired in favor of the Team Round Robin between assigned
+              teams. Still listed, so divisions that used it show it, but it
+              can't be picked. */}
+          <Select.Option value={PairingMethod.TEAM_ROUND_ROBIN} disabled>
+            Top vs Bottom Round Robin (retired)
+          </Select.Option>
+          {/* Not recommended anymore, so it's last and grayed out, but
+              still selectable. */}
+          <Select.Option value={PairingMethod.SWISS}>
+            <span style={{ color: "#999" }}>Swiss (not recommended)</span>
           </Select.Option>
         </Select>
       </Form.Item>
-      {isCOPDisabled &&
-        setting.pairingMethod === PairingMethod.PAIRING_METHOD_COP &&
-        beginRound !== undefined &&
-        totalRounds !== undefined && (
-          <p
-            style={{
-              fontSize: "12px",
-              color: "#ff4d4f",
-              marginTop: "-8px",
-              marginBottom: "8px",
+      {teamsProblem && (
+        <p
+          style={{
+            fontSize: "12px",
+            color: "#faad14",
+            marginTop: "-8px",
+            marginBottom: "8px",
+          }}
+        >
+          {teamsProblem}
+        </p>
+      )}
+      {setting.pairingMethod === PairingMethod.SWISS && (
+        <p
+          style={{
+            fontSize: "12px",
+            color: "#faad14",
+            marginTop: "-8px",
+            marginBottom: "8px",
+          }}
+        >
+          Swiss isn't recommended anymore. We strongly recommend COP, or Win
+          Groups, which pairs players with the same number of wins against each
+          other.
+        </p>
+      )}
+      {copStartsFirstRound && (
+        <p
+          style={{
+            fontSize: "12px",
+            color: "#faad14",
+            marginTop: "-8px",
+            marginBottom: "8px",
+          }}
+        >
+          A pre-paired scheme, such as Initial Fontes or Round Robin, is
+          recommended for the first few rounds of a tournament. With no results
+          yet, COP pairs players by seed (1 vs 2, 3 vs 4, and so on), so the top
+          players meet right away.
+        </p>
+      )}
+      {prePaired ? (
+        <Form.Item
+          {...formItemLayout}
+          label={
+            <HelptipLabel
+              labelText="Can start early"
+              help={startEarlyHelptip}
+            />
+          }
+        >
+          <Switch
+            checked={!!setting.pairingLag}
+            // Leave it enabled while it is on, so that an invalid lag can be
+            // turned off.
+            disabled={!!lagDisabledReason && !setting.pairingLag}
+            onChange={(checked) => {
+              props.onChange("pairingLag", checked ? 1 : 0);
+            }}
+          />
+        </Form.Item>
+      ) : (
+        <Form.Item
+          {...formItemLayout}
+          label={
+            <HelptipLabel labelText="Paired from" help={pairingLagHelptip} />
+          }
+        >
+          <Select
+            value={setting.pairingLag || 0}
+            // Leave it enabled while it is set, so that an invalid lag can be
+            // turned off.
+            disabled={!!lagDisabledReason && !setting.pairingLag}
+            onChange={(e) => {
+              props.onChange("pairingLag", e);
             }}
           >
-            COP can only be used for the second half of the tournament (round{" "}
-            {Math.ceil(totalRounds / 2) + 1} and later).
-          </p>
-        )}
+            <Select.Option value={0}>Previous round</Select.Option>
+            <Select.Option value={1}>Two rounds back</Select.Option>
+          </Select>
+        </Form.Item>
+      )}
+      {lagDisabledReason && (
+        <p
+          style={{
+            fontSize: "12px",
+            color: setting.pairingLag ? "#ff4d4f" : "#666",
+            marginTop: "-8px",
+            marginBottom: "8px",
+          }}
+        >
+          {lagDisabledReason}
+        </p>
+      )}
+      {lagAppliesTo && (
+        <p
+          style={{
+            fontSize: "12px",
+            color: "#666",
+            marginTop: "-8px",
+            marginBottom: "8px",
+          }}
+        >
+          {lagAppliesTo}
+        </p>
+      )}
       <p></p>
       {/* potential additional fields */}
       {addlFields.map((v: PairingMethodField, idx) => {
@@ -237,6 +508,12 @@ export const RoundControlFields = (props: RdCtrlFieldsProps) => {
   const { setting, totalRounds } = props;
   return (
     <>
+      <h5 className="readable-text-color">
+        {setting.beginRound === setting.endRound
+          ? `Round ${setting.beginRound}`
+          : `Rounds ${setting.beginRound} to ${setting.endRound}`}
+        {setting.setting.pairingLag > 0 && " (lagged)"}
+      </h5>
       <Form size="small">
         <Form.Item label="First round">
           <InputNumber
@@ -262,6 +539,7 @@ export const RoundControlFields = (props: RdCtrlFieldsProps) => {
           beginRound={setting.beginRound}
           endRound={setting.endRound}
           totalRounds={totalRounds}
+          players={props.players}
         />
       </Form>
       <Button onClick={props.onRemove}>- Remove</Button>
@@ -270,15 +548,64 @@ export const RoundControlFields = (props: RdCtrlFieldsProps) => {
   );
 };
 
+// The editor's setting for a saved round control: rdCtrlFromSetting the other
+// way round.
+export const settingFromRdCtrl = (rdCtrl: RoundControl): RoundControl =>
+  create(RoundControlSchema, {
+    pairingMethod: rdCtrl.pairingMethod,
+    gamesPerRound: rdCtrl.gamesPerRound,
+    factor: rdCtrl.factor,
+    maxRepeats: rdCtrl.maxRepeats,
+    allowOverMaxRepeats: rdCtrl.allowOverMaxRepeats,
+    repeatRelativeWeight: rdCtrl.repeatRelativeWeight,
+    winDifferenceRelativeWeight: rdCtrl.winDifferenceRelativeWeight,
+    // Australian Draw-specific field. The proto stores reset_round
+    // 0-based; the editor's Reset Round field is a 1-based round number,
+    // so convert proto -> editor with +1 (rdCtrlFromSetting does the -1
+    // on the way back).
+    resetRound: rdCtrl.resetRound + 1,
+    // Pairing lag applies to every method, so it is part of what makes
+    // two rounds' settings equal.
+    pairingLag: rdCtrl.pairingLag,
+    playWithinTeam: rdCtrl.playWithinTeam,
+    seedOrder: rdCtrl.seedOrder,
+    // COP-specific fields
+    gibsonSpreads: rdCtrl.gibsonSpreads,
+    hopefulnessThresholds: rdCtrl.hopefulnessThresholds,
+    placePrizes: rdCtrl.placePrizes,
+    controlLossActivationRound: rdCtrl.controlLossActivationRound,
+    divisionSims: rdCtrl.divisionSims,
+    controlLossSims: rdCtrl.controlLossSims,
+    controlLossThreshold: rdCtrl.controlLossThreshold,
+  });
+
+// round is the 1-based round this control is for, when known. It is only used
+// to validate the pairing lag.
 export const rdCtrlFromSetting = (
   rdSetting: RoundControl,
   totalRounds?: number,
+  round?: number,
 ): RoundControl => {
   const rdCtrl = create(RoundControlSchema, {
     firstMethod: FirstMethod.AUTOMATIC_FIRST,
     gamesPerRound: 1,
     pairingMethod: rdSetting.pairingMethod,
   });
+
+  // The pairing lag applies to every pairing method.
+  rdCtrl.pairingLag = rdSetting.pairingLag || 0;
+  if (rdCtrl.pairingLag > 1) {
+    throw new Error(
+      `${round !== undefined ? `Round ${round} has` : "This round has"} an invalid pairing lag of ${rdCtrl.pairingLag}. The lag must be 0 or 1.`,
+    );
+  }
+  // A range's lag skips the rounds that can't have one, such as round 1.
+  if (
+    rdCtrl.pairingLag > 0 &&
+    !laggableRounds(rdCtrl.pairingMethod, round, round, totalRounds)
+  ) {
+    rdCtrl.pairingLag = 0;
+  }
 
   switch (rdSetting.pairingMethod) {
     case PairingMethod.SWISS:
@@ -331,16 +658,30 @@ export const rdCtrlFromSetting = (
 
       break;
 
+    case PairingMethod.ROUND_ROBIN:
+      rdCtrl.gamesPerRound = rdSetting.gamesPerRound || 1;
+      rdCtrl.seedOrder = rdSetting.seedOrder;
+      break;
+
     case PairingMethod.TEAM_ROUND_ROBIN:
+    case PairingMethod.ASSIGNED_TEAM_ROUND_ROBIN:
       rdCtrl.gamesPerRound = rdSetting.gamesPerRound || 1;
       break;
 
+    case PairingMethod.INTERLEAVED_ROUND_ROBIN:
+    case PairingMethod.SNAKED_ROUND_ROBIN:
+      rdCtrl.playWithinTeam = rdSetting.playWithinTeam;
+      break;
+
+    case PairingMethod.WIN_GROUPS:
     case PairingMethod.AUSTRALIAN_DRAW:
       // The Reset Round field is 1-based (a round number; the default is 1 =
       // avoid all repeats), but the proto/engine store reset_round 0-based like
       // every other round. Convert on the way in: input N -> N-1. Default input
-      // 1 -> 0, which is also the proto3 zero-default ("avoid all").
-      rdCtrl.resetRound = (rdSetting.resetRound ?? 1) - 1;
+      // 1 -> 0, which is also the proto3 zero-default ("avoid all"). A new
+      // round's setting holds the proto3 default of 0 rather than undefined,
+      // while the field shows 1, so 0 is read as 1 too.
+      rdCtrl.resetRound = (rdSetting.resetRound || 1) - 1;
       break;
 
     case PairingMethod.PAIRING_METHOD_COP:
@@ -356,7 +697,7 @@ export const rdCtrlFromSetting = (
         rdSetting.hopefulnessThresholds &&
         rdSetting.hopefulnessThresholds.length > 0
           ? rdSetting.hopefulnessThresholds
-          : copDefaults?.hopefulnessThresholds || [0.1, 0.1];
+          : copDefaults?.hopefulnessThresholds || [0.02];
 
       rdCtrl.placePrizes =
         rdSetting.placePrizes || copDefaults?.placePrizes || 4;
@@ -371,7 +712,7 @@ export const rdCtrlFromSetting = (
       rdCtrl.controlLossThreshold =
         rdSetting.controlLossThreshold ||
         copDefaults?.controlLossThreshold ||
-        0.3;
+        0.4;
       break;
   }
   // Other cases don't matter, we've already set the pairing method.

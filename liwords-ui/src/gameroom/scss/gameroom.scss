@@ -21,15 +21,11 @@ $tile-transition:
 }
 
 p.streak-win {
-  @include colorModed() {
-    color: m($timer-dark);
-  }
+  color: m($timer-dark);
 }
 
 p.streak-loss {
-  @include colorModed() {
-    color: m($primary-dark);
-  }
+  color: m($primary-dark);
 }
 
 .game-table {
@@ -123,9 +119,7 @@ p.streak-loss {
 
     button.ant-btn-icon-only {
       font-size: 16px;
-      @include colorModed() {
-        color: m($button-text);
-      }
+      color: m($button-text);
     }
 
     .controls {
@@ -144,17 +138,13 @@ p.streak-loss {
       padding: 12px;
       margin: 6px 12px 0 0;
 
-      @include colorModed() {
-        background: m($background);
-        border: 1px solid m($gray-extreme);
-        outline: 0;
-      }
+      background: m($background);
+      border: 1px solid m($gray-extreme);
+      outline: 0;
 
       &:focus {
-        @include colorModed() {
-          border: 1px solid m($primary-midDark);
-          outline: 1px solid m($primary-midDark);
-        }
+        border: 1px solid m($primary-midDark);
+        outline: 1px solid m($primary-midDark);
       }
     }
   }
@@ -175,9 +165,12 @@ p.streak-loss {
 
         button.ant-btn-icon-only {
           font-size: 16px;
-          @include colorModed() {
-            color: m($button-text);
-          }
+          color: m($button-text);
+        }
+
+        // an outlined button, whose icon the color above would hide
+        button.ant-btn-icon-only.computer-analysis-btn.legacy {
+          color: m($gray-medium);
         }
       }
     }
@@ -217,11 +210,13 @@ p.streak-loss {
     .ant-card-body {
       padding: 0;
 
+      // what the analyzer lists starts at the card's top, however short;
+      // only its spinner, while it works, sits in the middle
       .analyzer-container {
         display: flex;
         width: 100%;
         height: 100%;
-        align-items: center;
+        align-items: flex-start;
         justify-content: center;
 
         .analyze-trigger,
@@ -232,6 +227,27 @@ p.streak-loss {
         .suggestions {
           max-height: 244px;
           overflow-y: auto;
+
+          &.suggestions-loading {
+            align-self: center;
+          }
+        }
+      }
+    }
+
+    // while it grows (grow_to_window_bottom.ts), no shorter than its own
+    // height and as tall as what it lists needs, up to its room in the
+    // window and what the chat above it gives up, what it lists starting at
+    // its top
+    .ant-card-body.grow-to-bottom {
+      height: auto;
+      min-height: var(--grow-own);
+
+      .analyzer-container {
+        height: auto;
+
+        .suggestions {
+          max-height: var(--grow-room);
         }
       }
     }
@@ -242,21 +258,34 @@ p.streak-loss {
     font-size: 14px;
     margin-right: 6px;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .analyze-trigger,
-  .computer-analysis-btn {
+  .computer-analysis-btn,
+  .macondo-btn {
     margin-left: 12px;
   }
 
-  .computer-analysis-btn.legacy {
-    @include colorModed() {
-      color: m($gray-medium);
-      border-color: m($gray-subtle);
+  // Macondo's logo, the button's whole face, as big as the round buttons
+  // beside it: a link button, so no background shows around the tile (a
+  // dark circle in dark mode).
+  .macondo-btn.ant-btn {
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+    // A block, so it fills the button: inline, it sat 1.3px high.
+    .macondo-icon {
+      display: block;
+      width: 32px;
+      height: 32px;
     }
+  }
+
+  .computer-analysis-btn.legacy {
+    color: m($gray-medium);
+    border-color: m($gray-subtle);
   }
 
   .analyzer-container {
@@ -264,9 +293,7 @@ p.streak-loss {
       font-size: 28px;
       margin-bottom: 18px;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
     }
 
     .suggestions {
@@ -275,6 +302,17 @@ p.streak-loss {
       text-align: center;
       align-items: center;
       justify-content: center;
+
+      .rack-note {
+        margin: 4px 0;
+        font-style: italic;
+        color: m($gray-medium);
+      }
+
+      .analyzer-error {
+        margin: 4px 0;
+        color: m($timer-out-dark);
+      }
 
       table {
         width: 100%;
@@ -286,16 +324,12 @@ p.streak-loss {
         vertical-align: top;
 
         &:hover {
-          @include colorModed() {
-            background-color: m($primary-light);
-          }
+          background-color: m($primary-light);
         }
       }
 
       tr.move-chosen:not(:hover) {
-        @include colorModed() {
-          background-color: m($primary-middle);
-        }
+        background-color: m($primary-middle);
       }
 
       td {
@@ -317,6 +351,7 @@ p.streak-loss {
 
       td.move-score {
         font-weight: bold;
+        text-align: right;
       }
 
       td.move-leave {
@@ -327,6 +362,411 @@ p.streak-loss {
         width: 60px;
         text-align: right;
       }
+    }
+  }
+}
+
+// The analyzer lab, for whoever has turned it on (analyzer_lab.ts): its
+// switches in a row of their own at the top of the analyzer's body, the
+// card's header too narrow for them beside its title and buttons.
+.analyzer-container > .lab-controls {
+  align-items: center;
+  display: flex;
+  flex: 0 0 100%;
+  gap: 4px;
+  padding: 6px 12px;
+
+  // Small circles, on or off: the page's own button rules make every circle
+  // 32px tall and give a filled button margins of its own.
+  button.ant-btn-circle.ant-btn-sm {
+    height: 24px;
+    margin: 0;
+  }
+}
+
+// Every small circle in the analyzer round: the page's own button rules make
+// every circle 32px tall, which left any the rules above do not name (a set's
+// or a tile's "go in" in a table) an oval.
+.game-container
+  :is(.analyzer-card, .score-card)
+  .analyzer-container
+  button.ant-btn-circle.ant-btn-sm {
+  height: 24px;
+  min-width: 24px;
+  width: 24px;
+}
+
+// outlined until on
+.game-container
+  :is(.analyzer-card, .score-card)
+  .analyzer-container
+  > .lab-controls
+  button.ant-btn-icon-only.ant-btn-default:not(:disabled),
+.game-container
+  :is(.analyzer-card, .score-card)
+  .analyzer-container
+  .lab-what-if
+  button.ant-btn-icon-only.ant-btn-default:not(:disabled) {
+  border-color: m($gray-subtle);
+  color: m($gray-medium);
+}
+
+// While a panel is open, the card is no shorter than its own height and as
+// tall as what it shows needs, up to the room the panel gives it (useLabRoom,
+// analyzer_lab_panels.tsx), past which the panel scrolls.
+.game-container .analyzer-card .ant-card-body.lab-room {
+  height: auto;
+  min-height: var(--lab-own);
+
+  .analyzer-container .suggestions {
+    max-height: var(--lab-room);
+  }
+
+  // grown to the window's bottom as well (grow_to_window_bottom.ts), the
+  // larger room of the two
+  &.grow-to-bottom .analyzer-container .suggestions {
+    max-height: max(var(--lab-room), var(--grow-room));
+  }
+}
+
+// The what-if row, under the analyzer's buttons, above its list or the lab's
+// panel.
+// The analyzer's body lays out in a row; the lab's switches and the what-if
+// row each take a line of their own above the rest.
+.analyzer-container:has(> .lab-controls),
+.analyzer-container:has(> .lab-what-if) {
+  align-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.analyzer-container .lab-what-if {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 12px 6px;
+
+  .lab-what-if-line {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  // small circles, as the lab's own buttons are
+  button.ant-btn-circle.ant-btn-sm {
+    height: 24px;
+    margin: 0;
+  }
+
+  // a button that does nothing now looks it
+  button.ant-btn-icon-only:disabled {
+    opacity: 0.4;
+  }
+
+  // the chat area's gear is larger and gray; this one is drawn as the icons
+  // beside it are
+  .anticon-setting {
+    color: inherit;
+    cursor: inherit;
+    font-size: inherit;
+  }
+
+  // as narrow as a rack typed in them, over the inputs' own full width
+  .ant-input.lab-what-if-draws {
+    flex: none;
+    width: 7em;
+  }
+}
+
+.analyzer-container .suggestions .lab-panel {
+  // at the top of what holds it, and as wide, where the score card, turned to
+  // the analyzer, centers what it holds: a panel taller than that scrolls
+  // from its head
+  align-self: flex-start;
+  width: 100%;
+
+  .lab-head {
+    align-items: center;
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 12px;
+  }
+
+  .lab-buttons button.ant-btn-circle.ant-btn-sm {
+    height: 24px;
+    margin: 0 0 0 6px;
+  }
+
+  .lab-status {
+    overflow-wrap: anywhere;
+    padding: 0 12px 6px;
+    text-align: left;
+  }
+
+  // what each player holds, over an endgame's line, a long run of tiles
+  // wrapped
+  .lab-racks {
+    color: m($gray-medium);
+    overflow-wrap: anywhere;
+    padding: 0 12px 6px;
+    text-align: left;
+  }
+
+  // what each player of a pre-endgame knows once the first move is made
+  .lab-model {
+    display: block;
+    padding: 0 12px 6px;
+    text-align: left;
+  }
+
+  // how the threats tint the board, how many plays they list, and how long
+  // they weigh the racks
+  .lab-threat-settings,
+  .lab-infer-settings {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 12px 6px;
+
+    // the row's own labels, not the radio buttons antd also makes labels
+    > label {
+      align-items: center;
+      display: flex;
+      gap: 4px;
+    }
+  }
+
+  // the opponent's plays: the move on the left, its numbers on the right
+  .lab-threat-plays,
+  .lab-infer-tiles {
+    th:first-child {
+      text-align: left;
+    }
+
+    td.lab-n {
+      text-align: right;
+    }
+  }
+
+  // The lab's rows hold more columns than the analyzer's, so they sit closer.
+  th,
+  td {
+    padding-left: 2px;
+    padding-right: 2px;
+
+    &:first-child {
+      padding-left: 12px;
+    }
+
+    &:last-child {
+      padding-right: 12px;
+    }
+  }
+
+  // the columns' names, which are no move to click
+  thead tr {
+    cursor: default;
+
+    &:hover {
+      background-color: transparent;
+    }
+  }
+
+  th {
+    color: m($gray-medium);
+    font-weight: normal;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  th.move-leave {
+    text-align: left;
+  }
+
+  td.move,
+  td.move-leave {
+    min-width: 0;
+  }
+
+  td.move-equity {
+    width: auto;
+  }
+
+  tr.lab-other td,
+  tr.lab-pruned td {
+    color: m($gray-medium);
+  }
+
+  tr.lab-tile {
+    cursor: default;
+  }
+
+  // a set of tiles a play then draws, under the set it draws from
+  tr.lab-drawn td.move {
+    padding-left: 1.5em;
+  }
+
+  // a play other than the best whose draws are shown
+  tr.lab-shown td {
+    background-color: m($gray-subtle);
+  }
+
+  // a play's win, which shows its draws
+  td.lab-win button.lab-pick {
+    height: auto;
+    padding: 0;
+  }
+
+  td.lab-bingo,
+  td.lab-n,
+  td.lab-win {
+    text-align: right;
+  }
+
+  // a candidate's pause or resume, and its way out of the sim
+  td.lab-hold,
+  td.lab-remove {
+    color: m($gray-medium);
+    cursor: pointer;
+    font-size: 11px;
+
+    &:hover {
+      color: m($gray-extreme);
+    }
+  }
+}
+
+// the exchange picker: the rack's tiles, then its two ways to add
+.lab-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  .lab-exchange-tiles,
+  .lab-exchange-actions {
+    display: flex;
+    gap: 4px;
+  }
+
+  // The site gives a primary button other margins and no border, so a tile
+  // picked would move and shrink: it keeps the box of a tile not picked.
+  .lab-exchange-tiles button.ant-btn-primary {
+    border: 1px solid transparent;
+    margin: 0 6px;
+  }
+}
+
+// how many top moves to add, named over its field, then the button adding them
+.lab-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+// The analyzer's card sits in the chat area, whose gear icons are larger and
+// gray; the sim's gear is drawn as the icons beside it are.
+.analyzer-container .suggestions .lab-panel .lab-buttons .anticon-setting {
+  color: inherit;
+  cursor: inherit;
+  font-size: inherit;
+}
+
+// a sim's settings, each named over its field, then the button applying them
+.lab-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  // a checkbox beside its name, with a note under the name
+  .ant-checkbox-wrapper {
+    align-items: flex-start;
+    flex-direction: row;
+
+    .lab-settings-note {
+      color: m($gray-medium);
+      display: block;
+      font-size: 12px;
+    }
+  }
+}
+
+// a sim's numbers in full: the candidates, then each ply of their rollouts
+.lab-details {
+  h4 {
+    margin: 16px 0 4px;
+  }
+
+  table {
+    @include type-monospace;
+    width: 100%;
+  }
+
+  th,
+  td {
+    padding: 2px 6px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  th {
+    color: m($gray-medium);
+    font-weight: normal;
+  }
+
+  td.lab-details-move {
+    font-weight: bold;
+    text-align: left;
+  }
+
+  // the view, by ply or by move, and the move each is compared with; a
+  // table's row shows its move's block
+  .lab-details-controls {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-bottom: 8px;
+  }
+
+  .lab-details-inferred {
+    @include type-monospace;
+    margin-bottom: 8px;
+  }
+
+  .lab-details-against {
+    align-items: center;
+    display: flex;
+    gap: 6px;
+
+    .ant-select {
+      min-width: 120px;
+    }
+  }
+
+  tbody tr {
+    cursor: pointer;
+  }
+
+  .lab-details-block {
+    @include type-monospace;
+
+    ul {
+      margin: 0;
+      padding-left: 16px;
     }
   }
 }
@@ -352,16 +792,12 @@ p.streak-loss {
       cursor: pointer;
       font-size: 12px;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
 
       &:hover {
         text-decoration: underline;
 
-        @include colorModed() {
-          color: m($gray-extreme);
-        }
+        color: m($gray-extreme);
       }
     }
   }
@@ -375,9 +811,7 @@ p.streak-loss {
     padding: 6px 0;
 
     &:not(:last-child) {
-      @include colorModed() {
-        border-bottom: 1px solid m($gray-subtle);
-      }
+      border-bottom: 1px solid m($gray-subtle);
     }
   }
 
@@ -388,15 +822,14 @@ p.streak-loss {
     gap: 4px;
     font-size: 11px;
     padding: 5px 0 0;
-    padding-right: 24px;
+    // Room for the two absolutely-positioned icon buttons in the top right.
+    padding-right: 46px;
     margin-top: 4px;
     flex-shrink: 0;
     position: relative;
 
-    @include colorModed() {
-      border-top: 1px solid m($gray-subtle);
-      color: m($gray-medium);
-    }
+    border-top: 1px solid m($gray-subtle);
+    color: m($gray-medium);
 
     .ca-summary-player {
       display: flex;
@@ -407,9 +840,7 @@ p.streak-loss {
     .ca-summary-name {
       font-weight: 600;
 
-      @include colorModed() {
-        color: m($gray-extreme);
-      }
+      color: m($gray-extreme);
     }
 
     .ca-summary-mi {
@@ -425,19 +856,19 @@ p.streak-loss {
       cursor: pointer;
       position: absolute;
       top: 5px;
-      right: 0;
+      right: 22px;
       font-size: 15px;
       line-height: 1;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
 
       &:hover {
-        @include colorModed() {
-          color: m($gray-extreme);
-        }
+        color: m($gray-extreme);
       }
+    }
+
+    .ca-info-btn {
+      right: 0;
     }
   }
 
@@ -448,23 +879,26 @@ p.streak-loss {
     margin-bottom: 4px;
   }
 
+  // The turn opened in Macondo, at the header's far end.
+  .ca-macondo {
+    margin-left: auto;
+    padding: 0;
+    height: auto;
+  }
+
   .ca-player-name {
     font-weight: 600;
     font-size: 14px;
   }
 
   .ca-sep {
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .ca-phase {
     font-size: 12px;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .ca-tag {
@@ -487,9 +921,7 @@ p.streak-loss {
     letter-spacing: 0.03em;
     min-width: 38px;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .ca-score {
@@ -500,9 +932,7 @@ p.streak-loss {
     font-size: 11px;
     margin-top: 3px;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .ca-elo-graph {
@@ -515,9 +945,27 @@ p.streak-loss {
     padding: 16px;
     text-align: center;
 
-    @include colorModed() {
-      color: m($gray-medium);
+    color: m($gray-medium);
+  }
+
+  .ca-game-changed {
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+
+    .ant-alert-message {
+      font-size: 13px;
+      font-weight: 600;
     }
+    .ant-alert-description {
+      font-size: 11px;
+    }
+  }
+
+  // The analysis no longer matches the game: shown, but visibly secondary
+  // to the warning above it.
+  .ca-turns-stale {
+    opacity: 0.55;
   }
 
   .ca-legacy-banner {
@@ -537,10 +985,8 @@ p.streak-loss {
       line-height: 1.4;
     }
 
-    @include colorModed() {
-      background-color: rgba(180, 140, 0, 0.12);
-      color: m($gray-medium);
-    }
+    background-color: rgba(180, 140, 0, 0.12);
+    color: m($gray-medium);
   }
 
   .ca-sim-note {
@@ -548,9 +994,7 @@ p.streak-loss {
     font-size: 10px;
     font-style: italic;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .ca-enriched-section {
@@ -563,9 +1007,7 @@ p.streak-loss {
       letter-spacing: 0.04em;
       margin-bottom: 4px;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
     }
 
     table {
@@ -579,10 +1021,8 @@ p.streak-loss {
         padding: 2px 5px;
         font-size: 11px;
 
-        @include colorModed() {
-          color: m($gray-medium);
-          border-bottom: 1px solid m($gray-subtle);
-        }
+        color: m($gray-medium);
+        border-bottom: 1px solid m($gray-subtle);
       }
 
       td {
@@ -590,17 +1030,18 @@ p.streak-loss {
         white-space: nowrap;
       }
 
+      th.ca-num,
+      td.ca-num {
+        text-align: right;
+      }
+
       tr.ca-sim-played {
-        @include colorModed() {
-          background-color: rgba(0, 102, 204, 0.08);
-        }
+        background-color: rgba(0, 102, 204, 0.08);
       }
 
       tr.ca-sim-ignored {
-        @include colorModed() {
-          opacity: 0.4;
-          font-style: italic;
-        }
+        opacity: 0.4;
+        font-style: italic;
       }
     }
 
@@ -611,16 +1052,12 @@ p.streak-loss {
         cursor: pointer;
 
         &:hover {
-          @include colorModed() {
-            background-color: m($off-background);
-          }
+          background-color: m($off-background);
         }
       }
 
       .ca-coord {
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
       }
 
       .ca-move-word {
@@ -636,9 +1073,7 @@ p.streak-loss {
       cursor: pointer;
 
       &:hover {
-        @include colorModed() {
-          background-color: m($off-background);
-        }
+        background-color: m($off-background);
       }
     }
 
@@ -649,36 +1084,50 @@ p.streak-loss {
       padding: 0 2px;
       line-height: 1;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
 
       &:hover {
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
       }
     }
 
     .ca-ply-details {
-      padding: 4px 8px;
+      padding: 4px 8px 8px 16px;
+      white-space: normal;
+
+      // Zero width so the table's columns size without it, then as wide as
+      // the row: the text wraps and the ply table scrolls rather than
+      // widening the table past the panel.
+      .ca-ply-details-body {
+        width: 0;
+        min-width: 100%;
+        overflow-x: auto;
+      }
 
       .ca-ply-iters {
-        font-size: 12px;
+        font-size: 11px;
         margin-bottom: 3px;
 
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
       }
 
       .ca-ply-table {
         font-family: $font-monospaced;
-        font-size: 14px;
+        font-size: 11px;
         width: auto;
 
+        th {
+          font-size: 10px;
+          padding: 1px 10px 1px 0;
+        }
+
         td {
-          padding: 1px 12px 1px 0;
+          padding: 1px 10px 1px 0;
+        }
+
+        th:last-child,
+        td:last-child {
+          padding-right: 0;
         }
       }
     }
@@ -699,9 +1148,10 @@ p.streak-loss {
   }
 
   .ca-endgame-seq {
-    ol.ca-endgame-moves {
+    ul.ca-endgame-moves {
       margin: 4px 0 4px 18px;
       padding: 0;
+      list-style: none;
 
       li {
         margin-bottom: 2px;
@@ -712,17 +1162,46 @@ p.streak-loss {
         border-radius: 2px;
 
         &:hover {
-          @include colorModed() {
-            background-color: m($off-background);
-          }
+          background-color: m($off-background);
         }
       }
 
-      .ca-endgame-score {
-        @include colorModed() {
-          color: m($gray-medium);
+      // Marks where the endgame search ran out of depth and handed off to the
+      // greedy playout. Dashed to read as an uncertain boundary, and distinct
+      // from the solid rail on .ca-endgame-alt.
+      li.ca-endgame-horizon {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 6px 0 4px;
+        font-size: 9px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        cursor: help;
+
+        color: m($gray-medium);
+
+        &::before,
+        &::after {
+          content: "";
+          flex: 1;
+
+          border-top: 1px dashed m($gray-subtle);
+        }
+
+        &::before {
+          flex: 0 0 8px;
         }
       }
+
+      .ca-endgame-num,
+      .ca-endgame-score {
+        color: m($gray-medium);
+      }
+    }
+
+    .ca-endgame-approx {
+      cursor: help;
     }
 
     .ca-endgame-others {
@@ -733,9 +1212,7 @@ p.streak-loss {
         cursor: pointer;
         font-size: 11px;
 
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
 
         &:hover {
           text-decoration: underline;
@@ -746,28 +1223,69 @@ p.streak-loss {
         margin-top: 4px;
         padding-left: 8px;
 
-        @include colorModed() {
-          border-left: 2px solid m($gray-subtle);
-        }
+        border-left: 2px solid m($gray-subtle);
 
         .ca-endgame-alt-spread {
           font-size: 11px;
 
-          @include colorModed() {
-            color: m($gray-medium);
-          }
+          color: m($gray-medium);
         }
       }
     }
   }
 }
 
+// Analysis run-info card. Rendered inside an antd Popover, which portals out
+// of .computer-analysis, so these have to be top-level rules.
+.ca-run-info {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 12px;
+
+  dt {
+    font-weight: 400;
+
+    color: m($gray-medium);
+  }
+
+  dd {
+    margin: 0;
+    text-align: right;
+    white-space: nowrap;
+
+    color: m($gray-extreme);
+  }
+}
+
+.ca-run-info-note {
+  max-width: 220px;
+  margin-top: 8px;
+  padding-top: 6px;
+  font-size: 11px;
+
+  border-top: 1px solid m($gray-subtle);
+  color: m($gray-medium);
+}
+
+.ca-run-info-empty {
+  font-size: 12px;
+
+  color: m($gray-medium);
+}
+
 .definitions {
   font-family: $font-monospaced;
 
-  @include colorModed() {
-    background-color: m($card-background);
-  }
+  // A long list scrolls instead of running off the screen. The popup opens
+  // on whichever side of its tile has room, and that side has at least half
+  // the screen less half a tile (tiles are at most 44px). The popup adds 24px
+  // of padding and 12px for its arrow, so 60px less than half always fits.
+  max-height: calc(50vh - 60px);
+  overflow-y: auto;
+
+  background-color: m($card-background);
 
   .definition-entry {
     max-width: 13em;
@@ -776,9 +1294,7 @@ p.streak-loss {
       margin-top: 1em;
     }
 
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
 
     .defined-word {
       font-weight: bold;
@@ -788,9 +1304,7 @@ p.streak-loss {
     }
 
     .invalid-word {
-      @include colorModed() {
-        color: m($timer-out-dark);
-      }
+      color: m($timer-out-dark);
     }
   }
 }
@@ -798,6 +1312,19 @@ p.streak-loss {
 // .ant-dropdown-menu {
 //     padding: 0;
 // }
+
+// the board's typing field: focused and typed into, never seen
+.board-typing-field {
+  border: 0;
+  height: 1px;
+  left: 0;
+  opacity: 0;
+  padding: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  width: 1px;
+}
 
 .board-container {
   user-select: none;
@@ -818,10 +1345,8 @@ p.streak-loss {
     z-index: 5;
     transition: $tile-transition;
 
-    @include colorModed() {
-      background: m($tile-background);
-      color: m($background);
-    }
+    background: m($tile-background);
+    color: m($background);
 
     @include userTile() {
       background: ut($tile-background);
@@ -829,19 +1354,39 @@ p.streak-loss {
     }
 
     p.rune {
-      @include colorModed() {
-        color: m($background);
-      }
+      color: m($background);
 
       @include userTile() {
         background: ut($tile-background);
       }
+    }
+
+    &.flipped {
+      transform: rotate(180deg);
     }
   }
 }
 
 .board {
   position: relative;
+
+  &.board-flipped .board-spaces-container {
+    transform: rotate(180deg);
+  }
+
+  // Text that is read rather than played turns back upright, in place.
+  &.board-flipped .bonus-label,
+  &.board-flipped .tentative-score,
+  &.board-flipped .lab-hook,
+  &.board-flipped .lab-threat {
+    transform: rotate(180deg);
+  }
+
+  &.board-turnable .coord-labels {
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+  }
 }
 
 .data-area {
@@ -872,9 +1417,7 @@ p.streak-loss {
   width: $board-size-mobile;
   height: $board-size-mobile;
 
-  @include colorModed() {
-    background: m($grid);
-  }
+  background: m($grid);
 
   @include userboard() {
     background: ub($grid);
@@ -883,6 +1426,71 @@ p.streak-loss {
 
 .zomgboard {
   --dim: 21;
+}
+
+// The analyzer lab's threats, over the squares, sized by the container: each
+// empty square tinted by how hot it is, with its number; the opponent's tiles
+// of the play picked; and the squares of the play pointed at, outlined.
+.lab-threats {
+  display: grid;
+  gap: 1px;
+  grid-template-columns: repeat(var(--dim, 15), 1fr);
+  grid-template-rows: repeat(var(--dim, 15), 1fr);
+  height: 100%;
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  width: 100%;
+
+  &.lab-picking {
+    cursor: crosshair;
+    pointer-events: auto;
+  }
+
+  .lab-threat {
+    align-items: center;
+    display: flex;
+    font-weight: 600;
+    justify-content: center;
+    position: relative;
+  }
+
+  .lab-heat {
+    background: m($lab-heat);
+    inset: 0;
+    position: absolute;
+  }
+
+  .lab-heat-label {
+    bottom: 0;
+    color: m($gray-extreme);
+    font-size: 8px;
+    line-height: 1;
+    padding: 1px;
+    position: absolute;
+    right: 0;
+    text-shadow:
+      0 0 2px m($background),
+      0 0 2px m($background),
+      0 0 2px m($background);
+  }
+
+  .lab-ghost {
+    background: m($secondary);
+    border-radius: 2px;
+    color: m($white);
+  }
+
+  .lab-outlined {
+    outline: 2px solid m($gray-extreme);
+    outline-offset: -2px;
+  }
+
+  .lab-narrowed {
+    outline: 2px dashed m($gray-extreme);
+    outline-offset: -2px;
+  }
 }
 
 .board-spaces,
@@ -900,12 +1508,46 @@ p.streak-loss {
 
 .board-spaces:not(.learn-spaces) {
   // Using a box shadow that looks like a border to not mess up the grid
-  @include colorModed() {
-    box-shadow: m($board-shadow);
-  }
+  box-shadow: m($board-shadow);
 
   @include userboard() {
     background: ub($board-fill);
+  }
+}
+
+// The analyzer lab's hooks, over the squares, sized by the container.
+.lab-hooks {
+  display: grid;
+  gap: 1px;
+  grid-template-columns: repeat(var(--dim, 15), 1fr);
+  grid-template-rows: repeat(var(--dim, 15), 1fr);
+  height: 100%;
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  width: 100%;
+
+  // One color, ringed with the page's background, reads on every square's
+  // color; across sits on top and down below.
+  .lab-hook {
+    color: m($gray-extreme);
+    display: flex;
+    flex-direction: column;
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1.1;
+    overflow: hidden;
+    padding: 1px;
+    text-shadow:
+      0 0 2px m($background),
+      0 0 2px m($background),
+      0 0 2px m($background);
+    white-space: nowrap;
+
+    .lab-hook-down {
+      margin-top: auto;
+    }
   }
 }
 
@@ -928,9 +1570,7 @@ p.streak-loss {
   pointer-events: none;
 
   p {
-    @include colorModed() {
-      color: m($tile-text);
-    }
+    color: m($tile-text);
   }
 }
 
@@ -943,10 +1583,8 @@ p.streak-loss {
   align-items: center;
   border: transparent 1px solid;
 
-  @include colorModed() {
-    background-color: m($background);
-    border-color: transparent transparent m($grid) m($grid);
-  }
+  background-color: m($background);
+  border-color: transparent transparent m($grid) m($grid);
 
   @include userboard() {
     opacity: ub($board-space-opacity);
@@ -970,9 +1608,7 @@ p.streak-loss {
     position: absolute;
     font-size: $tile-font-size-mobile;
 
-    @include colorModed() {
-      color: m($timer-dark);
-    }
+    color: m($timer-dark);
 
     @include userboard() {
       color: ub($board-selection-color);
@@ -992,9 +1628,7 @@ p.streak-loss {
       opacity: 0;
     }
 
-    @include colorModed() {
-      color: m($background);
-    }
+    color: m($background);
 
     @include userboard() {
       color: ub($board-bonus-text);
@@ -1035,9 +1669,7 @@ p.streak-loss {
   }
 
   &.bonus-none {
-    @include colorModed() {
-      background: m($board-empty);
-    }
+    background: m($board-empty);
 
     @include userboard() {
       background: ub($board-empty);
@@ -1045,18 +1677,14 @@ p.streak-loss {
   }
 
   &.bonus-4WS {
-    @include colorModed() {
-      background-color: m($board-qws);
-    }
+    background-color: m($board-qws);
 
     @include userboard() {
       background-color: ub($board-qws);
     }
 
     .bonus-label {
-      @include colorModed() {
-        color: color.mix(m($board-qws), m($gray-extreme), $weight: 30%);
-      }
+      color: d(qws-label);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1064,13 +1692,7 @@ p.streak-loss {
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(
-          m($board-qws),
-          m($timer-light),
-          $weight: 60%
-        );
-      }
+      background-color: d(qws-selected);
 
       @include userboard() {
         background-color: blender(ub($board-qws), ub($board-empty));
@@ -1078,9 +1700,7 @@ p.streak-loss {
       }
 
       .anticon {
-        @include colorModed() {
-          color: m($timer-dark);
-        }
+        color: m($timer-dark);
 
         @include userboard() {
           color: ub($board-selection-color);
@@ -1090,18 +1710,14 @@ p.streak-loss {
   }
 
   &.bonus-3WS {
-    @include colorModed() {
-      background-color: m($board-tws);
-    }
+    background-color: m($board-tws);
 
     @include userboard() {
       background-color: ub($board-tws);
     }
 
     .bonus-label {
-      @include colorModed() {
-        color: m($white);
-      }
+      color: m($white);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1109,10 +1725,8 @@ p.streak-loss {
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(m($board-tws), m($white), $weight: 70%);
-        border-color: color.scale(m($timer-light), $lightness: -10%);
-      }
+      background-color: d(tws-selected);
+      border-color: d(timer-light-shade);
 
       @include userboard() {
         background-color: blender(ub($board-tws), ub($board-empty));
@@ -1120,9 +1734,7 @@ p.streak-loss {
       }
 
       .anticon {
-        @include colorModed() {
-          color: color.scale(m($timer-light), $lightness: -10%);
-        }
+        color: d(timer-light-shade);
 
         @include userboard() {
           color: ub($board-selection-color);
@@ -1132,18 +1744,14 @@ p.streak-loss {
   }
 
   &.bonus-2WS {
-    @include colorModed() {
-      background-color: m($board-dws);
-    }
+    background-color: m($board-dws);
 
     @include userboard() {
       background-color: ub($board-dws);
     }
 
     .anticon-star {
-      @include colorModed() {
-        color: m($board-tws);
-      }
+      color: m($board-tws);
 
       @include userboard() {
         color: ub($board-center-icon);
@@ -1151,9 +1759,7 @@ p.streak-loss {
     }
 
     .bonus-label {
-      @include colorModed() {
-        color: color.mix(m($board-tws), m($gray-extreme), $weight: 30%);
-      }
+      color: d(tws-label);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1161,13 +1767,7 @@ p.streak-loss {
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(
-          m($board-dws),
-          m($timer-light),
-          $weight: 60%
-        );
-      }
+      background-color: d(dws-selected);
 
       @include userboard() {
         background-color: blender(ub($board-dws), ub($board-empty));
@@ -1175,9 +1775,7 @@ p.streak-loss {
       }
 
       .anticon {
-        @include colorModed() {
-          color: m($timer-dark);
-        }
+        color: m($timer-dark);
 
         @include userboard() {
           color: ub($board-selection-color);
@@ -1191,22 +1789,14 @@ p.streak-loss {
   }
 
   &.bonus-4LS {
-    @include colorModed() {
-      background-color: m($board-qls);
-    }
+    background-color: m($board-qls);
 
     @include userboard() {
       background-color: ub($board-qls);
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(
-          m($board-qls),
-          m($timer-light),
-          $weight: 30%
-        );
-      }
+      background-color: d(qls-selected);
 
       @include userboard() {
         background-color: blender(ub($board-qls), ub($board-empty));
@@ -1215,9 +1805,7 @@ p.streak-loss {
     }
 
     .bonus-label {
-      @include colorModed() {
-        color: color.mix(m($board-qls), m($gray-extreme), $weight: 20%);
-      }
+      color: d(qls-label);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1226,18 +1814,23 @@ p.streak-loss {
   }
 
   &.bonus-3LS {
-    @include colorModed() {
-      background-color: m($board-tls);
-    }
+    background-color: m($board-tls);
 
     @include userboard() {
       background-color: ub($board-tls);
     }
 
-    .bonus-label {
-      @include colorModed() {
-        color: m($white);
+    // OMGNums' center
+    .anticon-star {
+      color: m($white);
+
+      @include userboard() {
+        color: ub($board-center-icon);
       }
+    }
+
+    .bonus-label {
+      color: m($white);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1245,10 +1838,8 @@ p.streak-loss {
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(m($board-tls), m($white), $weight: 70%);
-        border-color: color.scale(m($timer-light), $lightness: -10%);
-      }
+      background-color: d(tls-selected);
+      border-color: d(timer-light-shade);
 
       @include userboard() {
         background-color: blender(ub($board-tls), ub($board-empty));
@@ -1256,34 +1847,28 @@ p.streak-loss {
       }
 
       .anticon {
-        @include colorModed() {
-          color: color.scale(m($timer-light), $lightness: -10%);
-        }
+        color: d(timer-light-shade);
 
         @include userboard() {
           color: ub($board-selection-color);
         }
       }
+
+      .anticon-star {
+        display: none;
+      }
     }
   }
 
   &.bonus-2LS {
-    @include colorModed() {
-      background-color: m($board-dls);
-    }
+    background-color: m($board-dls);
 
     @include userboard() {
       background-color: ub($board-dls);
     }
 
     &.selected {
-      @include colorModed() {
-        background-color: color.mix(
-          m($board-dls),
-          m($timer-light),
-          $weight: 30%
-        );
-      }
+      background-color: d(dls-selected);
 
       @include userboard() {
         background-color: blender(ub($board-dls), ub($board-empty));
@@ -1292,9 +1877,7 @@ p.streak-loss {
     }
 
     .bonus-label {
-      @include colorModed() {
-        color: color.mix(m($board-tls), m($gray-extreme), $weight: 20%);
-      }
+      color: d(tls-label);
 
       @include userboard() {
         color: ub($board-bonus-text);
@@ -1303,10 +1886,8 @@ p.streak-loss {
   }
 
   &.selected {
-    @include colorModed() {
-      border: 1px solid m($timer-dark);
-      background-color: m($timer-light);
-    }
+    border: 1px solid m($timer-dark);
+    background-color: m($timer-light);
 
     @include userboard() {
       border: 1px solid ub($board-selection-color);
@@ -1345,9 +1926,7 @@ p.streak-loss {
   padding-top: 5px;
 
   p {
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
   }
 }
 
@@ -1369,9 +1948,7 @@ p.streak-loss {
   font-family: $font-monospaced;
   letter-spacing: -0.05em;
 
-  @include colorModed() {
-    color: m($gray-extreme);
-  }
+  color: m($gray-extreme);
 }
 
 /* Rack */
@@ -1391,6 +1968,28 @@ p.streak-loss {
   height: auto;
 }
 
+// The blank's letter, twice the size, a tile clear above the blank,
+// while it is stepped (rack.tsx): clear of the finger pressing it.
+.rack [data-rack-slot] {
+  position: relative;
+  // a long press steps a blank, so it opens no callout
+  -webkit-touch-callout: none;
+}
+
+.blank-bubble {
+  bottom: 200%;
+  left: 50%;
+  pointer-events: none;
+  position: absolute;
+  transform: translateX(-50%) scale(2);
+  transform-origin: bottom center;
+  z-index: 10;
+
+  .tile {
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+}
+
 .ant-modal-header {
   border: 0;
 }
@@ -1404,9 +2003,7 @@ p.streak-loss {
   position: relative;
   left: -12px;
 
-  @include colorModed() {
-    background-color: m($background);
-  }
+  background-color: m($background);
 
   .rack {
     width: calc($tile-size-desktop * 8.5);
@@ -1451,18 +2048,16 @@ p.streak-loss {
 }
 
 .tile {
-  @include colorModed() {
-    background: m($tile-background);
-    border: m($tile-border);
-    /* TODO
-    &.tile-p0.tile-p0 {
-      background-color: #0000ff;
-    }
-    &.tile-p1.tile-p1 {
-      background-color: #ff0000;
-    }
-    */
+  background: m($tile-background);
+  border: m($tile-border);
+  /* TODO
+  &.tile-p0.tile-p0 {
+    background-color: #0000ff;
   }
+  &.tile-p1.tile-p1 {
+    background-color: #ff0000;
+  }
+  */
 
   @include userTile() {
     background: ut($tile-background);
@@ -1520,10 +2115,8 @@ p.streak-loss {
   transform: rotate(-10deg);
   font-size: calc($tile-font-size-mobile * 0.95);
 
-  @include colorModed() {
-    color: m($tile-blank-text);
-    background-color: m($tile-background-secondary);
-  }
+  color: m($tile-blank-text);
+  background-color: m($tile-background-secondary);
 
   @include userTile() {
     color: ut($tile-blank-text);
@@ -1533,20 +2126,18 @@ p.streak-loss {
 
 /* This used to be .tile.last-played, and doubling seems necessary. */
 .tile.second-color.second-color {
-  @include colorModed() {
-    border: 1px solid m($tile-last-background);
-    background: m($tile-last-background);
-    /* TODO
-    &.tile-p0 {
-      border: 1px solid m($someColor);
-      box-shadow: inset 0px 0px 0px 2px m($someColor);
-    }
-    &.tile-p1 {
-      border: 1px solid m($someColor);
-      box-shadow: inset 0px 0px 0px 2px m($someColor);;
-    }
-    */
+  border: 1px solid m($tile-last-background);
+  background: m($tile-last-background);
+  /* TODO
+  &.tile-p0 {
+    border: 1px solid m($someColor);
+    box-shadow: inset 0px 0px 0px 2px m($someColor);
   }
+  &.tile-p1 {
+    border: 1px solid m($someColor);
+    box-shadow: inset 0px 0px 0px 2px m($someColor);;
+  }
+  */
 
   @include userTile() {
     border: 0px solid transparent; // Fallback if border is a gradient
@@ -1556,10 +2147,8 @@ p.streak-loss {
 
   &.blank {
     p.rune {
-      @include colorModed() {
-        background-color: m($tile-last-blank);
-        color: m($tile-last-background);
-      }
+      background-color: m($tile-last-blank);
+      color: m($tile-last-background);
 
       @include userTile() {
         color: ut($tile-blank-text); // Fallback if border is a gradient
@@ -1570,10 +2159,9 @@ p.streak-loss {
   }
 
   p.rune,
+  p.choice-mark,
   p.point-value {
-    @include colorModed() {
-      color: m($tile-last-text);
-    }
+    color: m($tile-last-text);
 
     @include userTile() {
       color: ut($tile-last-text);
@@ -1582,32 +2170,28 @@ p.streak-loss {
 }
 
 .tile.tentative {
-  @include colorModed() {
-    background: m($tile-background-tertiary);
-    /* TODO
+  background: m($tile-background-tertiary);
+  /* TODO
 
-    &.tile-p0 {
-     @include colorModed() {
-        background: m($someColor);
-      }
+  &.tile-p0 {
+   @include colorModed() {
+      background: m($someColor);
     }
-    &.tile-p1 {
-           @include colorModed() {
-        background: m($someColor);
-      }
-    }
-    */
   }
+  &.tile-p1 {
+         @include colorModed() {
+      background: m($someColor);
+    }
+  }
+  */
 
   @include userTile() {
     background: ut($tile-background-tertiary);
   }
 
   &.blank p.rune {
-    @include colorModed() {
-      background-color: m($tile-background-quaternary);
-      color: m($tile-background);
-    }
+    background-color: m($tile-background-quaternary);
+    color: m($tile-background);
 
     @include userTile() {
       background-color: ut($tile-background-quaternary);
@@ -1636,6 +2220,34 @@ p.streak-loss {
   opacity: 0.4;
 }
 
+// a played tile held down shows the premium squares under every played tile
+// (tiles.tsx), and a long press there opens no callout
+.tiles .tile:not(.tentative) {
+  -webkit-touch-callout: none;
+}
+
+// the edge is drawn inside the tile, so it takes no room from the squares
+// next to it
+$premium-edge: 2px;
+@each $bonus,
+  $token
+    in (
+      "4WS": $board-qws,
+      "3WS": $board-tws,
+      "2WS": $board-dws,
+      "4LS": $board-qls,
+      "3LS": $board-tls,
+      "2LS": $board-dls
+    )
+{
+  .tiles.peeking .tile.on-#{$bonus}:not(.tentative) {
+    box-shadow: inset 0 0 0 $premium-edge m($token);
+    @include userboard() {
+      box-shadow: inset 0 0 0 $premium-edge ub($token);
+    }
+  }
+}
+
 p.rune {
   @include type-monospace;
   font-family: $font-tile;
@@ -1646,9 +2258,7 @@ p.rune {
   width: 100%;
   padding-bottom: 3px;
 
-  @include colorModed() {
-    color: m($background);
-  }
+  color: m($background);
 
   @include userTile() {
     color: ut($tile-text);
@@ -1657,6 +2267,41 @@ p.rune {
 
 .tile.blank p.rune {
   font-size: calc($tile-font-size-mobile * 0.9);
+}
+
+// The ± or ×÷ a tile was played from (OMGNums), opposite its value, sized to
+// the tile as in Macondo (FlatBoard.css): a ± is shorter than a digit, so
+// larger, and ×÷ is clear of the × or ÷ it's played as.
+@mixin choice-mark-size($tile) {
+  font-size: calc($tile * 0.4);
+  top: calc($tile * 7 / 34);
+
+  &[data-length="2"] {
+    font-size: calc($tile * 0.272);
+    top: calc($tile * 5 / 34);
+  }
+}
+
+.tile .choice-mark {
+  position: absolute;
+  left: 0;
+  padding: 3px 2px;
+  margin: 0;
+  line-height: 0;
+  font-weight: 600;
+  pointer-events: none;
+
+  @include choice-mark-size($tile-size-mobile);
+
+  color: m($background);
+
+  @include userTile() {
+    color: ut($tile-text);
+  }
+
+  &[data-length="2"] {
+    letter-spacing: -0.08em;
+  }
 }
 
 .tile .point-value {
@@ -1671,9 +2316,7 @@ p.rune {
   font-weight: 600;
   pointer-events: none; // Allow clicks to pass through to tile
 
-  @include colorModed() {
-    color: m($background);
-  }
+  color: m($background);
 
   @include userTile() {
     color: ut($tile-text);
@@ -1685,9 +2328,7 @@ p.rune {
   width: $tile-size-desktop;
   height: $tile-size-desktop;
 
-  @include colorModed() {
-    background: m($tile-background);
-  }
+  background: m($tile-background);
 
   @include userTile() {
     background: ut($tile-background);
@@ -1700,9 +2341,7 @@ p.rune {
   p.rune {
     font-size: $tile-font-size-desktop;
 
-    @include colorModed() {
-      color: m($background);
-    }
+    color: m($background);
 
     @include userTile() {
       color: ut($tile-text);
@@ -1717,9 +2356,7 @@ p.rune {
     opacity: 0.4;
   }
 
-  @include colorModed() {
-    background: m($tile-background);
-  }
+  background: m($tile-background);
 
   @include userTile() {
     background: ut($tile-background);
@@ -1734,12 +2371,6 @@ p.rune {
   width: $tile-size-laptop;
   height: $tile-size-laptop;
 
-  &.selected {
-    position: relative;
-    top: -30px;
-    box-shadow: $card-shadow;
-  }
-
   p.rune {
     font-size: $tile-font-size-laptop;
     line-height: 35px;
@@ -1748,6 +2379,97 @@ p.rune {
   .point-value {
     font-size: $point-size-laptop;
     padding: 0 2px 5px;
+  }
+}
+
+// the rack being set, one row of seven, kept its height when empty
+// in the grid's own box, its tiles in the grid's columns from the left, the
+// slots it has not filled left empty
+// A rack a spectator may not see (hidden_rack.tsx): its tiles face down, so
+// as many as it holds, and nothing on them. Dimmed, so they don't read as
+// blanks.
+.rack .tile.hidden-tile {
+  opacity: 0.45;
+}
+
+.rack-editor-rack {
+  display: flex;
+  margin: 12px auto 0;
+  min-height: $tile-size-desktop;
+  width: 326px;
+
+  .tile {
+    cursor: pointer;
+    height: $tile-size-desktop;
+    margin: 0 2px 0 0;
+    width: $tile-size-desktop;
+
+    p.rune {
+      font-size: 30px;
+    }
+  }
+}
+
+// the rack editor's tiles, laid out as the blank picker's
+.rack-editor-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  // centered in a dialog wider than its seven tiles a row
+  margin: 12px auto;
+  width: 326px;
+
+  .tile {
+    height: $tile-size-desktop;
+    margin: 0 2px 2px 0;
+    width: $tile-size-desktop;
+
+    p.rune {
+      font-size: 30px;
+    }
+  }
+}
+
+// a grid tile with how many are left in its corner; none left, dimmed
+.rack-editor-tile {
+  position: relative;
+
+  &.rack-editor-none {
+    opacity: 0.3;
+
+    .tile {
+      cursor: default;
+    }
+  }
+}
+
+// in the tile's own letter color, whatever the theme or tile skin
+.rack-editor-left {
+  color: m($background);
+  font-size: 10px;
+  left: 3px;
+  pointer-events: none;
+  position: absolute;
+  top: 1px;
+
+  @include userTile() {
+    color: ut($tile-text);
+  }
+}
+
+.rack-modal .rack {
+  margin: 0;
+  width: 100%;
+}
+
+.rack-editor-buttons {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+
+  // Clear stands apart, at the left
+  > :first-child {
+    margin-right: auto;
   }
 }
 
@@ -1780,11 +2502,9 @@ p.rune {
   font-size: 12px;
   font-weight: bold;
 
-  @include colorModed() {
-    background-color: m($timer-light);
-    border: 1px solid m($timer-dark);
-    color: m($timer-dark);
-  }
+  background-color: m($timer-light);
+  border: 1px solid m($timer-dark);
+  color: m($timer-dark);
 }
 
 .tile .tentative-score.tentative-score-horizontal {
@@ -1832,10 +2552,8 @@ p.rune {
       border-radius: 0 0 8px 8px;
     }
 
-    @include colorModed() {
-      background: m($primary-dark);
-      color: m($background);
-    }
+    background: m($primary-dark);
+    color: m($background);
 
     div {
       width: 50%;
@@ -1843,10 +2561,8 @@ p.rune {
       padding: 4px;
 
       &:first-child {
-        @include colorModed() {
-          background: m($primary-light);
-          color: m($gray-extreme);
-        }
+        background: m($primary-light);
+        color: m($gray-extreme);
       }
     }
   }
@@ -1888,6 +2604,42 @@ p.rune {
     width: 100%;
   }
 
+  // the tiles to exchange, then the tiles kept, each row under its name,
+  // centered as the rack is, and each tile at its place in the rack in either
+  // row; a row is as wide as its tiles, and its name starts where they do
+  .exchange-row {
+    margin: 0 auto;
+    max-width: 100%;
+    width: fit-content;
+
+    // in by a tile's margin
+    .label {
+      margin: 0 2px;
+    }
+
+    .rack {
+      margin: 4px 0 12px;
+    }
+
+    // the place a tile in the other row leaves, as large as that tile
+    .exchange-place {
+      flex-shrink: 0;
+      height: $tile-size-laptop;
+      margin: 2px;
+      width: $tile-size-laptop;
+    }
+  }
+
+  // the tiles kept, level with the button beside them; every other modal's
+  // footer keeps its items at the bottom
+  .ant-modal-footer {
+    align-items: center;
+
+    .label {
+      margin: 0;
+    }
+  }
+
   .pool {
     .label {
       margin: 0;
@@ -1903,14 +2655,10 @@ p.rune {
         width: calc(50% - 4px);
         letter-spacing: 1px;
 
-        @include colorModed() {
-          background: m($primary-dark);
-        }
+        background: m($primary-dark);
 
         &:first-child {
-          @include colorModed() {
-            background: m($primary-middle);
-          }
+          background: m($primary-middle);
         }
       }
     }
@@ -1941,14 +2689,10 @@ p.rune {
   line-height: 1.4;
   border-radius: 4px;
 
-  @include colorModed() {
-    color: m($primary-dark);
-  }
+  color: m($primary-dark);
 
   &:hover {
-    @include colorModed() {
-      background: m($primary-light);
-    }
+    background: m($primary-light);
   }
 
   .view-mode-caret {
@@ -1969,14 +2713,10 @@ p.rune {
         line-height: 2em;
       }
 
-      @include colorModed() {
-        color: m($gray-extreme);
-      }
+      color: m($gray-extreme);
 
       &:hover {
-        @include colorModed() {
-          background: m($primary-light);
-        }
+        background: m($primary-light);
       }
     }
   }
@@ -1986,9 +2726,7 @@ p.rune {
   font-size: 14px;
 
   .tournament-name {
-    @include colorModed() {
-      color: m($secondary);
-    }
+    color: m($secondary);
 
     & {
       font-size: 14px;
@@ -2002,14 +2740,10 @@ p.rune {
     letter-spacing: 1.2px;
     text-transform: uppercase;
 
-    @include colorModed() {
-      color: m($primary-dark);
-    }
+    color: m($primary-dark);
 
     a {
-      @include colorModed() {
-        color: m($primary-dark);
-      }
+      color: m($primary-dark);
       text-decoration: none;
 
       &:hover {
@@ -2026,16 +2760,12 @@ p.rune {
 
   .ant-card-extra {
     .ant-btn {
-      @include colorModed() {
-        border-color: m($primary-dark);
-        color: m($primary-dark);
-      }
+      border-color: m($primary-dark);
+      color: m($primary-dark);
 
       &:hover {
-        @include colorModed() {
-          border-color: m($primary-midDark);
-          color: m($primary-midDark);
-        }
+        border-color: m($primary-midDark);
+        color: m($primary-midDark);
       }
     }
   }
@@ -2088,20 +2818,14 @@ p.rune {
     padding: 6px 16px;
     justify-content: space-between;
 
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
 
     &:hover {
-      @include colorModed() {
-        background: m($primary-light);
-      }
+      background: m($primary-light);
     }
 
     &.turn-selected {
-      @include colorModed() {
-        background: m($primary-middle);
-      }
+      background: m($primary-middle);
     }
 
     &.bingo {
@@ -2109,9 +2833,7 @@ p.rune {
         position: relative;
         margin: 0 6px;
 
-        @include colorModed() {
-          color: m($timer-out-dark);
-        }
+        color: m($timer-out-dark);
       }
     }
 
@@ -2130,15 +2852,11 @@ p.rune {
     .main-word {
       display: inline-block;
 
-      @include colorModed() {
-        color: m($gray-extreme);
-      }
+      color: m($gray-extreme);
 
       &.main-word-seekable {
         cursor: pointer;
-        @include colorModed() {
-          color: m($primary-dark);
-        }
+        color: m($primary-dark);
       }
     }
 
@@ -2146,9 +2864,7 @@ p.rune {
     .time-penalty,
     .tiles-left,
     .challenge {
-      @include colorModed() {
-        color: m($timer-out-dark);
-      }
+      color: m($timer-out-dark);
 
       & {
         display: block;
@@ -2157,15 +2873,11 @@ p.rune {
     }
 
     .challenge.unsuccessful {
-      @include colorModed() {
-        color: m($timer-dark);
-      }
+      color: m($timer-dark);
     }
 
     .end-rack-pts {
-      @include colorModed() {
-        color: m($timer-dark);
-      }
+      color: m($timer-dark);
     }
 
     .coords-time {
@@ -2194,16 +2906,12 @@ p.rune {
 
       .challenge.successful {
         font-weight: 800;
-        @include colorModed() {
-          color: m($timer-out-dark);
-        }
+        color: m($timer-out-dark);
       }
 
       .challenge.unsuccessful {
         font-weight: 800;
-        @include colorModed() {
-          color: m($timer-dark);
-        }
+        color: m($timer-dark);
       }
     }
 
@@ -2215,9 +2923,7 @@ p.rune {
   .anticon-comment {
     margin: 0px 15px;
 
-    @include colorModed() {
-      color: m($gray-medium);
-    }
+    color: m($gray-medium);
   }
 
   .turn-comments {
@@ -2256,9 +2962,7 @@ p.rune {
           font-size: 14px;
           font-weight: 600;
 
-          @include colorModed() {
-            color: m($background);
-          }
+          color: m($background);
 
           a {
             .mode--default & {
@@ -2286,9 +2990,7 @@ p.rune {
         }
 
         .timeago {
-          @include colorModed() {
-            color: rgba(255, 255, 255, 0.8);
-          }
+          color: rgba(255, 255, 255, 0.8);
           & {
             padding-left: 8px;
             font-size: 12px;
@@ -2301,14 +3003,10 @@ p.rune {
           padding-left: 6px;
           font-size: 14px;
 
-          @include colorModed() {
-            color: rgba(255, 255, 255, 0.7);
-          }
+          color: rgba(255, 255, 255, 0.7);
 
           &:hover {
-            @include colorModed() {
-              color: rgba(255, 255, 255, 1);
-            }
+            color: rgba(255, 255, 255, 1);
           }
         }
       }
@@ -2333,17 +3031,13 @@ p.rune {
       border-radius: 4px;
       font-size: 14px;
 
-      @include colorModed() {
-        color: m($button);
-        background-color: m($card-background);
-        border: 1px solid m($gray-subtle);
-      }
+      color: m($button);
+      background-color: m($card-background);
+      border: 1px solid m($gray-subtle);
 
       &:hover {
-        @include colorModed() {
-          background-color: m($off-background);
-          border-color: m($gray-medium);
-        }
+        background-color: m($off-background);
+        border-color: m($gray-medium);
       }
 
       // When inside button container, remove individual margins
@@ -2353,18 +3047,14 @@ p.rune {
       }
 
       &.cancel-btn {
-        @include colorModed() {
-          color: m($gray-extreme);
-          background-color: transparent;
-          border: 1px solid m($gray-subtle);
-        }
+        color: m($gray-extreme);
+        background-color: transparent;
+        border: 1px solid m($gray-subtle);
 
         &:hover {
-          @include colorModed() {
-            background-color: m($gray-subtle);
-            color: m($gray-extreme);
-            border-color: m($gray-medium);
-          }
+          background-color: m($gray-subtle);
+          color: m($gray-extreme);
+          border-color: m($gray-medium);
         }
       }
     }
@@ -2382,9 +3072,7 @@ p.rune {
       font-size: 12px;
       font-style: italic;
       flex: 1;
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
     }
   }
 
@@ -2405,11 +3093,9 @@ p.rune {
       margin-left: 8px;
 
       &.no-comments {
-        @include colorModed() {
-          color: m($primary-dark);
-          background-color: transparent;
-          border: none; // Remove outline
-        }
+        color: m($primary-dark);
+        background-color: transparent;
+        border: none; // Remove outline
       }
 
       // Invisible placeholder for turns with comments (maintains spacing)
@@ -2420,17 +3106,13 @@ p.rune {
     }
 
     &.no-comments:not(.inline-comment-bubble):not(.two-col-bubble) {
-      @include colorModed() {
-        color: m($gray-medium);
-        background-color: transparent;
-        border: 1px solid m($gray-subtle);
-      }
+      color: m($gray-medium);
+      background-color: transparent;
+      border: 1px solid m($gray-subtle);
 
       &:hover {
-        @include colorModed() {
-          background-color: m($gray-subtle);
-          color: m($gray-extreme);
-        }
+        background-color: m($gray-subtle);
+        color: m($gray-extreme);
       }
 
       .comment-icon-subtle {
@@ -2439,11 +3121,9 @@ p.rune {
     }
 
     &.has-comments {
-      @include colorModed() {
-        color: m($primary-dark);
-        background: transparent;
-        border: none;
-      }
+      color: m($primary-dark);
+      background: transparent;
+      border: none;
 
       .comment-icon {
         font-size: 11px;
@@ -2469,9 +3149,7 @@ p.rune {
     @include type-monospace;
     position: relative;
 
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
 
     &:not(.two-col-scorecard-empty)::before {
       content: "";
@@ -2480,9 +3158,7 @@ p.rune {
       bottom: 0;
       left: 50%;
       width: 1px;
-      @include colorModed() {
-        background-color: m($gray-subtle);
-      }
+      background-color: m($gray-subtle);
     }
 
     .two-col-opening-state {
@@ -2495,10 +3171,8 @@ p.rune {
     display: flex;
     padding: 8px 0;
 
-    @include colorModed() {
-      border-bottom: 1px solid m($gray-subtle);
-      color: m($gray-extreme);
-    }
+    border-bottom: 1px solid m($gray-subtle);
+    color: m($gray-extreme);
 
     .two-col-player-name {
       flex: 1;
@@ -2519,9 +3193,7 @@ p.rune {
   .two-col-row {
     display: flex;
 
-    @include colorModed() {
-      border-bottom: 1px solid m($gray-subtle);
-    }
+    border-bottom: 1px solid m($gray-subtle);
 
     &:last-of-type {
       border-bottom: none;
@@ -2553,15 +3225,11 @@ p.rune {
     }
 
     &:hover {
-      @include colorModed() {
-        background: m($primary-light);
-      }
+      background: m($primary-light);
     }
 
     &.two-col-turn-selected {
-      @include colorModed() {
-        background: m($primary-middle);
-      }
+      background: m($primary-middle);
     }
 
     .two-col-coord {
@@ -2581,28 +3249,20 @@ p.rune {
 
       &.two-col-word-seekable {
         cursor: pointer;
-        @include colorModed() {
-          color: m($primary-dark);
-        }
+        color: m($primary-dark);
       }
 
       .challenge.successful {
-        @include colorModed() {
-          color: m($timer-out-dark);
-        }
+        color: m($timer-out-dark);
       }
 
       .challenge.unsuccessful {
-        @include colorModed() {
-          color: m($timer-dark);
-        }
+        color: m($timer-dark);
       }
 
       .pass,
       .time-penalty {
-        @include colorModed() {
-          color: m($timer-out-dark);
-        }
+        color: m($timer-out-dark);
       }
     }
 
@@ -2619,16 +3279,12 @@ p.rune {
 
       .challenge.successful {
         font-weight: 800;
-        @include colorModed() {
-          color: m($timer-out-dark);
-        }
+        color: m($timer-out-dark);
       }
 
       .challenge.unsuccessful {
         font-weight: 800;
-        @include colorModed() {
-          color: m($timer-dark);
-        }
+        color: m($timer-dark);
       }
     }
 
@@ -2655,11 +3311,9 @@ p.rune {
       border-radius: 0;
 
       &.no-comments {
-        @include colorModed() {
-          color: m($primary-dark);
-          background: transparent;
-          border: none;
-        }
+        color: m($primary-dark);
+        background: transparent;
+        border: none;
       }
     }
   }
@@ -2678,10 +3332,8 @@ p.rune {
     padding: 16px;
     border-radius: 6px;
 
-    @include colorModed() {
-      background-color: m($off-background);
-      border: 1px solid m($gray-subtle);
-    }
+    background-color: m($off-background);
+    border: 1px solid m($gray-subtle);
 
     .turn-info {
       display: flex;
@@ -2712,9 +3364,7 @@ p.rune {
       .score-info {
         font-size: 12px;
 
-        @include colorModed() {
-          color: m($gray-medium);
-        }
+        color: m($gray-medium);
       }
     }
   }
@@ -2727,9 +3377,7 @@ p.rune {
       text-align: center;
       padding: 40px 20px;
 
-      @include colorModed() {
-        color: m($gray-medium);
-      }
+      color: m($gray-medium);
     }
 
     // Create proper context for comments in drawer (mimic game-table context)
@@ -2773,9 +3421,7 @@ p.rune {
               font-size: 14px;
               font-weight: 600;
 
-              @include colorModed() {
-                color: m($background);
-              }
+              color: m($background);
 
               a {
                 .mode--default & {
@@ -2802,9 +3448,7 @@ p.rune {
             }
 
             .timeago {
-              @include colorModed() {
-                color: rgba(255, 255, 255, 0.8);
-              }
+              color: rgba(255, 255, 255, 0.8);
               & {
                 padding-left: 8px;
                 font-size: 12px;
@@ -2814,17 +3458,13 @@ p.rune {
 
             .anticon-edit,
             .anticon-delete {
-              @include colorModed() {
-                color: rgba(255, 255, 255, 0.8);
-              }
+              color: rgba(255, 255, 255, 0.8);
               & {
                 cursor: pointer;
                 margin-left: 8px;
 
                 &:hover {
-                  @include colorModed() {
-                    color: rgba(255, 255, 255, 1);
-                  }
+                  color: rgba(255, 255, 255, 1);
                 }
               }
             }
@@ -2850,33 +3490,25 @@ p.rune {
           border-radius: 4px;
           font-size: 14px;
 
-          @include colorModed() {
-            color: m($button);
-            background-color: m($card-background);
-            border: 1px solid m($gray-subtle);
-          }
+          color: m($button);
+          background-color: m($card-background);
+          border: 1px solid m($gray-subtle);
 
           &:hover {
-            @include colorModed() {
-              background-color: m($primary-middle);
-              color: m($background);
-              border-color: m($primary-middle);
-            }
+            background-color: m($primary-middle);
+            color: m($background);
+            border-color: m($primary-middle);
           }
 
           &.cancel-btn {
-            @include colorModed() {
-              color: m($gray-extreme);
-              background-color: transparent;
-              border: 1px solid m($gray-subtle);
-            }
+            color: m($gray-extreme);
+            background-color: transparent;
+            border: 1px solid m($gray-subtle);
 
             &:hover {
-              @include colorModed() {
-                background-color: m($gray-subtle);
-                color: m($gray-extreme);
-                border-color: m($gray-medium);
-              }
+              background-color: m($gray-subtle);
+              color: m($gray-extreme);
+              border-color: m($gray-medium);
             }
           }
         }
@@ -2890,10 +3522,8 @@ p.rune {
     padding: 16px 0;
     margin-top: auto;
 
-    @include colorModed() {
-      background-color: m($background);
-      border-top: 1px solid m($gray-subtle);
-    }
+    background-color: m($background);
+    border-top: 1px solid m($gray-subtle);
 
     .turn-navigation {
       display: flex;
@@ -2905,9 +3535,7 @@ p.rune {
         font-size: 14px;
         font-weight: 500;
 
-        @include colorModed() {
-          color: m($gray-extreme);
-        }
+        color: m($gray-extreme);
       }
     }
   }
@@ -2994,10 +3622,8 @@ p.rune {
 .examiner-controls .ant-affix {
   transform: translateX(-6px);
 
-  @include colorModed() {
-    background-color: m($background);
-    border-bottom: 1px solid m($gray-subtle);
-  }
+  background-color: m($background);
+  border-bottom: 1px solid m($gray-subtle);
 }
 
 .end-message + .examiner-controls {
@@ -3009,9 +3635,7 @@ p.rune {
     position: static !important;
     height: auto !important;
 
-    @include colorModed() {
-      border-bottom: 0;
-    }
+    border-bottom: 0;
   }
 }
 
@@ -3028,9 +3652,7 @@ p.rune {
       height: auto !important;
       border-bottom: transparent;
 
-      @include colorModed() {
-        border-bottom: 0;
-      }
+      border-bottom: 0;
     }
   }
 }
@@ -3042,9 +3664,7 @@ p.rune {
 
   .ant-card-body {
     p {
-      @include colorModed() {
-        background-color: m($gray-extreme);
-      }
+      background-color: m($gray-extreme);
     }
   }
 }
@@ -3054,17 +3674,13 @@ p.rune {
   @include type-monospace;
 
   // from .ant-card (base.scss)
-  @include colorModed() {
-    background-color: m($card-background);
-    color: m($gray-extreme);
-  }
+  background-color: m($card-background);
+  color: m($gray-extreme);
 }
 
 .tile-images.chars.p0 {
-  @include colorModed() {
-    background: m($tile-background);
-    color: m($background);
-  }
+  background: m($tile-background);
+  color: m($background);
 
   @include userTile() {
     background: ut($tile-background);
@@ -3073,10 +3689,8 @@ p.rune {
 }
 
 .tile-images.chars.p1 {
-  @include colorModed() {
-    background: m($tile-last-background);
-    color: m($tile-last-text);
-  }
+  background: m($tile-last-background);
+  color: m($tile-last-text);
 
   @include userTile() {
     background: ut($tile-last-background);
@@ -3134,9 +3748,7 @@ p.rune {
   .rack-container {
     left: 0;
 
-    @include colorModed() {
-      background: transparent;
-    }
+    background: transparent;
   }
 
   .rack {
@@ -3162,6 +3774,10 @@ p.rune {
 
   .tile.blank p.rune {
     font-size: calc($tile-font-size-tablet * 0.9);
+  }
+
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-tablet);
   }
 
   .tile .point-value {
@@ -3371,8 +3987,10 @@ p.rune {
     flex: 1 1 auto;
     min-width: 400px;
 
-    .analyzer-card .ant-card-body {
-      height: 557px;
+    // down to the window's bottom, below the chat, whether open or
+    // collapsed (grow_to_window_bottom.ts), its turns scrolling within
+    .analyzer-card .ant-card-body.grow-to-bottom {
+      height: var(--grow-room);
     }
   }
 
@@ -3396,10 +4014,8 @@ p.rune {
         line-height: 2.3em;
 
         &:hover {
-          @include colorModed() {
-            background: m($primary-light);
-            color: m($gray-extreme);
-          }
+          background: m($primary-light);
+          color: m($gray-extreme);
         }
       }
     }
@@ -3422,6 +4038,10 @@ p.rune {
 
   .tile.blank p.rune {
     font-size: calc($tile-font-size-laptop * 0.9);
+  }
+
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-laptop);
   }
 
   .tile .point-value {
@@ -3520,6 +4140,10 @@ p.rune {
     font-size: calc($tile-font-size-desktop * 0.9);
   }
 
+  .tile .choice-mark {
+    @include choice-mark-size($tile-size-desktop);
+  }
+
   .tile .point-value {
     font-size: $point-size-desktop;
     padding: 7px 3px;
@@ -3596,10 +4220,8 @@ p.rune {
   .ant-dropdown-menu,
   .ant-select-dropdown,
   .ant-select:not(.ant-select-customize-input) .ant-select-selector {
-    @include colorModed() {
-      background: m($background);
-      color: m($gray-extreme);
-    }
+    background: m($background);
+    color: m($gray-extreme);
 
     & {
       z-index: 0;
@@ -3607,9 +4229,7 @@ p.rune {
   }
 
   .readable-text-color {
-    @include colorModed() {
-      color: m($gray-extreme);
-    }
+    color: m($gray-extreme);
   }
 }
 
@@ -3619,4 +4239,29 @@ p.rune {
     transition: transform 0.3s ease-out;
     transform: translateX(-300px); // Slide left by half the drawer width
   }
+}
+
+// The VOID word check's answers scroll within its popover.
+.word-check-results {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+// Its box is as tall as the Check beside it, a button as the site's buttons
+// are (base.scss, @mixin button).
+// What is typed shows in capitals, as words on the board do; only the showing
+// changes, the word asked is still what was typed.
+.word-check .ant-input {
+  height: 36px;
+  text-transform: uppercase;
+
+  &::placeholder {
+    text-transform: none;
+  }
+}
+
+// the rack, above the box that covers it
+.word-check-rack {
+  letter-spacing: 0.1em;
+  margin-bottom: 8px;
 }

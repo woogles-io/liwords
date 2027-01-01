@@ -8,7 +8,11 @@ import React, {
 } from "react";
 import { App, Button, Card, Switch, Tooltip } from "antd";
 import { BulbOutlined, RobotOutlined } from "@ant-design/icons";
+import MacondoIcon from "../assets/macondo.svg?react";
+import { openAnalysisBoard } from "../analysis_board/analysis_board";
 import { useQuery, useMutation } from "@connectrpc/connect-query";
+import { roomToGive } from "../chat/chat";
+import { Giver, useGrowToWindowBottom } from "../utils/grow_to_window_bottom";
 import { flashError } from "../utils/hooks/connect";
 import { useLocalStorageBool } from "../utils/use_local_storage";
 import {
@@ -19,8 +23,30 @@ import {
   getAnalysisStatus,
   requestAnalysis as requestBestBotAnalysis,
 } from "../gen/api/proto/analysis_service/analysis_service-AnalysisService_connectquery";
-import { PlayState } from "../gen/api/proto/vendored/macondo/macondo_pb";
+import {
+  ChallengeRule,
+  PlayState,
+} from "../gen/api/proto/vendored/macondo/macondo_pb";
+import { GameType } from "../gen/api/proto/ipc/omgwords_pb";
+import { AnalysisFailedReason } from "./analysis_failed_reason";
 import { ComputerAnalysis } from "./computer_analysis";
+import {
+  ANALYZER_LAB_KEY,
+  ANALYZER_LAB_WHAT_IF_KEY,
+  exchangesBySeat,
+} from "./analyzer_lab";
+import {
+  EndgamePanel,
+  LabButtons,
+  LabView,
+  SimPanel,
+  useLabPosition,
+  useLabSim,
+  usePublishLabHooks,
+} from "./analyzer_lab_panels";
+import { InferPanel } from "./lab_infer_panel";
+import { ThreatsPanel } from "./lab_threats_panel";
+import { WhatIfBar } from "./what_if_buttons";
 import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import {
   useExaminableGameContextStoreContext,
@@ -31,6 +57,7 @@ import {
 import { getLeaveKey, getLexiconKey, getWolges } from "../wasm/loader";
 import { RedoOutlined } from "@ant-design/icons";
 import {
+  hasTouchPrimaryInput,
   EmptyBoardSpaceMachineLetter,
   EmptyRackSpaceMachineLetter,
   EphemeralTile,
@@ -53,10 +80,14 @@ import {
 
 type AnalyzerProps = {
   includeCard?: boolean;
+  // In the board editor, Space opens the rack editor.
+  boardEditingMode?: boolean;
+  // An annotated game: Macondo can open it, finished or not.
+  annotated?: boolean;
   style?: React.CSSProperties;
 };
 
-type JsonMove =
+export type JsonMove =
   | {
       equity: number;
       action: "exchange";
@@ -124,7 +155,7 @@ export type AnalyzerMove = {
   isExchange: boolean;
 };
 
-const wolgesLetterToLiwordsLetter = (i: number) => {
+export const wolgesLetterToLiwordsLetter = (i: number) => {
   if (i < 0) {
     // wolges-wasm encodes blanks as negative numbers. Convert to our internal
     // format.
@@ -141,7 +172,7 @@ export const liwordsLetterToWolgesLetter = (i: number) => {
   return i;
 };
 
-const wolgesLabelsToLetter = (runes: string, alphabet: Alphabet) => {
+export const wolgesLabelsToLetter = (runes: string, alphabet: Alphabet) => {
   const resp = runesToMachineWord(runes, alphabet);
   return resp.map(liwordsLetterToWolgesLetter);
 };
@@ -285,7 +316,7 @@ export const analyzerMoveFromJsonMove = (
   }
 };
 
-const parseExaminableGameContext = (
+export const parseExaminableGameContext = (
   examinableGameContext: GameState,
   lexicon: string,
   variant?: string,
@@ -295,6 +326,7 @@ const parseExaminableGameContext = (
     onturn,
     players,
     alphabet,
+    turns,
   } = examinableGameContext;
 
   const letterDistribution = defaultLetterDistribution(lexicon);
@@ -310,7 +342,7 @@ const parseExaminableGameContext = (
     loadableKey += ".WordSmog";
   }
   if (variant === "classic_super" || variant === "wordsmog_super") {
-    // only english and catalan supported.
+    // only english, catalan, and german supported.
     rules += "Super";
     loadableKey = `super-${loadableKey}`;
   }
@@ -330,6 +362,9 @@ const parseExaminableGameContext = (
     lexicon: getLexiconKey(loadableKey),
     leave: getLeaveKey(loadableKey),
     rules,
+    // the exchanges the player to move has made, which a rule capping them
+    // counts
+    exchanges: exchangesBySeat(turns)[onturn] ?? 0,
   };
 
   return {
@@ -345,23 +380,28 @@ const parseExaminableGameContext = (
 type CachedAnalyzerMoves = {
   jsonKey: string;
   analyzerMoves: Array<AnalyzerMove> | null;
+  // why the wasm could not analyze the position, if it could not
+  error?: string;
 };
 
 const AnalyzerContext = React.createContext<{
   autoMode: boolean;
   setAutoMode: React.Dispatch<React.SetStateAction<boolean>>;
   cachedMoves: Array<AnalyzerMove> | null | undefined;
+  analyzerError: string | undefined;
   examinerLoading: boolean;
   requestAnalysis: () => void;
   showMovesForTurn: number;
   setShowMovesForTurn: (a: number) => void;
   lexicon: string;
   variant?: string;
+  challengeRule?: ChallengeRule;
   showComputerAnalysis: boolean;
   setShowComputerAnalysis: React.Dispatch<React.SetStateAction<boolean>>;
 }>({
   autoMode: false,
   cachedMoves: null,
+  analyzerError: undefined,
   examinerLoading: false,
   requestAnalysis: () => {},
   showMovesForTurn: -1,
@@ -369,6 +409,7 @@ const AnalyzerContext = React.createContext<{
   setAutoMode: () => {},
   lexicon: "",
   variant: undefined,
+  challengeRule: undefined,
   showComputerAnalysis: false,
   setShowComputerAnalysis: () => {},
 });
@@ -379,12 +420,22 @@ type AnalyzerContextProviderProps = {
   children: React.ReactNode;
   lexicon: string;
   variant?: string;
+  // the game's challenge rule, where the page knows it
+  challengeRule?: ChallengeRule;
+  // Bumping this shows the computer analysis, as its button does.
+  openComputerAnalysisSignal?: number;
 };
 
 export const AnalyzerContextProvider = (
   props: AnalyzerContextProviderProps,
 ) => {
-  const { children, lexicon, variant } = props;
+  const {
+    children,
+    lexicon,
+    variant,
+    challengeRule,
+    openComputerAnalysisSignal = 0,
+  } = props;
   const [, setMovesCacheId] = useState(0);
   const rerenderMoves = useCallback(
     () => setMovesCacheId((n) => (n + 1) | 0),
@@ -399,6 +450,11 @@ export const AnalyzerContextProvider = (
       setAutoMode(true);
     }
   }, [freshExamineSignal]);
+  useEffect(() => {
+    if (openComputerAnalysisSignal > 0) {
+      setShowComputerAnalysis(true);
+    }
+  }, [openComputerAnalysisSignal]);
   const [unrace, setUnrace] = useState(new Unrace());
 
   const { gameContext: examinableGameContext } =
@@ -413,6 +469,9 @@ export const AnalyzerContextProvider = (
   }, [examinableGameContext.gameID]);
 
   const parsedEgc = React.useMemo(() => {
+    if (variant === "omgnums") {
+      return null; // the analyzer doesn't know it
+    }
     try {
       return parseExaminableGameContext(
         examinableGameContext,
@@ -483,14 +542,18 @@ export const AnalyzerContextProvider = (
         };
         rerenderMoves();
       } catch (e) {
+        // The wasm turns down a position it cannot analyze, such as one in a
+        // variant it does not have, with an error. Show that, rather than an
+        // empty list and a rejection nothing catches.
+        console.error("analysis failed", e);
         if (examinerIdAtStart === examinerId.current) {
           movesCache[turn] = {
             jsonKey: boardJsonKey,
             analyzerMoves: [],
+            error: e instanceof Error ? e.message : String(e),
           };
           rerenderMoves();
         }
-        throw e;
       }
     });
   }, [examinableGameContext, rerenderMoves, unrace, boardJsonKey, parsedEgc]);
@@ -502,18 +565,24 @@ export const AnalyzerContextProvider = (
     (cachedMovesThisTurn.jsonKey === boardJsonKey
       ? cachedMovesThisTurn.analyzerMoves
       : undefined);
+  const analyzerError =
+    cachedMovesThisTurn && cachedMovesThisTurn.jsonKey === boardJsonKey
+      ? cachedMovesThisTurn.error
+      : undefined;
   const examinerLoading = cachedMoves === null;
   const contextValue = useMemo(
     () => ({
       autoMode,
       setAutoMode,
       cachedMoves,
+      analyzerError,
       examinerLoading,
       requestAnalysis,
       showMovesForTurn,
       setShowMovesForTurn,
       lexicon,
       variant,
+      challengeRule,
       showComputerAnalysis,
       setShowComputerAnalysis,
     }),
@@ -521,12 +590,14 @@ export const AnalyzerContextProvider = (
       autoMode,
       setAutoMode,
       cachedMoves,
+      analyzerError,
       examinerLoading,
       requestAnalysis,
       showMovesForTurn,
       setShowMovesForTurn,
       lexicon,
       variant,
+      challengeRule,
       showComputerAnalysis,
       setShowComputerAnalysis,
     ],
@@ -541,15 +612,41 @@ export const usePlaceMoveCallback = () => {
   const {
     setDisplayedRack,
     setPlacedTiles,
+    setPlacedTilesBoard,
     setPlacedTilesTempScore,
     setPendingExchangeTiles,
   } = useTentativeTileContext();
 
   const placeMove = useCallback(
-    (move: AnalyzerMove) => {
+    // earlierMoves are the moves before this one in a line of moves: the board
+    // shows them as played, and this move as placed after them.
+    (move: AnalyzerMove, earlierMoves: Array<AnalyzerMove> = []) => {
       const {
-        board: { dim, letters },
+        board: { dim },
       } = examinableGameContext;
+      // The game's board with earlierMoves played on it, marked the way the
+      // game marks a played move: its tiles the last played, each tile its
+      // player's.
+      const letters = [...examinableGameContext.board.letters];
+      let { lastPlayedTiles, playerOfTileAt, onturn } = examinableGameContext;
+      for (const earlier of earlierMoves) {
+        if (!earlier.isExchange) {
+          lastPlayedTiles = {};
+          playerOfTileAt = { ...playerOfTileAt };
+          let row = earlier.row;
+          let col = earlier.col;
+          for (const t of earlier.tiles) {
+            if (t !== 0) {
+              letters[row * dim + col] = wolgesLetterToLiwordsLetter(t);
+              lastPlayedTiles[`R${row}C${col}`] = true;
+              playerOfTileAt[`R${row}C${col}`] = onturn;
+            }
+            if (earlier.vertical) ++row;
+            else ++col;
+          }
+        }
+        onturn = 1 - onturn;
+      }
       const newPlacedTiles = new Set<EphemeralTile>();
       let row = move.row;
       let col = move.col;
@@ -587,6 +684,16 @@ export const usePlaceMoveCallback = () => {
       }
       setDisplayedRack(move.leaveWithGaps);
       setPlacedTiles(newPlacedTiles);
+      setPlacedTilesBoard(
+        earlierMoves.length
+          ? {
+              placedTiles: newPlacedTiles,
+              letters,
+              lastPlayedTiles,
+              playerOfTileAt,
+            }
+          : undefined,
+      );
       setPlacedTilesTempScore(move.score);
       // Set pending exchange tiles if this is an exchange move
       setPendingExchangeTiles(move.isExchange ? move.tiles : null);
@@ -595,6 +702,7 @@ export const usePlaceMoveCallback = () => {
       examinableGameContext,
       setDisplayedRack,
       setPlacedTiles,
+      setPlacedTilesBoard,
       setPlacedTilesTempScore,
       setPendingExchangeTiles,
     ],
@@ -603,17 +711,120 @@ export const usePlaceMoveCallback = () => {
   return placeMove;
 };
 
+// In an annotated game a rack holds only the tiles entered or shown by a
+// move, so it can be empty or partial. A full rack is 7 tiles whenever more
+// than an opponent's rack is unseen besides it; past that point a short rack
+// may just be the endgame.
+export const rackNote = (
+  rackLength: number,
+  unseenLength: number,
+  gameOver: boolean,
+  editorInput: "keyboard" | "touch" | null = null,
+): string | null => {
+  if (gameOver || unseenLength - rackLength <= 7 || rackLength >= 7) {
+    return null;
+  }
+  // Space only enters a rack that is still empty.
+  const hint =
+    editorInput === "keyboard" && rackLength === 0
+      ? " Press Space to enter the rack."
+      : editorInput === "touch"
+        ? " Tap the pencil to enter the rack."
+        : "";
+  if (rackLength === 0) {
+    return `No rack entered for this turn.${hint}`;
+  }
+  return `Analyzing ${rackLength} known tile${rackLength === 1 ? "" : "s"}.${hint}`;
+};
+
+// The chat above the analyzer's card, which gives up height for the moves the
+// card lists, as far as it can spare (chat.tsx).
+const CHAT_ABOVE: Giver = {
+  card: (growing) =>
+    growing.closest(".chat-area")?.querySelector<HTMLElement>("#chat") ?? null,
+  spare: roomToGive,
+  list: ".suggestions",
+};
+
+// The same for the computer's analysis, whose turns are what it lists.
+const CHAT_ABOVE_ANALYSIS: Giver = {
+  ...CHAT_ABOVE,
+  list: ".ca-turns",
+};
+
+// Opens the game, at the turn shown, in Macondo. `unfinished` is for games
+// it can open before they're over: annotated ones.
+const OpenInMacondo = (props: { unfinished?: boolean }) => {
+  const { gameContext: examinableGameContext } =
+    useExaminableGameContextStoreContext();
+  const { gameContext } = useGameContextStoreContext();
+  const { gameID, playState } = gameContext;
+  if (!gameID || !(props.unfinished || playState === PlayState.GAME_OVER)) {
+    return null;
+  }
+  return (
+    <Tooltip title="Open this position in Macondo: sim plays, solve endgames and pre-endgames, read the opponent's rack">
+      <Button
+        className="macondo-btn"
+        type="link"
+        aria-label="Open in Macondo"
+        icon={<MacondoIcon className="macondo-icon" />}
+        onClick={() =>
+          openAnalysisBoard(gameID, examinableGameContext.turns.length)
+        }
+      />
+    </Tooltip>
+  );
+};
+
 export const Analyzer = React.memo((props: AnalyzerProps) => {
+  const { variant } = useContext(AnalyzerContext);
+  if (variant !== "omgnums") {
+    return <WordAnalyzer {...props} />;
+  }
+  // Laid out as the analyzer is, so the button is where it always is.
+  const controls = (
+    <div className="analyzer-controls">
+      <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
+    </div>
+  );
+  const container = (
+    <div className="analyzer-container">
+      <div className="suggestions" style={props.style}>
+        <p className="rack-note">
+          OMGNums games can&apos;t be analyzed here yet, only in Macondo.
+        </p>
+      </div>
+      {!props.includeCard ? controls : null}
+    </div>
+  );
+  return props.includeCard ? (
+    <Card
+      title="Analyzer"
+      className="analyzer-card"
+      extra={controls}
+      tabIndex={-1}
+    >
+      {container}
+    </Card>
+  ) : (
+    container
+  );
+});
+
+const WordAnalyzer = React.memo((props: AnalyzerProps) => {
   const {
     autoMode,
     setAutoMode,
     cachedMoves,
+    analyzerError,
     examinerLoading,
     requestAnalysis,
     showMovesForTurn,
     setShowMovesForTurn,
     lexicon,
     variant,
+    challengeRule,
     showComputerAnalysis,
     setShowComputerAnalysis,
   } = useContext(AnalyzerContext);
@@ -711,9 +922,24 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
     }
   };
 
+  const failedReason =
+    analysisStatus === GetAnalysisStatusResponse_JobStatus.FAILED
+      ? (analysisStatusData?.errorMessage ?? "")
+      : "";
+
   const handleAnalysisButtonClick = useCallback(() => {
     if (analysisStatus === GetAnalysisStatusResponse_JobStatus.COMPLETED) {
       setShowComputerAnalysis(true);
+    } else if (failedReason) {
+      // Say why the last analysis failed: the game can often be fixed
+      // (an annotated game's partial rack) before asking again.
+      modal.confirm({
+        title: <p className="readable-text-color">Analysis Failed</p>,
+        content: <AnalysisFailedReason reason={failedReason} />,
+        okText: "Request Again",
+        cancelText: "Cancel",
+        onOk: handleRequestAnalysis,
+      });
     } else if (
       analysisStatus === null ||
       analysisStatus === GetAnalysisStatusResponse_JobStatus.NOT_FOUND ||
@@ -736,7 +962,13 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
       });
     }
     // Pending/Processing: button is disabled, no action needed
-  }, [analysisStatus, handleRequestAnalysis, modal, setShowComputerAnalysis]);
+  }, [
+    analysisStatus,
+    failedReason,
+    handleRequestAnalysis,
+    modal,
+    setShowComputerAnalysis,
+  ]);
 
   const placeMove = usePlaceMoveCallback();
 
@@ -889,7 +1121,11 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
             analyzerMove: null,
           });
         }
-      })();
+      })().catch((e) => {
+        // As with the analysis, the wasm can turn the play down with an
+        // error; the play then goes unscored.
+        console.error("scoring failed", e);
+      });
     }
   }, [actualMove, examinableGameContext, lexicon, variant]);
   const currentEvaluatedMove =
@@ -934,6 +1170,32 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
     }
     return cachedMoves;
   }, [showMoves, cachedMoves, currentEvaluatedMove]);
+
+  const [analyzerLab] = useLocalStorageBool(ANALYZER_LAB_KEY);
+  const [labHooks, setLabHooks] = useLocalStorageBool("analyzerLabHooks");
+  const [labWhatIf, setLabWhatIf] = useLocalStorageBool(
+    ANALYZER_LAB_WHAT_IF_KEY,
+  );
+  const [labView, setLabView] = useState<LabView | null>(null);
+  // The lab opens wherever the analyzer does, which a player's own game in
+  // play never shows.
+  const labOpen = analyzerLab && !showComputerAnalysis;
+  const labPosition = useLabPosition(lexicon, variant, challengeRule);
+  usePublishLabHooks(labPosition, labOpen && labHooks);
+  // A sim takes the analyzer's moves, at each position it is shown. Each copy
+  // of the analyzer on the page (the score card holds another) hides the moves
+  // again when the position changes, so this asks again whenever they are
+  // hidden, as Auto does.
+  useEffect(() => {
+    if (labOpen && labView === "sim") {
+      handleExaminer();
+    }
+  }, [labOpen, labView, handleExaminer, showMovesForTurn]);
+  const labSim = useLabSim(
+    labOpen ? labPosition : null,
+    moves,
+    labOpen && labView === "sim",
+  );
 
   const [showEquityLoss] = useLocalStorageBool("enableShowEquityLoss");
   const equityBase = React.useMemo(
@@ -986,19 +1248,26 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
         shape="circle"
         icon={<BulbOutlined />}
         type="primary"
-        onClick={handleExaminer}
-        disabled={autoMode || examinerLoading || showComputerAnalysis}
+        onClick={() => {
+          // from the computer's analysis, back to the analyzer's own
+          setShowComputerAnalysis(false);
+          handleExaminer();
+        }}
+        disabled={autoMode || examinerLoading}
       />
       <div className="auto-controls">
         <p className="auto-label">Auto</p>
         <Switch
           checked={autoMode}
-          onChange={toggleAutoMode}
+          onChange={() => {
+            setShowComputerAnalysis(false);
+            toggleAutoMode();
+          }}
           className="auto-toggle"
           size="small"
-          disabled={showComputerAnalysis}
         />
       </div>
+      <OpenInMacondo unfinished={props.annotated || props.boardEditingMode} />
       {gameDone && !variant?.includes("wordsmog") && (
         <Tooltip title={analysisButtonLabel()}>
           <Button
@@ -1017,7 +1286,28 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
     </div>
   );
 
-  if (showComputerAnalysis && gameDone) {
+  // The card takes the room the chat above it leaves when collapsed
+  // (chat.tsx); while the chat is expanded, on wider pages than a phone's,
+  // the room below it in the window and what the chat gives up for what the
+  // card lists (CHAT_ABOVE).
+  const [chatHidden] = useLocalStorageBool("chatCollapsed");
+  const card = useRef<HTMLDivElement>(null);
+  const computerAnalysisShown = showComputerAnalysis && gameDone;
+  useGrowToWindowBottom(
+    card,
+    !!props.includeCard && !computerAnalysisShown,
+    chatHidden ? undefined : CHAT_ABOVE,
+  );
+  // The computer's analysis is a card of its own, grown the same way, the
+  // chat giving up room for the turns it lists.
+  const analysisCard = useRef<HTMLDivElement>(null);
+  useGrowToWindowBottom(
+    analysisCard,
+    !!props.includeCard && computerAnalysisShown,
+    chatHidden ? undefined : CHAT_ABOVE_ANALYSIS,
+  );
+
+  if (computerAnalysisShown) {
     const computerAnalysisContent = (
       <ComputerAnalysis
         gameID={gameID}
@@ -1034,29 +1324,98 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
           className="analyzer-card"
           extra={analyzerControls}
           tabIndex={-1}
+          ref={analysisCard}
         >
           {computerAnalysisContent}
         </Card>
       );
     }
     return (
-      <div className="analyzer-container">
+      // the room the score card gives the analyzer, as its moves take it
+      <div className="analyzer-container" style={props.style}>
         {computerAnalysisContent}
         {analyzerControls}
       </div>
     );
   }
 
+  const rackLength =
+    examinableGameContext.players[examinableGameContext.onturn]?.currentRack
+      .length ?? 0;
+  // Only annotated racks can be partial; elsewhere a short rack is hidden or
+  // the endgame, and the analyzer behaves as before.
+  const note =
+    gameContext.gameDocument.type === GameType.ANNOTATED
+      ? rackNote(
+          rackLength,
+          Object.values(examinableGameContext.pool).reduce((a, b) => a + b, 0),
+          // The examined position's playState is not tracked, so use the
+          // game's, and only at its final position.
+          gameDone &&
+            examinableGameContext.turns.length === gameContext.turns.length,
+          props.boardEditingMode
+            ? hasTouchPrimaryInput()
+              ? "touch"
+              : "keyboard"
+            : null,
+        )
+      : null;
+  const labPanel =
+    labOpen && labView && labPosition ? (
+      <div className="suggestions" style={props.style}>
+        {labView === "endgame" ? (
+          <EndgamePanel lab={labPosition} onClose={() => setLabView(null)} />
+        ) : labView === "infer" ? (
+          <InferPanel lab={labPosition} onClose={() => setLabView(null)} />
+        ) : labView === "threats" ? (
+          <ThreatsPanel
+            lab={labPosition}
+            settings={labSim.settings}
+            onClose={() => setLabView(null)}
+          />
+        ) : (
+          <SimPanel
+            lab={labPosition}
+            moves={moves}
+            sim={labSim}
+            onClose={() => setLabView(null)}
+          />
+        )}
+      </div>
+    ) : null;
   const analyzerContainer = (
     <div className="analyzer-container">
-      {!examinerLoading ? (
+      {labOpen && (
+        <LabButtons
+          view={labView}
+          setView={setLabView}
+          hooks={labHooks}
+          setHooks={setLabHooks}
+          whatIf={labWhatIf}
+          setWhatIf={setLabWhatIf}
+        />
+      )}
+      {labOpen && (
+        <WhatIfBar lexicon={lexicon} variant={variant} on={labWhatIf} />
+      )}
+      {labPanel ? (
+        labPanel
+      ) : !examinerLoading ? (
         <div className="suggestions" style={props.style}>
-          <table>
-            <tbody>{renderAnalyzerMoves}</tbody>
-          </table>
+          {note && <p className="rack-note">{note}</p>}
+          {analyzerError && (
+            <p className="analyzer-error">
+              Could not analyze this position: {analyzerError}
+            </p>
+          )}
+          {rackLength > 0 || !note ? (
+            <table>
+              <tbody>{renderAnalyzerMoves}</tbody>
+            </table>
+          ) : null}
         </div>
       ) : (
-        <div className="suggestions" style={props.style}>
+        <div className="suggestions suggestions-loading" style={props.style}>
           <RedoOutlined spin />
         </div>
       )}
@@ -1066,6 +1425,7 @@ export const Analyzer = React.memo((props: AnalyzerProps) => {
   if (props.includeCard) {
     return (
       <Card
+        ref={card}
         title="Analyzer"
         className="analyzer-card"
         extra={analyzerControls}

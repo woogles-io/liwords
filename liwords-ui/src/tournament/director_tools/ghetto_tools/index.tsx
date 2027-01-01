@@ -1,14 +1,22 @@
 // Main entry point for tournament director tools (temporary "ghetto" tools)
 
-import { Button, Divider, Space } from "antd";
+import { Button, Divider, Space, Tag } from "antd";
 import React, { useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import { TType } from "../../../gen/api/proto/tournament_service/tournament_service_pb";
 import { useTournamentStoreContext } from "../../../store/store";
 import { Modal } from "../../../utils/focus_modal";
 import { lowerAndJoin } from "./shared";
 import { AddDivision, RemoveDivision, RenameDivision } from "./divisions";
-import { AddPlayers, RemovePlayer, MovePlayer } from "./players";
-import { PairRound, SetPairing, SetResult, UnpairRound } from "./pairings";
+import { AddPlayers, EditPlayer, RemovePlayer, MovePlayer } from "./players";
+import {
+  CountFirsts,
+  PairRound,
+  SetPairing,
+  SetResult,
+  UnpairRound,
+} from "./pairings";
+import { SyncEntrants } from "./sync_entrants";
 import {
   SetDivisionRoundControls,
   SetSingleRoundControls,
@@ -23,6 +31,9 @@ import {
 } from "./tournament_management";
 import { ManageDirectorsModal } from "../../manage_directors_modal";
 import { UserOutlined } from "@ant-design/icons";
+
+// The pairing planner is tagged New until this date.
+const plannerNewUntil = new Date("2027-02-01");
 
 type ModalProps = {
   title: string;
@@ -39,7 +50,9 @@ const FormModal = (props: ModalProps) => {
     "rename-division": <RenameDivision tournamentID={props.tournamentID} />,
     "remove-division": <RemoveDivision tournamentID={props.tournamentID} />,
     "add-players": <AddPlayers tournamentID={props.tournamentID} />,
+    "sync-entrants": <SyncEntrants tournamentID={props.tournamentID} />,
     "remove-player": <RemovePlayer tournamentID={props.tournamentID} />,
+    "edit-player": <EditPlayer tournamentID={props.tournamentID} />,
     "move-player-to-division": <MovePlayer tournamentID={props.tournamentID} />,
     "set-single-pairing": <SetPairing tournamentID={props.tournamentID} />,
     "set-game-result": <SetResult tournamentID={props.tournamentID} />,
@@ -70,6 +83,7 @@ const FormModal = (props: ModalProps) => {
     "manage-check-ins-and-registrations": (
       <ManageCheckIns tournamentID={props.tournamentID} />
     ),
+    "count-firsts": <CountFirsts />,
   };
 
   type FormKeys = keyof typeof forms;
@@ -98,6 +112,8 @@ export const GhettoTools = (props: Props) => {
   const [modalType, setModalType] = useState("");
   const [manageDirectorsVisible, setManageDirectorsVisible] = useState(false);
   const { tournamentContext } = useTournamentStoreContext();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   const showModal = (key: string, title: string) => {
     setModalType(key);
@@ -169,6 +185,27 @@ export const GhettoTools = (props: Props) => {
             >
               Controls
             </h5>
+            <div style={{ marginBottom: 8 }}>
+              <Button
+                size="small"
+                onClick={() => navigate(`${location.pathname}?planner`)}
+              >
+                Pairing planner
+                {new Date() < plannerNewUntil && (
+                  <Tag
+                    color="green"
+                    style={{
+                      marginInlineEnd: 0,
+                      fontSize: 10,
+                      lineHeight: "14px",
+                      padding: "0 4px",
+                    }}
+                  >
+                    New
+                  </Tag>
+                )}
+              </Button>
+            </div>
             {makeButtonGroup(["Set tournament controls", "Set round controls"])}
             <div style={{ marginTop: 8 }}>
               {makeButtonGroup([
@@ -182,7 +219,10 @@ export const GhettoTools = (props: Props) => {
           <h4>Players</h4>
           {makeButtonGroup([
             "Add players",
+            // Online, players are Woogles users, whom other sites don't name.
+            ...(tournamentContext.metadata.irlMode ? ["Sync entrants"] : []),
             "Remove player",
+            "Edit player",
             "Move player to division",
           ])}
 
@@ -192,7 +232,9 @@ export const GhettoTools = (props: Props) => {
           <div style={{ marginTop: 8 }}>
             {makeButtonGroup(["Pair entire round", "Unpair entire round"])}
           </div>
-          <div style={{ marginTop: 8 }}>{makeButton("Set game result")}</div>
+          <div style={{ marginTop: 8 }}>
+            {makeButtonGroup(["Set game result", "Count firsts"])}
+          </div>
 
           <Divider />
           <h4>Post-Tournament Utilities</h4>

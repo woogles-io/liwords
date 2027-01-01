@@ -28,10 +28,12 @@ import {
   getAllDivisionStandings,
   getAllSeasons,
   movePlayerToDivision,
+  createDivision,
   deleteDivision,
   updateSeasonDates,
   unregisterFromSeason,
   cancelPlayerResults,
+  openRegistration,
 } from "../gen/api/proto/league_service/league_service-LeagueService_connectquery";
 import { flashError } from "../utils/hooks/connect";
 import { useLoginStateStoreContext } from "../store/store";
@@ -42,11 +44,16 @@ import {
   dayjs,
 } from "../utils/datetime";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
-import { AllLexica } from "../shared/lexica";
+import { AllLexica, OMGNUMS_LEXICON } from "../shared/lexica";
 import "./leagues.scss";
 
 const { TextArea } = Input;
 const { Option } = Select;
+
+// OMGNums can't be played in a league: a season starts only word games.
+const leagueLexica = Object.entries(AllLexica).filter(
+  ([code]) => code !== OMGNUMS_LEXICON,
+);
 
 export const LeagueAdmin = () => {
   const { loginState } = useLoginStateStoreContext();
@@ -57,6 +64,7 @@ export const LeagueAdmin = () => {
   const [seasonForm] = Form.useForm();
   const [editForm] = Form.useForm();
   const [movePlayerForm] = Form.useForm();
+  const [createDivisionForm] = Form.useForm();
   const [editSeasonDatesForm] = Form.useForm();
   const [createdLeagueSlug, setCreatedLeagueSlug] = useState<string>("");
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>("");
@@ -64,6 +72,10 @@ export const LeagueAdmin = () => {
   const [selectedEditDatesLeagueId, setSelectedEditDatesLeagueId] =
     useState<string>("");
   const [selectedEditDatesSeasonId, setSelectedEditDatesSeasonId] =
+    useState<string>("");
+  const [selectedOpenRegLeagueId, setSelectedOpenRegLeagueId] =
+    useState<string>("");
+  const [selectedOpenRegSeasonId, setSelectedOpenRegSeasonId] =
     useState<string>("");
   const [selectedPlayerId, setSelectedPlayerId] = useState<string>("");
   const [selectedPlayerDivisionId, setSelectedPlayerDivisionId] =
@@ -103,6 +115,13 @@ export const LeagueAdmin = () => {
       { leagueId: selectedEditDatesLeagueId },
       { enabled: !!selectedEditDatesLeagueId },
     );
+
+  // Fetch all seasons for the open registration league
+  const { data: openRegSeasonsData, refetch: refetchOpenRegSeasons } = useQuery(
+    getAllSeasons,
+    { leagueId: selectedOpenRegLeagueId },
+    { enabled: !!selectedOpenRegLeagueId },
+  );
 
   // Find the latest season (try SCHEDULED first, then fall back to highest season number)
   const latestSeason = useMemo(() => {
@@ -239,6 +258,20 @@ export const LeagueAdmin = () => {
     },
   });
 
+  const createDivisionMutation = useMutation(createDivision, {
+    onSuccess: (response) => {
+      notification.success({
+        message: "Division Created",
+        description: response.message || "Division created successfully!",
+      });
+      refetchDivisions();
+      createDivisionForm.resetFields();
+    },
+    onError: (error) => {
+      flashError(error);
+    },
+  });
+
   const deleteDivisionMutation = useMutation(deleteDivision, {
     onSuccess: (response) => {
       notification.success({
@@ -261,6 +294,19 @@ export const LeagueAdmin = () => {
       });
       refetchEditDatesSeasons();
       editSeasonDatesForm.resetFields(["startDate", "endDate"]);
+    },
+    onError: (error) => {
+      flashError(error);
+    },
+  });
+
+  const openRegistrationMutation = useMutation(openRegistration, {
+    onSuccess: (response) => {
+      notification.success({
+        message: "Registration Opened",
+        description: `Registration has been opened for Season ${response.season?.seasonNumber ?? ""}.`,
+      });
+      refetchOpenRegSeasons();
     },
     onError: (error) => {
       flashError(error);
@@ -441,6 +487,25 @@ export const LeagueAdmin = () => {
     });
   };
 
+  const handleCreateDivision = (values: {
+    divisionNumber: number;
+    divisionName?: string;
+  }) => {
+    if (!latestSeason?.uuid) {
+      notification.error({
+        message: "Season Error",
+        description: "No season found for this league",
+      });
+      return;
+    }
+
+    createDivisionMutation.mutate({
+      seasonId: latestSeason.uuid,
+      divisionNumber: values.divisionNumber,
+      divisionName: values.divisionName || "",
+    });
+  };
+
   const handleUpdateSeasonDates = (vals: Store) => {
     if (!selectedEditDatesSeasonId) {
       notification.error({
@@ -590,7 +655,7 @@ export const LeagueAdmin = () => {
                     ]}
                   >
                     <Select placeholder="Select a lexicon">
-                      {Object.entries(AllLexica).map(([code, lexicon]) => (
+                      {leagueLexica.map(([code, lexicon]) => (
                         <Option key={code} value={code}>
                           {lexicon.shortDescription}
                         </Option>
@@ -775,7 +840,7 @@ export const LeagueAdmin = () => {
                       ]}
                     >
                       <Select placeholder="Select a lexicon">
-                        {Object.entries(AllLexica).map(([code, lexicon]) => (
+                        {leagueLexica.map(([code, lexicon]) => (
                           <Option key={code} value={code}>
                             {lexicon.shortDescription}
                           </Option>
@@ -942,6 +1007,83 @@ export const LeagueAdmin = () => {
                 </Button>
               </Form.Item>
             </Form>
+          </Card>
+
+          {/* Open Registration */}
+          <Card
+            title={
+              <span>
+                Open Registration <Tag color="orange">Manager only</Tag>
+              </span>
+            }
+          >
+            <Alert
+              message="Open Registration"
+              description="Moves a season from SCHEDULED to REGISTRATION_OPEN so players can sign up. This is rejected if the season's divisions have already been prepared for its next start (i.e. registration already closed and the season is just waiting on its start date) - that state should not be reopened."
+              type="info"
+              style={{ marginBottom: 16 }}
+            />
+
+            <Form.Item label="Select League">
+              <Select
+                placeholder="Choose a league"
+                onChange={(value) => {
+                  setSelectedOpenRegLeagueId(value);
+                  setSelectedOpenRegSeasonId("");
+                }}
+                value={selectedOpenRegLeagueId || undefined}
+              >
+                {leaguesData?.leagues?.map((league) => (
+                  <Option key={league.uuid} value={league.uuid}>
+                    {league.name} ({league.slug})
+                  </Option>
+                ))}
+              </Select>
+            </Form.Item>
+
+            {selectedOpenRegLeagueId &&
+              openRegSeasonsData?.seasons &&
+              openRegSeasonsData.seasons.length > 0 && (
+                <>
+                  <Form.Item label="Select Season">
+                    <Select
+                      placeholder="Choose a season"
+                      onChange={setSelectedOpenRegSeasonId}
+                      value={selectedOpenRegSeasonId || undefined}
+                    >
+                      {openRegSeasonsData.seasons.map((season) => (
+                        <Option key={season.uuid} value={season.uuid}>
+                          Season {season.seasonNumber} (
+                          {SeasonStatus[season.status]})
+                        </Option>
+                      ))}
+                    </Select>
+                  </Form.Item>
+
+                  <Popconfirm
+                    title="Open registration for this season?"
+                    description="Only do this for a season that has never had registration opened before."
+                    onConfirm={() => {
+                      if (selectedOpenRegSeasonId) {
+                        openRegistrationMutation.mutate({
+                          leagueId: selectedOpenRegLeagueId,
+                          seasonId: selectedOpenRegSeasonId,
+                        });
+                      }
+                    }}
+                    okText="Yes, open registration"
+                    cancelText="Cancel"
+                  >
+                    <Button
+                      type="primary"
+                      disabled={!selectedOpenRegSeasonId}
+                      loading={openRegistrationMutation.isPending}
+                    >
+                      Open Registration
+                    </Button>
+                  </Popconfirm>
+                </>
+              )}
           </Card>
 
           {/* Edit Season Dates */}
@@ -1426,6 +1568,84 @@ export const LeagueAdmin = () => {
                       }
                     >
                       Move Player
+                    </Button>
+                  </Form.Item>
+                </Form>
+              </>
+            )}
+          </Card>
+
+          {/* Create Division */}
+          <Card
+            title={
+              <span>
+                Create Division <Tag color="orange">Manager only</Tag>
+              </span>
+            }
+          >
+            <Alert
+              message="Create Division"
+              description="Creates a new blank division at the given number. Any existing divisions numbered at or above it are shifted up by one. Only works when season is SCHEDULED."
+              type="info"
+              style={{ marginBottom: 16 }}
+            />
+
+            {selectedMoveLeagueId && latestSeason && (
+              <>
+                {latestSeason.status !== SeasonStatus.SEASON_SCHEDULED && (
+                  <Alert
+                    message="Season must be SCHEDULED to create divisions"
+                    type="warning"
+                    style={{ marginBottom: 16 }}
+                  />
+                )}
+
+                <Form
+                  form={createDivisionForm}
+                  layout="vertical"
+                  onFinish={handleCreateDivision}
+                >
+                  <Form.Item
+                    label="Division Number"
+                    name="divisionNumber"
+                    rules={[
+                      {
+                        required: true,
+                        message: "Please enter a division number",
+                      },
+                    ]}
+                  >
+                    <InputNumber
+                      min={1}
+                      style={{ width: "100%" }}
+                      disabled={
+                        latestSeason.status !== SeasonStatus.SEASON_SCHEDULED
+                      }
+                    />
+                  </Form.Item>
+
+                  <Form.Item
+                    label="Division Name (optional)"
+                    name="divisionName"
+                  >
+                    <Input
+                      placeholder="Defaults to 'Division {number}'"
+                      disabled={
+                        latestSeason.status !== SeasonStatus.SEASON_SCHEDULED
+                      }
+                    />
+                  </Form.Item>
+
+                  <Form.Item>
+                    <Button
+                      type="primary"
+                      htmlType="submit"
+                      loading={createDivisionMutation.isPending}
+                      disabled={
+                        latestSeason.status !== SeasonStatus.SEASON_SCHEDULED
+                      }
+                    >
+                      Create Division
                     </Button>
                   </Form.Item>
                 </Form>

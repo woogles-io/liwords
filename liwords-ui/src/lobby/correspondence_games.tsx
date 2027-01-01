@@ -5,15 +5,21 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { useNavigate } from "react-router";
 import { RatingBadge } from "./rating_badge";
+import { RealtimeRequestNote } from "./realtime_request_note";
+import { useRefetchOnGameEnd } from "./refetch_on_game_end";
 import { challengeFormat, PlayerDisplay, SoughtGames } from "./sought_games";
 import { ActiveGame, SoughtGame } from "../store/reducers/lobby_reducer";
 import { CorrespondenceTurnIndicator } from "../shared/corres_turn_indicator";
 import { VariantIcon } from "../shared/variant_icons";
-import { lexiconOrder, MatchLexiconDisplay } from "../shared/lexicon_display";
+import {
+  lexiconFilterOrder,
+  MatchLexiconDisplay,
+} from "../shared/lexicon_display";
 import { useLoginStateStoreContext } from "../store/store";
 import { normalizeVariant, VariantSectionHeader } from "./variant_utils";
 import { ProfileUpdate_Rating } from "../gen/api/proto/ipc/users_pb";
@@ -22,6 +28,7 @@ import {
   GameInfoResponse,
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { useClient } from "../utils/hooks/connect";
+import { StartingRating } from "../store/constants";
 import { onTurnCountdowns } from "../utils/time_bank_calculator";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 
@@ -30,9 +37,13 @@ type Props = {
   correspondenceSeeks: SoughtGame[];
   username?: string;
   userID?: string;
-  newGame: (seekID: string) => void;
+  newGame: (seekID: string, alternatives?: Array<string>) => void;
   declineGame?: (seekID: string) => void;
   ratings?: { [key: string]: ProfileUpdate_Rating };
+  // The user's open real-time seek or match request, which this tab does not
+  // list, and how to get to the tab that does.
+  myRealtimeRequests?: Array<SoughtGame>;
+  showRealtimeRequest?: () => void;
 };
 
 export const CorrespondenceGames = (props: Props) => {
@@ -42,25 +53,38 @@ export const CorrespondenceGames = (props: Props) => {
   } = useLoginStateStoreContext();
   const gameMetadataClient = useClient(GameMetadataService);
   const [recentGames, setRecentGames] = useState<GameInfoResponse[]>([]);
+  const recentFetches = useRef(0);
 
-  // Fetch recent correspondence games
-  useEffect(() => {
-    if (!props.username) return;
-
-    const fetchRecentGames = async () => {
-      try {
-        const resp = await gameMetadataClient.getRecentCorrespondenceGames({
-          username: props.username,
-          numGames: 20,
-        });
+  // Fetch recent correspondence games, resolving to their ids. Only the
+  // newest fetch sets the list, so a slower, older answer cannot replace it.
+  const fetchRecentGames = useCallback(async (): Promise<Array<string>> => {
+    if (!props.username) return [];
+    const fetchNumber = ++recentFetches.current;
+    try {
+      const resp = await gameMetadataClient.getRecentCorrespondenceGames({
+        username: props.username,
+        numGames: 20,
+      });
+      if (fetchNumber === recentFetches.current) {
         setRecentGames(resp.gameInfo);
-      } catch (e) {
-        console.error("Failed to fetch recent correspondence games:", e);
       }
-    };
-
-    fetchRecentGames();
+      return resp.gameInfo.map((g) => g.gameId);
+    } catch (e) {
+      console.error("Failed to fetch recent correspondence games:", e);
+      return [];
+    }
   }, [props.username, gameMetadataClient]);
+
+  useEffect(() => {
+    fetchRecentGames();
+  }, [fetchRecentGames]);
+
+  // And again when one of the games above ends.
+  const ongoingIds = useMemo(
+    () => props.correspondenceGames.map((g) => g.gameID),
+    [props.correspondenceGames],
+  );
+  useRefetchOnGameEnd(ongoingIds, fetchRecentGames);
 
   type CorrespondenceGameTableData = {
     gameID: string;
@@ -77,6 +101,7 @@ export const CorrespondenceGames = (props: Props) => {
     // allowance + remaining bank - elapsed. Infinity if not applicable. This is
     // the value the list sorts by. Lower = more urgent.
     timeRemaining: number;
+    lastUpdate?: number; // Timestamp of last move (ms); opponent-turn sort key
     finalScore?: ReactNode; // For finished games
     endReason?: ReactNode; // For finished games
     isLeagueGame?: boolean; // Whether this is a league game
@@ -124,8 +149,8 @@ export const CorrespondenceGames = (props: Props) => {
       );
       const gameData: CorrespondenceGameTableData[] = userGames.map(
         (ag: ActiveGame) => {
-          const player1rating = ag.players[0]?.rating || "1500?";
-          const player2rating = ag.players[1]?.rating || "1500?";
+          const player1rating = ag.players[0]?.rating || `${StartingRating}?`;
+          const player2rating = ag.players[1]?.rating || `${StartingRating}?`;
 
           // Check if it's user's turn by comparing playerOnTurn with player UUID
           let onTurn = false;
@@ -205,6 +230,7 @@ export const CorrespondenceGames = (props: Props) => {
             onTurn,
             variant: ag.variant || "classic",
             timeRemaining: timeRemainingSecs,
+            lastUpdate: ag.lastUpdate,
             isLeagueGame: !!ag.leagueSlug,
             details:
               ag.tournamentID !== "" ? (
@@ -233,15 +259,18 @@ export const CorrespondenceGames = (props: Props) => {
         },
       );
 
-      // Sort: games where it's user's turn first, then by the real
-      // time-until-expiry (bank-aware before-expiry, least to most).
+      // Sort: games where it's user's turn first, ordered by the real
+      // time-until-expiry (bank-aware before-expiry, most urgent first) since
+      // those are the ones you act on. Opponent's-turn games follow, ordered by
+      // updated_at (oldest first) - a deadline you don't own is not a useful
+      // ordering there; updated_at is normally the time of your own last move.
       gameData.sort((a, b) => {
-        // First prioritize games where it's user's turn
         if (a.onTurn && !b.onTurn) return -1;
         if (!a.onTurn && b.onTurn) return 1;
-        // Within each group (user's turn vs not), sort by the hard deadline
-        // (per-turn allowance + bank - elapsed) ascending: most urgent first.
-        return a.timeRemaining - b.timeRemaining;
+        if (a.onTurn && b.onTurn) {
+          return a.timeRemaining - b.timeRemaining;
+        }
+        return (a.lastUpdate ?? Infinity) - (b.lastUpdate ?? Infinity);
       });
 
       return gameData;
@@ -444,7 +473,7 @@ export const CorrespondenceGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
@@ -474,7 +503,7 @@ export const CorrespondenceGames = (props: Props) => {
       className: "lexicon",
       dataIndex: "lexicon",
       key: "lexicon",
-      filters: lexiconOrder.map((l) => ({
+      filters: lexiconFilterOrder.map((l) => ({
         text: <MatchLexiconDisplay lexiconCode={l} />,
         value: l,
       })),
@@ -498,8 +527,8 @@ export const CorrespondenceGames = (props: Props) => {
   // Group regular games by variant
   const groupedGames = groupGamesByVariant(regularGames);
 
-  // Define variant order: classic, wordsmog, classic_super
-  const variantOrder = ["classic", "wordsmog", "classic_super"];
+  // Define variant order: classic, wordsmog, classic_super, omgnums
+  const variantOrder = ["classic", "wordsmog", "classic_super", "omgnums"];
   const sortedVariants = Object.keys(groupedGames).sort((a, b) => {
     const indexA = variantOrder.indexOf(a);
     const indexB = variantOrder.indexOf(b);
@@ -541,6 +570,12 @@ export const CorrespondenceGames = (props: Props) => {
 
   return (
     <>
+      {!!props.myRealtimeRequests?.length && (
+        <RealtimeRequestNote
+          requests={props.myRealtimeRequests}
+          onShow={props.showRealtimeRequest}
+        />
+      )}
       {props.correspondenceSeeks.length > 0 && (
         <SoughtGames
           isMatch={true}

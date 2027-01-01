@@ -26,6 +26,7 @@ import { GameInfoResponse } from "../gen/api/proto/ipc/omgwords_pb";
 import { create } from "@bufbuild/protobuf";
 import { getGameOwner } from "../gen/api/proto/omgwords_service/omgwords-GameEventService_connectquery";
 import { getBroadcastGameContext } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
+import { getEventOf } from "../gen/api/proto/irl_event_service/irl_event_service-IRLEventService_connectquery";
 
 export const defaultGameInfo = create(GameInfoResponseSchema, {
   players: new Array<PlayerInfo>(),
@@ -76,6 +77,12 @@ export const GameInfo = React.memo((props: Props) => {
 
   const { data: broadcastCtx } = useQuery(
     getBroadcastGameContext,
+    { gameUuid: props.gameDocument?.uid || "" },
+    { enabled: !!(props.gameDocument?.uid && isAnnotated) },
+  );
+
+  const { data: irlEvent } = useQuery(
+    getEventOf,
     { gameUuid: props.gameDocument?.uid || "" },
     { enabled: !!(props.gameDocument?.uid && isAnnotated) },
   );
@@ -133,8 +140,19 @@ export const GameInfo = React.memo((props: Props) => {
             <Link to={`/broadcasts/${broadcastCtx.broadcastSlug}`}>
               {broadcastCtx.broadcastName}
             </Link>
+            {broadcastCtx.feedLabel && ` · ${broadcastCtx.feedLabel}`}
             {broadcastCtx.division && ` · Div ${broadcastCtx.division}`}
             {` · R${broadcastCtx.round} T${broadcastCtx.tableNumber}`}
+          </p>
+        )}
+        {irlEvent?.slug && (
+          <p className="tournament-name">
+            <Link to={`/events/${irlEvent.slug}`}>{irlEvent.name}</Link>
+            {/* The broadcast's line says where in it this was. */}
+            {!broadcastCtx &&
+              irlEvent.division &&
+              ` · Div ${irlEvent.division}`}
+            {!broadcastCtx && irlEvent.round > 0 && ` · R${irlEvent.round}`}
           </p>
         )}
         <p className="variant">

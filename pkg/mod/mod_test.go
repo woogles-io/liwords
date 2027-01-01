@@ -276,14 +276,23 @@ func TestMod(t *testing.T) {
 	_, err = ActionExists(ctx, us, "Hacker", false, []ms.ModActionType{hackerAction.Type, longerHackerAction.Type, permanentHackerAction.Type})
 	is.True(err.Error() == "Whoops, something went wrong! Please log out and try logging in again.")
 
-	// Apply a delete action and ensure that the profile is deleted and the account is suspended
+	// Apply a delete action and ensure that the profile is deleted, the
+	// ratings are kept, and the account is suspended
 	deleteAbout := "plz delet this"
-	err = us.SetPersonalInfo(ctx, "Deleter", "email", "firstname", "lastname", "2000-01-01", "USA", deleteAbout)
+	err = us.SetPersonalInfo(ctx, "Deleter", "firstname", "lastname", "2000-01-01", "USA", deleteAbout)
+	is.NoErr(err)
+	variant := entity.VariantKey("burrito")
+	deleterRating := &entity.SingleRating{Rating: 1777, RatingDeviation: 60, Volatility: 0.06}
+	err = us.UpdateRatings(ctx, "Deleter", "Sandbagger", variant, nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{deleterRating, entity.NewDefaultRating(false)}}, nil
+		})
 	is.NoErr(err)
 
 	deleterUser, err := us.GetByUUID(ctx, "Deleter")
 	is.NoErr(err)
 	is.True(deleteAbout == deleterUser.Profile.About)
+	is.Equal(deleterUser.Profile.Ratings.Data[variant].Rating, deleterRating.Rating)
 
 	deleteAction := &ms.ModAction{UserId: "Deleter", Type: ms.ModActionType_DELETE_ACCOUNT, Duration: 9}
 	err = ApplyActions(ctx, us, cs, "Moderator", []*ms.ModAction{deleteAction})
@@ -295,6 +304,20 @@ func TestMod(t *testing.T) {
 	deleterUser, err = us.GetByUUID(ctx, "Deleter")
 	is.NoErr(err)
 	is.True(deleterUser.Profile.About == "")
+	is.Equal(deleterUser.Profile.FirstName, "")
+	is.Equal(deleterUser.Profile.LastName, "")
+	is.Equal(deleterUser.Profile.CountryCode, "")
+	is.Equal(deleterUser.Profile.Ratings.Data[variant], *deleterRating)
+
+	// Removing the suspension restores the account with its ratings intact
+	err = RemoveActions(ctx, us, "Moderator", []*ms.ModAction{{UserId: "Deleter", Type: ms.ModActionType_SUSPEND_ACCOUNT}})
+	is.NoErr(err)
+	permaban, err = ActionExists(ctx, us, "Deleter", false, []ms.ModActionType{ms.ModActionType_SUSPEND_ACCOUNT})
+	is.True(!permaban)
+	is.NoErr(err)
+	deleterUser, err = us.GetByUUID(ctx, "Deleter")
+	is.NoErr(err)
+	is.Equal(deleterUser.Profile.Ratings.Data[variant], *deleterRating)
 
 	// TEST UNIQUE TO DB ACTIONS
 
@@ -452,4 +475,48 @@ func makeActionMap(actions []*ms.ModAction) map[string]*ms.ModAction {
 		actionMap[action.Type.String()] = action
 	}
 	return actionMap
+}
+
+type recordingRevoker struct {
+	revoked []string
+}
+
+func (r *recordingRevoker) RevokeUserSessions(ctx context.Context, userUUID string) error {
+	r.revoked = append(r.revoked, userUUID)
+	return nil
+}
+
+func TestSuspensionRevokesSessions(t *testing.T) {
+	is := is.New(t)
+	ctx := context.Background()
+	recreateDB()
+	us := userStore()
+	defer us.(*user.DBStore).Disconnect()
+
+	rev := &recordingRevoker{}
+	SetSessionRevoker(rev)
+	defer SetSessionRevoker(nil)
+
+	// Non-suspension actions leave sessions alone.
+	err := ApplyActions(ctx, us, nil, "Moderator", []*ms.ModAction{
+		{UserId: "Spammer", Type: ms.ModActionType_MUTE, Duration: 100},
+		{UserId: "Sandbagger", Type: ms.ModActionType_SUSPEND_GAMES, Duration: 100},
+	})
+	is.NoErr(err)
+	is.Equal(len(rev.revoked), 0)
+
+	// A suspension revokes that user's sessions.
+	err = ApplyActions(ctx, us, nil, "Moderator", []*ms.ModAction{
+		{UserId: "Hacker", Type: ms.ModActionType_SUSPEND_ACCOUNT, Duration: 100},
+	})
+	is.NoErr(err)
+	is.Equal(rev.revoked, []string{"Hacker"})
+
+	// Account deletion implies a permanent suspension, so it revokes too.
+	rev.revoked = nil
+	err = ApplyActions(ctx, us, nil, "Moderator", []*ms.ModAction{
+		{UserId: "Deleter", Type: ms.ModActionType_DELETE_ACCOUNT},
+	})
+	is.NoErr(err)
+	is.Equal(rev.revoked, []string{"Deleter"})
 }

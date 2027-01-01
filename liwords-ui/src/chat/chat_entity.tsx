@@ -21,6 +21,7 @@ import { useClient } from "../utils/hooks/connect";
 import { ModService } from "../gen/api/proto/mod_service/mod_service_pb";
 import { HookAPI } from "antd/lib/modal/useModal";
 import { Client } from "@connectrpc/connect";
+import { reportMessage } from "./report_message";
 
 type EntityProps = {
   entityType: ChatEntityType;
@@ -36,6 +37,7 @@ type EntityProps = {
   sendMessage?: (uuid: string, username: string) => void;
   infoText?: string;
   onInfoTextClick?: (userId: string) => void;
+  first?: boolean;
 };
 
 const deleteMessage = (
@@ -83,7 +85,7 @@ export const ChatEntity = (props: EntityProps) => {
   let fromAdmin = false;
   const channel = "";
   const modClient = useClient(ModService);
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
 
   // Don't render until we know who's been blocked
   if (!excludedPlayersFetched) {
@@ -102,7 +104,15 @@ export const ChatEntity = (props: EntityProps) => {
   if (props.highlight || fromMod || fromAdmin) {
     senderClass = "special-sender";
   }
-  switch (props.entityType) {
+  // A line the server posts in a channel, such as a challenged-off play's
+  // returned tiles, is kept like a message but has no sender.
+  const entityType =
+    props.entityType === ChatEntityType.UserChat &&
+    !props.senderId &&
+    !props.sender
+      ? ChatEntityType.ServerMsg
+      : props.entityType;
+  switch (entityType) {
     case ChatEntityType.ServerMsg:
       el = (
         <div>
@@ -119,11 +129,12 @@ export const ChatEntity = (props: EntityProps) => {
       break;
     case ChatEntityType.UserChat:
       el = (
-        <div className="chat-entity">
+        <div className="chat-entity" data-msgid={props.msgID}>
           <PettableAvatar>
             <PlayerAvatar
               player={{
                 userId: props.senderId,
+                first: props.first,
               }}
               username={props.sender}
             />
@@ -157,6 +168,13 @@ export const ChatEntity = (props: EntityProps) => {
                       }
                     }}
                     moderate={moderateUser}
+                    reportMessage={() =>
+                      reportMessage({ modal, message }, modClient, {
+                        id: props.msgID,
+                        sender: props.sender,
+                        message: props.message,
+                      })
+                    }
                   />
                   {props.highlightText && props.highlight && (
                     <Tag

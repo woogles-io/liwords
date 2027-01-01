@@ -7,9 +7,10 @@ import { UsernameWithContext } from "../shared/usernameWithContext";
 import { CompetitorStatus } from "./competitor_status";
 import { readyForTournamentGame } from "../tournament/ready";
 import { isClubType } from "../store/constants";
-import { GlobalOutlined, CameraOutlined } from "@ant-design/icons";
+import { EnvironmentOutlined, CameraOutlined } from "@ant-design/icons";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
 import { useSearchParams } from "react-router";
+import { TournamentLinks } from "./tournament_links";
 
 type TournamentInfoProps = {
   setSelectedGameTab: (tab: string) => void;
@@ -92,7 +93,7 @@ export const TournamentInfo = (props: TournamentInfoProps) => {
         extra={
           tournamentContext.metadata.irlMode ? (
             <Tooltip title="In Real Life Mode">
-              <GlobalOutlined style={{ color: "#955f9a" }} />
+              <EnvironmentOutlined style={{ color: "#955f9a" }} />
             </Tooltip>
           ) : null
         }
@@ -110,6 +111,9 @@ export const TournamentInfo = (props: TournamentInfoProps) => {
           />
         )}
         <h4>Directed by: {directors}</h4>
+        {tournamentContext.metadata.irlMode && (
+          <TournamentLinks tournamentID={tournamentContext.metadata.id} />
+        )}
         {tournamentContext.metadata.monitored && loginState.loggedIn && (
           <>
             <h5 className="section-header">Monitoring Required</h5>

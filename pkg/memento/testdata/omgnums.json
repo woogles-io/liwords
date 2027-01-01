@@ -1,0 +1,324 @@
+{
+ "events": [
+  {
+   "rack": "5578−×÷=",
+   "cumulative": 19,
+   "row": 7,
+   "column": 7,
+   "position": "8H",
+   "played_tiles": "5÷5=8−7",
+   "score": 19,
+   "words_formed": [
+    "5÷5=8−7"
+   ],
+   "num_tiles_from_rack": 7
+  },
+  {
+   "rack": "399[10][12][13][14][16]",
+   "type": 4,
+   "exchanged": "399[10][12][13][14][16]",
+   "player_index": 1,
+   "num_tiles_from_rack": 8
+  },
+  {
+   "rack": "1259[17]+−×",
+   "cumulative": 115,
+   "row": 7,
+   "position": "8A",
+   "played_tiles": "9+[17]−25×.......",
+   "score": 96,
+   "words_formed": [
+    "9+[17]−25×5÷5=8−7"
+   ],
+   "num_tiles_from_rack": 7
+  },
+  {
+   "rack": "458[12]÷=±±",
+   "cumulative": 104,
+   "row": 3,
+   "column": 3,
+   "direction": 1,
+   "position": "D4",
+   "played_tiles": "⊖[12]÷4.5=⊖8",
+   "score": 104,
+   "is_bingo": true,
+   "words_formed": [
+    "⊖[12]÷4−5=⊖8"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 8
+  },
+  {
+   "rack": "?12+÷==[×÷]",
+   "cumulative": 134,
+   "row": 3,
+   "column": 3,
+   "direction": 1,
+   "position": "D4",
+   "played_tiles": ".........÷1",
+   "score": 19,
+   "words_formed": [
+    "⊖[12]÷4−5=⊖8÷1"
+   ],
+   "num_tiles_from_rack": 2
+  },
+  {
+   "rack": "?27+×÷±[×÷]",
+   "cumulative": 129,
+   "column": 3,
+   "direction": 1,
+   "position": "D1",
+   "played_tiles": "7×?0...........",
+   "score": 25,
+   "words_formed": [
+    "7×0⊖[12]÷4−5=⊖8÷1"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 3
+  },
+  {
+   "rack": "?23+==±[×÷]",
+   "cumulative": 215,
+   "position": "1A",
+   "played_tiles": "2=⊖.+?3⊗3",
+   "score": 81,
+   "words_formed": [
+    "2=⊖7+3⊗3"
+   ],
+   "num_tiles_from_rack": 7
+  },
+  {
+   "rack": "2[13]++÷=±[×÷]",
+   "type": 4,
+   "cumulative": 129,
+   "exchanged": "[13]++÷±[×÷]",
+   "player_index": 1,
+   "num_tiles_from_rack": 6
+  },
+  {
+   "rack": "1449[11][14]×=",
+   "cumulative": 253,
+   "row": 13,
+   "position": "14A",
+   "played_tiles": "14×.=[14]",
+   "score": 38,
+   "words_formed": [
+    "14×1=[14]"
+   ],
+   "num_tiles_from_rack": 5
+  },
+  {
+   "rack": "0123[16]=[×÷][×÷]",
+   "cumulative": 195,
+   "row": 2,
+   "column": 1,
+   "position": "3B",
+   "played_tiles": "0=.⊗123⊗[16]",
+   "score": 66,
+   "is_bingo": true,
+   "words_formed": [
+    "0=0⊗123⊗[16]"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 8
+  },
+  {
+   "rack": "12489[11][19]=",
+   "cumulative": 305,
+   "row": 2,
+   "column": 12,
+   "direction": 1,
+   "position": "M3",
+   "played_tiles": "29=48.[19]",
+   "score": 52,
+   "words_formed": [
+    "29=48−[19]"
+   ],
+   "num_tiles_from_rack": 6
+  },
+  {
+   "rack": "0129[10][12]==",
+   "cumulative": 222,
+   "row": 11,
+   "direction": 1,
+   "position": "A12",
+   "played_tiles": "[10]=.0",
+   "score": 27,
+   "words_formed": [
+    "[10]=10"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 3
+  },
+  {
+   "rack": "?01[11][20]+×=",
+   "cumulative": 391,
+   "row": 11,
+   "column": 3,
+   "position": "12D",
+   "played_tiles": ".×[11]+[20]=10?8",
+   "score": 86,
+   "is_bingo": true,
+   "words_formed": [
+    "8×[11]+[20]=108"
+   ],
+   "num_tiles_from_rack": 8
+  },
+  {
+   "rack": "012339[12]=",
+   "cumulative": 246,
+   "row": 11,
+   "column": 7,
+   "direction": 1,
+   "position": "H12",
+   "played_tiles": ".=20",
+   "score": 24,
+   "words_formed": [
+    "[20]=20"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 3
+  },
+  {
+   "rack": "?66678+=",
+   "cumulative": 489,
+   "row": 13,
+   "position": "14A",
+   "played_tiles": "......=.6+66?−78",
+   "score": 98,
+   "is_bingo": true,
+   "words_formed": [
+    "14×1=[14]=26+66−78"
+   ],
+   "num_tiles_from_rack": 8
+  },
+  {
+   "rack": "013399[12][18]",
+   "cumulative": 259,
+   "row": 9,
+   "column": 1,
+   "position": "10B",
+   "played_tiles": "39.39",
+   "score": 13,
+   "words_formed": [
+    "39=39"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 4
+  },
+  {
+   "rack": "44[15]−−=±±",
+   "cumulative": 524,
+   "row": 1,
+   "column": 9,
+   "direction": 1,
+   "position": "J2",
+   "played_tiles": "−.=−[15]⊖.⊕4",
+   "score": 35,
+   "words_formed": [
+    "−[16]=−[15]⊖5⊕4"
+   ],
+   "num_tiles_from_rack": 7
+  },
+  {
+   "rack": "01237[10][12][18]",
+   "cumulative": 272,
+   "row": 4,
+   "column": 7,
+   "position": "5H",
+   "played_tiles": "30.12.[18]",
+   "score": 13,
+   "words_formed": [
+    "30−12=[18]"
+   ],
+   "player_index": 1,
+   "num_tiles_from_rack": 5
+  },
+  {
+   "rack": "146[13]÷[×÷]",
+   "cumulative": 547,
+   "row": 2,
+   "column": 1,
+   "position": "3B",
+   "played_tiles": ".........÷4.⊗[13]",
+   "score": 23,
+   "words_formed": [
+    "0=0⊗123⊗[16]÷42⊗[13]"
+   ],
+   "num_tiles_from_rack": 4
+  },
+  {
+   "rack": "7[10][12]",
+   "type": 2,
+   "cumulative": 272,
+   "player_index": 1
+  },
+  {
+   "rack": "16",
+   "type": 2,
+   "cumulative": 547
+  },
+  {
+   "rack": "7[10][12]",
+   "type": 2,
+   "cumulative": 272,
+   "player_index": 1
+  },
+  {
+   "rack": "16",
+   "type": 2,
+   "cumulative": 547
+  },
+  {
+   "rack": "7[10][12]",
+   "type": 2,
+   "cumulative": 272,
+   "player_index": 1
+  },
+  {
+   "rack": "16",
+   "type": 2,
+   "cumulative": 547
+  },
+  {
+   "rack": "16",
+   "type": 7,
+   "cumulative": 544,
+   "lost_score": 3
+  },
+  {
+   "rack": "7[10][12]",
+   "type": 7,
+   "cumulative": 264,
+   "lost_score": 8,
+   "player_index": 1
+  }
+ ],
+ "players": [
+  {
+   "nickname": "p1",
+   "real_name": "p1",
+   "user_id": "u1"
+  },
+  {
+   "nickname": "p2",
+   "real_name": "p2",
+   "user_id": "u2"
+  }
+ ],
+ "version": 2,
+ "lexicon": "OMGNums",
+ "description": "Created with Macondo",
+ "last_known_racks": [
+  "16",
+  "7[10][12]"
+ ],
+ "play_state": 2,
+ "final_scores": [
+  544,
+  264
+ ],
+ "variant": "omgnums",
+ "board_layout": "OMGNums",
+ "letter_distribution": "omgnums"
+}

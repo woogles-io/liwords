@@ -48,6 +48,9 @@ export const PersonalInfoWidget = React.memo((props: Props) => {
   const [imageToUpload, setImageToUpload] = useState<Blob | undefined>(
     undefined,
   );
+  // The email on file. A change takes effect only from the link sent to the
+  // new address, never from this form.
+  const savedEmail = props.personalInfo.email;
 
   const avatarErrorCatcher = useCallback((e: unknown) => {
     console.log(e);
@@ -118,19 +121,36 @@ export const PersonalInfoWidget = React.memo((props: Props) => {
     [propsUpdatedAvatar, avatarErrorCatcher, profileClient, notification],
   );
 
+  const [form] = Form.useForm();
+  // Changing the email takes the current password, so ask for it only then.
+  const email = Form.useWatch("email", form);
+  const emailChanged = email !== undefined && email !== savedEmail;
+
   const updateFields = async (values: { [key: string]: string }) => {
     const birthDate = values.birthDate
       ? dayjs(values.birthDate).format("YYYY-MM-DD")
       : "";
     try {
-      await profileClient.updatePersonalInfo({
+      const resp = await profileClient.updatePersonalInfo({
         ...values,
         birthDate,
       });
-      notification.info({
-        message: "Success",
-        description: "Your personal info was changed.",
-      });
+      form.resetFields(["password"]);
+      if (resp.pendingEmail) {
+        // The email changes only once the link sent to the new address is
+        // followed, so show the current one until then.
+        form.setFieldsValue({ email: savedEmail });
+        notification.info({
+          message: "Check your new email",
+          description: `Your personal info was saved. We sent a link to ${resp.pendingEmail}; your email will change once you follow it.`,
+          duration: 0,
+        });
+      } else {
+        notification.info({
+          message: "Success",
+          description: "Your personal info was changed.",
+        });
+      }
     } catch (e) {
       flashError(e);
     }
@@ -147,8 +167,6 @@ export const PersonalInfoWidget = React.memo((props: Props) => {
       })}
     </Select>
   );
-
-  const [form] = Form.useForm();
 
   const layout = {
     labelCol: {
@@ -332,6 +350,24 @@ export const PersonalInfoWidget = React.memo((props: Props) => {
           </Form.Item>
         </Col>
       </Row>
+      {emailChanged && (
+        <Row>
+          <Col span={11}>
+            <Form.Item
+              name="password"
+              label="Current password"
+              rules={[
+                {
+                  required: true,
+                  message: "Enter your current password to change your email",
+                },
+              ]}
+            >
+              <Input.Password size="large" />
+            </Form.Item>
+          </Col>
+        </Row>
+      )}
       <Row>
         <Col span={11}>
           <Form.Item name="lastName" label="Last name">

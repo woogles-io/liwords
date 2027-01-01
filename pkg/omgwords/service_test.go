@@ -3,6 +3,7 @@ package omgwords
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -380,6 +381,58 @@ func TestImportGCG(t *testing.T) {
 	is.Equal(gdoc.Msg.PlayState, ipc.PlayState_GAME_OVER)
 	is.Equal(len(gdoc.Msg.Racks[0]), 4)
 	is.Equal(len(gdoc.Msg.Racks[1]), 0)
+}
+
+// A GCG that names its game type is imported as that type, whatever the
+// request picked: here a ZOMGWords game, sent as classic.
+func TestImportGCGTakesItsGameType(t *testing.T) {
+	is := is.New(t)
+	svc := newService()
+	defer func() { cleanupConns(svc) }()
+	c := make(chan *entity.EventWrapper)
+	svc.SetEventChannel(c)
+	apikey, err := svc.userStore.GetAPIKey(context.Background(), "someuser")
+	is.NoErr(err)
+
+	ctx := ctxForTests()
+	ctx = apiserver.StoreAPIKeyInContext(ctx, apikey)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range c {
+		}
+	}()
+
+	gcg := `#character-encoding UTF-8
+#lexicon CSW21
+#game-type classic_super
+#board-layout SuperCrosswordGame
+#tile-distribution english_super
+#player1 alpha Alpha
+#player2 beta Beta
+>alpha: ZOMG 11K ZOMG +32 32
+`
+	r, err := svc.ImportGCG(ctx, connect.NewRequest(&omgwords_service.ImportGCGRequest{
+		Gcg:           gcg,
+		Lexicon:       "CSW21",
+		Rules:         &ipc.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english", VariantName: "classic"},
+		ChallengeRule: ipc.ChallengeRule_ChallengeRule_FIVE_POINT,
+	}))
+	is.NoErr(err)
+
+	gdoc, err := svc.GetGameDocument(ctx, connect.NewRequest(&omgwords_service.GetGameDocumentRequest{
+		GameId: r.Msg.GameId,
+	}))
+	is.NoErr(err)
+	is.Equal(gdoc.Msg.BoardLayout, "SuperCrosswordGame")
+	is.Equal(gdoc.Msg.LetterDistribution, "english_super")
+	is.Equal(gdoc.Msg.Variant, "classic_super")
+	is.Equal(len(gdoc.Msg.Events), 1)
+	is.Equal(gdoc.Msg.Events[0].Score, int32(32))
+
+	close(c)
+	wg.Wait()
 }
 
 func TestImportAnotherGCG(t *testing.T) {
@@ -886,4 +939,127 @@ func TestTileCorruption5Z(t *testing.T) {
 
 	close(c)
 	wg.Wait()
+}
+
+// Setting or removing a time penalty after the game has ended changes its
+// result, so the game-done hook runs again (it refreshes broadcast stats) and
+// the whole document is published.
+func TestTimePenaltyRerunsGameDoneHook(t *testing.T) {
+	is := is.New(t)
+	svc := newService()
+	defer func() { cleanupConns(svc) }()
+	c := make(chan *entity.EventWrapper, 100)
+	svc.SetEventChannel(c)
+	var done []string
+	svc.SetAnnotatedGameDoneHook(func(ctx context.Context, gameUUID string) {
+		done = append(done, gameUUID)
+	})
+	apikey, err := svc.userStore.GetAPIKey(context.Background(), "someuser")
+	is.NoErr(err)
+	ctx := apiserver.StoreAPIKeyInContext(ctxForTests(), apikey)
+
+	gcg, err := os.ReadFile("./testdata/vs_josh.gcg")
+	is.NoErr(err)
+	r, err := svc.ImportGCG(ctx, connect.NewRequest(&omgwords_service.ImportGCGRequest{
+		Gcg:           string(gcg),
+		Lexicon:       "CSW21",
+		Rules:         &ipc.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english", VariantName: "classic"},
+		ChallengeRule: ipc.ChallengeRule_ChallengeRule_FIVE_POINT,
+	}))
+	is.NoErr(err)
+	gid := r.Msg.GameId
+	is.Equal(len(done), 1)
+
+	setPenalty := func(pidx uint32, points int32) *ipc.GameDocument {
+		for len(c) > 0 {
+			<-c
+		}
+		_, err := svc.SendGameEvent(ctx, connect.NewRequest(&omgwords_service.AnnotatedGameEvent{
+			Event: &ipc.ClientGameplayEvent{
+				Type:               ipc.ClientGameplayEvent_TIME_PENALTY,
+				GameId:             gid,
+				PenaltyPoints:      points,
+				PenaltyPlayerIndex: pidx,
+			},
+		}))
+		is.NoErr(err)
+		is.Equal(len(c), 1)
+		msg := <-c
+		docEvt, ok := msg.Event.(*ipc.GameDocumentEvent)
+		is.True(ok)
+		return docEvt.Doc
+	}
+
+	// Scores before any penalty are 457-397.
+	doc := setPenalty(0, 70)
+	is.Equal(doc.CurrentScores, []int32{387, 397})
+	is.Equal(doc.Winner, int32(1))
+	is.Equal(len(done), 2)
+
+	doc = setPenalty(0, 0)
+	is.Equal(doc.CurrentScores, []int32{457, 397})
+	is.Equal(doc.Winner, int32(0))
+	is.Equal(len(done), 3)
+	is.Equal(done[2], gid)
+}
+
+// A rack holds at most seven tiles, however it arrives (#1776).
+func TestRacksHoldAtMostSevenTiles(t *testing.T) {
+	is := is.New(t)
+	svc := newService()
+	defer func() { cleanupConns(svc) }()
+	c := make(chan *entity.EventWrapper, 10)
+	svc.SetEventChannel(c)
+	apikey, err := svc.userStore.GetAPIKey(context.Background(), "someuser")
+	is.NoErr(err)
+	ctx := apiserver.StoreAPIKeyInContext(ctxForTests(), apikey)
+
+	r, err := svc.CreateAnnotatedGame(ctx, connect.NewRequest(&omgwords_service.CreateAnnotatedGameRequest{
+		PlayersInfo: []*ipc.PlayerInfo{
+			{Nickname: "cesar", FullName: "Cesar", First: true},
+			{Nickname: "someone", FullName: "Someone"},
+		},
+		Lexicon:       "NWL20",
+		Rules:         &ipc.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english", VariantName: "classic"},
+		ChallengeRule: ipc.ChallengeRule_ChallengeRule_DOUBLE,
+	}))
+	is.NoErr(err)
+	gid := r.Msg.GameId
+
+	seven := []byte{1, 5, 7, 15, 22, 25, 26}    // AEGOVYZ
+	eight := []byte{1, 5, 7, 15, 22, 25, 26, 9} // AEGOVYZI
+
+	_, err = svc.SetRacks(ctx, connect.NewRequest(&omgwords_service.SetRacksEvent{
+		GameId: gid,
+		Racks:  [][]byte{eight, {}},
+	}))
+	is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
+	_, err = svc.SetRacks(ctx, connect.NewRequest(&omgwords_service.SetRacksEvent{
+		GameId: gid,
+		Racks:  [][]byte{seven, {}},
+	}))
+	is.NoErr(err)
+
+	doc, err := svc.GetGameDocument(ctx, connect.NewRequest(&omgwords_service.GetGameDocumentRequest{
+		GameId: gid,
+	}))
+	is.NoErr(err)
+	doc.Msg.Racks[0] = eight
+	_, err = svc.ReplaceGameDocument(ctx, connect.NewRequest(&omgwords_service.ReplaceDocumentRequest{
+		Document: doc.Msg,
+	}))
+	is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
+
+	gcg := "#character-encoding UTF-8\n" +
+		"#player1 cesar Cesar\n" +
+		"#player2 someone Someone\n" +
+		">cesar: AEGOVYZI 8D VOYAGE +26 26\n"
+	_, err = svc.ImportGCG(ctx, connect.NewRequest(&omgwords_service.ImportGCGRequest{
+		Gcg:           gcg,
+		Lexicon:       "NWL20",
+		Rules:         &ipc.GameRules{BoardLayoutName: "CrosswordGame", LetterDistributionName: "english", VariantName: "classic"},
+		ChallengeRule: ipc.ChallengeRule_ChallengeRule_DOUBLE,
+	}))
+	is.Equal(connect.CodeOf(err), connect.CodeInvalidArgument)
+	is.True(strings.Contains(err.Error(), "at most 7 tiles, not 8"))
 }

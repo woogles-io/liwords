@@ -27,7 +27,24 @@ type AnnotatedGame struct {
 	Finished        bool
 	Players         []*ipc.PlayerInfo
 	Lexicon         string
+	Variant         string
 	Created         time.Time
+}
+
+// annotatedGameVariant is the variant a game request stores. Annotated games
+// made before the variant was stored have none: those on the 21x21 board are
+// ZOMGWords, the rest classic.
+func annotatedGameVariant(req *ipc.GameRequest) string {
+	if req == nil || req.Rules == nil {
+		return "classic"
+	}
+	if req.Rules.VariantName != "" {
+		return req.Rules.VariantName
+	}
+	if req.Rules.BoardLayoutName == "SuperCrosswordGame" {
+		return "classic_super"
+	}
+	return "classic"
 }
 
 func NewDBStore(p *pgxpool.Pool) (*DBStore, error) {
@@ -38,8 +55,11 @@ func (s *DBStore) Disconnect() {
 	s.dbPool.Close()
 }
 
-func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, gameUUID string,
-	private bool, quickdata *entity.Quickdata, req *ipc.GameRequest) error {
+// CreateAnnotatedGame saves a new annotated game and its document. alongside,
+// which may be nil, saves what has to be saved with it: if it fails, nothing is.
+func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, gdoc *ipc.GameDocument,
+	private bool, req *ipc.GameRequest, alongside func(q *models.Queries) error) error {
+	gameUUID := gdoc.Uid
 	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
@@ -62,14 +82,22 @@ func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, g
 	}
 	// Also insert it into the old games table. We will need to migrate this.
 	_, err = tx.Exec(ctx, `
-	INSERT INTO games (created_at, updated_at, uuid, type, quickdata, game_request)
-	VALUES (NOW(), NOW(), $1, $2, $3, $4)
-	`, gameUUID, ipc.GameType_ANNOTATED, quickdata, jsonReq)
+	INSERT INTO games (created_at, updated_at, uuid, type, game_request)
+	VALUES (NOW(), NOW(), $1, $2, $3)
+	`, gameUUID, ipc.GameType_ANNOTATED, jsonReq)
 	if err != nil {
 		return err
 	}
-	// All other fields are blank. We will update the quickdata field with
-	// necessary metadata
+	// All other fields are blank: the players are in the game's document.
+	q := s.queries.WithTx(tx)
+	if err := saveDocument(ctx, q, gdoc); err != nil {
+		return err
+	}
+	if alongside != nil {
+		if err := alongside(q); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -77,10 +105,12 @@ func (s *DBStore) CreateAnnotatedGame(ctx context.Context, creatorUUID string, g
 	return nil
 }
 
-func (s *DBStore) UpdateAnnotatedGameQuickdata(ctx context.Context, uuid string, quickdata *entity.Quickdata) error {
+// TouchAnnotatedGame marks an annotated game as just changed (its games row's
+// updated_at), as the editor's latest-game lookup orders by it.
+func (s *DBStore) TouchAnnotatedGame(ctx context.Context, uuid string) error {
 	_, err := s.dbPool.Exec(ctx, `
-		UPDATE games SET quickdata = $1, updated_at = NOW()
-		WHERE uuid = $2`, quickdata, uuid)
+		UPDATE games SET updated_at = NOW()
+		WHERE uuid = $1`, uuid)
 	if err != nil {
 		return err
 	}
@@ -106,12 +136,18 @@ func (s *DBStore) DeleteAnnotatedGame(ctx context.Context, uuid string) error {
 	if err != nil {
 		return err
 	}
+	_, err = tx.Exec(ctx, `DELETE FROM irl_event_games WHERE game_uuid = $1`, uuid)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM broadcast_submissions WHERE game_uuid = $1`, uuid)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `DELETE FROM games WHERE uuid = $1`, uuid)
 	if err != nil {
 		return err
 	}
-	// All other fields are blank. We will update the quickdata field with
-	// necessary metadata
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
@@ -144,16 +180,7 @@ func (s *DBStore) MarkAnnotatedGameDone(ctx context.Context, uuid string) error 
 // annotated. The system will only allow a certain number of games to remain
 // undone for an annotator.
 func (s *DBStore) OutstandingGames(ctx context.Context, creatorUUID string) ([]*AnnotatedGame, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	query := `SELECT game_uuid, private_broadcast FROM annotated_game_metadata
-	WHERE creator_uuid = $1 AND done = 'f'`
-
-	rows, err := tx.Query(ctx, query, creatorUUID)
+	rows, err := s.queries.OutstandingAnnotatedGames(ctx, creatorUUID)
 	if err == pgx.ErrNoRows {
 		log.Debug().Str("creatorUUID", creatorUUID).Msg("outstanding games - no rows match")
 		return nil, nil
@@ -161,25 +188,15 @@ func (s *DBStore) OutstandingGames(ctx context.Context, creatorUUID string) ([]*
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	games := []*AnnotatedGame{}
-	for rows.Next() {
-		var uuid string
-		var private bool
-		if err := rows.Scan(&uuid, &private); err != nil {
-			return nil, err
-		}
+	for _, row := range rows {
 		games = append(games, &AnnotatedGame{
-			GameUUID:    uuid,
+			GameUUID:    row.GameUuid,
 			CreatorUUID: creatorUUID,
-			Private:     private,
+			Private:     row.PrivateBroadcast,
 			Finished:    false,
 		})
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
 	}
 	return games, nil
 }
@@ -212,9 +229,10 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			LIMIT $2 OFFSET $3
 		)
 		SELECT rm.game_uuid, rm.creator_uuid, u.username,
-			rm.private_broadcast, g.quickdata, g.game_request, rm.created_at
+			rm.private_broadcast, gd.document->'players', g.game_request, rm.created_at
 		FROM recent_meta rm
 		JOIN games g ON g.uuid = rm.game_uuid
+		JOIN game_documents gd ON gd.game_id = rm.game_uuid
 		JOIN users u ON u.uuid = rm.creator_uuid
 		ORDER BY rm.created_at DESC
 		`
@@ -235,9 +253,10 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			LIMIT $3 OFFSET $4
 		)
 		SELECT rm.game_uuid, rm.creator_uuid, 'dummyusername',
-			rm.private_broadcast, g.quickdata, g.game_request, rm.created_at
+			rm.private_broadcast, gd.document->'players', g.game_request, rm.created_at
 		FROM recent_meta rm
 		JOIN games g ON g.uuid = rm.game_uuid
+		JOIN game_documents gd ON gd.game_id = rm.game_uuid
 		ORDER BY rm.created_at DESC
 		`
 		if rows, err = s.dbPool.Query(ctx, query, editorID, !unfinished, limit, offset); err != nil {
@@ -257,15 +276,16 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 		var creatorUUID string
 		var creatorUsername string
 		var private bool
-		var quickdata *entity.Quickdata
+		var docPlayers []documentPlayer
 		var gameRequest entity.GameRequest
 		var created time.Time
 
-		if err := rows.Scan(&uuid, &creatorUUID, &creatorUsername, &private, &quickdata, &gameRequest, &created); err != nil {
+		if err := rows.Scan(&uuid, &creatorUUID, &creatorUsername, &private, &docPlayers, &gameRequest, &created); err != nil {
 			return nil, err
 		}
-		if quickdata == nil {
-			continue // although this shouldn't happen
+		players := make([]*ipc.PlayerInfo, len(docPlayers))
+		for i, p := range docPlayers {
+			players[i] = &ipc.PlayerInfo{UserId: p.UserID, Nickname: p.Nickname, FullName: p.RealName}
 		}
 
 		// Get lexicon from game request
@@ -280,8 +300,9 @@ func (s *DBStore) GamesForEditor(ctx context.Context, editorID string, unfinishe
 			CreatorUsername: creatorUsername,
 			Private:         private,
 			Finished:        !unfinished,
-			Players:         quickdata.PlayerInfo,
+			Players:         players,
 			Lexicon:         lexicon,
+			Variant:         annotatedGameVariant(gameRequest.GameRequest),
 			Created:         created,
 		})
 	}
@@ -304,4 +325,12 @@ func (s *DBStore) RemoveGameFromAllCollections(ctx context.Context, gameID strin
 
 func (s *DBStore) GetGameOwner(ctx context.Context, gameUUID string) (models.GetGameOwnerRow, error) {
 	return s.queries.GetGameOwner(ctx, gameUUID)
+}
+
+// documentPlayer is a player as an annotated game's document (protojson)
+// keeps it: the names its listings show.
+type documentPlayer struct {
+	Nickname string `json:"nickname"`
+	RealName string `json:"realName"`
+	UserID   string `json:"userId"`
 }

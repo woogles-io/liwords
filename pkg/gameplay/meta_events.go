@@ -126,18 +126,18 @@ func lastEventWithId(evts []*pb.GameMetaEvent, origEvtId string) *pb.GameMetaEve
 // it is not applicable.
 func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<- *entity.EventWrapper,
 	stores *stores.Stores) error {
-	// Lock at the cache level first for correspondence game safety
-	stores.GameStore.LockGame(evt.GameId)
-	defer stores.GameStore.UnlockGame(evt.GameId)
+	// Before the load, as for a move: the game's lock, held until the save.
+	gameLock, err := stores.GameStore.LockGame(ctx, evt.GameId)
+	if err != nil {
+		return err
+	}
+	defer gameLock.Unlock(ctx)
 
 	g, err := stores.GameStore.Get(ctx, evt.GameId)
 	if err != nil {
 		log.Err(err).Str("gid", evt.GameId).Msg("meta-event-get-game-failed")
 		return err
 	}
-
-	g.Lock()
-	defer g.Unlock()
 
 	if g.GameEndReason != pb.GameEndReason_NONE {
 		// game is over. Don't actually return an error; but log the situation.
@@ -206,7 +206,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 		}
 
 		// Receiver may not be the one on turn, since either player may request abort.
-		onTurn := g.Game.PlayerOnTurn()
+		onTurn := g.PlayerOnTurn()
 		timeRemaining := g.TimeRemaining(onTurn)
 		overtimeMsecs := int(g.GameReq.MaxOvertimeMinutes * 60 * 1000)
 		totalTimeRemaining := timeRemaining + overtimeMsecs
@@ -217,7 +217,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 			return ErrPleaseWaitToEnd
 		}
 
-		if g.Game.PlayerIDOnTurn() == evt.PlayerId && evt.Type == pb.GameMetaEvent_REQUEST_ADJUDICATION {
+		if g.PlayerIDOnTurn() == evt.PlayerId && evt.Type == pb.GameMetaEvent_REQUEST_ADJUDICATION {
 			// people with running clocks shouldn't be allowed to request adjudication.
 			return ErrNotAllowed
 		}
@@ -242,11 +242,22 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 		// that an abort was requested etc.
 		wrapped := entity.WrapEvent(evt, pb.MessageType_GAME_META_EVENT)
 		wrapped.AddAudience(entity.AudGame, evt.GameId)
-		eventChan <- wrapped
+		entity.SendEvent(ctx, eventChan, wrapped)
 
 	case pb.GameMetaEvent_ADD_TIME:
 		// Disallow for correspondence games
 		if g.IsCorrespondence() {
+			return ErrNotAllowed
+		}
+
+		// Add time is a casual-only courtesy. Reject it server-side for rated,
+		// tournament, league, and bot games -- mirroring the frontend's
+		// canAddTime gating -- so a crafted client cannot invoke it (and its
+		// clock change) where the button is hidden.
+		if g.GameReq.RatingMode == pb.RatingMode_RATED ||
+			g.GameReq.PlayerVsBot ||
+			g.LeagueID != nil ||
+			(g.TournamentData != nil && g.TournamentData.Id != "") {
 			return ErrNotAllowed
 		}
 
@@ -277,7 +288,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 		wrapped := entity.WrapEvent(evt, pb.MessageType_GAME_META_EVENT)
 		wrapped.AddAudience(entity.AudGame, evt.GameId)
 		wrapped.AddAudience(entity.AudGameTV, evt.GameId)
-		eventChan <- wrapped
+		entity.SendEvent(ctx, eventChan, wrapped)
 
 		// Also send updated time info via GameHistoryRefresher. Send it to
 		// each player individually (AudUser) so the bus sanitizes opponent
@@ -290,20 +301,20 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 			for _, p := range players(g) {
 				playerRefresher.AddAudience(entity.AudUser, p+".game."+evt.GameId)
 			}
-			eventChan <- playerRefresher
+			entity.SendEvent(ctx, eventChan, playerRefresher)
 
 			censoredRefresher := proto.Clone(refresher).(*pb.GameHistoryRefresher)
-			entity.CensorHistoryRacks(censoredRefresher)
+			entity.CensorHistoryRacks(censoredRefresher, g.RackSizes())
 			tvRefresher := entity.WrapEvent(censoredRefresher, pb.MessageType_GAME_HISTORY_REFRESHER)
 			tvRefresher.AddAudience(entity.AudGameTV, evt.GameId)
-			eventChan <- tvRefresher
+			entity.SendEvent(ctx, eventChan, tvRefresher)
 		} else {
 			refresherWrapped := entity.WrapEvent(refresher, pb.MessageType_GAME_HISTORY_REFRESHER)
 			refresherWrapped.AddAudience(entity.AudGameTV, evt.GameId)
 			for _, p := range players(g) {
 				refresherWrapped.AddAudience(entity.AudUser, p+".game."+evt.GameId)
 			}
-			eventChan <- refresherWrapped
+			entity.SendEvent(ctx, eventChan, refresherWrapped)
 		}
 
 	case pb.GameMetaEvent_TIMER_EXPIRED:
@@ -384,7 +395,7 @@ func HandleMetaEvent(ctx context.Context, evt *pb.GameMetaEvent, eventChan chan<
 		wrapped := entity.WrapEvent(evt, pb.MessageType_GAME_META_EVENT)
 		wrapped.AddAudience(entity.AudGame, evt.GameId)
 		wrapped.AddAudience(entity.AudGameTV, evt.GameId)
-		eventChan <- wrapped
+		entity.SendEvent(ctx, eventChan, wrapped)
 	}
 
 	return nil
@@ -419,7 +430,7 @@ func cancelMetaEvent(ctx context.Context, g *entity.Game, evt *pb.GameMetaEvent)
 	wrapped := entity.WrapEvent(pseudoEvt, pb.MessageType_GAME_META_EVENT)
 	wrapped.AddAudience(entity.AudGame, evt.GameId)
 	wrapped.AddAudience(entity.AudGameTV, evt.GameId)
-	g.SendChange(wrapped)
+	g.SendChange(ctx, wrapped)
 
 	return nil
 }
@@ -452,7 +463,7 @@ func processMetaEvent(ctx context.Context, g *entity.Game, evt *pb.GameMetaEvent
 		g.History().PlayState = macondopb.PlayState_GAME_OVER
 		// The playerid in the original event is the player who initiated the adjudication.
 		// So they should be the winner of this game.
-		hist := g.Game.History()
+		hist := g.History()
 		winner := 0
 		if matchingEvt.PlayerId == hist.Players[0].UserId {
 			// winner already set to 0

@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/woogles-io/liwords/pkg/clientid"
 	"github.com/woogles-io/liwords/pkg/entity"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
@@ -73,7 +74,7 @@ type Client struct {
 	conn *websocket.Conn
 
 	// Buffered channel of outbound messages.
-	send chan []byte
+	send chan outMsg
 
 	authenticated bool
 	username      string
@@ -88,10 +89,21 @@ type Client struct {
 	realms []Realm
 	// tempRealms is a temporary holding variable for the user realms.
 	tempRealms []string
-	connID     string
-	connToken  string
+	// pongRealms are the realms too, set before the socket's goroutines
+	// start and never changed, for readPump to send with pongs.
+	pongRealms []string
+	// follows holds whom the user follows, loaded when the socket connects,
+	// until the hub records it.
+	follows   []string
+	connID    string
+	connToken string
 
 	forwardedFor string
+	clientID     string
+	// removed is set once the hub has removed this client. Only accessed
+	// from the hub's Run goroutine.
+	removed bool
+
 	pongCount    int
 	lastPingSent time.Time
 	// The round-trip lag; it is a sort of average.
@@ -106,7 +118,10 @@ func (c *Client) sendError(err error) {
 		log.Err(err).Msg("error serializing error, lol")
 		return
 	}
-	c.send <- bts
+	// Through the hub, the only goroutine that may touch c.send: it closes
+	// the channel when it drops this client, which the read pump (our
+	// caller) may outlive, and a send on a closed channel panics.
+	c.hub.sendToConnID(context.Background(), c.connID, bts)
 }
 
 func (c *Client) sendLatency() {
@@ -119,7 +134,8 @@ func (c *Client) sendLatency() {
 		log.Err(err).Msg("error serializing lag...")
 		return
 	}
-	c.send <- bts
+	// Through the hub; see sendError.
+	c.hub.sendToConnID(context.Background(), c.connID, bts)
 }
 
 // readPump pumps messages from the websocket connection to the hub.
@@ -156,6 +172,7 @@ func (c *Client) readPump() {
 				Str("username", c.username).
 				Int("pong-count", c.pongCount).
 				Str("ips", c.forwardedFor).
+				Str("clientID", c.clientID).
 				Str("connID", c.connID).
 				Msg("got-pong")
 
@@ -163,7 +180,9 @@ func (c *Client) readPump() {
 			// Let's do this every 10 pings instead of every ping. We don't need
 			// to stress Redis that often.
 			req := &pb.Pong{
-				Ips: c.forwardedFor,
+				Ips:      c.forwardedFor,
+				Realms:   c.pongRealms,
+				Username: c.username,
 			}
 
 			data, err := proto.Marshal(req)
@@ -230,19 +249,45 @@ func (c *Client) writePump() {
 				return
 			}
 
+			start := time.Now()
+			var traced []outMsg // the batch's messages to record writes for
+			if message.trace.IsValid() {
+				traced = append(traced, message)
+			}
 			w, err := c.conn.NextWriter(websocket.BinaryMessage)
 			if err != nil {
 				return
 			}
-			w.Write(message)
+			w.Write(message.data)
 
-			// Add queued messages to the current websocket message.
+			// Add queued messages to the current websocket message. A frame
+			// too big for a two-byte length goes in a websocket message of its
+			// own: a client that can't read it then loses only that frame, not
+			// the ones batched with it.
+			alone := needsExtendedLength(message.data)
 			n := len(c.send)
 			for i := 0; i < n; i++ {
-				w.Write(<-c.send)
+				next := <-c.send
+				if next.trace.IsValid() {
+					traced = append(traced, next)
+				}
+				if alone || needsExtendedLength(next.data) {
+					if err := w.Close(); err != nil {
+						return
+					}
+					if w, err = c.conn.NextWriter(websocket.BinaryMessage); err != nil {
+						return
+					}
+				}
+				w.Write(next.data)
+				alone = needsExtendedLength(next.data)
 			}
 
-			if err := w.Close(); err != nil {
+			err = w.Close()
+			if traced != nil {
+				recordWrites(c, traced, start, n+1, err)
+			}
+			if err != nil {
 				return
 			}
 		case <-ticker.C:
@@ -269,12 +314,31 @@ func closeMessage(ws *websocket.Conn, errStr string) {
 	ws.Close()
 }
 
+// validConnID reports whether a connection ID can be used. It goes into NATS
+// subjects (split on '.') and presence entries (split on '#' and ':'), so it
+// is kept to letters, digits, '-' and '_'.
+func validConnID(id string) bool {
+	if len(id) == 0 || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // ServeWS handles websocket requests from the peer. This runs in its own
 // goroutine.
 func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	fwd := r.Header.Values("X-Forwarded-For")
+	clientID := ""
+	if c, err := r.Cookie(clientid.Cookie); err == nil && clientid.Valid(c.Value) {
+		clientID = c.Value
+	}
 	tokens, ok := r.URL.Query()["token"]
-	log.Debug().Interface("ips", fwd).Msg("servews-new-conn")
+	log.Debug().Interface("ips", fwd).Str("clientID", clientID).Msg("servews-new-conn")
 	if !ok || len(tokens[0]) < 1 {
 		log.Error().Msg("token is missing")
 		return
@@ -285,15 +349,8 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	connIDs, ok := r.URL.Query()["cid"]
-	if !ok || len(connIDs[0]) < 1 {
-		log.Error().Msg("connID is missing")
-		return
-	}
-
 	token := tokens[0]
 	path := paths[0]
-	connID := connIDs[0]
 
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -304,10 +361,10 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	client := &Client{
 		hub:          hub,
 		conn:         conn,
-		send:         make(chan []byte, 256),
-		connID:       connID,
+		send:         make(chan outMsg, 256),
 		connToken:    token,
 		forwardedFor: strings.Join(fwd, ","),
+		clientID:     clientID,
 	}
 
 	// First, verify connection token
@@ -315,6 +372,11 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Err(err).Msg("socket-login-error")
 		client.conn.Close()
+		return
+	}
+	if !validConnID(client.connID) {
+		log.Error().Int("len", len(client.connID)).Msg("invalid-conn-id")
+		closeMessage(client.conn, "invalid connection ID")
 		return
 	}
 
@@ -326,11 +388,26 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 		client.conn.Close()
 	}
 
+	if client.authenticated {
+		// Without it the user still connects, but won't see the people they
+		// follow come and go until they reconnect.
+		if client.follows, err = loadFollows(client.userID, hub); err != nil {
+			log.Err(err).Str("userID", client.userID).Msg("load-follows-error")
+		}
+	}
+
 	client.hub.register <- client
 
 	// Allow collection of memory referenced by the caller by doing all work in
 	// new goroutines.
 	go client.writePump()
 	go client.readPump()
-	log.Debug().Str("connID", connID).Msg("leaving-servews")
+	log.Debug().Str("connID", client.connID).Msg("leaving-servews")
+}
+
+// needsExtendedLength reports whether a frame's message is too long for the
+// two-byte length in its header. See entity.ExtendedFrameLength.
+func needsExtendedLength(frame []byte) bool {
+	// Three header bytes; the length counts the type byte.
+	return len(frame)-3+1 >= entity.ExtendedFrameLength
 }

@@ -126,7 +126,10 @@ export const DirectorTools = React.memo((props: DTProps) => {
                     omitSendMessage
                     omitBlock
                   />
-                  <small>&nbsp;&nbsp;&nbsp; ({p.rating})</small>
+                  <small>
+                    &nbsp;&nbsp;&nbsp; ({p.rating})
+                    {p.team && <> · Team: {p.team}</>}
+                  </small>
                 </li>
               );
             })}

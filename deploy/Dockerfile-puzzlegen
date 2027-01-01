@@ -1,16 +1,9 @@
-FROM liwords-builder AS build-env
-
-WORKDIR /opt/program/cmd/puzzlegen
-
-ARG BUILD_HASH=unknown
-ARG BUILD_DATE=unknown
-
-RUN go build -o puzzle-generator -ldflags "-X=main.BuildDate=${BUILD_DATE} -X=main.BuildHash=${BUILD_HASH}"
+# Built by deploy/build-and-tag.sh, whose build context holds the binary.
 ### This Dockerfile is for an ECS task that generates puzzles.
-
-# Build minimal image:
 FROM debian:latest
-COPY --from=build-env /opt/program/cmd/puzzlegen/puzzle-generator /opt/puzzle-generator
+COPY puzzlegen /opt/puzzle-generator
+# Macondo's engine: the generator finds it beside itself.
+COPY macondo-zig /opt/macondo-zig
 WORKDIR /opt
 CMD ["/opt/puzzle-generator"]
 

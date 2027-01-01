@@ -5,17 +5,31 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Typography } from "antd";
 import { GameState } from "../../store/reducers/game_reducer";
 import { ChatEntityType, ChatEntityObj } from "../../store/constants";
 import { Blank } from "../../utils/cwgame/common";
 import { Unrace } from "../../utils/unrace";
-import { GameEvent_Type } from "../../gen/api/proto/vendored/macondo/macondo_pb";
+import {
+  ChallengeRule,
+  GameEvent_Type,
+} from "../../gen/api/proto/vendored/macondo/macondo_pb";
 import { useClient } from "./connect";
 import { WordService } from "../../gen/api/proto/word_service/word_service_pb";
 
+// The button at the end of a definition's line copies the word that starts
+// it, as shown (a phony without its *), to look it up or study it elsewhere.
+// antd's button keeps its click from the popup, which a click inside closes.
+const copyWord = (word: string) => (
+  <Typography.Text className="definition-copy" copyable={{ text: word }} />
+);
+
 export const useDefinitionAndPhonyChecker = ({
   addChat,
+  challengeRule,
+  chatGeneration,
   enableHoverDefine,
+  inGameChat = true,
   gameContext,
   gameDone,
   gameID,
@@ -23,7 +37,10 @@ export const useDefinitionAndPhonyChecker = ({
   variant,
 }: {
   addChat: (chat: ChatEntityObj) => void;
+  challengeRule?: ChallengeRule;
+  chatGeneration?: number;
   enableHoverDefine: boolean;
+  inGameChat?: boolean;
   gameContext: GameState;
   gameDone: boolean;
   gameID?: string;
@@ -49,6 +66,9 @@ export const useDefinitionAndPhonyChecker = ({
   const [willHideDefinitionHover, setWillHideDefinitionHover] = useState(false);
 
   const anagrams = variant === "wordsmog";
+  // OMGNums' equations have no definitions, and no word list to look them
+  // up in.
+  const definable = variant !== "omgnums";
   const [definedAnagram, setDefinedAnagram] = useState(0);
   const definedAnagramRef = useRef(definedAnagram);
   definedAnagramRef.current = definedAnagram;
@@ -107,7 +127,8 @@ export const useDefinitionAndPhonyChecker = ({
             numAnagramsEach.push(anagramDefinitions.length);
             entries.push(
               <li key={entries.length} className="definition-entry">
-                {anagramDefinition.definition}
+                {anagramDefinition.definition}{" "}
+                {copyWord(anagramDefinition.word)}
               </li>,
             );
           }
@@ -125,7 +146,8 @@ export const useDefinitionAndPhonyChecker = ({
                 <span className="invalid-word">
                   {anagrams ? "no valid words" : "not a word"}
                 </span>
-              )}
+              )}{" "}
+              {copyWord(uppercasedWord)}
             </li>,
           );
         }
@@ -149,7 +171,19 @@ export const useDefinitionAndPhonyChecker = ({
     return {
       x: showDefinitionHover.x,
       y: showDefinitionHover.y,
-      content: <ul className="definitions">{entries}</ul>,
+      content: (
+        <ul
+          className="definitions"
+          // the pointer on the definitions keeps them up, as on their tile,
+          // so a list taller than the popup's cap can be scrolled. leaving
+          // the board does not hide them at once: on the way here, the
+          // pointer may cross the coordinates or the board's edge.
+          onMouseEnter={() => setWillHideDefinitionHover(false)}
+          onMouseLeave={() => setWillHideDefinitionHover(true)}
+        >
+          {entries}
+        </ul>
+      ),
     };
   }, [anagrams, showDefinitionHover, wordInfo]);
 
@@ -172,7 +206,7 @@ export const useDefinitionAndPhonyChecker = ({
 
   const handleSetHover = useCallback(
     (x: number, y: number, words: Array<string> | undefined) => {
-      if (enableHoverDefine && words) {
+      if (enableHoverDefine && definable && words) {
         console.log("words", words);
         setWillHideDefinitionHover(false);
         setShowDefinitionHover((oldValue) => {
@@ -193,35 +227,86 @@ export const useDefinitionAndPhonyChecker = ({
         setWillHideDefinitionHover(true);
       }
     },
-    [enableHoverDefine, definedAnagram],
+    [enableHoverDefine, definable, definedAnagram],
   );
 
-  const [playedWords, setPlayedWords] = useState(new Set<string>());
-  useEffect(() => {
-    setPlayedWords((oldPlayedWords) => {
-      const playedWords = new Set(oldPlayedWords);
-      for (const turn of gameContext.turns) {
-        for (const word of turn.wordsFormed) {
-          playedWords.add(word);
+  // The current game's played words, derived straight from gameContext.turns.
+  // The reducer builds that list synchronously (stateFromHistory) per dispatch,
+  // so no render sees a partial list. A pure derivation -- not useState+effect
+  // that RESET could clear -- so it can never be stranded empty, which is what
+  // stopped the phony report from ever computing.
+  const playedWordsRef = useRef<Set<string>>(new Set());
+  const playedWords = useMemo(() => {
+    console.log(
+      "[phony-debug] playedWords memo, turns:",
+      gameContext.turns.length,
+    );
+    const words = new Set<string>();
+    for (const turn of definable ? gameContext.turns : []) {
+      for (const word of turn.wordsFormed) {
+        words.add(word);
+      }
+    }
+    // Reuse the previous Set instance when the word set is unchanged (a pass,
+    // or replaying a word already on the board) so effects keyed on
+    // playedWords don't re-run just because gameContext got a new reference.
+    const prev = playedWordsRef.current;
+    if (words.size === prev.size) {
+      let same = true;
+      for (const word of words) {
+        if (!prev.has(word)) {
+          same = false;
+          break;
         }
       }
-      return playedWords.size === oldPlayedWords.size
-        ? oldPlayedWords
-        : playedWords;
-    });
-  }, [gameContext]);
+      if (same) return prev;
+    }
+    playedWordsRef.current = words;
+    return words;
+  }, [definable, gameContext]);
 
-  useEffect(() => {
-    // forget everything if it goes to a new game
-    setWordInfo({});
-    setPlayedWords(new Set());
-    setUnrace(new Unrace());
-    setPhonies(undefined);
-    setShowDefinitionHover(undefined);
-  }, [gameID, lexicon]);
+  // What everything below is about: the game being looked at, and the lexicon
+  // its words are judged against.
+  const resetKey = JSON.stringify({ gameID, lexicon });
+  const resetKeyRef = useRef(resetKey);
 
+  // Forgetting the old game and listing the current one's words to define are
+  // one effect on purpose. They used to be two, and the listing one re-ran only
+  // when playedWords, gameDone or showDefinitionHover changed. So a reset
+  // landing after it -- an annotated game whose metadata, and with it the
+  // lexicon, arrives after the game document -- cleared the list with nothing
+  // left to rebuild it, and the phony report never computed. Opening a
+  // definition was the way out, since that moved showDefinitionHover.
   useEffect(() => {
-    if (gameDone || showDefinitionHover) {
+    const isReset = resetKeyRef.current !== resetKey;
+    if (isReset) {
+      // forget everything if it goes to a new game
+      console.log(
+        "[phony-debug] RESET effect fire, gameID:",
+        gameID,
+        "lexicon:",
+        lexicon,
+      );
+      resetKeyRef.current = resetKey;
+      setWordInfo({});
+      // playedWords is derived from gameContext via the useMemo above -- there
+      // is nothing to clear here. The old setPlayedWords(new Set()) raced with
+      // that derivation and could leave playedWords stale-empty in production,
+      // which is why the phony report never computed.
+      setUnrace(new Unrace());
+      setPhonies(undefined);
+      setShowDefinitionHover(undefined);
+    }
+    // A reset clears the hover too, so this render's one is on its way out --
+    // its words belong to the game being left behind.
+    const hover = isReset ? undefined : showDefinitionHover;
+    console.log(
+      "[phony-debug] compute-wordInfo effect, gameDone:",
+      gameDone,
+      "playedWords.size:",
+      playedWords.size,
+    );
+    if (gameDone || hover) {
       // when definition is requested, get definitions for all words (up to
       // that point) that have not yet been defined. this is an intentional
       // design decision to improve usability and responsiveness.
@@ -233,9 +318,9 @@ export const useDefinitionAndPhonyChecker = ({
             wordInfo[word] = undefined;
           }
         });
-        if (showDefinitionHover) {
+        if (hover) {
           // also define tentative words (mostly from examiner) if no undesignated blanks.
-          for (const word of showDefinitionHover.words) {
+          for (const word of hover.words) {
             if (!word.includes(Blank)) {
               const uppercasedWord = word.toUpperCase();
               if (!(uppercasedWord in wordInfo)) {
@@ -249,7 +334,7 @@ export const useDefinitionAndPhonyChecker = ({
         return wordInfo;
       });
     }
-  }, [playedWords, gameDone, showDefinitionHover]);
+  }, [resetKey, gameID, lexicon, playedWords, gameDone, showDefinitionHover]);
 
   const wordClient = useClient(WordService);
 
@@ -322,6 +407,16 @@ export const useDefinitionAndPhonyChecker = ({
   }, [anagrams, showDefinitionHover, lexicon, wordClient, wordInfo, unrace]);
 
   useEffect(() => {
+    console.log(
+      "[phony-debug] phonies-compute effect, phonies:",
+      phonies,
+      "gameDone:",
+      gameDone,
+      "playedWords.size:",
+      playedWords.size,
+      "wordInfo keys:",
+      Object.keys(wordInfo).length,
+    );
     if (phonies === null) {
       if (gameDone) {
         const phonies: Array<string> = [];
@@ -347,9 +442,50 @@ export const useDefinitionAndPhonyChecker = ({
   }, [gameDone, phonies, playedWords, wordInfo]);
 
   const lastPhonyReport = useRef("");
+  // Counts new reports. It is part of a report's entry ids, so posting the
+  // same report again reuses them.
+  const phonyReportSerial = useRef(0);
+  const reportedChatGeneration = useRef(chatGeneration);
   useEffect(() => {
+    console.log("[phony-debug] post effect, phonies:", phonies);
     if (!phonies) return;
-    if (phonies.length) {
+    // Only while the chat shows the game's own channel. While another channel
+    // is shown, nothing is posted and nothing is marked as reported, so coming
+    // back to the game chat posts the report again.
+    if (!inGameChat) return;
+    // A channel load replaces the whole chat list, and the history request can
+    // land either side of the definitions one, so a report posted before it is
+    // gone. Post it again then, under the same ids: addChat skips an entry that
+    // made it into the new list after all.
+    const chatReloaded = reportedChatGeneration.current !== chatGeneration;
+    reportedChatGeneration.current = chatGeneration;
+    const shouldPost = (thisPhonyReport: string) => {
+      if (lastPhonyReport.current !== thisPhonyReport) {
+        lastPhonyReport.current = thisPhonyReport;
+        phonyReportSerial.current++;
+        return true;
+      }
+      return chatReloaded;
+    };
+    const reportID = (part: string) =>
+      `phony-report-${gameID ?? ""}-${phonyReportSerial.current}-${part}`;
+    // Under VOID an invalid word cannot be played at all, so "all valid" is a
+    // given, and a word that fails now was valid when it was played: the word
+    // list has changed since. No one could have challenged it.
+    const isVoid = challengeRule === ChallengeRule.VOID;
+    if (phonies.length && isVoid) {
+      if (shouldPost(JSON.stringify({ notInWordList: phonies }))) {
+        addChat({
+          entityType: ChatEntityType.ServerMsg,
+          sender: "",
+          message: `Not in the current word list: ${phonies
+            .map((x) => `${x}*`)
+            .join(", ")}`,
+          id: reportID("current"),
+          channel: "server",
+        });
+      }
+    } else if (phonies.length) {
       // since +false === 0 and +true === 1, this is [unchallenged, challenged]
       const groupedWords = [new Set(), new Set()];
       let returningTiles = false;
@@ -375,8 +511,7 @@ export const useDefinitionAndPhonyChecker = ({
         challengedPhonies,
         unchallengedPhonies,
       });
-      if (lastPhonyReport.current !== thisPhonyReport) {
-        lastPhonyReport.current = thisPhonyReport;
+      if (shouldPost(thisPhonyReport)) {
         if (challengedPhonies.length) {
           addChat({
             entityType: ChatEntityType.ErrorMsg,
@@ -384,6 +519,7 @@ export const useDefinitionAndPhonyChecker = ({
             message: `Invalid words challenged off: ${challengedPhonies
               .map((x) => `${x}*`)
               .join(", ")}`,
+            id: reportID("challenged"),
             channel: "server",
           });
         }
@@ -394,23 +530,32 @@ export const useDefinitionAndPhonyChecker = ({
             message: `Invalid words played and not challenged: ${unchallengedPhonies
               .map((x) => `${x}*`)
               .join(", ")}`,
+            id: reportID("unchallenged"),
             channel: "server",
           });
         }
       }
-    } else {
+    } else if (!isVoid) {
       const thisPhonyReport = "all valid";
-      if (lastPhonyReport.current !== thisPhonyReport) {
-        lastPhonyReport.current = thisPhonyReport;
+      if (shouldPost(thisPhonyReport)) {
         addChat({
           entityType: ChatEntityType.ServerMsg,
           sender: "",
           message: "All words played are valid",
+          id: reportID("valid"),
           channel: "server",
         });
       }
     }
-  }, [gameContext, phonies, addChat]);
+  }, [
+    gameContext,
+    phonies,
+    addChat,
+    challengeRule,
+    chatGeneration,
+    gameID,
+    inGameChat,
+  ]);
 
   return {
     handleSetHover,

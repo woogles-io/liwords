@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import BoardSpace from "./board_space";
+import { hookLines, useLabHooks } from "./lab_hooks";
 import { PlacementArrow } from "../utils/cwgame/tile_placement";
 import { BonusType } from "../constants/board_layout";
 import { useDrop, XYCoord } from "react-dnd";
@@ -7,6 +8,8 @@ import { TILE_TYPE } from "./tile";
 
 type Props = {
   gridDim: number;
+  // whether the board is for equations (OMGNums)
+  equations?: boolean;
   handleTileDrop?: (
     row: number,
     col: number,
@@ -32,22 +35,35 @@ const calculatePosition = (
 };
 
 const BoardSpaces = React.memo((props: Props) => {
-  const { gridDim, gridLayout, placementArrow, squareClicked, handleTileDrop } =
-    props;
+  const {
+    gridDim,
+    gridLayout,
+    equations,
+    placementArrow,
+    squareClicked,
+    handleTileDrop,
+  } = props;
 
   const boardRef = useRef(null);
 
   const [, drop] = useDrop({
     accept: TILE_TYPE,
     drop: (item: { rackIndex: string; tileIndex: string }, monitor) => {
+      // A square under the pointer has already taken the tile.
+      if (monitor.didDrop()) return;
       const clientOffset = monitor.getClientOffset();
       const boardElement = document.getElementById("board");
       if (clientOffset && handleTileDrop && boardElement) {
-        const { row, col } = calculatePosition(
+        let { row, col } = calculatePosition(
           clientOffset,
           boardElement,
           gridDim,
         );
+        // Upside down, the square on screen is the one diagonally opposite.
+        if (boardElement.closest(".board-flipped")) {
+          row = gridDim - 1 - row;
+          col = gridDim - 1 - col;
+        }
         handleTileDrop(
           row,
           col,
@@ -69,6 +85,8 @@ const BoardSpaces = React.memo((props: Props) => {
   // y row, x col
   const midway = Math.trunc(gridDim / 2);
 
+  // The analyzer lab's hooks, listed in full on a square's hover.
+  const hooks = useLabHooks();
   const spaces = useMemo(() => {
     const spaces = [];
     for (let y = 0; y < gridDim; y += 1) {
@@ -79,13 +97,17 @@ const BoardSpaces = React.memo((props: Props) => {
           placementArrow.show &&
           placementArrow.row === y &&
           placementArrow.col === x;
+        const hookSquare =
+          hooks?.dim === gridDim ? hooks.squares[y * gridDim + x] : undefined;
         spaces.push(
           <BoardSpace
+            equations={equations}
             bonusType={sq as BonusType}
             key={`sq_${x}_${y}`}
             arrow={showArrow}
             arrowHoriz={placementArrow.horizontal}
             startingSquare={startingSquare}
+            hookLines={hookSquare && hookLines(hookSquare)}
             clicked={() => squareClicked(y, x)}
             handleTileDrop={(rackIndex, tileIndex) => {
               if (handleTileDrop) {
@@ -101,9 +123,11 @@ const BoardSpaces = React.memo((props: Props) => {
     midway,
     gridDim,
     gridLayout,
+    equations,
     placementArrow,
     squareClicked,
     handleTileDrop,
+    hooks,
   ]);
 
   return (

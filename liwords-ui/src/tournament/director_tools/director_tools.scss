@@ -18,7 +18,22 @@
 }
 
 .anticon-minus-circle {
-  @include colorModed() {
-    color: m($timer-out-dark);
-  }
+  color: m($timer-out-dark);
+}
+
+// A help tooltip can hold more than fits on the screen (the pairing type
+// list does), so it scrolls instead of running off it. The tooltip opens on
+// whichever side of its icon has room, and one side always has at least
+// half the screen less half the icon. The body's padding is inside its
+// height, so what else needs room there is the arrow's gap to the icon, 12px
+// at most, and half the 14px icon.
+.helptip-body {
+  max-height: calc(50vh - 20px);
+  overflow-y: auto;
+}
+
+// The link color, which reads on both modes' backgrounds.
+.helptip-icon {
+  color: m($primary-dark);
+  margin-left: 5px;
 }

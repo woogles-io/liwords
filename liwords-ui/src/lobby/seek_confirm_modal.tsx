@@ -16,7 +16,7 @@ import { ChallengeRule } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { RatingBadge } from "./rating_badge";
 import { timeCtrlToDisplayName } from "../store/constants";
 import { VariantIcon } from "../shared/variant_icons";
-import { variantDescriptions } from "./variant_utils";
+import { getVariantDisplayName, variantDescriptions } from "./variant_utils";
 
 type Props = {
   open: boolean;
@@ -203,11 +203,7 @@ export const SeekConfirmModal = (props: Props) => {
           >
             <VariantIcon vcode={seek.variant} />
             <span style={{ marginLeft: 8, fontWeight: 500 }}>
-              {seek.variant === "wordsmog"
-                ? "WordSmog"
-                : seek.variant === "classic_super"
-                  ? "ZOMGWords"
-                  : seek.variant}
+              {getVariantDisplayName(seek.variant)}
             </span>
             <a
               onClick={() => setShowVariantInfo(!showVariantInfo)}

@@ -1,13 +1,29 @@
 // Player management forms
 
 import { MinusCircleOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Form, Input, message, Space, Switch } from "antd";
+import {
+  AutoComplete,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  message,
+  Space,
+  Switch,
+} from "antd";
 import { Store } from "rc-field-form/lib/interface";
 import React, { useState } from "react";
 import { TournamentService } from "../../../gen/api/proto/tournament_service/tournament_service_pb";
 import { useTournamentStoreContext } from "../../../store/store";
 import { flashError, useClient } from "../../../utils/hooks/connect";
-import { DivisionFormItem, PlayersFormItem, showError } from "./shared";
+import { HelptipLabel } from "../helptip_label";
+import { teamNames } from "../pairing_methods";
+import {
+  DivisionFormItem,
+  fullPlayerID,
+  PlayersFormItem,
+  showError,
+} from "./shared";
 
 export const AddPlayers = (props: { tournamentID: string }) => {
   const { tournamentContext } = useTournamentStoreContext();
@@ -16,6 +32,21 @@ export const AddPlayers = (props: { tournamentID: string }) => {
   const [showRating, setShowRating] = useState(
     tournamentContext.metadata.irlMode,
   );
+  const [showTeam, setShowTeam] = useState(false);
+  const [form] = Form.useForm();
+  const division = Form.useWatch("division", form);
+  const rows: Array<{ team?: string }> | undefined = Form.useWatch(
+    "players",
+    form,
+  );
+  // Suggest the division's teams and the ones typed so far, so a misspelled
+  // team is less likely.
+  const teamOptions = [
+    ...new Set([
+      ...teamNames(tournamentContext.divisions[division]?.players ?? []),
+      ...(rows ?? []).map((r) => r?.team?.trim()).filter((t) => !!t),
+    ]),
+  ].map((t) => ({ value: t as string }));
   const onFinish = async (vals: Store) => {
     const players = [];
     // const playerMap: { [username: string]: number } = {};
@@ -35,6 +66,7 @@ export const AddPlayers = (props: { tournamentID: string }) => {
       players.push({
         id: username,
         rating: Number(vals.players[i].rating) || 0,
+        team: (showTeam && vals.players[i].team?.trim()) || "",
       });
     }
 
@@ -61,18 +93,30 @@ export const AddPlayers = (props: { tournamentID: string }) => {
   };
 
   return (
-    <Form onFinish={onFinish}>
+    <Form form={form} onFinish={onFinish}>
       <DivisionFormItem />
       <Form.Item label="Enter ratings">
         <Switch checked={showRating} onChange={(c) => setShowRating(c)} />
+      </Form.Item>
+      <Form.Item
+        label={
+          <HelptipLabel
+            labelText="Enter teams"
+            help="Only for a team round robin between teams you choose, such as Portland vs Seattle."
+          />
+        }
+      >
+        <Switch checked={showTeam} onChange={(c) => setShowTeam(c)} />
       </Form.Item>
 
       <Form.List name="players">
         {(fields, { add, remove }) => (
           <>
-            {fields.map((field) => (
+            {/* field carries a key, which would give every input in a row
+                the same key, so it's left out of the spread. */}
+            {fields.map(({ key, ...field }) => (
               <Space
-                key={field.key}
+                key={key}
                 style={{ display: "flex", marginBottom: 8 }}
                 align="baseline"
               >
@@ -90,6 +134,20 @@ export const AddPlayers = (props: { tournamentID: string }) => {
                     rules={[{ required: true, message: "Missing rating" }]}
                   >
                     <Input placeholder="Rating" />
+                  </Form.Item>
+                )}
+                {showTeam && (
+                  <Form.Item {...field} name={[field.name, "team"]}>
+                    <AutoComplete
+                      placeholder="Team"
+                      options={teamOptions}
+                      filterOption={(input, option) =>
+                        !!option?.value
+                          .toLowerCase()
+                          .startsWith(input.toLowerCase())
+                      }
+                      style={{ width: 140 }}
+                    />
                   </Form.Item>
                 )}
                 <MinusCircleOutlined onClick={() => remove(field.name)} />
@@ -152,6 +210,118 @@ export const RemovePlayer = (props: { tournamentID: string }) => {
         division={division}
         required
       />
+      <Form.Item>
+        <Button type="primary" htmlType="submit">
+          Submit
+        </Button>
+      </Form.Item>
+    </Form>
+  );
+};
+
+export const EditPlayer = (props: { tournamentID: string }) => {
+  const [division, setDivision] = useState("");
+  const { tournamentContext } = useTournamentStoreContext();
+  const tClient = useClient(TournamentService);
+  const [form] = Form.useForm();
+
+  const onValuesChange = (changed: Store) => {
+    if (changed.username === undefined) {
+      return;
+    }
+    // Fill in the current rating and team once the director picks a player.
+    const divobj = tournamentContext.divisions[division];
+    const fullID = fullPlayerID(changed.username, divobj);
+    const player = divobj?.players.find((p) => p.id === fullID);
+    if (player) {
+      form.setFieldsValue({ rating: player.rating, team: player.team });
+    }
+  };
+
+  const irlMode = tournamentContext.metadata.irlMode;
+
+  const onFinish = async (vals: Store) => {
+    const newName = vals.newName?.trim() || undefined;
+    const obj = {
+      id: props.tournamentID,
+      division: vals.division,
+      playerId: vals.username,
+      rating: vals.rating,
+      newName,
+      team: vals.team?.trim() ?? "",
+    };
+    try {
+      await tClient.editPlayer(obj);
+      message.info({
+        content: newName
+          ? "Player renamed. Their scorecard QR code still works; reprint scorecards if you want the new name on it."
+          : "Player updated",
+        duration: newName ? 8 : 3,
+      });
+      form.resetFields(["username", "newName"]);
+    } catch (e) {
+      flashError(e);
+    }
+  };
+
+  return (
+    <Form form={form} onFinish={onFinish} onValuesChange={onValuesChange}>
+      <DivisionFormItem onChange={(div: string) => setDivision(div)} />
+
+      <PlayersFormItem
+        name="username"
+        label="Player to edit"
+        division={division}
+        required
+      />
+
+      <Form.Item
+        name="rating"
+        label={
+          <HelptipLabel
+            labelText="Rating"
+            help="Changing a rating re-seeds the division if the tournament hasn't started yet."
+          />
+        }
+        rules={[{ required: true, message: "Missing rating" }]}
+      >
+        <InputNumber min={0} />
+      </Form.Item>
+
+      <Form.Item
+        name="team"
+        label={
+          <HelptipLabel
+            labelText="Team"
+            help="Only for a team round robin between teams you choose. Leave blank for no team. Teams can't change once the division starts."
+          />
+        }
+      >
+        <AutoComplete
+          options={teamNames(
+            tournamentContext.divisions[division]?.players ?? [],
+          ).map((t) => ({ value: t }))}
+          filterOption={(input, option) =>
+            !!option?.value.toLowerCase().startsWith(input.toLowerCase())
+          }
+          allowClear
+        />
+      </Form.Item>
+
+      {irlMode && (
+        <Form.Item
+          name="newName"
+          label={
+            <HelptipLabel
+              labelText="New name"
+              help="Leave blank to keep the current name. Use this if someone takes over a player's spot."
+            />
+          }
+        >
+          <Input />
+        </Form.Item>
+      )}
+
       <Form.Item>
         <Button type="primary" htmlType="submit">
           Submit

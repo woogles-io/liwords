@@ -6,9 +6,11 @@ import {
   EmptyRackSpaceMachineLetter,
 } from "../utils/cwgame/common";
 import { Board } from "../utils/cwgame/board";
-import { stableInsertRack } from "../utils/cwgame/tile_placement";
+import { Alphabet } from "../constants/alphabets";
+import { placedAsRackTiles, recalledRack } from "./board_panel_utils";
 
 type UseTilePlacementParams = {
+  alphabet: Alphabet;
   arrowProperties: {
     row: number;
     col: number;
@@ -29,10 +31,20 @@ type UseTilePlacementParams = {
   board: Board;
   currentRack: Array<MachineLetter>;
   setPendingExchangeTiles?: (tiles: Array<MachineLetter> | null) => void;
+  // The tiles last sent as a play. While the very same tiles are still on
+  // the board, the play was refused (under VOID, a word not in the lexicon),
+  // and Recall puts the rack back in its own order rather than keep the
+  // order the tiles had on the board.
+  submittedTiles?: { current: Set<EphemeralTile> | null };
+  // New tiles apart: Recall keeps what is left on the rack as arranged and
+  // brings the tiles back after it. Off, Recall puts the rack in its own
+  // order.
+  keepOrder?: boolean;
 };
 
 export function useTilePlacement(params: UseTilePlacementParams) {
   const {
+    alphabet,
     arrowProperties,
     setArrowProperties,
     placedTiles,
@@ -43,6 +55,8 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     board,
     currentRack,
     setPendingExchangeTiles,
+    submittedTiles,
+    keepOrder,
   } = params;
 
   // Recall all tiles to rack
@@ -112,22 +126,34 @@ export function useTilePlacement(params: UseTilePlacementParams) {
 
     setPlacedTilesTempScore(0);
     setPlacedTiles(new Set<EphemeralTile>());
-    setDisplayedRack(currentRack);
+    const refused = submittedTiles?.current === placedTiles;
+    setDisplayedRack(
+      recalledRack(
+        displayedRack,
+        placedAsRackTiles(placedTiles, alphabet),
+        currentRack,
+        !!keepOrder && !refused,
+      ),
+    );
     // Clear pending exchange tiles if present
     if (setPendingExchangeTiles) {
       setPendingExchangeTiles(null);
     }
   }, [
+    alphabet,
     arrowProperties,
     placedTiles,
     board.dim,
     board.letters,
     currentRack,
+    displayedRack,
     setPlacedTilesTempScore,
     setPlacedTiles,
     setDisplayedRack,
     setArrowProperties,
     setPendingExchangeTiles,
+    submittedTiles,
+    keepOrder,
   ]);
 
   // Shuffle the rack
@@ -178,35 +204,17 @@ export function useTilePlacement(params: UseTilePlacementParams) {
     );
   }, [displayedRack, setDisplayedRack]);
 
-  // Move a tile within the rack
-  const moveRackTile = useCallback(
-    (newIndex: number | undefined, oldIndex: number | undefined) => {
-      if (typeof newIndex === "number" && typeof oldIndex === "number") {
-        const leftIndex = Math.min(oldIndex, newIndex);
-        const rightIndex = Math.max(oldIndex, newIndex) + 1;
-        setDisplayedRack(
-          displayedRack
-            .slice(0, leftIndex)
-            .concat(
-              stableInsertRack(
-                displayedRack
-                  .slice(leftIndex, oldIndex)
-                  .concat(EmptyRackSpaceMachineLetter)
-                  .concat(displayedRack.slice(oldIndex + 1, rightIndex)),
-                newIndex - leftIndex,
-                displayedRack[oldIndex],
-              ),
-            )
-            .concat(displayedRack.slice(rightIndex)),
-        );
-      }
+  // Replace the rack order wholesale, e.g. after a drag within the rack.
+  const rearrangeRack = useCallback(
+    (newRack: Array<MachineLetter>) => {
+      setDisplayedRack(newRack);
     },
-    [displayedRack, setDisplayedRack],
+    [setDisplayedRack],
   );
 
   return {
     recallTiles,
     shuffleTiles,
-    moveRackTile,
+    rearrangeRack,
   };
 }

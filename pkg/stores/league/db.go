@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -76,25 +77,23 @@ type Store interface {
 	UpdateStandingResult(ctx context.Context, arg models.UpdateStandingResultParams) error
 
 	// Game queries
-	GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]models.Game, error)
-	GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeagueGamesByStatusParams) ([]models.Game, error)
+	ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error)
 	CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error)
 	CountDivisionGamesTotal(ctx context.Context, divisionID uuid.UUID) (int64, error)
 	GetDivisionGameResults(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGameResultsRow, error)
-	GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error)
-	GetDivisionAnalyzedGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionAnalyzedGamesRow, error)
+	RefreshDivisionMistakeIndex(ctx context.Context, divisionID uuid.UUID) error
+	GetSeasonOpponentMistakeIndex(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonOpponentMistakeIndexRow, error)
+	GetDivisionCrosstableGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionCrosstableGamesRow, error)
 	GetUnfinishedLeagueGames(ctx context.Context, seasonID uuid.UUID) ([]models.GetUnfinishedLeagueGamesRow, error)
 	GetUnfinishedDivisionGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetUnfinishedDivisionGamesRow, error)
-	ForceFinishGame(ctx context.Context, arg models.ForceFinishGameParams) error
-	GetForceFinishedGamesMissingPlayers(ctx context.Context, seasonID pgtype.UUID) ([]models.GetForceFinishedGamesMissingPlayersRow, error)
+	GetDivisionGamePlayers(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamePlayersRow, error)
 	GetGameLeagueInfo(ctx context.Context, gameUUID string) (models.GetGameLeagueInfoRow, error)
 	GetSeasonPlayersWithUnstartedGames(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonPlayersWithUnstartedGamesRow, error)
 	GetPlayerSeasonOpponents(ctx context.Context, seasonID uuid.UUID, userUUID string) ([]string, error)
 
-	// Time bank operations
-	AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error)
-	AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error)
-	AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error)
+	// Batched season snapshot for GetAllDivisionStandings, read in a single
+	// repeatable-read transaction so the rank-bounds inputs stay consistent.
+	GetSeasonStandingsSnapshot(ctx context.Context, seasonID uuid.UUID) (*SeasonStandingsSnapshot, error)
 }
 
 // DBStore is a postgres-backed store for leagues.
@@ -332,80 +331,10 @@ func (s *DBStore) UpdateStandingResult(ctx context.Context, arg models.UpdateSta
 
 // Game queries
 
-func (s *DBStore) GetLeagueGames(ctx context.Context, divisionID uuid.UUID) ([]models.Game, error) {
-	rows, err := s.queries.GetLeagueGames(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
-	if err != nil {
-		return nil, err
-	}
-	games := make([]models.Game, len(rows))
-	for i, row := range rows {
-		games[i] = models.Game{
-			ID:               row.ID,
-			CreatedAt:        row.CreatedAt,
-			UpdatedAt:        row.UpdatedAt,
-			DeletedAt:        row.DeletedAt,
-			Uuid:             row.Uuid,
-			Player0ID:        row.Player0ID,
-			Player1ID:        row.Player1ID,
-			Timers:           row.Timers,
-			Started:          row.Started,
-			GameEndReason:    row.GameEndReason,
-			WinnerIdx:        row.WinnerIdx,
-			LoserIdx:         row.LoserIdx,
-			History:          row.History,
-			Stats:            row.Stats,
-			Quickdata:        row.Quickdata,
-			TournamentData:   row.TournamentData,
-			TournamentID:     row.TournamentID,
-			ReadyFlag:        row.ReadyFlag,
-			MetaEvents:       row.MetaEvents,
-			Type:             row.Type,
-			GameRequest:      row.GameRequest,
-			PlayerOnTurn:     row.PlayerOnTurn,
-			LeagueID:         row.LeagueID,
-			SeasonID:         row.SeasonID,
-			LeagueDivisionID: row.LeagueDivisionID,
-		}
-	}
-	return games, nil
-}
-
-func (s *DBStore) GetLeagueGamesByStatus(ctx context.Context, arg models.GetLeagueGamesByStatusParams) ([]models.Game, error) {
-	rows, err := s.queries.GetLeagueGamesByStatus(ctx, arg)
-	if err != nil {
-		return nil, err
-	}
-	games := make([]models.Game, len(rows))
-	for i, row := range rows {
-		games[i] = models.Game{
-			ID:               row.ID,
-			CreatedAt:        row.CreatedAt,
-			UpdatedAt:        row.UpdatedAt,
-			DeletedAt:        row.DeletedAt,
-			Uuid:             row.Uuid,
-			Player0ID:        row.Player0ID,
-			Player1ID:        row.Player1ID,
-			Timers:           row.Timers,
-			Started:          row.Started,
-			GameEndReason:    row.GameEndReason,
-			WinnerIdx:        row.WinnerIdx,
-			LoserIdx:         row.LoserIdx,
-			History:          row.History,
-			Stats:            row.Stats,
-			Quickdata:        row.Quickdata,
-			TournamentData:   row.TournamentData,
-			TournamentID:     row.TournamentID,
-			ReadyFlag:        row.ReadyFlag,
-			MetaEvents:       row.MetaEvents,
-			Type:             row.Type,
-			GameRequest:      row.GameRequest,
-			PlayerOnTurn:     row.PlayerOnTurn,
-			LeagueID:         row.LeagueID,
-			SeasonID:         row.SeasonID,
-			LeagueDivisionID: row.LeagueDivisionID,
-		}
-	}
-	return games, nil
+// ListDivisionLiveGames returns the ids of a division's games still being
+// played, oldest first.
+func (s *DBStore) ListDivisionLiveGames(ctx context.Context, divisionID uuid.UUID) ([]string, error) {
+	return s.queries.ListDivisionLiveGames(ctx, divisionID)
 }
 
 func (s *DBStore) CountDivisionGamesComplete(ctx context.Context, divisionID uuid.UUID) (int64, error) {
@@ -420,12 +349,16 @@ func (s *DBStore) GetDivisionGameResults(ctx context.Context, divisionID uuid.UU
 	return s.queries.GetDivisionGameResults(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
 }
 
-func (s *DBStore) GetDivisionGamesWithStats(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamesWithStatsRow, error) {
-	return s.queries.GetDivisionGamesWithStats(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
+func (s *DBStore) RefreshDivisionMistakeIndex(ctx context.Context, divisionID uuid.UUID) error {
+	return s.queries.RefreshDivisionMistakeIndex(ctx, divisionID)
 }
 
-func (s *DBStore) GetDivisionAnalyzedGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionAnalyzedGamesRow, error) {
-	return s.queries.GetDivisionAnalyzedGames(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
+func (s *DBStore) GetSeasonOpponentMistakeIndex(ctx context.Context, seasonID uuid.UUID) ([]models.GetSeasonOpponentMistakeIndexRow, error) {
+	return s.queries.GetSeasonOpponentMistakeIndex(ctx, seasonID)
+}
+
+func (s *DBStore) GetDivisionCrosstableGames(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionCrosstableGamesRow, error) {
+	return s.queries.GetDivisionCrosstableGames(ctx, divisionID)
 }
 
 func (s *DBStore) GetUnfinishedLeagueGames(ctx context.Context, seasonID uuid.UUID) ([]models.GetUnfinishedLeagueGamesRow, error) {
@@ -436,12 +369,71 @@ func (s *DBStore) GetUnfinishedDivisionGames(ctx context.Context, divisionID uui
 	return s.queries.GetUnfinishedDivisionGames(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
 }
 
-func (s *DBStore) ForceFinishGame(ctx context.Context, arg models.ForceFinishGameParams) error {
-	return s.queries.ForceFinishGame(ctx, arg)
+func (s *DBStore) GetDivisionGamePlayers(ctx context.Context, divisionID uuid.UUID) ([]models.GetDivisionGamePlayersRow, error) {
+	return s.queries.GetDivisionGamePlayers(ctx, pgtype.UUID{Bytes: divisionID, Valid: true})
 }
 
-func (s *DBStore) GetForceFinishedGamesMissingPlayers(ctx context.Context, seasonID pgtype.UUID) ([]models.GetForceFinishedGamesMissingPlayersRow, error) {
-	return s.queries.GetForceFinishedGamesMissingPlayers(ctx, seasonID)
+// SeasonStandingsSnapshot is a single repeatable-read view of everything
+// GetAllDivisionStandings needs: the season's divisions plus every division's
+// standings, registrations, and unfinished games. Each list is fetched in one
+// batched query (= ANY over the season's division ids) ordered by
+// division_number, so the caller can split them into contiguous per-division
+// buckets with groupByDivision. Reading them in one transaction keeps the
+// rank-bounds inputs -- games remaining (from standings) and the unfinished
+// pairing list -- mutually consistent; separate per-division reads on pooled
+// connections can observe a game finishing mid-scan and produce impossible
+// bounds.
+type SeasonStandingsSnapshot struct {
+	Divisions     []models.LeagueDivision
+	Standings     []models.GetStandingsForDivisionsRow
+	Registrations []models.GetDivisionRegistrationsForDivisionsRow
+	Unfinished    []models.GetUnfinishedGamesForDivisionsRow
+}
+
+func (s *DBStore) GetSeasonStandingsSnapshot(ctx context.Context, seasonID uuid.UUID) (*SeasonStandingsSnapshot, error) {
+	tx, err := s.dbPool.BeginTx(ctx, pgx.TxOptions{
+		IsoLevel:   pgx.RepeatableRead,
+		AccessMode: pgx.ReadOnly,
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) // read-only snapshot; nothing to commit
+
+	q := s.queries.WithTx(tx)
+
+	divisions, err := q.GetDivisionsBySeason(ctx, seasonID)
+	if err != nil {
+		return nil, err
+	}
+	divIDs := make([]uuid.UUID, len(divisions))
+	for i, d := range divisions {
+		id, err := uuid.FromBytes(d.Uuid[:])
+		if err != nil {
+			return nil, err
+		}
+		divIDs[i] = id
+	}
+
+	standings, err := q.GetStandingsForDivisions(ctx, divIDs)
+	if err != nil {
+		return nil, err
+	}
+	registrations, err := q.GetDivisionRegistrationsForDivisions(ctx, divIDs)
+	if err != nil {
+		return nil, err
+	}
+	unfinished, err := q.GetUnfinishedGamesForDivisions(ctx, divIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	return &SeasonStandingsSnapshot{
+		Divisions:     divisions,
+		Standings:     standings,
+		Registrations: registrations,
+		Unfinished:    unfinished,
+	}, nil
 }
 
 func (s *DBStore) GetGameLeagueInfo(ctx context.Context, gameUUID string) (models.GetGameLeagueInfoRow, error) {
@@ -457,18 +449,4 @@ func (s *DBStore) GetPlayerSeasonOpponents(ctx context.Context, seasonID uuid.UU
 		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true},
 		UserUuid: userUUID,
 	})
-}
-
-// Time bank operations
-
-func (s *DBStore) AddTimeBankSinglePlayer(ctx context.Context, arg models.AddTimeBankSinglePlayerParams) (int64, error) {
-	return s.queries.AddTimeBankSinglePlayer(ctx, arg)
-}
-
-func (s *DBStore) AddTimeBankPlayerAndOpponent(ctx context.Context, arg models.AddTimeBankPlayerAndOpponentParams) (int64, error) {
-	return s.queries.AddTimeBankPlayerAndOpponent(ctx, arg)
-}
-
-func (s *DBStore) AddTimeBankAllPlayers(ctx context.Context, arg models.AddTimeBankAllPlayersParams) (int64, error) {
-	return s.queries.AddTimeBankAllPlayers(ctx, arg)
 }

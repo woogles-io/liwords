@@ -12,22 +12,23 @@ import (
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/rs/zerolog/log"
 
-	"github.com/domino14/macondo/cross_set"
 	macondogame "github.com/domino14/macondo/game"
 	macondopuzzles "github.com/domino14/macondo/puzzles"
-	"github.com/domino14/word-golib/kwg"
-	"github.com/domino14/word-golib/tilemapping"
+	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/woogles-io/liwords/pkg/common"
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/gamestats"
 	puzzlesstore "github.com/woogles-io/liwords/pkg/stores/puzzles"
 
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 
-	"github.com/domino14/macondo/automatic"
+	// "github.com/domino14/macondo/automatic" // bot-vs-bot generation is off
+	macondoconfig "github.com/domino14/macondo/config"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
+	"github.com/domino14/macondo/siuengine"
 )
 
 var mockBotGameReq *ipc.GameRequest
@@ -55,6 +56,26 @@ func Generate(ctx context.Context, cfg *config.Config, gs gameplay.GameStore, ps
 	}
 	fulfilled, err := processJob(ctx, cfg, req, genId, gs, ps)
 	return genId, ps.UpdateGenerationLogStatus(ctx, genId, fulfilled, err)
+}
+
+// StartEngine starts Macondo's engine (macondo-zig), which lists each
+// turn's moves and plays the bot-vs-bot games: MACONDO_ZIG_ENGINE, or
+// macondo-zig beside this program. Close it after.
+func StartEngine(cfg *config.Config) (*siuengine.Engine, error) {
+	mc := cfg.MacondoConfig()
+	path := mc.ZigEnginePath()
+	if path == "" {
+		return nil, errors.New("no engine (macondo-zig): set MACONDO_ZIG_ENGINE, or put it beside this program")
+	}
+	e, err := siuengine.Start(path, siuengine.Options{
+		DataPath:      mc.GetString(macondoconfig.ConfigDataPath),
+		KWGPathPrefix: mc.GetString(macondoconfig.ConfigKWGPathPrefix),
+		Threads:       1,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("starting the engine (%s): %w", path, err)
+	}
+	return e, nil
 }
 
 func GetJobInfoString(ctx context.Context, ps *puzzlesstore.DBStore, genId int) (string, error) {
@@ -85,7 +106,7 @@ func GetJobInfoString(ctx context.Context, ps *puzzlesstore.DBStore, genId int) 
 	return report.String(), nil
 }
 
-func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore, genId int) (bool, error) {
+func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest, ps PuzzleStore, gs gameplay.GameStore, genId int, list macondopuzzles.MoveLister) (bool, error) {
 	numProcessedGames := 0
 	if req.DaysPerChunk < 1 {
 		return false, errors.New("must have more than 1 day per chunk")
@@ -95,67 +116,126 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 		return false, err
 	}
 
-	// For non-bot-v-bot games we need to "hydrate" the game we get back
-	// from the database with the right data structures in order for it
-	// to generate moves properly.
-	gd, err := kwg.GetKWG(cfg.WGLConfig(), req.Lexicon)
+	earliest := req.EarliestStartDate
+	if earliest == "" {
+		earliest = "2021-01-01"
+	}
+	minimumStartTime, err := time.Parse("2006-01-02", earliest)
 	if err != nil {
 		return false, err
 	}
-	dist, err := tilemapping.GetDistribution(cfg.WGLConfig(), req.LetterDistribution)
-	if err != nil {
-		return false, err
-	}
-	csgen := &cross_set.GaddagCrossSetGenerator{Dist: dist, Gaddag: gd}
 
-	minimumStartStr := req.EarliestStartDate
-	if minimumStartStr == "" {
-		minimumStartStr = "2021-01-01"
-	}
-	minimumStartTime, err := time.Parse("2006-01-02", minimumStartStr)
-	if err != nil {
-		return false, err
+	lex := gamestats.LoadLexicon(cfg.WGLConfig(), req.Lexicon, "classic")
+	if lex == nil {
+		return false, fmt.Errorf("no word list for %s", req.Lexicon)
 	}
 
 	for startTime.After(minimumStartTime) {
 		createdBeginning := startTime.Add(-time.Hour * 24 * time.Duration(req.DaysPerChunk))
 		createdEnd := startTime
 		log.Info().Time("start", createdBeginning).Time("end", createdEnd).Msg("searching...")
-		gameIDs, err := ps.GetPotentialPuzzleGames(
-			ctx, createdBeginning, createdEnd, int(req.GameConsiderationLimit),
-			req.Lexicon, req.AvoidBotGames)
-
-		if err != nil {
-			return false, err
-		}
-
-		log.Info().Int("ct", len(gameIDs)).Msg("potential-games")
-
-		for _, gid := range gameIDs {
-			uuid := gid.String
-
-			entGame, err := gs.Get(ctx, uuid)
-			if err != nil {
-				return false, err
-			}
-			entGame.Game.SetCrossSetGen(csgen)
-			_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, "", ipc.GameType_NATIVE)
-			if err != nil {
-				return false, err
-			}
-			numProcessedGames += 1
-			if numProcessedGames%1000 == 0 {
-				log.Info().Msgf("processed %d games...", numProcessedGames)
-			}
-			gs.Unload(ctx, uuid)
-			if fulfilled {
-				return true, nil
-			}
+		fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, req, createdBeginning, createdEnd, lex,
+			func(entGame *entity.Game) (bool, error) {
+				mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
+				if err != nil {
+					return false, err
+				}
+				_, fulfilled, err := processGame(ctx, req.EquityLossTotalLimit, req.Request, genId, gs, ps, entGame, mcg, "", ipc.GameType_NATIVE, list)
+				if err != nil {
+					return false, err
+				}
+				numProcessedGames += 1
+				if numProcessedGames%1000 == 0 {
+					log.Info().Msgf("processed %d games...", numProcessedGames)
+				}
+				return fulfilled, nil
+			})
+		if err != nil || fulfilled {
+			return fulfilled, err
 		}
 		startTime = createdBeginning
 	}
 	return false, errors.New("ran out of games")
 
+}
+
+// maxPuzzleGamePage bounds how many games one query looks for. A variable for
+// tests.
+var maxPuzzleGamePage = 1000
+
+// maxUnreadableInARow is how many games in a row may fail to load before the
+// job stops: then it is not about one bad game, but the database or S3.
+const maxUnreadableInARow = 10
+
+// eachCleanGame calls use with the finished games created between from and to
+// that can have puzzles made from them, in random order, until it returns
+// true (and so does eachCleanGame) or fails. Only games with no phonies are used,
+// and only those count toward req.GameConsiderationLimit. A game that can't be
+// read is logged and left out.
+func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
+	req *pb.PuzzleGenerationJobRequest, from, to time.Time, lex gamestats.Lexicon,
+	use func(*entity.Game) (bool, error)) (bool, error) {
+	clean, phony, unreadable, inARow := 0, 0, 0, 0
+	defer func() {
+		log.Info().Int("ct", clean).Int("withPhonies", phony).Int("unreadable", unreadable).Msg("potential-games")
+	}()
+
+	limit := int(req.GameConsiderationLimit)
+	afterUUID := ""
+	for clean < limit {
+		page := min(limit, maxPuzzleGamePage)
+		games, err := ps.GetPotentialPuzzleGames(ctx, from, to, afterUUID, page, req.Lexicon, req.AvoidBotGames)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range games {
+			if clean == limit {
+				break
+			}
+			uuid := id.String
+			afterUUID = uuid
+			g, err := gs.Get(ctx, uuid)
+			ok := false
+			if err == nil {
+				ok, err = noPhonies(g, wgl, lex)
+			}
+			if err != nil {
+				unreadable++
+				inARow++
+				if ctx.Err() != nil || inARow == maxUnreadableInARow {
+					return false, fmt.Errorf("game %s: %w", uuid, err)
+				}
+				log.Err(err).Str("gid", uuid).Msg("puzzle-game-unreadable")
+				continue
+			}
+			inARow = 0
+			done := false
+			if ok {
+				clean++
+				if done, err = use(g); err != nil {
+					return false, err
+				}
+			} else {
+				phony++
+			}
+			if done {
+				return true, nil
+			}
+		}
+		if len(games) < page {
+			break // no more
+		}
+	}
+	return false, nil
+}
+
+// noPhonies says whether every play of a game was valid, challenged or not.
+func noPhonies(g *entity.Game, wgl *wglconfig.Config, lex gamestats.Lexicon) (bool, error) {
+	rows, _, err := gamestats.OfGame(g, wgl, lex)
+	if err != nil {
+		return false, err
+	}
+	return rows[0].PhoniesPlayed == 0 && rows[1].PhoniesPlayed == 0, nil
 }
 
 func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGenerationJobRequest,
@@ -168,40 +248,56 @@ func processJob(ctx context.Context, cfg *config.Config, req *pb.PuzzleGeneratio
 	if err != nil {
 		return false, err
 	}
-	if !req.BotVsBot {
-		return processWithRealGames(ctx, cfg, req, ps, gs, genId)
-	} else {
-		gamesCreated := 0
-		for i := 0; i < int(req.GameConsiderationLimit); i++ {
-			r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
-			err := r.CompVsCompStatic(true)
-			if err != nil {
-				return false, err
-			}
-			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
-			// equity loss total limit is some big number for this, don't worry about it.
-			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, "", ipc.GameType_BOT_VS_BOT)
-			if err != nil {
-				return false, err
-			}
-			if gameCreated {
-				gamesCreated++
-			}
-			if fulfilled {
-				return true, nil
-			}
-			if gamesCreated >= int(req.GameCreationLimit) {
-				return false, nil
-			}
-		}
+	e, err := StartEngine(cfg)
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	defer e.Close()
+	if !req.BotVsBot {
+		return processWithRealGames(ctx, cfg, req, ps, gs, genId, e.ListMoves)
+	}
+	// Bot-vs-bot generation is off: its games have no players or turn rows,
+	// and were stored only as their history bytea, which is no longer
+	// written. To bring it back, archive each game to S3 (HistoryArchiver)
+	// where CreateRaw stored it, and uncomment it here, in
+	// CreatePuzzlesFromGame and in the game store.
+	return false, errors.New("bot-vs-bot puzzle generation is off")
+	//	} else {
+	//		// HastyBot against itself, played by the engine (a second one,
+	//		// the runner's own, started once for all the games).
+	//		r := automatic.NewGameRunner(nil, cfg.MacondoConfig())
+	//		defer r.Close()
+	//		gamesCreated := 0
+	//		for i := 0; i < int(req.GameConsiderationLimit); i++ {
+	//			err := r.CompVsCompStatic(true)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			g := newBotvBotPuzzleGame(r.Game(), req.Lexicon, req.LetterDistribution)
+	//			// equity loss total limit is some big number for this, don't worry about it.
+	//			gameCreated, fulfilled, err := processGame(ctx, 1000, req.Request, genId, gs, ps, g, r.Game(), "", ipc.GameType_BOT_VS_BOT, e.ListMoves)
+	//			if err != nil {
+	//				return false, err
+	//			}
+	//			if gameCreated {
+	//				gamesCreated++
+	//			}
+	//			if fulfilled {
+	//				return true, nil
+	//			}
+	//			if gamesCreated >= int(req.GameCreationLimit) {
+	//				return false, nil
+	//			}
+	//		}
+	//	}
+	//
+	// return false, nil
 }
 
 func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, genId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, authorId string, gameType ipc.GameType) (bool, bool, error) {
+	g *entity.Game, mcg *macondogame.Game, authorId string, gameType ipc.GameType, list macondopuzzles.MoveLister) (bool, bool, error) {
 
-	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, "", gameType, false)
+	pzls, err := CreatePuzzlesFromGame(ctx, eqLossLimit, req, genId, gs, ps, g, mcg, "", gameType, false, list)
 	if err != nil {
 		return false, false, err
 	}
@@ -226,17 +322,15 @@ func processGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleG
 func newBotvBotPuzzleGame(mcg *macondogame.Game, lexicon, letterdistribution string) *entity.Game {
 	mockBotGameReq.Lexicon = lexicon
 	mockBotGameReq.Rules.LetterDistributionName = letterdistribution
-	g := entity.NewGame(mcg, mockBotGameReq)
+	g := entity.NewGame(mcg.History(), nil, mockBotGameReq)
 	g.Started = true
 	uuid := shortuuid.New()
 	g.GameEndReason = ipc.GameEndReason_STANDARD
-	g.Quickdata.FinalScores = []int32{int32(g.Game.PointsFor(0)), int32(g.Game.PointsFor(1))}
-	g.Quickdata.PlayerInfo = []*ipc.PlayerInfo{&common.DefaultPlayerOneInfo, &common.DefaultPlayerTwoInfo}
 	// add a fake uuid for each user
-	g.Game.History().Players[0].UserId = common.DefaultPlayerOneInfo.UserId
-	g.Game.History().Players[1].UserId = common.DefaultPlayerTwoInfo.UserId
-	g.Game.History().Uid = uuid
-	g.Game.History().PlayState = macondopb.PlayState_GAME_OVER
+	g.History().Players[0].UserId = common.DefaultPlayerOneInfo.UserId
+	g.History().Players[1].UserId = common.DefaultPlayerTwoInfo.UserId
+	g.History().Uid = uuid
+	g.History().PlayState = macondopb.PlayState_GAME_OVER
 	g.Timers = entity.Timers{
 		TimeRemaining: []int{0, 0},
 		MaxOvertime:   0,

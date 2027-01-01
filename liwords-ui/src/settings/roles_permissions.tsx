@@ -1,11 +1,13 @@
 import React from "react";
-import { Tag, Card, Spin, Alert, Divider } from "antd";
-import { SafetyOutlined, CrownOutlined } from "@ant-design/icons";
+import { Link } from "react-router";
+import { Alert, Button, Card, Divider, Spin, Tag } from "antd";
+import { CrownOutlined, SafetyOutlined, ToolOutlined } from "@ant-design/icons";
 import { useQuery } from "@connectrpc/connect-query";
 import {
   getSelfRoles,
   getSelfPermissions,
 } from "../gen/api/proto/user_service/user_service-AuthorizationService_connectquery";
+import { hasAnyPermission, ADMIN_PANEL_PERMS } from "../mod/perms";
 
 // Human-readable permission names
 const PERMISSION_LABELS: Record<string, string> = {
@@ -27,7 +29,9 @@ const PERMISSION_LABELS: Record<string, string> = {
   can_invite_to_leagues: "Invite Users to Leagues",
   can_revoke_from_leagues: "Revoke Users from Leagues",
   can_verify_user_identities: "Verify User Identities",
-  can_create_broadcasts: "Create & Manage Broadcasts",
+  can_create_broadcasts: "Add Broadcasts With an Outside Feed",
+  can_manage_broadcasts: "Manage Any Broadcast",
+  can_manage_events: "Manage Real-Life Events",
 };
 
 export const RolesPermissions = () => {
@@ -60,6 +64,7 @@ export const RolesPermissions = () => {
 
   const roles = selfRoles?.roles || [];
   const allPermissions = selfPermissions?.permissions || [];
+  const canAccessAdmin = hasAnyPermission(allPermissions, ADMIN_PANEL_PERMS);
 
   return (
     <div className="roles-permissions-container" style={{ padding: "24px" }}>
@@ -70,6 +75,16 @@ export const RolesPermissions = () => {
       <p className="description" style={{ marginBottom: "24px" }}>
         View your assigned roles and permissions on Woogles.
       </p>
+
+      {canAccessAdmin && (
+        <div style={{ marginBottom: "24px" }}>
+          <Link to="/admin">
+            <Button type="primary" icon={<ToolOutlined />} size="large">
+              Go to Admin Panel
+            </Button>
+          </Link>
+        </div>
+      )}
 
       {roles.length === 0 ? (
         <Alert

@@ -9,6 +9,7 @@ import {
   InstagramFilled,
   TwitterCircleFilled,
 } from "@ant-design/icons";
+import { BOARD_PATH } from "../analysis_board/analysis_board";
 
 const Footer = React.memo(() => {
   const { currentLagMs } = useLagStoreContext();
@@ -64,6 +65,7 @@ const Footer = React.memo(() => {
           <Link to="/leagues">Leagues</Link>
           <Link to="/puzzle">Puzzles</Link>
           <Link to="/editor">Board editor</Link>
+          <a href={BOARD_PATH}>Analysis board</a>
           <a
             href="//anagrams.mynetgear.com/"
             target="_blank"
@@ -106,6 +108,8 @@ const Footer = React.memo(() => {
           <a href="https://blog.woogles.io/articles">Articles</a>
           <a href="https://blog.woogles.io/posts">Blog posts</a>
           <a href="https://blog.woogles.io/guides">Guides</a>
+          <h4>Documentation</h4>
+          <Link to="/docs">Feature manuals</Link>
         </div>
 
         <div className="links-about-resources link-group">
@@ -127,12 +131,15 @@ const Footer = React.memo(() => {
           >
             Breaking the Game
           </a>
+          <a href="https://blog.woogles.io/articles/2026-12-31-matthew-oconnors-second-scrabble-book/">
+            Matthew O&apos;Connor&apos;s books
+          </a>
           <a
-            href="http://people.csail.mit.edu/jasonkb/quackle/"
+            href="https://macondo.xword.club"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Quackle
+            Macondo
           </a>
         </div>
         <div className="links-settings link-group">

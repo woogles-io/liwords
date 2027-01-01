@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/domino14/macondo/gcgio"
 	pb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/domino14/macondo/move"
+	"github.com/domino14/macondo/siuengine"
 	"github.com/domino14/word-golib/tilemapping"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +23,7 @@ import (
 	"github.com/matryer/is"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/woogles-io/liwords/pkg/common"
@@ -85,15 +88,16 @@ func gameEventToClientGameplayEvent(evt *pb.GameEvent) *ipc.ClientGameplayEvent 
 }
 
 type DBController struct {
-	pool *pgxpool.Pool
-	ps   *puzzlesstore.DBStore
-	us   *user.DBStore
-	gs   gameplay.GameStore
+	pool    *pgxpool.Pool
+	ps      *puzzlesstore.DBStore
+	us      *user.DBStore
+	gs      gameplay.GameStore
+	archive *archive // the puzzle games' S3 copies
 }
 
 func (dbc *DBController) cleanup() {
 	dbc.us.Disconnect()
-	dbc.gs.(*gamestore.Cache).Disconnect()
+	dbc.gs.(*gamestore.DBStore).Disconnect()
 	dbc.ps.Disconnect()
 	dbc.pool.Close()
 }
@@ -716,15 +720,18 @@ func TestPuzzlesNextClosestRating(t *testing.T) {
 
 	playerRating := 10000.0
 
-	dbc.us.SetRatings(ctx, PuzzlerUUID, PuzzleCreatorUUID, "CSW19.puzzle.corres", &entity.SingleRating{
-		Volatility:      glicko.InitialVolatility,
-		Rating:          playerRating,
-		RatingDeviation: 40.0,
-	}, &entity.SingleRating{
-		Volatility:      glicko.InitialVolatility,
-		Rating:          playerRating,
-		RatingDeviation: 40.0,
-	})
+	dbc.us.UpdateRatings(ctx, PuzzlerUUID, PuzzleCreatorUUID, "CSW19.puzzle.corres", nil,
+		func(_, _ *entity.SingleRating) (entity.RatedGame, error) {
+			return entity.RatedGame{After: [2]*entity.SingleRating{&entity.SingleRating{
+				Volatility:      glicko.InitialVolatility,
+				Rating:          playerRating,
+				RatingDeviation: 40.0,
+			}, &entity.SingleRating{
+				Volatility:      glicko.InitialVolatility,
+				Rating:          playerRating,
+				RatingDeviation: 40.0,
+			}}}, nil
+		})
 
 	puzzleRatingDiffs := []int{
 		50,
@@ -942,6 +949,16 @@ func TestUniqueSingleTileKey(t *testing.T) {
 		uniqueSingleTileKey(&pb.GameEvent{Row: 8, Column: 10, PlayedTiles: "Q.", Direction: pb.GameEvent_VERTICAL}, ld))
 }
 
+// testEngine is the engine the tests' puzzles come from (StartEngine:
+// MACONDO_ZIG_ENGINE), started once.
+var testEngine = sync.OnceValue(func() *siuengine.Engine {
+	e, err := StartEngine(DefaultConfig)
+	if err != nil {
+		panic(fmt.Sprintf("the puzzle tests need Macondo's engine (build it with zig in macondo's zigcore/ and set MACONDO_ZIG_ENGINE): %v", err))
+	}
+	return e
+})
+
 func RecreateDB() (*DBController, int, int) {
 	cfg := DefaultConfig
 	cfg.DBConnUri = commondb.TestingPostgresConnUri(pkg)
@@ -981,12 +998,14 @@ func RecreateDB() (*DBController, int, int) {
 		panic(err)
 	}
 
-	gameStore := gamestore.NewCache(tempGameStore)
+	gameStore := tempGameStore
 
 	puzzlesStore, err := puzzlesstore.NewDBStore(pool)
 	if err != nil {
 		panic(err)
 	}
+	histories := &archive{hists: map[string]*pb.GameHistory{}}
+	puzzlesStore.SetHistoryFetcher(histories)
 
 	pgrjReq := proto.Clone(&puzzle_service.PuzzleGenerationJobRequest{
 		BotVsBot:               true,
@@ -1016,7 +1035,7 @@ func RecreateDB() (*DBController, int, int) {
 		panic(err)
 	}
 
-	rules, err := game.NewBasicGameRules(DefaultConfig.MacondoConfig(), common.DefaultLexicon, board.CrosswordGameLayout, "english", game.CrossScoreAndSet, game.VarClassic)
+	rules, err := game.NewBasicGameRules(DefaultConfig.MacondoConfig(), common.DefaultLexicon, board.CrosswordGameLayout, "english", game.VarClassic)
 	if err != nil {
 		panic(err)
 	}
@@ -1045,8 +1064,20 @@ func RecreateDB() (*DBController, int, int) {
 			pcUUID = PuzzleCreatorUUID
 			gameReq.Lexicon = OtherLexicon
 		}
-		entGame := entity.NewGame(game, gameReq)
-		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, pcUUID, ipc.GameType_ANNOTATED, true)
+		entGame := entity.NewGame(game.History(), nil, gameReq)
+		// The game, finished and archived to S3, as puzzles are made from.
+		key := "games/puzzles/" + gameHistory.Uid + ".json.gz"
+		reqJSON, err := protojson.Marshal(gameReq)
+		if err != nil {
+			panic(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO games (uuid, type, game_request, game_end_reason,
+			history_s3_key) VALUES ($1, $2, $3, $4, $5)`, gameHistory.Uid, int(ipc.GameType_NATIVE),
+			reqJSON, int(ipc.GameEndReason_STANDARD), key); err != nil {
+			panic(err)
+		}
+		histories.put(key, game.History())
+		pzls, err := CreatePuzzlesFromGame(ctx, 1000, pgrjReq.Request, reqId, gameStore, puzzlesStore, entGame, game, pcUUID, ipc.GameType_NATIVE, true, fixtureLister())
 		if err != nil {
 			panic(err)
 		}
@@ -1057,7 +1088,7 @@ func RecreateDB() (*DBController, int, int) {
 	}
 
 	return &DBController{
-		pool: pool, ps: puzzlesStore, us: userStore, gs: gameStore,
+		pool: pool, ps: puzzlesStore, us: userStore, gs: gameStore, archive: histories,
 	}, authoredPuzzles, totalPuzzles
 }
 

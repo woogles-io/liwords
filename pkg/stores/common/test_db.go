@@ -136,25 +136,6 @@ func GetUserRatingWithPool(ctx context.Context, pool *pgxpool.Pool, userId int64
 	return rating, nil
 }
 
-func GetUserStatsWithPool(ctx context.Context, pool *pgxpool.Pool, userId int64, ratingKey entity.VariantKey) (*entity.Stats, error) {
-	tx, err := pool.BeginTx(ctx, DefaultTxOptions)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	stats, err := GetUserStats(ctx, tx, userId, ratingKey)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	return stats, nil
-}
-
 func GetUserDBIDByUUID(ctx context.Context, pool *pgxpool.Pool, uuid string) (int64, error) {
 	var id int32
 	err := pool.QueryRow(ctx, `SELECT id FROM users WHERE uuid = $1`, uuid).Scan(&id)

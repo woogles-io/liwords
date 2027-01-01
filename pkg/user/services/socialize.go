@@ -8,12 +8,12 @@ import (
 	"strings"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
-	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/user_service"
 )
 
@@ -237,17 +237,36 @@ func (ss *SocializeService) GetFullBlocks(ctx context.Context, req *connect.Requ
 		return nil, apiserver.InternalErr(err)
 	}
 
-	users, err := ss.userStore.GetFullBlocks(ctx, user.ID)
+	blocks, err := ss.userStore.GetBlocks(ctx, user.ID)
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
+	blockedBy, err := ss.userStore.GetBlockedBy(ctx, user.ID)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
 
-	basicUsers := make([]string, len(users))
-	for i, u := range users {
-		basicUsers[i] = u.UUID
+	seen := map[string]bool{}
+	userIDs := []string{}
+	blockedIDs := make([]string, len(blocks))
+	for i, u := range blocks {
+		blockedIDs[i] = u.UUID
+		if !seen[u.UUID] {
+			seen[u.UUID] = true
+			userIDs = append(userIDs, u.UUID)
+		}
+	}
+	for _, u := range blockedBy {
+		if !seen[u.UUID] {
+			seen[u.UUID] = true
+			userIDs = append(userIDs, u.UUID)
+		}
 	}
 
-	return connect.NewResponse(&pb.GetFullBlocksResponse{UserIds: basicUsers}), nil
+	return connect.NewResponse(&pb.GetFullBlocksResponse{
+		UserIds:        userIDs,
+		BlockedUserIds: blockedIDs,
+	}), nil
 }
 
 func (ss *SocializeService) GetActiveChatChannels(ctx context.Context, req *connect.Request[pb.GetActiveChatChannelsRequest],
@@ -257,12 +276,30 @@ func (ss *SocializeService) GetActiveChatChannels(ctx context.Context, req *conn
 		return nil, err
 	}
 
-	resp, err := ss.chatStore.LatestChannels(ctx, int(req.Msg.Number), int(req.Msg.Offset), sess.UserUUID, req.Msg.TournamentId, req.Msg.LeagueId)
+	n := int(req.Msg.Number)
+	if n <= 0 {
+		n = defaultChannelPage
+	} else if n > maxChannelPage {
+		n = maxChannelPage
+	}
+	if req.Msg.BeforeId != "" {
+		if _, err := uuid.Parse(req.Msg.BeforeId); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("bad before_id"))
+		}
+	}
+	resp, err := ss.chatStore.LatestChannels(ctx, n, req.Msg.BeforeId, sess.UserUUID)
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(resp), nil
 }
+
+// The number of private chats GetActiveChatChannels lists when not asked
+// for a number, and the most it lists.
+const (
+	defaultChannelPage = 20
+	maxChannelPage     = 100
+)
 
 func ChatChannelReceiver(uid, name string) (string, error) {
 	users := strings.Split(strings.TrimPrefix(name, "chat.pm."), "_")
@@ -287,8 +324,11 @@ func ChatChannelReceiver(uid, name string) (string, error) {
 	return receiver, nil
 }
 
+// maxChatPage is the most messages GetChatsForChannel returns at once.
+const maxChatPage = 200
+
 func (ss *SocializeService) GetChatsForChannel(ctx context.Context, req *connect.Request[pb.GetChatsRequest],
-) (*connect.Response[ipc.ChatMessages], error) {
+) (*connect.Response[pb.ChatHistory], error) {
 	sess, err := apiserver.GetSession(ctx)
 	if err != nil {
 		log.Debug().Err(err).Msg("get-session-get-chats-for-channel")
@@ -305,9 +345,56 @@ func (ss *SocializeService) GetChatsForChannel(ctx context.Context, req *connect
 			return nil, err
 		}
 	}
-	chats, err := ss.chatStore.OldChats(ctx, req.Msg.Channel, 100)
+	cursors := 0
+	for _, c := range []string{req.Msg.BeforeId, req.Msg.AfterId, req.Msg.AroundId} {
+		if c != "" {
+			cursors++
+		}
+	}
+	if cursors > 1 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("give at most one of before_id, after_id and around_id"))
+	}
+	if req.Msg.Limit < 0 || req.Msg.Limit > maxChatPage {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("limit must be 0 to %d", maxChatPage))
+	}
+	q := user.ChatQuery{
+		Before: req.Msg.BeforeId,
+		After:  req.Msg.AfterId,
+		Around: req.Msg.AroundId,
+		Limit:  int(req.Msg.Limit),
+	}
+	lastRead := ""
+	readNothing := false
+	if sess != nil {
+		var member bool
+		lastRead, member, err = ss.chatStore.LastRead(ctx, sess.UserUUID, req.Msg.Channel)
+		if err != nil {
+			return nil, err
+		}
+		readNothing = member && lastRead == ""
+		if req.Msg.AroundLastRead && cursors == 0 {
+			// Nothing read: everything is unread, from the first message.
+			q.Around = lastRead
+			q.FromStart = readNothing
+		}
+	}
+	page, err := ss.chatStore.History(ctx, req.Msg.Channel, q)
 	if err != nil {
 		return nil, err
+	}
+	chats := page.Messages
+	// Clients that don't page (no cursor, not around the read position)
+	// fetch a private chat when the user opens it and never call
+	// MarkChannelRead; for them, fetching it marks it read.
+	if sess != nil && cursors == 0 && !req.Msg.AroundLastRead && len(chats) > 0 &&
+		strings.HasPrefix(req.Msg.Channel, "chat.pm.") {
+		newest := chats[len(chats)-1].Id
+		if err := ss.chatStore.MarkRead(ctx, sess.UserUUID, req.Msg.Channel, newest); err != nil {
+			log.Err(err).Str("channel", req.Msg.Channel).Msg("mark-read-on-fetch")
+		} else {
+			lastRead = newest
+			readNothing = false
+		}
 	}
 	if len(chats) > 0 {
 		chatterUuids := make([]string, 0, len(chats))
@@ -334,5 +421,31 @@ func (ss *SocializeService) GetChatsForChannel(ctx context.Context, req *connect
 			}
 		}
 	}
-	return connect.NewResponse(&ipc.ChatMessages{Messages: chats}), nil
+	return connect.NewResponse(&pb.ChatHistory{
+		Messages:    chats,
+		HasOlder:    page.HasOlder,
+		HasNewer:    page.HasNewer,
+		LastReadId:  lastRead,
+		ReadNothing: readNothing,
+	}), nil
+}
+
+func (ss *SocializeService) MarkChannelRead(ctx context.Context, req *connect.Request[pb.MarkChannelReadRequest],
+) (*connect.Response[pb.OKResponse], error) {
+	sess, err := apiserver.GetSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Msg.Channel == "" || req.Msg.MessageId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("channel and message_id are required"))
+	}
+	if strings.HasPrefix(req.Msg.Channel, "chat.pm.") {
+		if _, err := ChatChannelReceiver(sess.UserUUID, req.Msg.Channel); err != nil {
+			return nil, err
+		}
+	}
+	if err := ss.chatStore.MarkRead(ctx, sess.UserUUID, req.Msg.Channel, req.Msg.MessageId); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&pb.OKResponse{}), nil
 }

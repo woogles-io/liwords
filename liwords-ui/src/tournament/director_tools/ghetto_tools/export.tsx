@@ -148,6 +148,10 @@ export const CreatePrintableScorecards = (props: { tournamentID: string }) => {
 
   return (
     <>
+      <p className="readable-text-color">
+        The download has the scorecards for each division, and a roster of all
+        players to print and check off.
+      </p>
       <Form onFinish={onSubmit}>
         <Form.Item
           {...formItemLayout}

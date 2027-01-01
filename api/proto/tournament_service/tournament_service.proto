@@ -32,6 +32,11 @@ message NewTournamentRequest {
   TType type = 5;
   google.protobuf.Timestamp scheduled_start_time = 6;
   google.protobuf.Timestamp scheduled_end_time = 7;
+  // irl_mode creates the tournament with over-the-board (IRL) pairing mode
+  // enabled, so that usernames need not be registered on the site. It can
+  // also be toggled later via SetTournamentMetadata, but only before any
+  // players have been added.
+  bool irl_mode = 8;
 }
 
 message TournamentMetadata {
@@ -91,6 +96,8 @@ message TournamentDivisionSummary {
   string name = 1;
   ipc.GameRequest game_request = 2;
   repeated ipc.RoundControl round_controls = 3;
+  // Used to copy a tournament's settings (gibsonization, spread cap, etc).
+  ipc.DivisionControls division_controls = 4;
 }
 
 message SetTournamentMetadataRequest {
@@ -113,6 +120,9 @@ message PairRoundRequest {
   int32 round = 3;
   bool preserve_byes = 4;
   bool delete_pairings = 5;
+  // keep_pairings keeps every pairing already in the round, byes and
+  // games alike, and pairs only the players still unpaired.
+  bool keep_pairings = 6;
 }
 
 message TournamentDivisionRequest {
@@ -140,6 +150,104 @@ message MovePlayerRequest {
   string source_division = 2;
   string target_division = 3;
   string player_id = 4;
+}
+
+message EditPlayerRequest {
+  string id = 1;
+  string division = 2;
+  // The player's username (or name, for IRL tournaments), as with
+  // RemovePlayers.
+  string player_id = 3;
+  optional int32 rating = 4;
+  // Only supported in IRL mode, where a player is identified by their name.
+  optional string new_name = 5;
+  // The player's team; empty removes them from their team. Teams can't change
+  // once the division has started.
+  optional string team = 6;
+}
+
+message EditPlayerResponse {}
+
+// SyncEntrants makes an IRL tournament's players and divisions match its
+// entrants lists on another site, or a CSV file. It has two steps: a request without a
+// fingerprint changes nothing and says what a sync would do; the same request
+// with the answer's fingerprint does it.
+message SyncEntrantsRequest {
+  string id = 1;
+  // The address of one of the event's entrants lists. If empty, sync as last
+  // time: list_urls and division_names are then ignored. If it was never
+  // synced, the answer is then empty.
+  string source = 2;
+  // The lists to sync, by EntrantsList.url. If empty, every list of the event
+  // is read, and the suggested ones are selected.
+  repeated string list_urls = 3;
+  // The divisions to put the lists' divisions in, by SyncedDivision.key.
+  // Those left out get a name.
+  map<string, string> division_names = 4;
+  // Apply the changes, if they are still the ones this is the fingerprint of.
+  string fingerprint = 5;
+  // A CSV file's contents, to sync from it instead of source. Its first row
+  // names the columns: name (or first name and last name), and optionally
+  // rating and division. The server doesn't keep it, so send it again to apply
+  // the changes. If the last sync was from one, a request with neither this nor
+  // source is answered with just source ("csv") and last_synced.
+  string csv = 6;
+}
+
+// An event often has several lists: one per lexicon, and ones for its early
+// and late birds.
+message EntrantsList {
+  string url = 1;
+  // Such as "Main Event NWL".
+  string label = 2;
+  bool selected = 3;
+  int32 entrants = 4;
+}
+
+// A division of a selected list.
+message SyncedDivision {
+  string key = 1;
+  // Its list and name there, such as "Main Event NWL 1 (1400+)".
+  string label = 2;
+  // The division here that it goes into.
+  string name = 3;
+  int32 entrants = 4;
+}
+
+message SyncedPlayer {
+  string name = 1;
+  string division = 2;
+  int32 rating = 3;
+  // These differ from the above if the sync moves the player or changes
+  // their rating.
+  string old_division = 4;
+  int32 old_rating = 5;
+}
+
+message SyncEntrantsResponse {
+  // Whether the changes were made. If a fingerprint was sent and this is
+  // false, the changes are no longer the ones it was for.
+  bool applied = 1;
+  string fingerprint = 2;
+  string source = 3;
+  string event_name = 4;
+  repeated EntrantsList lists = 5;
+  repeated SyncedDivision divisions = 6;
+
+  repeated string divisions_created = 7;
+  repeated string divisions_deleted = 8;
+  repeated SyncedPlayer players_added = 9;
+  repeated SyncedPlayer players_moved = 10;
+  repeated SyncedPlayer players_removed = 11;
+  repeated SyncedPlayer ratings_changed = 12;
+  // Divisions with pairings already, which will be paired again.
+  repeated string divisions_repaired = 13;
+  // Players added by hand, whom a sync leaves alone.
+  repeated SyncedPlayer players_kept = 14;
+  // Anything else the director should know, in words.
+  repeated string notes = 15;
+  // Unset if it was never synced.
+  google.protobuf.Timestamp last_synced = 16;
 }
 
 message TournamentPairingsRequest {
@@ -174,7 +282,20 @@ message TournamentStartRoundCountdownRequest {
   bool start_all_rounds = 4;
 }
 
-message TournamentResponse {}
+message TournamentResponse {
+  // warnings are WooglesError strings for follow-on work that failed
+  // without failing the request, such as pairing a lagged round that was
+  // waiting for the round the request paired.
+  repeated string warnings = 1;
+}
+
+message SingleRoundControlsResponse {
+  // paired is true if the round was paired because its pairing lag changed
+  // and the round it is now paired from was already complete.
+  bool paired = 1;
+  // warnings are as in TournamentResponse.
+  repeated string warnings = 2;
+}
 message NewTournamentResponse {
   string id = 1;
   string slug = 2;
@@ -257,10 +378,148 @@ message GetPastTournamentsResponse {
   repeated TournamentMetadata tournaments = 1;
 }
 
-message GetMyTournamentsRequest {}
+message GetMyTournamentsRequest {
+  // username, if set, lists the tournaments and clubs that user directs
+  // instead, for a caller who can see private user data (the admin user
+  // lookup).
+  string username = 1;
+}
 
 message GetMyTournamentsResponse {
   repeated TournamentMetadata tournaments = 1;
+}
+
+message GetEnteredTournamentsRequest {
+  // username, if set, lists the tournaments and clubs that user entered
+  // instead, for a caller who can see private user data (the admin user
+  // lookup).
+  string username = 1;
+}
+
+// A tournament or club a user entered: played a game in, or is in a
+// division of while it is not finished.
+message EnteredTournament {
+  string id = 1;
+  string name = 2;
+  string slug = 3;
+  TType type = 4;
+  bool irl_mode = 5;
+  // games played in it, 0 if only registered.
+  int32 games = 6;
+  google.protobuf.Timestamp last_played = 7;
+  // registered is whether the user is in one of its divisions now; only
+  // unfinished tournaments are looked at for this.
+  bool registered = 8;
+}
+
+message GetEnteredTournamentsResponse {
+  repeated EnteredTournament tournaments = 1;
+}
+
+// What a director wants from the rounds they pre-pair, which decides how the
+// pairing planner ranks the schemes.
+enum PlannerIntent {
+  // A fair start before COP (or another method) pairs the rest: everyone
+  // gets a similar schedule, and the top seeds are kept apart for later.
+  PLANNER_FAIR_START = 0;
+  // The pre-paired rounds are the whole event.
+  PLANNER_WHOLE_EVENT = 1;
+  // Two teams play each other, such as Portland vs Seattle.
+  PLANNER_TWO_TEAMS = 2;
+}
+
+message PreviewPairingsRequest {
+  string id = 1;
+  string division = 2;
+  // How many rounds to pre-pair.
+  int32 rounds = 3;
+  // If more than the players registered, the rest are placeholders, seeded
+  // last.
+  int32 expected_players = 4;
+  PlannerIntent intent = 5;
+  // For the Round Robin and the Team Round Robin: how many rounds in a row
+  // each pair plays (their round controls' games_per_round). 0 means 1.
+  int32 rounds_per_opponent = 6;
+}
+
+message PreviewPlayer {
+  string name = 1;
+  int32 rating = 2;
+  string team = 3;
+  bool placeholder = 4;
+}
+
+message PreviewGame {
+  // Players are indexes into PreviewPairingsResponse.players, in seed order.
+  int32 first = 1;
+  int32 second = 2;
+}
+
+message PreviewRound {
+  repeated PreviewGame games = 1;
+  repeated int32 byes = 2;
+}
+
+message PreviewPlayerStats {
+  int32 firsts = 1;
+  int32 seconds = 2;
+  int32 byes = 3;
+  // Games against players in the same team or group, and outside it.
+  int32 own_group_games = 4;
+  int32 other_group_games = 5;
+  double average_opponent_seed = 6;
+  // The most firsts or seconds in a row.
+  int32 longest_run = 7;
+  // How many different players they play.
+  int32 distinct_opponents = 8;
+}
+
+message SchemePreview {
+  ipc.PairingMethod pairing_method = 1;
+  bool play_within_team = 2;
+  bool available = 3;
+  string unavailable_reason = 4;
+  repeated PreviewRound rounds = 5;
+  // Each player's team or group (an index), or -1 when the scheme has none.
+  repeated int32 groups = 6;
+  // How many rounds it takes for everyone to play everyone the scheme pairs
+  // them with; 0 if it can't be told.
+  int32 cycle_length = 7;
+  double min_average_opponent_seed = 8;
+  double max_average_opponent_seed = 9;
+  // Games among seeds 1 to PreviewPairingsResponse.top_seeds.
+  int32 top_seed_games = 10;
+  int32 repeats = 11;
+  int32 max_byes = 12;
+  // The most anyone is off even, firsts minus seconds, at the end.
+  int32 max_first_imbalance = 13;
+  int32 longest_run = 14;
+  repeated PreviewPlayerStats player_stats = 15;
+  // Plain sentences for the director: what the scheme does with this field
+  // and what to watch out for.
+  repeated string notes = 16;
+  bool suggested = 17;
+  // What to call the scheme, such as "Snaked Round Robin, within teams".
+  string name = 18;
+  // The most different opponents any player misses: they could have played
+  // one more new opponent instead of each repeat, but didn't.
+  int32 missed_opponents = 19;
+}
+
+// A different number of pre-paired rounds that would suit the intent better.
+message RoundsAlternative {
+  int32 rounds = 1;
+  ipc.PairingMethod pairing_method = 2;
+  bool play_within_team = 3;
+  string reason = 4;
+}
+
+message PreviewPairingsResponse {
+  repeated PreviewPlayer players = 1;
+  // Best first for the intent; the suggestion, if any, is first.
+  repeated SchemePreview schemes = 2;
+  repeated RoundsAlternative alternatives = 3;
+  int32 top_seeds = 4;
 }
 
 message RunCopRequest {
@@ -296,7 +555,7 @@ service TournamentService {
       returns (TournamentResponse);
   rpc PairRound(PairRoundRequest) returns (TournamentResponse);
   rpc SetSingleRoundControls(SingleRoundControlsRequest)
-      returns (TournamentResponse);
+      returns (SingleRoundControlsResponse);
   rpc SetRoundControls(ipc.DivisionRoundControls) returns (TournamentResponse);
   rpc SetDivisionControls(ipc.DivisionControls) returns (TournamentResponse);
   // Input to AddDirectors should be director usernames.
@@ -312,6 +571,9 @@ service TournamentService {
   rpc RemovePlayers(ipc.TournamentPersons) returns (TournamentResponse);
   // MovePlayer moves a player from one division to another
   rpc MovePlayer(MovePlayerRequest) returns (TournamentResponse);
+  // EditPlayer changes an existing player's rating, or (in IRL mode) name.
+  rpc EditPlayer(EditPlayerRequest) returns (EditPlayerResponse);
+  rpc SyncEntrants(SyncEntrantsRequest) returns (SyncEntrantsResponse);
   rpc SetPairing(TournamentPairingsRequest) returns (TournamentResponse);
   rpc SetResult(TournamentResultOverrideRequest) returns (TournamentResponse);
   rpc StartRoundCountdown(TournamentStartRoundCountdownRequest)
@@ -367,7 +629,16 @@ service TournamentService {
       returns (GetMyTournamentsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+  // GetEnteredTournaments returns the tournaments and clubs a user played in
+  // or is registered in, the last played first.
+  rpc GetEnteredTournaments(GetEnteredTournamentsRequest)
+      returns (GetEnteredTournamentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   rpc RunCOP(RunCopRequest) returns (ipc.PairResponse);
+  // PreviewPairings shows how each pre-paired scheme would pair the division,
+  // ranked for what the director wants. Nothing is changed.
+  rpc PreviewPairings(PreviewPairingsRequest) returns (PreviewPairingsResponse);
 
   // Monitoring/invigilation endpoints
   rpc InitializeMonitoringKeys(InitializeMonitoringKeysRequest)

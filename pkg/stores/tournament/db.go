@@ -3,95 +3,116 @@ package tournament
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rs/zerolog/log"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	"gorm.io/datatypes"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-	"gorm.io/plugin/opentelemetry/tracing"
 
-	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
-	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/game"
+	"github.com/woogles-io/liwords/pkg/stores/models"
 	tl "github.com/woogles-io/liwords/pkg/tournament"
 	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/tournament_service"
 )
 
-// DBStore is a postgres-backed store for games.
+// DBStore is a postgres-backed store for tournaments.
 type DBStore struct {
-	cfg                 *config.Config
-	db                  *gorm.DB
+	dbPool              *pgxpool.Pool
+	queries             *models.Queries
 	tournamentEventChan chan<- *entity.EventWrapper
-	gameStore           *game.Cache
+	gameStore           *game.DBStore
+	// local holds each tournament on this server while it is changed. See
+	// LockForChange.
+	local keyedMutex
+	// jobsWake, if set, is called after a save that wrote jobs, so this
+	// server's job runner picks them up at once.
+	jobsWake func()
 }
 
-type tournament struct {
-	gorm.Model
-	UUID        string `gorm:"uniqueIndex"`
-	Name        string
-	Description string
-	AliasOf     string
-	Directors   datatypes.JSON
-	IsStarted   *bool
-	IsFinished  *bool
-	Divisions   datatypes.JSON
-	// Slug looks like /tournament/abcdef, /club/madison, /club/madison/2020-04-20
-	Slug string `gorm:"uniqueIndex:,expression:lower(slug)"`
-	// ExtraMeta contains some extra metadata for the tournament,
-	// such as default board/tile style, disclaimer, default
-	// club settings, and a possible password.
-	ExtraMeta datatypes.JSON
-	// Type is tournament, club, session, and maybe other things.
-	Type string
-	// Parent is a tournament parent ID.
-	Parent             string     `gorm:"index"`
-	ScheduledStartTime *time.Time `gorm:"default:null"`
-	ScheduledEndTime   *time.Time `gorm:"default:null"`
-	CreatedBy          *uint
-}
-
-type registrant struct {
-	UserID       string `gorm:"uniqueIndex:idx_registrant;index:idx_user"`
-	TournamentID string `gorm:"uniqueIndex:idx_registrant"`
-	DivisionID   string `gorm:"uniqueIndex:idx_registrant"`
+// SetJobsWake sets the function called after a save that wrote jobs (the
+// job runner's Wake).
+func (s *DBStore) SetJobsWake(f func()) {
+	s.jobsWake = f
 }
 
 // NewDBStore creates a new DB store for tournament managers.
-func NewDBStore(config *config.Config, gs *game.Cache) (*DBStore, error) {
-	db, err := gorm.Open(postgres.Open(config.DBConnDSN), &gorm.Config{Logger: common.GormLogger})
-	if err != nil {
-		return nil, err
-	}
-	if err := db.Use(tracing.NewPlugin()); err != nil {
-		return nil, err
-	}
-	return &DBStore{db: db, gameStore: gs, cfg: config}, nil
+func NewDBStore(p *pgxpool.Pool, gs *game.DBStore) (*DBStore, error) {
+	return &DBStore{dbPool: p, queries: models.New(p), gameStore: gs}, nil
 }
 
-func (s *DBStore) dbObjToEntity(tm *tournament) (*entity.Tournament, error) {
-	var divisions map[string]*entity.TournamentDivision
-	err := json.Unmarshal(tm.Divisions, &divisions)
+var tracer = otel.Tracer("tournament-store")
+
+// startSpan names a span after the store method. The pgx spans inside are
+// named after their SQL, and the long ones can't be searched for in Jaeger.
+func startSpan(ctx context.Context, op, key string) (context.Context, trace.Span) {
+	ctx, span := tracer.Start(ctx, "tournament."+op)
+	span.SetAttributes(attribute.String("tournament.key", key))
+	return ctx, span
+}
+
+// storedDivision is a division as the divisions column holds it. Classic is
+// the only manager type, so the manager is decoded in the same pass as the
+// rest instead of being kept as raw JSON and decoded again, and encoded the
+// same way. The second pass made decoding about 30% slower and allocated a
+// second copy of every division's JSON.
+type storedDivision struct {
+	ManagerType entity.TournamentType `json:"mgrType"`
+	Classic     *tl.ClassicDivision   `json:"json"`
+}
+
+func optTime(t pgtype.Timestamptz) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+func toTimestamptz(t *time.Time) pgtype.Timestamptz {
+	if t == nil {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: *t, Valid: true}
+}
+
+func text(s string) pgtype.Text {
+	return pgtype.Text{String: s, Valid: true}
+}
+
+func (s *DBStore) dbObjToEntity(tm *models.Tournament) (*entity.Tournament, error) {
+	var stored map[string]*storedDivision
+	err := json.Unmarshal(tm.Divisions, &stored)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, division := range divisions {
-		if division.ManagerType == entity.ClassicTournamentType {
-			var classicDivision tl.ClassicDivision
-			err = json.Unmarshal(division.DivisionRawMessage, &classicDivision)
-			if err != nil {
-				return nil, err
-			}
-			division.DivisionManager = &classicDivision
-			division.DivisionRawMessage = nil
-		} else {
+	divisions := make(map[string]*entity.TournamentDivision, len(stored))
+	for name, division := range stored {
+		if division.ManagerType != entity.ClassicTournamentType {
 			return nil, fmt.Errorf("Unknown division manager type: %d", division.ManagerType)
+		}
+		if division.Classic == nil {
+			division.Classic = &tl.ClassicDivision{}
+		}
+		// Ready states moved to the tournament_ready table. Older saves still
+		// hold them, as connection IDs; drop them so they're never sent, and
+		// the next save stops storing them.
+		for _, p := range division.Classic.PairingMap {
+			if p != nil && len(p.ReadyStates) == 2 && (p.ReadyStates[0] != "" || p.ReadyStates[1] != "") {
+				p.ReadyStates = []string{"", ""}
+			}
+		}
+		divisions[name] = &entity.TournamentDivision{
+			ManagerType:     division.ManagerType,
+			DivisionManager: division.Classic,
 		}
 	}
 
@@ -107,20 +128,20 @@ func (s *DBStore) dbObjToEntity(tm *tournament) (*entity.Tournament, error) {
 		// it's ok, don't error out; this tournament has no extra meta
 	}
 
-	tme := &entity.Tournament{UUID: tm.UUID,
-		Name:               tm.Name,
-		Description:        tm.Description,
-		AliasOf:            tm.AliasOf,
+	tme := &entity.Tournament{UUID: tm.Uuid.String,
+		Name:               tm.Name.String,
+		Description:        tm.Description.String,
+		AliasOf:            tm.AliasOf.String,
 		Directors:          &directors,
-		IsStarted:          tm.IsStarted != nil && *tm.IsStarted,
-		IsFinished:         tm.IsFinished != nil && *tm.IsFinished,
+		IsStarted:          tm.IsStarted.Valid && tm.IsStarted.Bool,
+		IsFinished:         tm.IsFinished.Valid && tm.IsFinished.Bool,
 		Divisions:          divisions,
 		ExtraMeta:          extraMeta,
-		Type:               entity.CompetitionType(tm.Type),
-		ParentID:           tm.Parent,
-		Slug:               tm.Slug,
-		ScheduledStartTime: tm.ScheduledStartTime,
-		ScheduledEndTime:   tm.ScheduledEndTime,
+		Type:               entity.CompetitionType(tm.Type.String),
+		ParentID:           tm.Parent.String,
+		Slug:               tm.Slug.String,
+		ScheduledStartTime: optTime(tm.ScheduledStartTime),
+		ScheduledEndTime:   optTime(tm.ScheduledEndTime),
 	}
 	log.Debug().Msg("return-full")
 
@@ -128,41 +149,135 @@ func (s *DBStore) dbObjToEntity(tm *tournament) (*entity.Tournament, error) {
 }
 
 func (s *DBStore) Get(ctx context.Context, id string) (*entity.Tournament, error) {
-	tm := &tournament{}
-	ctxDB := s.db.WithContext(ctx)
-	if result := ctxDB.Where("uuid = ?", id).First(tm); result.Error != nil {
-		return nil, result.Error
+	ctx, span := startSpan(ctx, "Get", id)
+	defer span.End()
+	tm, err := s.queries.GetTournamentByUUID(ctx, text(id))
+	if err != nil {
+		return nil, err
 	}
+	span.SetAttributes(attribute.Int("tournament.divisions_bytes", len(tm.Divisions)))
+	return s.dbObjToEntity(&tm)
+}
 
-	return s.dbObjToEntity(tm)
+// GetHeader loads a tournament without its divisions.
+func (s *DBStore) GetHeader(ctx context.Context, id string) (*entity.TournamentHeader, error) {
+	ctx, span := startSpan(ctx, "GetHeader", id)
+	defer span.End()
+	row, err := s.queries.GetTournamentHeaderByUUID(ctx, text(id))
+	if err != nil {
+		return nil, err
+	}
+	directors := &ipc.TournamentPersons{}
+	if err := json.Unmarshal(row.Directors, directors); err != nil {
+		return nil, err
+	}
+	extraMeta := &entity.TournamentMeta{}
+	// As in dbObjToEntity, a tournament may have no extra meta.
+	_ = json.Unmarshal(row.ExtraMeta, extraMeta)
+	return &entity.TournamentHeader{
+		UUID:               row.Uuid.String,
+		Name:               row.Name.String,
+		Description:        row.Description.String,
+		Slug:               row.Slug.String,
+		ParentID:           row.Parent.String,
+		Type:               entity.CompetitionType(row.Type.String),
+		Directors:          directors,
+		ExtraMeta:          extraMeta,
+		IsStarted:          row.IsStarted.Valid && row.IsStarted.Bool,
+		IsFinished:         row.IsFinished.Valid && row.IsFinished.Bool,
+		ScheduledStartTime: optTime(row.ScheduledStartTime),
+		ScheduledEndTime:   optTime(row.ScheduledEndTime),
+	}, nil
+}
+
+// GetUUIDBySlug looks up a tournament's ID from its slug, case-insensitively.
+func (s *DBStore) GetUUIDBySlug(ctx context.Context, slug string) (string, error) {
+	ctx, span := startSpan(ctx, "GetUUIDBySlug", slug)
+	defer span.End()
+	id, err := s.queries.GetTournamentUUIDBySlug(ctx, slug)
+	if err != nil {
+		return "", err
+	}
+	return id.String, nil
+}
+
+// GetSummary loads a tournament with its divisions' players and controls but
+// not their pairings or standings, like the listings.
+func (s *DBStore) GetSummary(ctx context.Context, id string) (*entity.Tournament, error) {
+	ctx, span := startSpan(ctx, "GetSummary", id)
+	defer span.End()
+	row, err := s.queries.GetTournamentSummaryByUUID(ctx, text(id))
+	if err != nil {
+		return nil, err
+	}
+	span.SetAttributes(attribute.Int("tournament.divisions_bytes", len(row.Divisions)))
+	tm := models.Tournament(row)
+	return s.dbObjToEntity(&tm)
+}
+
+// GetSummaryBySlug is GetSummary by slug, case-insensitively.
+func (s *DBStore) GetSummaryBySlug(ctx context.Context, slug string) (*entity.Tournament, error) {
+	ctx, span := startSpan(ctx, "GetSummaryBySlug", slug)
+	defer span.End()
+	row, err := s.queries.GetTournamentSummaryBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	span.SetAttributes(attribute.Int("tournament.divisions_bytes", len(row.Divisions)))
+	tm := models.Tournament(row)
+	return s.dbObjToEntity(&tm)
+}
+
+// PrivateAnalysis reports whether a tournament hides players' racks from
+// observers. It reads that one setting instead of loading the tournament, so
+// the move path doesn't decode every division to get a boolean.
+func (s *DBStore) PrivateAnalysis(ctx context.Context, id string) (bool, error) {
+	return s.queries.GetTournamentPrivateAnalysis(ctx, text(id))
 }
 
 func (s *DBStore) GetBySlug(ctx context.Context, slug string) (*entity.Tournament, error) {
-	tm := &tournament{}
-	ctxDB := s.db.WithContext(ctx)
-	// Slug get should be case-insensitive
-	if result := ctxDB.Where("lower(slug) = lower(?)", slug).First(tm); result.Error != nil {
-		return nil, result.Error
+	ctx, span := startSpan(ctx, "GetBySlug", slug)
+	defer span.End()
+	tm, err := s.queries.GetTournamentBySlug(ctx, slug)
+	if err != nil {
+		return nil, err
 	}
-	return s.dbObjToEntity(tm)
+	span.SetAttributes(attribute.Int("tournament.divisions_bytes", len(tm.Divisions)))
+	return s.dbObjToEntity(&tm)
 }
 
 func (s *DBStore) TournamentEventChan() chan<- *entity.EventWrapper {
 	return s.tournamentEventChan
 }
 
-func (s *DBStore) Set(ctx context.Context, tm *entity.Tournament) error {
+// update writes every column the entity holds, including empty and nil
+// ones, so clearing a description or a scheduled time is saved. (Gorm's
+// Updates skipped zero values, so those changes reached the cache but not the
+// database.) Only lockedTournament.Save calls it, inside the change's
+// transaction. It returns the size of the divisions it wrote.
+func (s *DBStore) update(ctx context.Context, q *models.Queries, tm *entity.Tournament) (int, error) {
 	dbt, err := s.toDBObj(tm)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	log.Info().Str("tid", tm.UUID).Bool("finished", tm.IsFinished).Msg("db-set-tournament")
 
-	ctxDB := s.db.WithContext(ctx)
-	result := ctxDB.Model(&tournament{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("uuid = ?", tm.UUID).Updates(dbt)
-
-	return result.Error
+	return len(dbt.Divisions), q.UpdateTournament(ctx, models.UpdateTournamentParams{
+		Name:               dbt.Name,
+		Description:        dbt.Description,
+		AliasOf:            dbt.AliasOf,
+		Directors:          dbt.Directors,
+		IsStarted:          dbt.IsStarted,
+		IsFinished:         dbt.IsFinished,
+		Divisions:          dbt.Divisions,
+		ExtraMeta:          dbt.ExtraMeta,
+		Type:               dbt.Type,
+		Parent:             dbt.Parent,
+		Slug:               dbt.Slug,
+		ScheduledStartTime: dbt.ScheduledStartTime,
+		ScheduledEndTime:   dbt.ScheduledEndTime,
+		Uuid:               dbt.Uuid,
+	})
 }
 
 func (s *DBStore) Create(ctx context.Context, tm *entity.Tournament) error {
@@ -170,39 +285,30 @@ func (s *DBStore) Create(ctx context.Context, tm *entity.Tournament) error {
 	if err != nil {
 		return err
 	}
-	log.Debug().Interface("dbt", dbt).Msg("dbt")
-	ctxDB := s.db.WithContext(ctx)
-	result := ctxDB.Create(dbt)
-	return result.Error
+	return s.queries.CreateTournament(ctx, *dbt)
 }
 
 func (s *DBStore) Disconnect() {
-	dbSQL, err := s.db.DB()
-	if err == nil {
-		log.Info().Msg("disconnecting SQL db")
-		dbSQL.Close()
-		return
-	}
-	log.Err(err).Msg("unable to disconnect")
+	s.dbPool.Close()
 }
 
-func (s *DBStore) toDBObj(t *entity.Tournament) (*tournament, error) {
+func (s *DBStore) toDBObj(t *entity.Tournament) (*models.CreateTournamentParams, error) {
 
 	directors, err := json.Marshal(t.Directors)
 	if err != nil {
 		return nil, err
 	}
 
-	for _, division := range t.Divisions {
-		dmJSON, err := json.Marshal(division.DivisionManager)
-		if err != nil {
-			return nil, err
+	stored := make(map[string]*storedDivision, len(t.Divisions))
+	for name, division := range t.Divisions {
+		classic, ok := division.DivisionManager.(*tl.ClassicDivision)
+		if !ok {
+			return nil, fmt.Errorf("unknown division manager %T in division %s", division.DivisionManager, name)
 		}
-
-		division.DivisionRawMessage = dmJSON
+		stored[name] = &storedDivision{ManagerType: division.ManagerType, Classic: classic}
 	}
 
-	divisions, err := json.Marshal(t.Divisions)
+	divisions, err := json.Marshal(stored)
 	if err != nil {
 		return nil, err
 	}
@@ -211,29 +317,28 @@ func (s *DBStore) toDBObj(t *entity.Tournament) (*tournament, error) {
 	if err != nil {
 		return nil, err
 	}
-	createdBy := &(t.CreatedBy)
-	if t.CreatedBy == 0 {
-		createdBy = nil
+	var createdBy pgtype.Int4
+	if t.CreatedBy != 0 {
+		createdBy = pgtype.Int4{Int32: int32(t.CreatedBy), Valid: true}
 	}
 
-	dbt := &tournament{
-		UUID:               t.UUID,
-		Name:               t.Name,
-		Description:        t.Description,
-		AliasOf:            t.AliasOf,
+	return &models.CreateTournamentParams{
+		Uuid:               text(t.UUID),
+		Name:               text(t.Name),
+		Description:        text(t.Description),
+		AliasOf:            text(t.AliasOf),
 		Directors:          directors,
-		IsStarted:          &t.IsStarted,
-		IsFinished:         &t.IsFinished,
+		IsStarted:          pgtype.Bool{Bool: t.IsStarted, Valid: true},
+		IsFinished:         pgtype.Bool{Bool: t.IsFinished, Valid: true},
 		Divisions:          divisions,
 		ExtraMeta:          extraMeta,
-		Type:               string(t.Type),
-		Parent:             t.ParentID,
-		Slug:               t.Slug,
-		ScheduledStartTime: t.ScheduledStartTime,
-		ScheduledEndTime:   t.ScheduledEndTime,
+		Type:               text(string(t.Type)),
+		Parent:             text(t.ParentID),
+		Slug:               text(t.Slug),
+		ScheduledStartTime: toTimestamptz(t.ScheduledStartTime),
+		ScheduledEndTime:   toTimestamptz(t.ScheduledEndTime),
 		CreatedBy:          createdBy,
-	}
-	return dbt, nil
+	}, nil
 }
 
 // SetTournamentEventChan sets the tournament event channel to the passed in channel.
@@ -268,8 +373,8 @@ func (s *DBStore) GetRecentGames(ctx context.Context, tourneyID string, numGames
 			continue
 		}
 		players := []*ipc.TournamentGameEndedEvent_Player{
-			{Username: info.Players[0].Nickname, Score: info.Scores[0], Result: res1},
-			{Username: info.Players[1].Nickname, Score: info.Scores[1], Result: res2},
+			{Username: info.Players[0].Nickname, UserId: info.Players[0].UserId, Score: info.Scores[0], Result: res1},
+			{Username: info.Players[1].Nickname, UserId: info.Players[1].UserId, Score: info.Scores[1], Result: res2},
 		}
 		if info.Players[1].First {
 			players[0], players[1] = players[1], players[0]
@@ -292,157 +397,116 @@ func (s *DBStore) GetRecentGames(ctx context.Context, tourneyID string, numGames
 }
 
 func (s *DBStore) GetRecentClubSessions(ctx context.Context, id string, count int, offset int) (*pb.ClubSessionsResponse, error) {
-	var sessions []*tournament
-	ctxDB := s.db.WithContext(ctx)
-	// Slug get should be case-insensitive
-	if result := ctxDB.Limit(count).
-		Offset(offset).
-		Where("parent = ?", id).
-		Order("created_at desc").Find(&sessions); result.Error != nil {
-		return nil, result.Error
+	sessions, err := s.queries.ListClubSessions(ctx, models.ListClubSessionsParams{
+		Parent: text(id),
+		Lim:    int32(count),
+		Off:    int32(offset),
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	csrs := make([]*pb.ClubSessionResponse, len(sessions))
 	for i, cs := range sessions {
 		csrs[i] = &pb.ClubSessionResponse{
-			TournamentId: cs.UUID,
-			Slug:         cs.Slug,
+			TournamentId: cs.Uuid.String,
+			Slug:         cs.Slug.String,
 		}
 	}
 	return &pb.ClubSessionsResponse{Sessions: csrs}, nil
 }
 
-func (s *DBStore) GetRecentAndUpcomingTournaments(ctx context.Context) ([]*entity.Tournament, error) {
-	var tournaments []*tournament
-	ctxDB := s.db.WithContext(ctx)
-	oneWeekAgo := time.Now().AddDate(0, 0, -7)
-	oneWeekFromNow := time.Now().AddDate(0, 0, 7)
-
-	result := ctxDB.Where(`
-		(scheduled_start_time IS NOT NULL AND scheduled_start_time BETWEEN ? AND ?)
-		OR
-		(scheduled_end_time IS NOT NULL AND scheduled_end_time BETWEEN ? AND ?)
-		`,
-		oneWeekAgo, oneWeekFromNow, oneWeekAgo, oneWeekFromNow).
-		Order("scheduled_start_time ASC").
-		Find(&tournaments)
-
-	if result.Error != nil {
-		return nil, result.Error
-	}
-
-	tourneyList := make([]*entity.Tournament, len(tournaments))
-	for i, t := range tournaments {
-		t, err := s.dbObjToEntity(t)
+// listingToEntities decodes rows from the listing queries, whose divisions
+// are stripped of pairings and standings (see db/queries/tournaments.sql).
+func (s *DBStore) listingToEntities(rows []models.Tournament) ([]*entity.Tournament, error) {
+	tourneyList := make([]*entity.Tournament, len(rows))
+	for i := range rows {
+		t, err := s.dbObjToEntity(&rows[i])
 		if err != nil {
 			return nil, err
 		}
 		tourneyList[i] = t
 	}
-
 	return tourneyList, nil
+}
 
+func (s *DBStore) GetRecentAndUpcomingTournaments(ctx context.Context) ([]*entity.Tournament, error) {
+	now := time.Now()
+	rows, err := s.queries.ListRecentAndUpcomingTournaments(ctx, models.ListRecentAndUpcomingTournamentsParams{
+		Since: pgtype.Timestamptz{Time: now.AddDate(0, 0, -7), Valid: true},
+		Until: pgtype.Timestamptz{Time: now.AddDate(0, 0, 7), Valid: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	tms := make([]models.Tournament, len(rows))
+	for i, r := range rows {
+		tms[i] = models.Tournament(r)
+	}
+	return s.listingToEntities(tms)
 }
 
 func (s *DBStore) GetPastTournaments(ctx context.Context, limit int32) ([]*entity.Tournament, error) {
-	var tournaments []*tournament
-	ctxDB := s.db.WithContext(ctx)
-	thirtyDaysAgo := time.Now().AddDate(0, 0, -30)
 	now := time.Now()
-
-	query := ctxDB.Where(`
-		scheduled_end_time IS NOT NULL
-		AND scheduled_end_time BETWEEN ? AND ?
-		`,
-		thirtyDaysAgo, now).
-		Order("scheduled_end_time DESC")
-
+	var lim pgtype.Int4
 	if limit > 0 {
-		query = query.Limit(int(limit))
+		lim = pgtype.Int4{Int32: limit, Valid: true}
 	}
-
-	result := query.Find(&tournaments)
-
-	if result.Error != nil {
-		return nil, result.Error
+	rows, err := s.queries.ListPastTournaments(ctx, models.ListPastTournamentsParams{
+		Since: pgtype.Timestamptz{Time: now.AddDate(0, 0, -30), Valid: true},
+		Until: pgtype.Timestamptz{Time: now, Valid: true},
+		Lim:   lim,
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	tourneyList := make([]*entity.Tournament, len(tournaments))
-	for i, t := range tournaments {
-		t, err := s.dbObjToEntity(t)
-		if err != nil {
-			return nil, err
-		}
-		tourneyList[i] = t
+	tms := make([]models.Tournament, len(rows))
+	for i, r := range rows {
+		tms[i] = models.Tournament(r)
 	}
-
-	return tourneyList, nil
+	return s.listingToEntities(tms)
 }
 
 func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
-	var tids []struct{ UUID string }
-	ctxDB := s.db.WithContext(ctx)
-
-	result := ctxDB.Table("tournaments").Select("uuid").Order("created_at").Scan(&tids)
+	tids, err := s.queries.ListAllTournamentIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	ids := make([]string, len(tids))
 	for idx, tid := range tids {
-		ids[idx] = tid.UUID
+		ids[idx] = tid.String
 	}
-	return ids, result.Error
+	return ids, nil
 }
 
 func (s *DBStore) CountRecentTournamentsByUser(ctx context.Context, userID uint) (int64, error) {
-	var count int64
-	ctxDB := s.db.WithContext(ctx)
-	oneWeekAgo := time.Now().AddDate(0, 0, -7)
-	result := ctxDB.Model(&tournament{}).
-		Where("created_by = ? AND created_at >= ?", userID, oneWeekAgo).
-		Count(&count)
-	return count, result.Error
+	return s.queries.CountTournamentsCreatedBySince(ctx, models.CountTournamentsCreatedBySinceParams{
+		CreatedBy: pgtype.Int4{Int32: int32(userID), Valid: true},
+		Since:     pgtype.Timestamptz{Time: time.Now().AddDate(0, 0, -7), Valid: true},
+	})
 }
 
 func (s *DBStore) GetTournamentsByDirector(ctx context.Context, userID uint) ([]*entity.Tournament, error) {
-	var tournaments []*tournament
-	ctxDB := s.db.WithContext(ctx)
-	result := ctxDB.
-		Joins("INNER JOIN tournament_directors td ON td.tournament_id = tournaments.id").
-		Where("td.user_id = ?", userID).
-		Order("tournaments.created_at DESC").
-		Limit(50).
-		Find(&tournaments)
-	if result.Error != nil {
-		return nil, result.Error
+	rows, err := s.queries.ListDirectedTournamentsForListing(ctx, int32(userID))
+	if err != nil {
+		return nil, err
 	}
-	tourneyList := make([]*entity.Tournament, len(tournaments))
-	for i, t := range tournaments {
-		te, err := s.dbObjToEntity(t)
-		if err != nil {
-			return nil, err
-		}
-		tourneyList[i] = te
+	tms := make([]models.Tournament, len(rows))
+	for i, r := range rows {
+		tms[i] = models.Tournament(r)
 	}
-	return tourneyList, nil
+	return s.listingToEntities(tms)
 }
 
 // FindTournamentByStreamKey uses UNIQUE index on stream_key for O(1) lookup
 // Returns tournament UUID and full user ID in "uuid:username" format
 // Returns empty strings if not found
 func (s *DBStore) FindTournamentByStreamKey(ctx context.Context, streamKey string, streamType string) (tournamentID string, userID string, err error) {
-	ctxDB := s.db.WithContext(ctx)
-	var result struct {
-		TournamentID string
-		UserID       string
-		Username     string
+	result, err := s.queries.FindMonitoringStreamByKey(ctx, streamKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil
 	}
-
-	query := `
-		SELECT tournament_id, user_id, username
-		FROM monitoring_streams
-		WHERE stream_key = ?
-		LIMIT 1
-	`
-
-	if err := ctxDB.Raw(query, streamKey).Scan(&result).Error; err != nil {
+	if err != nil {
 		return "", "", err
 	}
 
@@ -455,59 +519,39 @@ func (s *DBStore) FindTournamentByStreamKey(ctx context.Context, streamKey strin
 }
 
 func (s *DBStore) AddRegistrants(ctx context.Context, tid string, userIDs []string, division string) error {
-
-	ctxDB := s.db.WithContext(ctx)
-	users := make([]*registrant, len(userIDs))
-	idx := 0
-	for _, uid := range userIDs {
-		users[idx] = &registrant{
-			UserID:       uid,
-			TournamentID: tid,
-			DivisionID:   division,
-		}
-		idx++
-	}
-
-	return ctxDB.Create(&users).Error
+	return s.queries.AddRegistrants(ctx, models.AddRegistrantsParams{
+		UserIds:      userIDs,
+		TournamentID: text(tid),
+		DivisionID:   text(division),
+	})
 }
 
 func (s *DBStore) RemoveRegistrants(ctx context.Context, tid string, userIDs []string, division string) error {
-	ctxDB := s.db.WithContext(ctx)
-
-	result := ctxDB.Delete(registrant{}, "user_id IN ? AND tournament_id = ? AND division_id = ?",
-		userIDs, tid, division)
-	return result.Error
+	return s.queries.RemoveRegistrants(ctx, models.RemoveRegistrantsParams{
+		UserIds:      userIDs,
+		TournamentID: text(tid),
+		DivisionID:   text(division),
+	})
 }
 
 func (s *DBStore) RemoveRegistrantsForTournament(ctx context.Context, tid string) error {
-	ctxDB := s.db.WithContext(ctx)
-
-	result := ctxDB.Delete(registrant{}, "tournament_id = ?", tid)
-	return result.Error
+	return s.queries.RemoveRegistrantsForTournament(ctx, text(tid))
 }
 
 // ActiveTournamentsFor returns a list of 2-tuples of tournament ID, division ID
 // that this user is registered in - only for active tournaments (ones that have not finished).
 func (s *DBStore) ActiveTournamentsFor(ctx context.Context, userID string) ([][2]string, error) {
-	var registrants []*registrant
-
-	ctxDB := s.db.WithContext(ctx)
-	result := ctxDB.Raw(`
-		select tournament_id, division_id from registrants
-		inner join tournaments on tournament_id = tournaments.uuid
-		where tournaments.is_finished is not TRUE
-			and registrants.user_id = ?
-		`, userID).Scan(&registrants)
-	if result.Error != nil {
-		return nil, result.Error
+	registrants, err := s.queries.ActiveTournamentsForUser(ctx, text(userID))
+	if err != nil {
+		return nil, err
 	}
-	if result.RowsAffected <= 0 {
+	if len(registrants) == 0 {
 		return nil, nil
 	}
-	log.Debug().Int64("num-active-tournaments", result.RowsAffected).Str("userID", userID).Msg("active-tournaments-for")
-	ret := make([][2]string, result.RowsAffected)
+	log.Debug().Int("num-active-tournaments", len(registrants)).Str("userID", userID).Msg("active-tournaments-for")
+	ret := make([][2]string, len(registrants))
 	for idx, val := range registrants {
-		ret[idx] = [2]string{val.TournamentID, val.DivisionID}
+		ret[idx] = [2]string{val.TournamentID.String, val.DivisionID.String}
 	}
 	return ret, nil
 }
@@ -516,63 +560,60 @@ func (s *DBStore) ActiveTournamentsFor(ctx context.Context, userID string) ([][2
 
 // InsertMonitoringStream inserts a new stream key for a user in a tournament
 func (s *DBStore) InsertMonitoringStream(ctx context.Context, tid, uid, username, streamType, streamKey string) error {
-	ctxDB := s.db.WithContext(ctx)
-	query := `
-		INSERT INTO monitoring_streams (tournament_id, user_id, username, stream_type, stream_key, status, created_at)
-		VALUES (?, ?, ?, ?, ?, 0, NOW())
-	`
-	result := ctxDB.Exec(query, tid, uid, username, streamType, streamKey)
-	return result.Error
+	return s.queries.InsertMonitoringStream(ctx, models.InsertMonitoringStreamParams{
+		TournamentID: tid,
+		UserID:       uid,
+		Username:     username,
+		StreamType:   streamType,
+		StreamKey:    streamKey,
+	})
 }
 
 // UpdateMonitoringStreamStatus updates the status and timestamp of a stream
 // Can update by stream key OR by tournament_id + user_id + stream_type
 func (s *DBStore) UpdateMonitoringStreamStatus(ctx context.Context, streamKey string, status int, timestamp int64) error {
-	ctxDB := s.db.WithContext(ctx)
-	query := `
-		UPDATE monitoring_streams
-		SET status = ?, status_timestamp = TO_TIMESTAMP(?)
-		WHERE stream_key = ?
-	`
-	result := ctxDB.Exec(query, status, timestamp, streamKey)
-	return result.Error
+	return s.queries.UpdateMonitoringStreamStatus(ctx, models.UpdateMonitoringStreamStatusParams{
+		Status:          int32(status),
+		StatusTimestamp: timestamp,
+		StreamKey:       streamKey,
+	})
 }
 
 // UpdateMonitoringStreamStatusByUser updates the status and timestamp of a stream by user and type
 func (s *DBStore) UpdateMonitoringStreamStatusByUser(ctx context.Context, tournamentID, userID, streamType string, status int, timestamp int64) error {
-	ctxDB := s.db.WithContext(ctx)
-	query := `
-		UPDATE monitoring_streams
-		SET status = ?, status_timestamp = TO_TIMESTAMP(?)
-		WHERE tournament_id = ? AND user_id = ? AND stream_type = ?
-	`
-	result := ctxDB.Exec(query, status, timestamp, tournamentID, userID, streamType)
-	return result.Error
+	return s.queries.UpdateMonitoringStreamStatusByUser(ctx, models.UpdateMonitoringStreamStatusByUserParams{
+		Status:          int32(status),
+		StatusTimestamp: timestamp,
+		TournamentID:    tournamentID,
+		UserID:          userID,
+		StreamType:      streamType,
+	})
+}
+
+// addStreamRow fills in the camera or screenshot half of a user's
+// monitoring data from one monitoring_streams row.
+func addStreamRow(data *ipc.MonitoringData, streamType, streamKey string, status int32, ts pgtype.Timestamp) {
+	var timestamp *timestamppb.Timestamp
+	if ts.Valid {
+		timestamp = timestamppb.New(ts.Time)
+	}
+	switch streamType {
+	case "camera":
+		data.CameraKey = streamKey
+		data.CameraStatus = ipc.StreamStatus(status)
+		data.CameraTimestamp = timestamp
+	case "screenshot":
+		data.ScreenshotKey = streamKey
+		data.ScreenshotStatus = ipc.StreamStatus(status)
+		data.ScreenshotTimestamp = timestamp
+	}
 }
 
 // GetMonitoringStreams gets all monitoring streams for a tournament, grouped by user
 // Returns a map of userID -> MonitoringData (combining camera and screenshot rows)
 func (s *DBStore) GetMonitoringStreams(ctx context.Context, tournamentID string) (map[string]*ipc.MonitoringData, error) {
-	ctxDB := s.db.WithContext(ctx)
-
-	type streamRow struct {
-		UserID          string
-		Username        string
-		StreamType      string
-		StreamKey       string
-		Status          int32
-		StatusTimestamp *time.Time
-	}
-
-	var rows []streamRow
-	query := `
-		SELECT user_id, username, stream_type, stream_key, status, status_timestamp
-		FROM monitoring_streams
-		WHERE tournament_id = ?
-		ORDER BY user_id, stream_type
-	`
-
-	if err := ctxDB.Raw(query, tournamentID).Scan(&rows).Error; err != nil {
+	rows, err := s.queries.GetMonitoringStreams(ctx, tournamentID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -587,20 +628,7 @@ func (s *DBStore) GetMonitoringStreams(ctx context.Context, tournamentID string)
 			}
 			result[row.UserID] = data
 		}
-
-		if row.StreamType == "camera" {
-			data.CameraKey = row.StreamKey
-			data.CameraStatus = ipc.StreamStatus(row.Status)
-			if row.StatusTimestamp != nil {
-				data.CameraTimestamp = timestamppb.New(*row.StatusTimestamp)
-			}
-		} else if row.StreamType == "screenshot" {
-			data.ScreenshotKey = row.StreamKey
-			data.ScreenshotStatus = ipc.StreamStatus(row.Status)
-			if row.StatusTimestamp != nil {
-				data.ScreenshotTimestamp = timestamppb.New(*row.StatusTimestamp)
-			}
-		}
+		addStreamRow(data, row.StreamType, row.StreamKey, row.Status, row.StatusTimestamp)
 	}
 
 	return result, nil
@@ -608,26 +636,11 @@ func (s *DBStore) GetMonitoringStreams(ctx context.Context, tournamentID string)
 
 // GetMonitoringStream gets monitoring data for a specific user in a tournament
 func (s *DBStore) GetMonitoringStream(ctx context.Context, tournamentID, userID string) (*ipc.MonitoringData, error) {
-	ctxDB := s.db.WithContext(ctx)
-
-	type streamRow struct {
-		UserID          string
-		Username        string
-		StreamType      string
-		StreamKey       string
-		Status          int32
-		StatusTimestamp *time.Time
-	}
-
-	var rows []streamRow
-	query := `
-		SELECT user_id, username, stream_type, stream_key, status, status_timestamp
-		FROM monitoring_streams
-		WHERE tournament_id = ? AND user_id = ?
-		ORDER BY stream_type
-	`
-
-	if err := ctxDB.Raw(query, tournamentID, userID).Scan(&rows).Error; err != nil {
+	rows, err := s.queries.GetMonitoringStreamsForUser(ctx, models.GetMonitoringStreamsForUserParams{
+		TournamentID: tournamentID,
+		UserID:       userID,
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -641,19 +654,7 @@ func (s *DBStore) GetMonitoringStream(ctx context.Context, tournamentID, userID 
 	}
 
 	for _, row := range rows {
-		if row.StreamType == "camera" {
-			data.CameraKey = row.StreamKey
-			data.CameraStatus = ipc.StreamStatus(row.Status)
-			if row.StatusTimestamp != nil {
-				data.CameraTimestamp = timestamppb.New(*row.StatusTimestamp)
-			}
-		} else if row.StreamType == "screenshot" {
-			data.ScreenshotKey = row.StreamKey
-			data.ScreenshotStatus = ipc.StreamStatus(row.Status)
-			if row.StatusTimestamp != nil {
-				data.ScreenshotTimestamp = timestamppb.New(*row.StatusTimestamp)
-			}
-		}
+		addStreamRow(data, row.StreamType, row.StreamKey, row.Status, row.StatusTimestamp)
 	}
 
 	return data, nil
@@ -661,27 +662,125 @@ func (s *DBStore) GetMonitoringStream(ctx context.Context, tournamentID, userID 
 
 // DeleteMonitoringStreamsForTournament deletes all monitoring streams for a tournament
 func (s *DBStore) DeleteMonitoringStreamsForTournament(ctx context.Context, tournamentID string) error {
-	ctxDB := s.db.WithContext(ctx)
-	result := ctxDB.Exec("DELETE FROM monitoring_streams WHERE tournament_id = ?", tournamentID)
-	return result.Error
+	return s.queries.DeleteMonitoringStreamsForTournament(ctx, tournamentID)
 }
 
 // GetActiveMonitoringStreams returns all streams with ACTIVE status (status = 2)
 // Used by the polling service to check stream health
 func (s *DBStore) GetActiveMonitoringStreams(ctx context.Context) ([]tl.ActiveMonitoringStream, error) {
-	ctxDB := s.db.WithContext(ctx)
-	var streams []tl.ActiveMonitoringStream
-
-	query := `
-		SELECT tournament_id, user_id, stream_type, stream_key
-		FROM monitoring_streams
-		WHERE status = 2
-		ORDER BY tournament_id, user_id, stream_type
-	`
-
-	if err := ctxDB.Raw(query).Scan(&streams).Error; err != nil {
+	rows, err := s.queries.GetActiveMonitoringStreams(ctx)
+	if err != nil {
 		return nil, err
 	}
-
+	streams := make([]tl.ActiveMonitoringStream, len(rows))
+	for i, r := range rows {
+		streams[i] = tl.ActiveMonitoringStream(r)
+	}
 	return streams, nil
+}
+
+// Ready states live in the tournament_ready table, not in the divisions: a
+// ready click would otherwise rewrite the whole tournament.
+
+func readyConns(c0, c1 pgtype.Text) [2]string {
+	return [2]string{c0.String, c1.String}
+}
+
+// SetReady marks the player at idx in the pairing ready, from connID. It
+// returns the pairing's ready flag (3 once both players are ready) and each
+// player's connection. already is true if the player was ready, in which case
+// nothing changed.
+func (s *DBStore) SetReady(ctx context.Context, k entity.TournamentPairingKey, idx int, connID string) (flag int, conns [2]string, already bool, err error) {
+	row, err := s.queries.SetTournamentReady(ctx, models.SetTournamentReadyParams{
+		TournamentID: k.TournamentID,
+		Division:     k.Division,
+		Round:        int32(k.Round),
+		Player0:      k.Players[0],
+		Player1:      k.Players[1],
+		PlayerIdx:    int32(idx),
+		ConnID:       connID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, conns, true, nil
+	}
+	if err != nil {
+		return 0, conns, false, err
+	}
+	return int(row.ReadyFlag), readyConns(row.Conn0, row.Conn1), false, nil
+}
+
+// Unready clears the ready state of the player at idx. changed is false if
+// the player wasn't ready, or if both were and the game has started.
+func (s *DBStore) Unready(ctx context.Context, k entity.TournamentPairingKey, idx int) (changed bool, conns [2]string, err error) {
+	row, err := s.queries.UnsetTournamentReady(ctx, models.UnsetTournamentReadyParams{
+		TournamentID: k.TournamentID,
+		Division:     k.Division,
+		Round:        int32(k.Round),
+		Player0:      k.Players[0],
+		Player1:      k.Players[1],
+		PlayerIdx:    int32(idx),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, conns, nil
+	}
+	if err != nil {
+		return false, conns, err
+	}
+	return true, readyConns(row.Conn0, row.Conn1), nil
+}
+
+// ClearReady forgets the ready state of the player's pairing in the round, so
+// both players can ready again after their game was cancelled.
+func (s *DBStore) ClearReady(ctx context.Context, tid, division string, round int, playerID string) error {
+	return s.queries.DeleteTournamentReadyForPlayer(ctx, models.DeleteTournamentReadyForPlayerParams{
+		TournamentID: tid,
+		Division:     division,
+		Round:        int32(round),
+		PlayerID:     playerID,
+	})
+}
+
+// UnreadyConnection unreadies the players who readied from connID and are
+// still waiting for their opponent. Each result's Flag holds the bits of the
+// players it unreadied.
+func (s *DBStore) UnreadyConnection(ctx context.Context, connID string) ([]entity.TournamentReady, error) {
+	rows, err := s.queries.UnreadyTournamentConnection(ctx, connID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.TournamentReady, len(rows))
+	for i, r := range rows {
+		out[i] = entity.TournamentReady{
+			TournamentPairingKey: entity.TournamentPairingKey{
+				TournamentID: r.TournamentID,
+				Division:     r.Division,
+				Round:        int(r.Round),
+				Players:      [2]string{r.Player0, r.Player1},
+			},
+			Flag: int(r.Bits),
+		}
+	}
+	return out, nil
+}
+
+// WaitingReady returns the tournament's pairings where one player is ready
+// and the other isn't yet.
+func (s *DBStore) WaitingReady(ctx context.Context, tid string) ([]entity.TournamentReady, error) {
+	rows, err := s.queries.GetWaitingTournamentReady(ctx, tid)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]entity.TournamentReady, len(rows))
+	for i, r := range rows {
+		out[i] = entity.TournamentReady{
+			TournamentPairingKey: entity.TournamentPairingKey{
+				TournamentID: tid,
+				Division:     r.Division,
+				Round:        int(r.Round),
+				Players:      [2]string{r.Player0, r.Player1},
+			},
+			Flag: int(r.ReadyFlag),
+		}
+	}
+	return out, nil
 }

@@ -92,6 +92,9 @@ const (
 	// LeagueServiceGetPlayerSeasonGamesProcedure is the fully-qualified name of the LeagueService's
 	// GetPlayerSeasonGames RPC.
 	LeagueServiceGetPlayerSeasonGamesProcedure = "/league_service.LeagueService/GetPlayerSeasonGames"
+	// LeagueServiceGetDivisionCrosstableProcedure is the fully-qualified name of the LeagueService's
+	// GetDivisionCrosstable RPC.
+	LeagueServiceGetDivisionCrosstableProcedure = "/league_service.LeagueService/GetDivisionCrosstable"
 	// LeagueServiceInviteUserToLeaguesProcedure is the fully-qualified name of the LeagueService's
 	// InviteUserToLeagues RPC.
 	LeagueServiceInviteUserToLeaguesProcedure = "/league_service.LeagueService/InviteUserToLeagues"
@@ -110,6 +113,9 @@ const (
 	// LeagueServiceMovePlayerToDivisionProcedure is the fully-qualified name of the LeagueService's
 	// MovePlayerToDivision RPC.
 	LeagueServiceMovePlayerToDivisionProcedure = "/league_service.LeagueService/MovePlayerToDivision"
+	// LeagueServiceCreateDivisionProcedure is the fully-qualified name of the LeagueService's
+	// CreateDivision RPC.
+	LeagueServiceCreateDivisionProcedure = "/league_service.LeagueService/CreateDivision"
 	// LeagueServiceDeleteDivisionProcedure is the fully-qualified name of the LeagueService's
 	// DeleteDivision RPC.
 	LeagueServiceDeleteDivisionProcedure = "/league_service.LeagueService/DeleteDivision"
@@ -162,6 +168,7 @@ type LeagueServiceClient interface {
 	GetSeasonRegistrations(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonRegistrationsResponse], error)
 	GetPlayerLeagueHistory(context.Context, *connect.Request[league_service.PlayerHistoryRequest]) (*connect.Response[league_service.PlayerHistoryResponse], error)
 	GetPlayerSeasonGames(context.Context, *connect.Request[league_service.GetPlayerSeasonGamesRequest]) (*connect.Response[league_service.GetPlayerSeasonGamesResponse], error)
+	GetDivisionCrosstable(context.Context, *connect.Request[league_service.DivisionRequest]) (*connect.Response[league_service.DivisionCrosstableResponse], error)
 	InviteUserToLeagues(context.Context, *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error)
 	RevokeUserFromLeagues(context.Context, *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error)
 	// Roster: all players across all seasons, with division and standings
@@ -172,6 +179,7 @@ type LeagueServiceClient interface {
 	GetLeagueStatistics(context.Context, *connect.Request[league_service.LeagueRequest]) (*connect.Response[league_service.LeagueStatisticsResponse], error)
 	// Admin operations
 	MovePlayerToDivision(context.Context, *connect.Request[league_service.MovePlayerToDivisionRequest]) (*connect.Response[league_service.MovePlayerToDivisionResponse], error)
+	CreateDivision(context.Context, *connect.Request[league_service.CreateDivisionRequest]) (*connect.Response[league_service.CreateDivisionResponse], error)
 	DeleteDivision(context.Context, *connect.Request[league_service.DeleteDivisionRequest]) (*connect.Response[league_service.DeleteDivisionResponse], error)
 	GetSeasonZeroMoveGames(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonZeroMoveGamesResponse], error)
 	GetSeasonPlayersWithUnstartedGames(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonPlayersWithUnstartedGamesResponse], error)
@@ -313,6 +321,12 @@ func NewLeagueServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(leagueServiceMethods.ByName("GetPlayerSeasonGames")),
 			connect.WithClientOptions(opts...),
 		),
+		getDivisionCrosstable: connect.NewClient[league_service.DivisionRequest, league_service.DivisionCrosstableResponse](
+			httpClient,
+			baseURL+LeagueServiceGetDivisionCrosstableProcedure,
+			connect.WithSchema(leagueServiceMethods.ByName("GetDivisionCrosstable")),
+			connect.WithClientOptions(opts...),
+		),
 		inviteUserToLeagues: connect.NewClient[league_service.InviteUserRequest, league_service.InviteUserResponse](
 			httpClient,
 			baseURL+LeagueServiceInviteUserToLeaguesProcedure,
@@ -347,6 +361,12 @@ func NewLeagueServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+LeagueServiceMovePlayerToDivisionProcedure,
 			connect.WithSchema(leagueServiceMethods.ByName("MovePlayerToDivision")),
+			connect.WithClientOptions(opts...),
+		),
+		createDivision: connect.NewClient[league_service.CreateDivisionRequest, league_service.CreateDivisionResponse](
+			httpClient,
+			baseURL+LeagueServiceCreateDivisionProcedure,
+			connect.WithSchema(leagueServiceMethods.ByName("CreateDivision")),
 			connect.WithClientOptions(opts...),
 		),
 		deleteDivision: connect.NewClient[league_service.DeleteDivisionRequest, league_service.DeleteDivisionResponse](
@@ -422,12 +442,14 @@ type leagueServiceClient struct {
 	getSeasonRegistrations             *connect.Client[league_service.SeasonRequest, league_service.SeasonRegistrationsResponse]
 	getPlayerLeagueHistory             *connect.Client[league_service.PlayerHistoryRequest, league_service.PlayerHistoryResponse]
 	getPlayerSeasonGames               *connect.Client[league_service.GetPlayerSeasonGamesRequest, league_service.GetPlayerSeasonGamesResponse]
+	getDivisionCrosstable              *connect.Client[league_service.DivisionRequest, league_service.DivisionCrosstableResponse]
 	inviteUserToLeagues                *connect.Client[league_service.InviteUserRequest, league_service.InviteUserResponse]
 	revokeUserFromLeagues              *connect.Client[league_service.InviteUserRequest, league_service.InviteUserResponse]
 	getLeagueRoster                    *connect.Client[league_service.LeagueRequest, league_service.LeagueRosterResponse]
 	getPlayerLeagueH2H                 *connect.Client[league_service.GetPlayerLeagueH2HRequest, league_service.GetPlayerLeagueH2HResponse]
 	getLeagueStatistics                *connect.Client[league_service.LeagueRequest, league_service.LeagueStatisticsResponse]
 	movePlayerToDivision               *connect.Client[league_service.MovePlayerToDivisionRequest, league_service.MovePlayerToDivisionResponse]
+	createDivision                     *connect.Client[league_service.CreateDivisionRequest, league_service.CreateDivisionResponse]
 	deleteDivision                     *connect.Client[league_service.DeleteDivisionRequest, league_service.DeleteDivisionResponse]
 	getSeasonZeroMoveGames             *connect.Client[league_service.SeasonRequest, league_service.SeasonZeroMoveGamesResponse]
 	getSeasonPlayersWithUnstartedGames *connect.Client[league_service.SeasonRequest, league_service.SeasonPlayersWithUnstartedGamesResponse]
@@ -538,6 +560,11 @@ func (c *leagueServiceClient) GetPlayerSeasonGames(ctx context.Context, req *con
 	return c.getPlayerSeasonGames.CallUnary(ctx, req)
 }
 
+// GetDivisionCrosstable calls league_service.LeagueService.GetDivisionCrosstable.
+func (c *leagueServiceClient) GetDivisionCrosstable(ctx context.Context, req *connect.Request[league_service.DivisionRequest]) (*connect.Response[league_service.DivisionCrosstableResponse], error) {
+	return c.getDivisionCrosstable.CallUnary(ctx, req)
+}
+
 // InviteUserToLeagues calls league_service.LeagueService.InviteUserToLeagues.
 func (c *leagueServiceClient) InviteUserToLeagues(ctx context.Context, req *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error) {
 	return c.inviteUserToLeagues.CallUnary(ctx, req)
@@ -566,6 +593,11 @@ func (c *leagueServiceClient) GetLeagueStatistics(ctx context.Context, req *conn
 // MovePlayerToDivision calls league_service.LeagueService.MovePlayerToDivision.
 func (c *leagueServiceClient) MovePlayerToDivision(ctx context.Context, req *connect.Request[league_service.MovePlayerToDivisionRequest]) (*connect.Response[league_service.MovePlayerToDivisionResponse], error) {
 	return c.movePlayerToDivision.CallUnary(ctx, req)
+}
+
+// CreateDivision calls league_service.LeagueService.CreateDivision.
+func (c *leagueServiceClient) CreateDivision(ctx context.Context, req *connect.Request[league_service.CreateDivisionRequest]) (*connect.Response[league_service.CreateDivisionResponse], error) {
+	return c.createDivision.CallUnary(ctx, req)
 }
 
 // DeleteDivision calls league_service.LeagueService.DeleteDivision.
@@ -635,6 +667,7 @@ type LeagueServiceHandler interface {
 	GetSeasonRegistrations(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonRegistrationsResponse], error)
 	GetPlayerLeagueHistory(context.Context, *connect.Request[league_service.PlayerHistoryRequest]) (*connect.Response[league_service.PlayerHistoryResponse], error)
 	GetPlayerSeasonGames(context.Context, *connect.Request[league_service.GetPlayerSeasonGamesRequest]) (*connect.Response[league_service.GetPlayerSeasonGamesResponse], error)
+	GetDivisionCrosstable(context.Context, *connect.Request[league_service.DivisionRequest]) (*connect.Response[league_service.DivisionCrosstableResponse], error)
 	InviteUserToLeagues(context.Context, *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error)
 	RevokeUserFromLeagues(context.Context, *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error)
 	// Roster: all players across all seasons, with division and standings
@@ -645,6 +678,7 @@ type LeagueServiceHandler interface {
 	GetLeagueStatistics(context.Context, *connect.Request[league_service.LeagueRequest]) (*connect.Response[league_service.LeagueStatisticsResponse], error)
 	// Admin operations
 	MovePlayerToDivision(context.Context, *connect.Request[league_service.MovePlayerToDivisionRequest]) (*connect.Response[league_service.MovePlayerToDivisionResponse], error)
+	CreateDivision(context.Context, *connect.Request[league_service.CreateDivisionRequest]) (*connect.Response[league_service.CreateDivisionResponse], error)
 	DeleteDivision(context.Context, *connect.Request[league_service.DeleteDivisionRequest]) (*connect.Response[league_service.DeleteDivisionResponse], error)
 	GetSeasonZeroMoveGames(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonZeroMoveGamesResponse], error)
 	GetSeasonPlayersWithUnstartedGames(context.Context, *connect.Request[league_service.SeasonRequest]) (*connect.Response[league_service.SeasonPlayersWithUnstartedGamesResponse], error)
@@ -782,6 +816,12 @@ func NewLeagueServiceHandler(svc LeagueServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(leagueServiceMethods.ByName("GetPlayerSeasonGames")),
 		connect.WithHandlerOptions(opts...),
 	)
+	leagueServiceGetDivisionCrosstableHandler := connect.NewUnaryHandler(
+		LeagueServiceGetDivisionCrosstableProcedure,
+		svc.GetDivisionCrosstable,
+		connect.WithSchema(leagueServiceMethods.ByName("GetDivisionCrosstable")),
+		connect.WithHandlerOptions(opts...),
+	)
 	leagueServiceInviteUserToLeaguesHandler := connect.NewUnaryHandler(
 		LeagueServiceInviteUserToLeaguesProcedure,
 		svc.InviteUserToLeagues,
@@ -816,6 +856,12 @@ func NewLeagueServiceHandler(svc LeagueServiceHandler, opts ...connect.HandlerOp
 		LeagueServiceMovePlayerToDivisionProcedure,
 		svc.MovePlayerToDivision,
 		connect.WithSchema(leagueServiceMethods.ByName("MovePlayerToDivision")),
+		connect.WithHandlerOptions(opts...),
+	)
+	leagueServiceCreateDivisionHandler := connect.NewUnaryHandler(
+		LeagueServiceCreateDivisionProcedure,
+		svc.CreateDivision,
+		connect.WithSchema(leagueServiceMethods.ByName("CreateDivision")),
 		connect.WithHandlerOptions(opts...),
 	)
 	leagueServiceDeleteDivisionHandler := connect.NewUnaryHandler(
@@ -908,6 +954,8 @@ func NewLeagueServiceHandler(svc LeagueServiceHandler, opts ...connect.HandlerOp
 			leagueServiceGetPlayerLeagueHistoryHandler.ServeHTTP(w, r)
 		case LeagueServiceGetPlayerSeasonGamesProcedure:
 			leagueServiceGetPlayerSeasonGamesHandler.ServeHTTP(w, r)
+		case LeagueServiceGetDivisionCrosstableProcedure:
+			leagueServiceGetDivisionCrosstableHandler.ServeHTTP(w, r)
 		case LeagueServiceInviteUserToLeaguesProcedure:
 			leagueServiceInviteUserToLeaguesHandler.ServeHTTP(w, r)
 		case LeagueServiceRevokeUserFromLeaguesProcedure:
@@ -920,6 +968,8 @@ func NewLeagueServiceHandler(svc LeagueServiceHandler, opts ...connect.HandlerOp
 			leagueServiceGetLeagueStatisticsHandler.ServeHTTP(w, r)
 		case LeagueServiceMovePlayerToDivisionProcedure:
 			leagueServiceMovePlayerToDivisionHandler.ServeHTTP(w, r)
+		case LeagueServiceCreateDivisionProcedure:
+			leagueServiceCreateDivisionHandler.ServeHTTP(w, r)
 		case LeagueServiceDeleteDivisionProcedure:
 			leagueServiceDeleteDivisionHandler.ServeHTTP(w, r)
 		case LeagueServiceGetSeasonZeroMoveGamesProcedure:
@@ -1025,6 +1075,10 @@ func (UnimplementedLeagueServiceHandler) GetPlayerSeasonGames(context.Context, *
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("league_service.LeagueService.GetPlayerSeasonGames is not implemented"))
 }
 
+func (UnimplementedLeagueServiceHandler) GetDivisionCrosstable(context.Context, *connect.Request[league_service.DivisionRequest]) (*connect.Response[league_service.DivisionCrosstableResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("league_service.LeagueService.GetDivisionCrosstable is not implemented"))
+}
+
 func (UnimplementedLeagueServiceHandler) InviteUserToLeagues(context.Context, *connect.Request[league_service.InviteUserRequest]) (*connect.Response[league_service.InviteUserResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("league_service.LeagueService.InviteUserToLeagues is not implemented"))
 }
@@ -1047,6 +1101,10 @@ func (UnimplementedLeagueServiceHandler) GetLeagueStatistics(context.Context, *c
 
 func (UnimplementedLeagueServiceHandler) MovePlayerToDivision(context.Context, *connect.Request[league_service.MovePlayerToDivisionRequest]) (*connect.Response[league_service.MovePlayerToDivisionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("league_service.LeagueService.MovePlayerToDivision is not implemented"))
+}
+
+func (UnimplementedLeagueServiceHandler) CreateDivision(context.Context, *connect.Request[league_service.CreateDivisionRequest]) (*connect.Response[league_service.CreateDivisionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("league_service.LeagueService.CreateDivision is not implemented"))
 }
 
 func (UnimplementedLeagueServiceHandler) DeleteDivision(context.Context, *connect.Request[league_service.DeleteDivisionRequest]) (*connect.Response[league_service.DeleteDivisionResponse], error) {

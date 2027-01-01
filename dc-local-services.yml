@@ -1,5 +1,4 @@
-version: "3"
-
+# scripts/dev-hybrid.sh sets DB_PORT and REDIS_PORT to the ports in local.env.
 services:
   nats:
     image: "nats"
@@ -10,17 +9,16 @@ services:
       - aeronet
 
   redis:
-    image: "redis:alpine"
+    image: "valkey/valkey:9.0.7"
     volumes:
       - redis-data-volume:/data
     ports:
-      - 6379:6379
+      - ${REDIS_PORT:-6379}:6379
     networks:
       - aeronet
 
   db:
-    image: postgres
-    restart: always
+    image: postgres:17
     environment:
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: liwords
@@ -28,7 +26,74 @@ services:
       - pg-data-volume:/var/lib/postgresql/data
       # - /Users/cesar:/opt/cesar
     ports:
-      - 5432:5432
+      - ${DB_PORT:-5432}:5432
+    networks:
+      - aeronet
+
+  # The stats database, with dev-hybrid.sh --stats. Keep it and minio the same
+  # versions as in docker-compose.yml: they share its volumes.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8
+    profiles: ["stats"]
+    # It would otherwise use most of Docker's memory.
+    mem_limit: 1g
+    environment:
+      CLICKHOUSE_DB: woogles
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: ""
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    volumes:
+      - clickhouse-data-volume:/var/lib/clickhouse
+    ports:
+      - 19000:9000
+      - 18123:8123
+    networks:
+      - aeronet
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Uploads and game archives, with dev-hybrid.sh --s3.
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    profiles: ["s3"]
+    ports:
+      - 9000:9000
+      - 9001:9001
+    environment:
+      MINIO_ROOT_USER: liwords
+      MINIO_ROOT_PASSWORD: liwords-pass
+    command: server /data --console-address ":9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - aeronet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  createbuckets:
+    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
+    profiles: ["s3"]
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      /usr/bin/mc alias set myminio http://minio:9000 liwords liwords-pass;
+      /usr/bin/mc mb myminio/woogles-uploads --ignore-existing;
+      /usr/bin/mc anonymous set public myminio/woogles-uploads;
+      /usr/bin/mc mb myminio/woogles-verifications --ignore-existing;
+      /usr/bin/mc mb myminio/woogles-gamehistories --ignore-existing;
+      /usr/bin/mc mb myminio/woogles-analyses --ignore-existing;
+      exit 0;
+      "
     networks:
       - aeronet
 
@@ -49,3 +114,7 @@ volumes:
     external: false
   redis-data-volume:
     external: false
+  clickhouse-data-volume:
+    external: false
+  minio_data:
+    driver: local

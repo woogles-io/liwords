@@ -12,14 +12,36 @@ import (
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/mod"
+	"github.com/woogles-io/liwords/pkg/natstrace"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	userservices "github.com/woogles-io/liwords/pkg/user/services"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
 )
 
-// chat-related functionality should be here. Chat should be mostly ephemeral,
-// but will use Redis to keep a short history of previous chats in every channel.
+// chat-related functionality should be here. Messages are stored by the chat
+// store (Postgres) and published on NATS for the socket server to deliver.
+
+// refusedChat is a chat message that was not sent, with why. Its sender is
+// told why, and given the message back, to send again.
+type refusedChat struct {
+	err  error
+	chat *pb.ChatMessage
+}
+
+func (r *refusedChat) Error() string { return r.err.Error() }
+func (r *refusedChat) Unwrap() error { return r.err }
+
+// errorMessage is what the sender of a request that failed is told: why, and
+// for a chat message refused, the message as it was sent.
+func errorMessage(err error) *pb.ErrorMessage {
+	em := &pb.ErrorMessage{Message: err.Error()}
+	var refused *refusedChat
+	if errors.As(err, &refused) {
+		em.RefusedChat = refused.chat
+	}
+	return em
+}
 
 func (b *Bus) chat(ctx context.Context, userID string, evt *pb.ChatMessage) error {
 	if utf8.RuneCountInString(evt.Message) > MaxMessageLength {
@@ -52,7 +74,6 @@ func (b *Bus) chat(ctx context.Context, userID string, evt *pb.ChatMessage) erro
 		strings.HasPrefix(evt.Channel, "chat.pm.") ||
 		strings.HasPrefix(evt.Channel, "chat.game."))
 
-	userFriendlyChannelName := ""
 	if strings.HasPrefix(evt.Channel, "chat.pm.") {
 		receiver, err := userservices.ChatChannelReceiver(userID, evt.Channel)
 		if err != nil {
@@ -72,21 +93,15 @@ func (b *Bus) chat(ctx context.Context, userID string, evt *pb.ChatMessage) erro
 		} else if block == 1 {
 			return errors.New("you cannot send messages to people you are blocking")
 		}
-		first, second := sendingUser.Username, recUser.Username
-		if first > second {
-			first, second = second, first
-		}
-		userFriendlyChannelName = "pm:" + first + ":" + second
 	} else if strings.HasPrefix(evt.Channel, "chat.tournament.") {
 		tid := strings.TrimPrefix(evt.Channel, "chat.tournament.")
 		if len(tid) == 0 {
 			return errors.New("nonexistent tournament")
 		}
-		t, err := b.stores.TournamentStore.Get(ctx, tid)
+		t, err := b.stores.TournamentStore.GetHeader(ctx, tid)
 		if err != nil {
 			return err
 		}
-		userFriendlyChannelName = "tournament:" + t.Name
 		if regulateChat {
 			for _, director := range t.Directors.Persons {
 				uuid := director.Id
@@ -109,16 +124,14 @@ func (b *Bus) chat(ctx context.Context, userID string, evt *pb.ChatMessage) erro
 		if err != nil {
 			return err
 		}
-		league, err := b.stores.LeagueStore.GetLeagueByUUID(ctx, leagueUUID)
-		if err != nil {
+		if _, err := b.stores.LeagueStore.GetLeagueByUUID(ctx, leagueUUID); err != nil {
 			return err
 		}
-		userFriendlyChannelName = "league:" + league.Name
 		// TODO: League managers could bypass chat regulation similar to tournament directors
 		// This would require adding a GetLeagueManagers query or including managers in the league model
 	}
 
-	chatMessage, err := b.stores.ChatStore.AddChat(ctx, sendingUser.Username, userID, evt.Message, evt.Channel, userFriendlyChannelName, regulateChat)
+	chatMessage, err := b.stores.ChatStore.AddChat(ctx, sendingUser.Username, userID, evt.Message, evt.Channel, regulateChat)
 	if err != nil {
 		return err
 	}
@@ -137,5 +150,6 @@ func (b *Bus) chat(ctx context.Context, userID string, evt *pb.ChatMessage) erro
 	}
 
 	log.Debug().Interface("chat-message", chatMessage).Msg("publish-chat")
-	return b.natsconn.Publish(evt.Channel, data)
+	// In the message's trace, so the socket server records delivering it.
+	return natstrace.Publish(ctx, b.natsconn, evt.Channel, data)
 }

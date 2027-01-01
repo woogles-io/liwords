@@ -6,7 +6,7 @@ import { FontLoader } from "three/examples/jsm/loaders/FontLoader.js";
 import { TextGeometry } from "three/examples/jsm/geometries/TextGeometry.js";
 import { RGBELoader } from "three/examples/jsm/loaders/RGBELoader.js";
 import type { Font } from "three/examples/jsm/loaders/FontLoader.js";
-import { Board3DData } from "./types";
+import { Board3DData, Tile3D } from "./types";
 
 // ─── Color maps (verbatim from macondo) ──────────────────────────────────────
 
@@ -165,17 +165,6 @@ function getLabelColor(boardColor: number): number {
   return brightness > 128 ? 0x222222 : 0xffffff;
 }
 
-function getLetterScore(
-  letter: string,
-  alphabetScores: Record<string, number>,
-): number {
-  if (letter === letter.toLowerCase() && letter !== letter.toUpperCase()) {
-    return 0; // blank tile
-  }
-  const clean = letter.toUpperCase().replace(/[\[\]]/g, "");
-  return alphabetScores[clean] ?? 0;
-}
-
 // three@0.160 TextGeometry uses 'height' for extrusion depth at runtime, but
 // @types/three (0.183+) renamed it to 'depth'. Passing 'depth' is silently
 // ignored and the runtime defaults to 50. We use a type assertion to pass 'height'.
@@ -220,8 +209,7 @@ function rackGeomParams(rackHeight: number, rackDepth: number) {
 // The shape origin is (0, 0, 0); it extrudes to z = tileDepth.
 // Letter/score glyphs are placed at z = tileDepth (front face, facing +Z / camera).
 function createTile(
-  letter: string,
-  score: number,
+  { face, score, isBlank }: Tile3D,
   font: Font,
   tileColorConfig: { hex: number; textColor: number },
   tileColor: string,
@@ -274,7 +262,7 @@ function createTile(
   group.add(tile);
 
   // Letter
-  const displayLetter = letter.toUpperCase().replace(/[\[\]]/g, "");
+  const displayLetter = face.toUpperCase().replace(/[\[\]]/g, "");
   let fontSize: number;
   if (displayLetter.length === 1) {
     fontSize = Math.min(2.6, width * 0.6);
@@ -286,8 +274,6 @@ function createTile(
 
   const letterGeometry = makeTextGeo(displayLetter, font, fontSize, 0.1, 12);
 
-  const isBlank =
-    letter === letter.toLowerCase() && letter !== letter.toUpperCase();
   let textColor = tileColorConfig.textColor;
   if (isBlank) {
     textColor =
@@ -749,12 +735,10 @@ export class Board3DScene {
     //        posY = (gridSize-1-y)*squareSize - offset - height/2 + small adj
     for (let y = 0; y < gridSize; y++) {
       for (let x = 0; x < gridSize; x++) {
-        const tileStr = data.boardArray[y]?.[x] ?? "";
-        if (!tileStr) continue;
-        const score = getLetterScore(tileStr, data.alphabetScores);
+        const tile = data.boardArray[y]?.[x];
+        if (!tile) continue;
         const tileGroup = createTile(
-          tileStr,
-          score,
+          tile,
           font,
           tileColorConfig,
           data.tileColor,
@@ -896,11 +880,8 @@ export class Board3DScene {
         rackBodyZ + height2 + BEVEL_SIZE * sinT + BEVEL_THICKNESS * cosT;
 
       for (let i = 0; i < data.rack.length; i++) {
-        const letter = data.rack[i];
-        const score = getLetterScore(letter, data.alphabetScores);
         const tileGroup = createTile(
-          letter,
-          score,
+          data.rack[i],
           font,
           tileColorConfig,
           data.tileColor,
@@ -929,7 +910,7 @@ export class Board3DScene {
     tileNormalMap: THREE.DataTexture,
   ) {
     const remaining = data.remainingTiles;
-    if (!remaining || Object.keys(remaining).length === 0) return;
+    if (remaining.length === 0) return;
 
     const tilesPerRow = 5;
     const tileSpacing = squareSize + 0.5;
@@ -938,23 +919,21 @@ export class Board3DScene {
     const tableTopZ = -boardThickness / 2;
 
     // Sort: blanks first, then alphabetically
-    const sortedEntries = Object.entries(remaining).sort(([a], [b]) => {
-      if (a === "?") return -1;
-      if (b === "?") return 1;
-      return a.localeCompare(b);
+    const sortedEntries = [...remaining].sort(({ tile: a }, { tile: b }) => {
+      if (a.face === "?") return -1;
+      if (b.face === "?") return 1;
+      return a.face.localeCompare(b.face, undefined, { numeric: true });
     });
 
     let currentIndex = 0;
-    for (const [letter, count] of sortedEntries) {
-      const score = getLetterScore(letter, data.alphabetScores);
+    for (const { tile, count } of sortedEntries) {
       for (let k = 0; k < count; k++) {
         const row = Math.floor(currentIndex / tilesPerRow);
         const col = currentIndex % tilesPerRow;
         const x = startX + col * tileSpacing;
         const y = startY - row * tileSpacing;
         const tileGroup = createTile(
-          letter,
-          score,
+          tile,
           font,
           tileColorConfig,
           data.tileColor,

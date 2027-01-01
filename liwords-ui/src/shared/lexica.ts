@@ -2,20 +2,29 @@
  * @fileoverview A mapping between lexicon codes and user-visible lexicon names.
  */
 
-// internal rating name is saved in db (select ratings->'Data' from profiles).
-// it follows pkg/entity/ratings.go ToVariantKey.
-const lexiconCodeToInternalRatingName = (code: string) => {
-  if (code.startsWith("NWL")) return "NWL18";
-  if (code.startsWith("CSW")) return "CSW19";
-  if (code.startsWith("ECWL")) return "ECWL";
-  if (code.startsWith("NSF")) return "NSF21";
-  if (code.startsWith("RD")) return "RD28";
-  if (code.startsWith("FRA")) return "FRA20";
-  if (code.startsWith("DISC")) return "DISC";
-  if (code.startsWith("OSPS")) return "OSPS";
-  if (code.startsWith("FILE")) return "FILE";
-  return code;
-};
+// The rating pool each lexicon family is rated in, by the prefix every
+// edition's code starts with. A copy of RatingPools in pkg/entity/ratings.go,
+// which a Go test compares with this one: keep the two the same. Saved
+// ratings (profiles.ratings) are keyed by these pool names.
+const ratingPools: Array<[string, string]> = [
+  ["NWL", "NWL18"],
+  ["CSW", "CSW19"],
+  ["NSWL", "NSWL20"],
+  ["ECWL", "ECWL"],
+  ["NSF", "NSF21"],
+  ["RD", "RD28"],
+  ["FRA", "FRA20"],
+  ["DISC", "DISC"],
+  ["OSPS", "OSPS"],
+  ["FILE", "FILE"],
+  ["SLV", "SLV"],
+  ["OMGNums", "OMGNums"],
+];
+
+// lexiconRatingPool is the rating pool a lexicon's games are rated in. A
+// lexicon that matches no family is its own pool.
+export const lexiconRatingPool = (code: string) =>
+  ratingPools.find(([prefix]) => code.startsWith(prefix))?.[1] ?? code;
 
 // profile rating name is the name that shows up in your profile ratings.
 const InternalRatingNameToProfileRatingName: {
@@ -33,10 +42,11 @@ const InternalRatingNameToProfileRatingName: {
   DISC: "Català",
   OSPS: "Polski",
   FILE: "Español",
+  SLV: "Slovenščina",
 };
 
 export const lexiconCodeToProfileRatingName = (code: string) => {
-  const internalRatingName = lexiconCodeToInternalRatingName(code);
+  const internalRatingName = lexiconRatingPool(code);
   return (
     InternalRatingNameToProfileRatingName[internalRatingName] ??
     internalRatingName
@@ -50,6 +60,10 @@ type Lexicon = {
   longDescription?: string;
   flagCode?: string;
 };
+
+// What an OMGNums game names as its lexicon. It has no word list: its plays are
+// equations.
+export const OMGNUMS_LEXICON = "OMGNums";
 
 export const AllLexica: { [code: string]: Lexicon } = {
   NWL23: {
@@ -90,8 +104,8 @@ export const AllLexica: { [code: string]: Lexicon } = {
       "The “Scrabble®-Turnierliste” used as the German Lexicon is subject to copyright and related rights of Scrabble® Deutschland e.V. With the friendly assistance of Gero Illings SuperDic.",
     flagCode: "de",
   },
-  NSF25: {
-    code: "NSF25",
+  NSF26: {
+    code: "NSF26",
     shortDescription: "Norsk (Norwegian)",
     matchName: "Norsk",
     longDescription:
@@ -131,5 +145,20 @@ export const AllLexica: { [code: string]: Lexicon } = {
     matchName: "Català",
     longDescription:
       "«Diccionari Informatitzat de l'Scrabble en Català» (DISC) is GPLv3-licensed. Copyright 2012 - 2022 Joan Montané.",
+  },
+  SLV26: {
+    code: "SLV26",
+    shortDescription: "Slovenščina (Slovene)",
+    matchName: "Slovenščina",
+    longDescription:
+      "Inštitut za slovenski jezik Frana Ramovša, ZRC SAZU (fran.si)",
+    flagCode: "si",
+  },
+  [OMGNUMS_LEXICON]: {
+    code: OMGNUMS_LEXICON,
+    shortDescription: "Equations",
+    matchName: "OMGNums",
+    longDescription:
+      "This game is dedicated to the memory of Amnuay Ploysangngam, a true giant of our community.",
   },
 };

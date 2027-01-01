@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -22,6 +23,9 @@ import {
   MachineLetter,
   EmptyBoardSpaceMachineLetter,
   BlankMachineLetter,
+  isRackBlank,
+  plainRackTile,
+  stepBlankLabel,
 } from "../utils/cwgame/common";
 
 import GameBoard from "./board";
@@ -40,18 +44,26 @@ import {
 } from "../utils/cwgame/tile_placement";
 
 import {
+  tilesetToMoveDisplay,
   tilesetToMoveEvent,
   exchangeMoveEvent,
   passMoveEvent,
   resignMoveEvent,
   challengeMoveEvent,
   nicknameFromEvt,
+  retainedLeave,
 } from "../utils/cwgame/game_event";
 import { Board } from "../utils/cwgame/board";
+import {
+  isAltTileKey,
+  isTileKey,
+  typeNumberTile,
+} from "../utils/cwgame/typing";
 import { encodeToSocketFmt } from "../utils/protobuf";
 import { isSpanish, sharedEnableAutoShuffle } from "../store/constants";
 import { BlankSelector } from "./blank_selector";
 import { GameMetaMessage } from "./game_meta_message";
+import { HiddenRack } from "./hidden_rack";
 import {
   ChallengeRule,
   GameEvent,
@@ -59,7 +71,17 @@ import {
   PlayState,
 } from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { TilePreview } from "./tile";
-import { Alphabet } from "../constants/alphabets";
+import {
+  Alphabet,
+  blankLetters,
+  isOMGNums,
+  isUndecided,
+  machineLetterToDisplayedTile,
+  machineLetterToRune,
+  rackToMachineWord,
+} from "../constants/alphabets";
+import { tileRules } from "../constants/game_rules";
+import { singularCount } from "../utils/plural";
 import { MessageType } from "../gen/api/proto/ipc/ipc_pb";
 import {
   MatchUserSchema,
@@ -75,10 +97,28 @@ import {
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { PuzzleStatus } from "../gen/api/proto/puzzle_service/puzzle_service_pb";
 import { useClient } from "../utils/hooks/connect";
+import { useLocalStorageBool } from "../utils/use_local_storage";
 import { GameMetadataService } from "../gen/api/proto/game_service/game_service_pb";
 
 import { RackEditor } from "./rack_editor";
-import { shuffleLetters, gcgExport, backupKey } from "./board_panel_utils";
+import { ANALYZER_LAB_KEY, ANALYZER_LAB_WHAT_IF_KEY } from "./analyzer_lab";
+import {
+  BLANK_LETTERS_KEY,
+  CONFIRM_PLAY_KEY,
+  DRAWN_APART_KEY,
+} from "./play_prefs";
+import { whatIfRack, whatIfRackRefusal, whatIfSideOf } from "./what_if";
+import { useExamineStoreContext } from "../store/store";
+import {
+  shuffleLetters,
+  gcgExport,
+  backupKey,
+  carryBlankLabels,
+  checkedRack,
+  keptThenDrawn,
+  needsFullReset,
+  placedAsRackTiles,
+} from "./board_panel_utils";
 import { handleBlindfoldKeydown } from "./blindfold_mode";
 import { useBoardPanelState } from "./useBoardPanelState";
 import { useTilePlacement } from "./useTilePlacement";
@@ -106,6 +146,8 @@ type Props = {
   puzzleMode?: boolean;
   puzzleSolved?: number;
   boardEditingMode?: boolean;
+  // a player examining their own game while it is in play
+  examiningOwnGameInPlay?: boolean;
   tournamentSlug?: string;
   tournamentID?: string;
   tournamentPairedMode?: boolean;
@@ -137,6 +179,9 @@ type Props = {
   onNextCorresGame?: () => void;
 };
 
+// how long a refused what-if rack's reason shows
+const WHAT_IF_RACK_WARNING_SECONDS = 3;
+
 export const BoardPanel = React.memo((props: Props) => {
   const {
     currentMode,
@@ -158,6 +203,8 @@ export const BoardPanel = React.memo((props: Props) => {
     setHandlePassShortcut,
     handleChallengeShortcut,
     setHandleChallengeShortcut,
+    handlePlayShortcut,
+    setHandlePlayShortcut,
     handleNeitherShortcut,
     setHandleNeitherShortcut,
     boardContainer,
@@ -165,6 +212,7 @@ export const BoardPanel = React.memo((props: Props) => {
     setDisplayedRack,
     placedTiles,
     setPlacedTiles,
+    placedTilesBoard,
     placedTilesTempScore,
     setPlacedTilesTempScore,
     blindfoldCommand,
@@ -184,7 +232,74 @@ export const BoardPanel = React.memo((props: Props) => {
     boardEditingMode: props.boardEditingMode,
   });
 
-  const { recallTiles, shuffleTiles, moveRackTile } = useTilePlacement({
+  // The board can be turned around to face the opponent, as across a real
+  // table: by hand any time (Options > Flip, or the 6 key), and, with the
+  // secret setting, by itself when the turn changes and the board faces the
+  // wrong way. The automatic flip is only for the players of a game in
+  // progress; never for observers, the analyzer, the editor or puzzles.
+  const [boardOrientation, setBoardOrientation] = useState({
+    flipped: false,
+    animate: false,
+  });
+  const flipBoard = useCallback(() => {
+    setBoardOrientation((o) => ({ flipped: !o.flipped, animate: true }));
+  }, []);
+  const [flipBoardOffTurn] = useLocalStorageBool("flipBoardOffTurn");
+  const autoFlip =
+    flipBoardOffTurn &&
+    !observer &&
+    !isExamining &&
+    !props.gameDone &&
+    !props.puzzleMode &&
+    !props.boardEditingMode &&
+    !props.annotated;
+  const gameStarted = gameContext.players.length > 0;
+  // Follow the live game's turn, not the examined one, so stepping through
+  // the analyzer or leaving it never flips the board by itself.
+  const liveIsMyTurn =
+    gameContext.nickToPlayerOrder[props.username] === `p${gameContext.onturn}`;
+  // The first automatic placement after loading is not animated; after
+  // that, the board flips only when the live turn changes.
+  const autoFlipSettledRef = useRef(false);
+  const lastLiveIsMyTurnRef = useRef(liveIsMyTurn);
+  useEffect(() => {
+    if (!gameStarted) return;
+    const turnChanged = lastLiveIsMyTurnRef.current !== liveIsMyTurn;
+    lastLiveIsMyTurnRef.current = liveIsMyTurn;
+    if (!autoFlip) return;
+    if (autoFlipSettledRef.current && !turnChanged) return;
+    const flipped = !liveIsMyTurn;
+    const animate = autoFlipSettledRef.current;
+    autoFlipSettledRef.current = true;
+    setBoardOrientation((o) =>
+      o.flipped === flipped ? o : { flipped, animate },
+    );
+  }, [autoFlip, gameStarted, liveIsMyTurn]);
+  // When a player's own live game ends, the automatic flip turns the board
+  // back upright, once, at the moment it ends. Observers, and a player who
+  // is in the analyzer at that moment, are left as they are.
+  const autoUprightAtEnd =
+    flipBoardOffTurn &&
+    !observer &&
+    !isExamining &&
+    !props.puzzleMode &&
+    !props.boardEditingMode &&
+    !props.annotated;
+  const lastGameDoneRef = useRef(props.gameDone);
+  useEffect(() => {
+    const justEnded = !lastGameDoneRef.current && props.gameDone;
+    lastGameDoneRef.current = props.gameDone;
+    if (!autoUprightAtEnd || !justEnded) return;
+    setBoardOrientation((o) =>
+      o.flipped ? { flipped: false, animate: true } : o,
+    );
+  }, [autoUprightAtEnd, props.gameDone]);
+
+  const submittedTilesRef = useRef<Set<EphemeralTile> | null>(null);
+  const [drawnApart] = useLocalStorageBool(DRAWN_APART_KEY);
+
+  const { recallTiles, shuffleTiles, rearrangeRack } = useTilePlacement({
+    alphabet: props.alphabet,
     arrowProperties,
     setArrowProperties,
     placedTiles,
@@ -195,6 +310,8 @@ export const BoardPanel = React.memo((props: Props) => {
     board: props.board,
     currentRack: props.currentRack,
     setPendingExchangeTiles,
+    submittedTiles: submittedTilesRef,
+    keepOrder: drawnApart,
   });
 
   const {
@@ -283,11 +400,17 @@ export const BoardPanel = React.memo((props: Props) => {
             // Clear the pending exchange tiles
             setPendingExchangeTiles(null);
           } else {
-            moveEvt = tilesetToMoveEvent(placedTiles, board, gameID);
+            moveEvt = tilesetToMoveEvent(
+              placedTiles,
+              board,
+              gameID,
+              props.alphabet,
+            );
             if (!moveEvt) {
               // this is an invalid play
               return;
             }
+            submittedTilesRef.current = placedTiles;
           }
           clearBackupRef.current = true;
           break;
@@ -321,6 +444,7 @@ export const BoardPanel = React.memo((props: Props) => {
       message,
       pendingExchangeTiles,
       setPendingExchangeTiles,
+      props.alphabet,
       props.challengeRule,
       lastWordsFormed,
     ],
@@ -393,7 +517,12 @@ export const BoardPanel = React.memo((props: Props) => {
 
   const clearBackupRef = useRef<boolean>(false);
   const lastLettersRef = useRef<Array<MachineLetter>>(undefined);
+  const lastNumEventsRef = useRef<number>(undefined);
   const lastRackRef = useRef<Array<MachineLetter>>(undefined);
+  const lastGameIDRef = useRef<string>(undefined);
+  // how many blanks the player's last exchange gave back, whose letters are
+  // not to be kept
+  const exchangedBlanksRef = useRef(0);
   const lastIsExaminingRef = useRef<boolean>(undefined);
   const readOnlyEffectDependenciesRef = useRef<{
     displayedRack: Array<MachineLetter>;
@@ -407,6 +536,7 @@ export const BoardPanel = React.memo((props: Props) => {
       show: boolean;
     };
     placedTilesTempScore: number | undefined;
+    drawnApart: boolean;
   }>(undefined);
   readOnlyEffectDependenciesRef.current = {
     displayedRack,
@@ -415,6 +545,7 @@ export const BoardPanel = React.memo((props: Props) => {
     dim: props.board.dim,
     arrowProperties,
     placedTilesTempScore,
+    drawnApart,
   };
 
   // Need to sync state to props here whenever the board changes.
@@ -424,94 +555,33 @@ export const BoardPanel = React.memo((props: Props) => {
       lastIsExaminingRef.current = isExamining;
       backupStatesRef.current.clear();
     }
-    let fullReset = false;
     const lastLetters = lastLettersRef.current;
     const dep = readOnlyEffectDependenciesRef.current!;
-    if (lastLetters === undefined) {
-      // First load.
-      fullReset = true;
-    } else if (props.puzzleMode) {
-      // XXX: Without this, when exiting from examining an earlier turn on
-      // puzzle mode, it does not reset the rack to the latest rack. Why?
-      fullReset = true;
-    } else if (props.boardEditingMode) {
-      // See comment above. I don't know why it doesn't show the latest rack
-      // when we edit more than once.
-      fullReset = true;
-    } else if (
-      JSON.stringify(
-        [
-          ...[...dep.placedTiles].map((ephemeralTile) => {
-            const ml = ephemeralTile.letter;
-            return (ml & 0x80) !== 0 ? 0 : ml;
-          }),
-          ...dep.displayedRack.filter((ml) => ml !== 0x80),
-        ].sort(),
-      ) !== JSON.stringify([...props.currentRack].sort())
-    ) {
-      // First load after receiving rack.
-      // Or other cases where the tiles don't match up.
-      fullReset = true;
-    } else if (isExamining) {
-      // Prevent stuck tiles.
-      fullReset = true;
-    } else if (!dep.isMyTurn) {
-      // Opponent's turn means we have just made a move. (Assumption: there are only two players.)
-      fullReset = true;
-    } else {
-      // Opponent just did something. Check if it affects any premove.
-      // TODO: revisit when supporting non-square boards.
-      const letterAt = (
-        row: number,
-        col: number,
-        letters: Array<MachineLetter>,
-      ) =>
-        row < 0 || row >= dep.dim || col < 0 || col >= dep.dim
-          ? null
-          : letters[row * dep.dim + col];
-      const letterChanged = (row: number, col: number) =>
-        letterAt(row, col, lastLetters) !==
-        letterAt(row, col, props.board.letters);
-      const hookChanged = (
-        row: number,
-        col: number,
-        drow: number,
-        dcol: number,
-      ) => {
-        while (true) {
-          row += drow;
-          col += dcol;
-          if (letterChanged(row, col)) return true;
-          const letter = letterAt(row, col, props.board.letters);
-          if (letter === null || letter === EmptyBoardSpaceMachineLetter) {
-            return false;
-          }
-        }
-      };
-      const placedTileAffected = (row: number, col: number) =>
-        letterChanged(row, col) ||
-        hookChanged(row, col, -1, 0) ||
-        hookChanged(row, col, +1, 0) ||
-        hookChanged(row, col, 0, -1) ||
-        hookChanged(row, col, 0, +1);
-      // If no tiles have been placed, but placement arrow is shown,
-      // reset based on if that position is affected.
-      // This avoids having the placement arrow behind a tile.
-      if (
-        (dep.placedTiles.size === 0 && dep.arrowProperties.show
-          ? [dep.arrowProperties as { row: number; col: number }]
-          : Array.from(dep.placedTiles)
-        ).some(({ row, col }) => placedTileAffected(row, col))
-      ) {
-        fullReset = true;
-      }
-    }
+    const fullReset = needsFullReset({
+      lastLetters,
+      letters: props.board.letters,
+      dim: dep.dim,
+      currentRack: props.currentRack,
+      displayedRack: dep.displayedRack,
+      placedTiles: dep.placedTiles,
+      arrowProperties: dep.arrowProperties,
+      isMyTurn: dep.isMyTurn,
+      isExamining,
+      puzzleMode: props.puzzleMode,
+      boardEditingMode: props.boardEditingMode,
+      // Several events can arrive in the same packet, in which case the board
+      // never renders in between them. Watching the board alone is therefore
+      // not enough to tell a move apart from a mere refresher.
+      numEventsChanged: lastNumEventsRef.current !== props.events.length,
+      justCommitted: clearBackupRef.current,
+    });
     const bak = backupStatesRef.current.get(
       backupKey(props.board.letters, props.currentRack),
     );
     // Do not reset if considering a new placement move when challenging.
     if (fullReset || (bak && dep.placedTiles.size === 0)) {
       backupStatesRef.current.clear();
+      const justPlayed = clearBackupRef.current;
       if (!clearBackupRef.current) {
         const lastRack = lastRackRef.current;
         if (lastLetters && lastRack && dep.displayedRack.length) {
@@ -540,7 +610,10 @@ export const BoardPanel = React.memo((props: Props) => {
               const parsed = JSON.parse(savedRack) as Array<number>;
               if (
                 parsed.length === rack.length &&
-                [...parsed].sort().every((v, i) => v === [...rack].sort()[i])
+                parsed
+                  .map(plainRackTile)
+                  .sort()
+                  .every((v, i) => v === [...rack].sort()[i])
               ) {
                 rack = parsed;
                 restored = true;
@@ -550,8 +623,21 @@ export const BoardPanel = React.memo((props: Props) => {
             // ignore invalid data
           }
         }
-        if (!restored && sharedEnableAutoShuffle) {
+        const exchangedBlanks = exchangedBlanksRef.current;
+        exchangedBlanksRef.current = 0;
+        if (!restored && dep.drawnApart && justPlayed && !isExamining) {
+          // after this player's own play: what was left, as arranged, then
+          // what was drawn
+          const { kept, drawn } = keptThenDrawn(dep.displayedRack, rack);
+          rack = [
+            ...kept,
+            ...(sharedEnableAutoShuffle ? shuffleLetters(drawn) : drawn),
+          ];
+        } else if (!restored && sharedEnableAutoShuffle) {
           rack = shuffleLetters(rack);
+        }
+        if (!restored && !isExamining && lastGameIDRef.current === gameID) {
+          rack = carryBlankLabels(dep.displayedRack, rack, exchangedBlanks);
         }
         setDisplayedRack(rack);
         setPlacedTiles(new Set<EphemeralTile>());
@@ -565,13 +651,16 @@ export const BoardPanel = React.memo((props: Props) => {
       }
     }
     lastLettersRef.current = props.board.letters;
+    lastNumEventsRef.current = props.events.length;
     lastRackRef.current = props.currentRack;
+    lastGameIDRef.current = gameID;
   }, [
     isExamining,
     gameID,
     props.board.letters,
     props.boardEditingMode,
     props.currentRack,
+    props.events.length,
     props.puzzleMode,
     setArrowProperties,
     setDisplayedRack,
@@ -621,8 +710,8 @@ export const BoardPanel = React.memo((props: Props) => {
     const tilesRemaining =
       Object.values(bag).reduce((acc, cur) => {
         return acc + cur;
-      }, 0) - 7;
-    // Subtract 7 for opponent rack, won't matter when the
+      }, 0) - tileRules(props.alphabet).rackSize;
+    // Subtract a full opponent rack, won't matter when the
     // rack is smaller than that because past the threshold by then
     if (isSpanish(props.lexicon)) {
       setExchangeAllowed(
@@ -630,11 +719,13 @@ export const BoardPanel = React.memo((props: Props) => {
       );
     } else {
       setExchangeAllowed(
-        tilesRemaining >= 7 || props.boardEditingMode === true,
+        tilesRemaining >= tileRules(props.alphabet).exchangeLimit ||
+          props.boardEditingMode === true,
       );
     }
   }, [
     gameContext.pool,
+    props.alphabet,
     props.currentRack,
     props.boardEditingMode,
     props.lexicon,
@@ -695,7 +786,10 @@ export const BoardPanel = React.memo((props: Props) => {
         break;
       case GameEvent_Type.EXCHANGE:
         boardMessage = `${evtNickname} exchanged ${
-          evt.exchanged || evt.numTilesFromRack
+          evt.exchanged ||
+          (isOMGNums(props.alphabet)
+            ? singularCount(evt.numTilesFromRack, "tile", "tiles")
+            : evt.numTilesFromRack)
         }`;
         break;
     }
@@ -711,6 +805,7 @@ export const BoardPanel = React.memo((props: Props) => {
       );
     }
   }, [
+    props.alphabet,
     props.events,
     props.playerMeta,
     props.username,
@@ -718,7 +813,28 @@ export const BoardPanel = React.memo((props: Props) => {
     message,
   ]);
 
+  // In OMGNums the digits are tiles, and so no shortcuts.
+  const equations = isOMGNums(props.alphabet);
+  // The digits typed after a "[", for a tile of 10 to 20; null when none are.
+  const numberTyped = useRef<string | null>(null);
+
   const numTurns = examinableGameContext.turns.length;
+  // Rack editor prefill when opened with Space; null shows the current rack.
+  // The lab's what-if sets the rack under the board, that of the player to
+  // move, with the same editor the board editor has.
+  const [analyzerLab] = useLocalStorageBool(ANALYZER_LAB_KEY);
+  const [labWhatIf] = useLocalStorageBool(ANALYZER_LAB_WHAT_IF_KEY);
+  const { setRackWhatIf } = useExamineStoreContext();
+  // Never in one's own game in play, which shows no analysis.
+  const whatIfRackEditing =
+    !equations &&
+    !props.boardEditingMode &&
+    isExamining &&
+    analyzerLab &&
+    labWhatIf &&
+    !props.examiningOwnGameInPlay;
+  const [rackEditorPrefill, setRackEditorPrefill] =
+    useState<MachineWord | null>(null);
 
   useEffect(() => {
     // Set the current mode to "NORMAL" if we are editing the board,
@@ -741,9 +857,37 @@ export const BoardPanel = React.memo((props: Props) => {
     [arrowProperties, board, handleUnsetHover, setArrowProperties],
   );
 
+  // The board's typing field: a hidden text field the board's keys go to once
+  // a key has been pressed on the board, so a character the OS makes from
+  // several keys (a dead key's ü, Alt+0228, an input method's, a compose
+  // key's) reaches the board as typed. Its keys still come to the board's
+  // own handler, as before; a tap or a click never focuses it.
+  const typingField = useRef<HTMLInputElement>(null);
+  // whether the last keydown typed its own character; and whether Shift was
+  // held for it, which a character composed from it takes (a letter's case
+  // says only Caps Lock)
+  const keydownTyped = useRef(false);
+  const keydownShift = useRef(false);
+
   const keydown = useCallback(
     (evt: React.KeyboardEvent) => {
-      if (evt.ctrlKey || evt.altKey || evt.metaKey) {
+      keydownShift.current = evt.shiftKey;
+      if (evt.nativeEvent.isComposing || evt.key === "Process") {
+        // An input method is still making a character (a dead key's accent,
+        // a compose sequence): the typing field types it once it is made.
+        keydownTyped.current = false;
+        return;
+      }
+      // A character made with Alt/Opt (AltGr is Ctrl+Alt) is typed as itself
+      // when it is one of this game's tiles: Opt+a is a Norwegian game's Å.
+      const altTile =
+        evt.altKey && !evt.metaKey && isAltTileKey(evt.key, props.alphabet);
+      // whether this key types its own character, so the text it leaves in
+      // the typing field is not typed again
+      keydownTyped.current =
+        altTile ||
+        (evt.key.length === 1 && !evt.ctrlKey && !evt.altKey && !evt.metaKey);
+      if ((evt.ctrlKey || evt.altKey || evt.metaKey) && !altTile) {
         // Alt+3 should not challenge. Ignore Ctrl, Alt/Opt, and Win/Cmd.
         return;
       }
@@ -796,7 +940,21 @@ export const BoardPanel = React.memo((props: Props) => {
           setCurrentMode("BLIND");
           return;
         }
-        if (isMyTurn && !props.gameDone) {
+        if (equations) {
+          const number = typeNumberTile(numberTyped.current, key);
+          numberTyped.current = number.typed;
+          if (number.key === null) {
+            if (key.length === 1) evt.preventDefault();
+            return;
+          }
+          key = number.key;
+        }
+        if (key === "6" && !equations) {
+          evt.preventDefault();
+          flipBoard();
+          return;
+        }
+        if (isMyTurn && !props.gameDone && !equations) {
           if (key === "2") {
             evt.preventDefault();
             if (handlePassShortcut.current) handlePassShortcut.current();
@@ -820,6 +978,43 @@ export const BoardPanel = React.memo((props: Props) => {
             return;
           }
         }
+        if (
+          key === " " &&
+          whatIfRackEditing &&
+          !arrowProperties.show &&
+          placedTiles.size === 0
+        ) {
+          // Space opens the rack editor on the rack as it is.
+          evt.preventDefault();
+          setRackEditorPrefill(null);
+          setCurrentMode("EDITING_RACK");
+          return;
+        }
+        if (
+          key === " " &&
+          props.boardEditingMode &&
+          !arrowProperties.show &&
+          placedTiles.size === 0 &&
+          !props.gameDone
+        ) {
+          // Space opens the rack editor with the on-turn player's leave.
+          evt.preventDefault();
+          let leave: MachineWord = [];
+          try {
+            leave = rackToMachineWord(
+              retainedLeave(
+                examinableGameContext.turns,
+                examinableGameContext.onturn,
+              ),
+              props.alphabet,
+            );
+          } catch {
+            // Fall back to an empty rack.
+          }
+          setRackEditorPrefill(leave);
+          setCurrentMode("EDITING_RACK");
+          return;
+        }
         if (key === "ArrowLeft" || key === "ArrowRight") {
           evt.preventDefault();
           setArrowProperties({
@@ -840,7 +1035,9 @@ export const BoardPanel = React.memo((props: Props) => {
         }
         if (key === EnterKey) {
           evt.preventDefault();
-          makeMove("commit");
+          // as a tap on Play, which may ask first (game_controls.tsx)
+          if (handlePlayShortcut.current) handlePlayShortcut.current();
+          else makeMove("commit");
           return;
         }
         if (key === "?") {
@@ -879,12 +1076,17 @@ export const BoardPanel = React.memo((props: Props) => {
       examinableTimerContext.p0,
       examinableTimerContext.p1,
       examinableGameContext.pool,
+      examinableGameContext.turns,
+      examinableGameContext.onturn,
+      flipBoard,
       gameContext.pool,
       gameContext.board,
       gameContext.players,
       gameContext.turns,
       props.alphabet,
       props.boardEditingMode,
+      whatIfRackEditing,
+      equations,
       playerMeta,
       username,
       currentMode,
@@ -908,8 +1110,31 @@ export const BoardPanel = React.memo((props: Props) => {
       handlePassShortcut,
       handleNeitherShortcut,
       handleChallengeShortcut,
+      handlePlayShortcut,
     ],
   );
+
+  // What the typing field holds, typed as a key on the board would be, unless
+  // the key that left it there typed it already; the field is then emptied.
+  const typeFromField = useCallback(() => {
+    const field = typingField.current;
+    if (!field) return;
+    const text = field.value;
+    field.value = "";
+    if (keydownTyped.current || !isTileKey(text, props.alphabet)) return;
+    // Shift as held for the keys that made it, so Caps Lock makes no blank,
+    // as it makes none for a-z
+    const shiftKey = keydownShift.current;
+    keydown({
+      key: shiftKey ? text.toUpperCase() : text.toLowerCase(),
+      shiftKey,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      nativeEvent: { isComposing: false },
+      preventDefault: () => {},
+    } as unknown as React.KeyboardEvent);
+  }, [keydown, props.alphabet]);
 
   const handleTileDrop = useCallback(
     (row: number, col: number, rackIndex = -1, tileIndex = -1) => {
@@ -946,6 +1171,33 @@ export const BoardPanel = React.memo((props: Props) => {
       setCurrentMode,
     ],
   );
+
+  // A blank on the rack is given a letter to try, one step at a time (see
+  // isRackBlank): a reminder only, kept with the tile as the rack moves.
+  const stepBlank = useCallback(
+    (rackIndex: number, delta: number) => {
+      const ml = displayedRack[rackIndex];
+      if (ml === undefined || !isRackBlank(ml)) return;
+      const rack = [...displayedRack];
+      rack[rackIndex] = stepBlankLabel(
+        ml,
+        delta,
+        blankLetters(props.alphabet).length + 1,
+      );
+      setDisplayedRack(rack);
+    },
+    [displayedRack, props.alphabet, setDisplayedRack],
+  );
+
+  const [labelBlanks] = useLocalStorageBool(BLANK_LETTERS_KEY);
+  // turned off, here or in another tab, the blanks on the rack show no
+  // letter again, before the rack is drawn
+  useLayoutEffect(() => {
+    if (labelBlanks) return;
+    if (displayedRack.some((ml) => ml > EmptyRackSpaceMachineLetter)) {
+      setDisplayedRack(displayedRack.map(plainRackTile));
+    }
+  }, [labelBlanks, displayedRack, setDisplayedRack]);
 
   const clickToBoard = useCallback(
     (rackIndex: number) => {
@@ -1006,11 +1258,21 @@ export const BoardPanel = React.memo((props: Props) => {
 
   const handleBoardTileClick = useCallback(
     (ml: MachineLetter) => {
-      if (ml === BlankMachineLetter) {
+      if (isUndecided(ml, props.alphabet)) {
         setCurrentMode("BLANK_MODAL");
       }
     },
-    [setCurrentMode],
+    [props.alphabet, setCurrentMode],
+  );
+
+  // What the blank modal asks about: the blank, or the choice tile, that was
+  // placed and not yet told what it is, the last one placed first.
+  const undecidedTile = useMemo(
+    () =>
+      Array.from(placedTiles)
+        .reverse()
+        .find((t) => isUndecided(t.letter, props.alphabet))?.letter,
+    [placedTiles, props.alphabet],
   );
 
   const handleBlankSelection = useCallback(
@@ -1081,6 +1343,9 @@ export const BoardPanel = React.memo((props: Props) => {
   const handleExchangeModalOk = useCallback(
     (exchangedTiles: Array<MachineLetter>) => {
       setCurrentMode("NORMAL");
+      exchangedBlanksRef.current = exchangedTiles.filter(
+        (ml) => ml === BlankMachineLetter,
+      ).length;
       makeMove("exchange", exchangedTiles);
     },
     [makeMove, setCurrentMode],
@@ -1133,6 +1398,11 @@ export const BoardPanel = React.memo((props: Props) => {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<Element>) => {
+      // A key pressed on the board itself: the keys after it go through the
+      // typing field, still to this handler.
+      if (e.target === e.currentTarget && currentMode !== "EDITING_RACK") {
+        typingField.current?.focus({ preventScroll: true });
+      }
       if (drawingCanBeEnabled) {
         // To activate a drawing hotkey, type 0, then the hotkey.
         if (currentMode === "NORMAL" || currentMode === "DRAWING_HOTKEY") {
@@ -1145,7 +1415,7 @@ export const BoardPanel = React.memo((props: Props) => {
               handleDrawingKeyDown(e);
               return;
             }
-            if (e.key === "0") {
+            if (e.key === "0" && !equations) {
               e.preventDefault();
               setCurrentMode("DRAWING_HOTKEY");
               console.log(drawingConsoleInstructions);
@@ -1167,6 +1437,7 @@ export const BoardPanel = React.memo((props: Props) => {
     [
       currentMode,
       drawingCanBeEnabled,
+      equations,
       handleDrawingKeyDown,
       keydown,
       setCurrentMode,
@@ -1194,8 +1465,9 @@ export const BoardPanel = React.memo((props: Props) => {
   // Just put this in onKeyPress to block all typeable keys so that typos from
   // placing a tile not on rack also do not trigger type-to-find on firefox.
   const preventFirefoxTypeToSearch = useCallback(
-    (e: { preventDefault: () => void }) => {
-      if (currentMode !== "EDITING_RACK") {
+    (e: { preventDefault: () => void; target: EventTarget }) => {
+      // the typing field takes its keys' characters, to type them
+      if (currentMode !== "EDITING_RACK" && e.target !== typingField.current) {
         e.preventDefault();
       }
     },
@@ -1208,6 +1480,39 @@ export const BoardPanel = React.memo((props: Props) => {
   const handleResign = useCallback(() => makeMove("resign"), [makeMove]);
   const handleChallenge = useCallback(() => makeMove("challenge"), [makeMove]);
   const handleCommit = useCallback(() => makeMove("commit"), [makeMove]);
+  // What Play (or Enter) asks first, when the setting is on: wherever tiles
+  // are played, a game, a puzzle, or the editor (which examines, but plays),
+  // and only for tiles that make a play, so anything else gets the warning it
+  // always has. No score while scoring is practiced by hand, as the tentative
+  // score is hidden then (tentative_score.tsx).
+  const [confirmPlay] = useLocalStorageBool(CONFIRM_PLAY_KEY);
+  const [hidePool] = useLocalStorageBool("hidePool");
+  const playConfirm = useMemo(() => {
+    if (
+      !confirmPlay ||
+      (isExamining && !boardEditingMode) ||
+      pendingExchangeTiles
+    ) {
+      return undefined;
+    }
+    const play = tilesetToMoveDisplay(placedTiles, board, props.alphabet);
+    if (!play) {
+      return undefined;
+    }
+    return placedTilesTempScore === undefined || hidePool
+      ? `Play ${play}?`
+      : `Play ${play} for ${placedTilesTempScore}?`;
+  }, [
+    confirmPlay,
+    hidePool,
+    boardEditingMode,
+    isExamining,
+    pendingExchangeTiles,
+    placedTiles,
+    board,
+    props.alphabet,
+    placedTilesTempScore,
+  ]);
   const handleExportGCG = useCallback(
     () => gcgExport(props.gameID, props.playerMeta, metadataClient),
     [props.gameID, props.playerMeta, metadataClient],
@@ -1259,10 +1564,17 @@ export const BoardPanel = React.memo((props: Props) => {
     examinableGameContext.playState !== PlayState.WAITING_FOR_FINAL_PASS &&
     !props.boardEditingMode;
   let gameMetaMessage;
+  let hiddenRackSize: number | undefined;
   if (examinableGameEndMessage) {
     gameMetaMessage = examinableGameEndMessage;
+  } else if (correspondenceSpectator && whatIfRackEditing) {
+    // no message: the rack row stays, empty, so a what-if rack can be set
+    // for the hidden one
   } else if (correspondenceSpectator) {
     gameMetaMessage = "Tiles are hidden for correspondence game spectators";
+    // the tiles shown face down, as many as the rack holds
+    hiddenRackSize =
+      examinableGameContext.hiddenRackSizes?.[examinableGameContext.onturn];
   } else if (anonymousTourneyViewer) {
     gameMetaMessage = "Log in or register to see player tiles";
   } else if (stillWaitingForGameToStart) {
@@ -1282,6 +1594,12 @@ export const BoardPanel = React.memo((props: Props) => {
 
   const tileColorId =
     (props.gameDone ? null : myId) ?? examinableGameContext.onturn;
+
+  // The board the placed tiles go on, if not the game's own.
+  const shownBoard =
+    placedTilesBoard?.placedTiles === placedTiles
+      ? placedTilesBoard
+      : undefined;
 
   // Challenge is only valid when it's my turn AND the last event was a tile placement by the opponent.
   const lastEvent =
@@ -1314,6 +1632,19 @@ export const BoardPanel = React.memo((props: Props) => {
         exchangeAllowed={exchangeAllowed}
         observer={authedSolvingPuzzle || boardEditingMode ? false : observer}
         onRecall={recallTiles}
+        // as arranged, tiles on the board after it (New tiles apart on)
+        rack={checkedRack(
+          displayedRack,
+          placedAsRackTiles(placedTiles, props.alphabet),
+          props.currentRack,
+          drawnApart,
+        )
+          .map((ml) =>
+            equations
+              ? machineLetterToRune(plainRackTile(ml), props.alphabet)
+              : machineLetterToDisplayedTile(ml, props.alphabet),
+          )
+          .join("")}
         showExchangeModal={showExchangeModal}
         onPass={handlePass}
         onResign={handleResign}
@@ -1324,9 +1655,11 @@ export const BoardPanel = React.memo((props: Props) => {
         }
         onChallenge={handleChallenge}
         onCommit={handleCommit}
+        playConfirm={playConfirm}
         onRematch={props.handleAcceptRematch ?? rematch}
         onExamine={() => handleExamineStart(props.gameDone)}
         onExportGCG={handleExportGCG}
+        onFlipBoard={flipBoard}
         showNudge={authedSolvingPuzzle ? false : showNudge}
         showAbort={authedSolvingPuzzle ? false : showAbort}
         showRematch={
@@ -1342,14 +1675,17 @@ export const BoardPanel = React.memo((props: Props) => {
         tournamentSlug={props.tournamentSlug}
         tournamentPairedMode={props.tournamentPairedMode}
         isLeagueGame={!!props.leagueID}
+        examineInPlay={!authedSolvingPuzzle}
         lexicon={props.lexicon}
         challengeRule={props.challengeRule}
         setHandlePassShortcut={setHandlePassShortcut}
+        setHandlePlayShortcut={setHandlePlayShortcut}
         setHandleChallengeShortcut={setHandleChallengeShortcut}
         setHandleNeitherShortcut={setHandleNeitherShortcut}
         exitableExaminer={props.exitableExaminer}
         puzzleMode={props.puzzleMode}
         boardEditingMode={props.boardEditingMode}
+        annotated={props.annotated}
         hasNextCorresGame={props.hasNextCorresGame}
         corresGamesWaiting={props.corresGamesWaiting}
         onNextCorresGame={props.onNextCorresGame}
@@ -1367,15 +1703,37 @@ export const BoardPanel = React.memo((props: Props) => {
       tabIndex={-1}
       role="textbox"
     >
+      <input
+        ref={typingField}
+        className="board-typing-field"
+        // no on-screen keyboard for it: it is only ever focused by a key
+        inputMode="none"
+        tabIndex={-1}
+        // a screen reader, in blindfold mode above all, hears it as the
+        // board it types on
+        aria-label="Board"
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        onInput={(e) => {
+          if (!(e.nativeEvent as InputEvent).isComposing) typeFromField();
+        }}
+        onCompositionEnd={typeFromField}
+      />
       <GameBoard
         tileColorId={tileColorId}
         gridSize={props.board.dim}
         gridLayout={props.board.gridLayout}
         handleBoardTileClick={handleBoardTileClick}
         handleTileDrop={handleTileDrop}
-        tilesLayout={props.board.letters}
-        lastPlayedTiles={examinableGameContext.lastPlayedTiles}
-        playerOfTileAt={examinableGameContext.playerOfTileAt}
+        tilesLayout={shownBoard?.letters ?? props.board.letters}
+        lastPlayedTiles={
+          shownBoard?.lastPlayedTiles ?? examinableGameContext.lastPlayedTiles
+        }
+        playerOfTileAt={
+          shownBoard?.playerOfTileAt ?? examinableGameContext.playerOfTileAt
+        }
         tentativeTiles={placedTiles}
         tentativeTileScore={placedTilesTempScore}
         squareClicked={squareClicked}
@@ -1385,10 +1743,16 @@ export const BoardPanel = React.memo((props: Props) => {
         definitionPopover={props.definitionPopover}
         alphabet={props.alphabet}
         recallOneTile={recallOneTile}
+        flipped={boardOrientation.flipped}
+        animateFlip={boardOrientation.animate}
+        onFlipBoard={flipBoard}
       />
 
       {gameMetaMessage && !props.puzzleMode ? (
-        <GameMetaMessage message={gameMetaMessage} />
+        <>
+          {hiddenRackSize ? <HiddenRack count={hiddenRackSize} /> : null}
+          <GameMetaMessage message={gameMetaMessage} />
+        </>
       ) : (
         <Affix offsetTop={126} className="rack-affix">
           <div className="rack-container">
@@ -1406,9 +1770,9 @@ export const BoardPanel = React.memo((props: Props) => {
                 onClick={recallTiles}
               />
             </Tooltip>
-            {props.boardEditingMode && (
+            {(props.boardEditingMode || whatIfRackEditing) && (
               <Tooltip
-                title="Edit Rack"
+                title="Edit Rack (Space)"
                 placement="bottomRight"
                 mouseEnterDelay={0.1}
                 mouseLeaveDelay={0.01}
@@ -1419,16 +1783,55 @@ export const BoardPanel = React.memo((props: Props) => {
                   icon={<EditOutlined />}
                   type="primary"
                   onClick={() => {
+                    setRackEditorPrefill(null);
                     setCurrentMode("EDITING_RACK");
                   }}
                 />
               </Tooltip>
             )}
-            {currentMode === "EDITING_RACK" ? (
+            {/* the rack set in a dialog, as the blank is designated: typed,
+                or tile by tile from the alphabet's */}
+            <Modal
+              className="rack-modal"
+              title="Set the rack"
+              open={currentMode === "EDITING_RACK"}
+              onCancel={() => setCurrentMode("NORMAL")}
+              // its tiles' rows, seven tiles wide, inside its padding
+              width={390}
+              footer={null}
+              destroyOnHidden
+            >
               <RackEditor
-                currentRack={displayedRack}
+                tileColorId={tileColorId}
+                boardLetters={props.board.letters}
+                currentRack={
+                  rackEditorPrefill ?? displayedRack.map(plainRackTile)
+                }
                 alphabet={props.alphabet}
                 rackCallback={(rack: MachineWord) => {
+                  if (whatIfRackEditing) {
+                    // a rack made up on the position examined, for the
+                    // player to move, any tile off the board
+                    const of = whatIfSideOf(examinableGameContext);
+                    if (!of) {
+                      setCurrentMode("NORMAL");
+                      return;
+                    }
+                    if (whatIfRack(rack, of.side) === null) {
+                      message.warning({
+                        content: whatIfRackRefusal(
+                          rack,
+                          of.side,
+                          props.alphabet,
+                        ),
+                        duration: WHAT_IF_RACK_WARNING_SECONDS,
+                      });
+                      return;
+                    }
+                    setRackWhatIf(of.side.playerIndex, rack);
+                    setCurrentMode("NORMAL");
+                    return;
+                  }
                   if (props.changeCurrentRack) {
                     props.changeCurrentRack(
                       rack,
@@ -1439,17 +1842,19 @@ export const BoardPanel = React.memo((props: Props) => {
                 }}
                 cancelCallback={() => setCurrentMode("NORMAL")}
               />
-            ) : (
-              <Rack
-                tileColorId={tileColorId}
-                letters={displayedRack}
-                grabbable
-                returnToRack={returnToRack}
-                onTileClick={clickToBoard}
-                moveRackTile={moveRackTile}
-                alphabet={props.alphabet}
-              />
-            )}
+            </Modal>
+            <Rack
+              tileColorId={tileColorId}
+              letters={displayedRack}
+              grabbable
+              returnToRack={returnToRack}
+              onTileClick={clickToBoard}
+              onBlankStep={
+                labelBlanks && !arrowProperties.show ? stepBlank : undefined
+              }
+              rearrangeRack={rearrangeRack}
+              alphabet={props.alphabet}
+            />
             <Tooltip
               title="Shuffle &uarr;"
               placement="bottomLeft"
@@ -1490,7 +1895,11 @@ export const BoardPanel = React.memo((props: Props) => {
       />
       <Modal
         className="blank-modal"
-        title="Designate your blank"
+        title={
+          undecidedTile === undefined || undecidedTile === BlankMachineLetter
+            ? "Designate your blank"
+            : `Play the ${machineLetterToDisplayedTile(undecidedTile, props.alphabet)} as`
+        }
         open={currentMode === "BLANK_MODAL"}
         onCancel={handleBlankModalCancel}
         width={360}
@@ -1500,6 +1909,7 @@ export const BoardPanel = React.memo((props: Props) => {
           tileColorId={tileColorId}
           handleSelection={handleBlankSelection}
           alphabet={props.alphabet}
+          tile={undecidedTile}
         />
       </Modal>
     </div>

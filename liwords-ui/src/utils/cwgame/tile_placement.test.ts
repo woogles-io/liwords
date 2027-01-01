@@ -4,7 +4,9 @@ import { Board } from "./board";
 import { EphemeralTile } from "./common";
 import {
   StandardEnglishAlphabet,
+  StandardSpanishAlphabet,
   englishLetterToML,
+  getMachineLetterForKey,
 } from "../../constants/alphabets";
 
 it("getWordsFormed lists all words on board when no tiles are passed", () => {
@@ -173,6 +175,27 @@ describe("handleKeyPress test suite", () => {
       playScore: 8,
       newArrow: { row: 7, col: 9, horizontal: true, show: true },
     });
+  });
+
+  it("uses a multi-letter tile on the rack before a blank for its shortcut", () => {
+    const es = StandardSpanishAlphabet;
+    const board = new Board();
+    const arrow = { row: 7, col: 8, horizontal: true, show: true };
+    // the rack has LL and a blank; "[" is LL's shortcut
+    const ll = getMachineLetterForKey("[", es);
+    expect(ll).not.toBeNull();
+    const resp = handleKeyPress(
+      arrow,
+      board,
+      "[",
+      [ll as number, 0],
+      new Set(),
+      es,
+    );
+    expect(resp?.newPlacedTiles).toStrictEqual(
+      new Set([{ row: 7, col: 8, letter: ll }]),
+    );
+    expect(resp?.newDisplayedRack[1]).toBe(0);
   });
 
   it("does nothing if letter is not on rack", () => {

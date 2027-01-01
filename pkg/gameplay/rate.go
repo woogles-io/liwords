@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/woogles-io/liwords/pkg/entity"
@@ -12,104 +13,112 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 )
 
+// Rate rates the game and saves the new ratings. users[i] must be the user
+// for g.History().Players[i]; their in-memory ratings are updated to match.
 func Rate(ctx context.Context, scores map[string]int32, g *entity.Game,
-	winner string, userStore user.Store, now int64) (map[string][2]int32, error) {
+	winner string, users []*entity.User, userStore user.Store, now int64) (map[string][2]int32, error) {
 
-	// Fetch the users from the store.
-	users := []*entity.User{}
-	usernames := []string{}
-	for username := range scores {
-		p, err := userStore.Get(ctx, username)
-		if err != nil {
-			return nil, err
-		}
-		users = append(users, p)
-		usernames = append(usernames, username)
-	}
+	usernames := []string{g.History().Players[0].Nickname, g.History().Players[1].Nickname}
 	ratingKey, err := g.RatingKey()
 	if err != nil {
 		return nil, err
 	}
-	// We have two users. Rate them.
-	// If the game ended because of the following, apply the maximum spread.
-	maxPenalty := g.GameEndReason == pb.GameEndReason_RESIGNED ||
-		g.GameEndReason == pb.GameEndReason_TIME ||
-		g.GameEndReason == pb.GameEndReason_FORCE_FORFEIT ||
-		g.GameEndReason == pb.GameEndReason_TRIPLE_CHALLENGE
-
-	// Get the user ratings
-	rat0, err := users[0].GetRating(ratingKey)
+	winnerIdx := -1
+	if winner == usernames[0] {
+		winnerIdx = 0
+	} else if winner == usernames[1] {
+		winnerIdx = 1
+	}
+	spread, err := RatingSpread(g.GameEndReason, winnerIdx,
+		scores[usernames[0]], scores[usernames[1]])
 	if err != nil {
 		return nil, err
 	}
-	rat1, err := users[1].GetRating(ratingKey)
+	log.Debug().Str("p0", usernames[0]).Str("p1", usernames[1]).Int("spread", spread).Msg("rating")
+
+	sys, err := ratingSystemForGameEnd(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	// What is the spread from the point of view of users[0]?
-	var spread int
-	if maxPenalty {
-		if winner == usernames[0] {
-			spread = glicko.SpreadScaling
-		} else if winner == usernames[1] {
-			spread = -glicko.SpreadScaling
-		} else {
-			return nil, errors.New("no winner, but maximum penalty?")
+	if sys.Paused {
+		log.Info().Str("gid", g.GameID()).Msg("ratings-paused-not-rating")
+		return map[string][2]int32{}, nil
+	}
+	// Rated from the ratings saved now, not the ones loaded with the users:
+	// a game of theirs that ended since has changed them.
+	var before, after [2]*entity.SingleRating
+	// The change goes to the ratings outbox with the new ratings, for the
+	// rating history (pkg/finishedgames).
+	record := &entity.RatingRecord{
+		GameUUID:      g.GameID(),
+		SystemVersion: sys.Version,
+		Lexicon:       g.GameReq.Lexicon,
+		EndedAt:       time.Unix(now, 0).UTC(), // now is in seconds
+	}
+	if tc, variant, err := entity.VariantFromGameReq(g.GameReq.GameRequest); err == nil {
+		record.Variant, record.TimeControl = string(variant), string(tc)
+	}
+	err = userStore.UpdateRatings(ctx, users[0].UUID, users[1].UUID, ratingKey, record,
+		func(r0, r1 *entity.SingleRating) (entity.RatedGame, error) {
+			var err error
+			before, after, err = sys.RateGame([2]*entity.SingleRating{r0, r1}, users, ratingKey, spread, now)
+			if err != nil {
+				return entity.RatedGame{}, err
+			}
+			return entity.RatedGame{Before: before, After: after}, nil
+		})
+	if errors.Is(err, ErrBotsNotRated) {
+		return map[string][2]int32{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// A player whose rating didn't change (a bot with a fixed rating) shows
+	// the same rating before and after.
+	newRat := [2]float64{}
+	for i := range 2 {
+		newRat[i] = before[i].Rating
+		if after[i] != nil {
+			newRat[i] = after[i].Rating
 		}
-		log.Debug().Str("p0", usernames[0]).Str("p1", usernames[1]).Int("spread", spread).Msg("rating-max-penalty")
-	} else {
-		// The winner is the person with the higher points. Calculate
-		// from the point of view of users[0] again. We will negate this
-		// when rating in the other direction.
-		spread = int(scores[usernames[0]] - scores[usernames[1]])
-		if spread > 0 && winner != usernames[0] || spread < 0 && winner != usernames[1] {
-			return nil, errors.New("winner does not match spread")
+	}
+
+	for i, r := range after {
+		if r == nil {
+			continue
 		}
-		log.Debug().Str("p0", usernames[0]).Str("p1", usernames[1]).Int("spread", spread).Msg("rating")
-	}
-
-	if rat0.LastGameTimestamp == 0 {
-		rat0.LastGameTimestamp = now
-	}
-	if rat1.LastGameTimestamp == 0 {
-		rat1.LastGameTimestamp = now
-	}
-	// Rate for each player separately.
-	p0rat, p0rd, p0v := glicko.Rate(
-		rat0.Rating, rat0.RatingDeviation, rat0.Volatility,
-		rat1.Rating, rat1.RatingDeviation,
-		spread, int(now-rat0.LastGameTimestamp),
-	)
-	p1rat, p1rd, p1v := glicko.Rate(
-		rat1.Rating, rat1.RatingDeviation, rat1.Volatility,
-		rat0.Rating, rat0.RatingDeviation,
-		-spread, int(now-rat1.LastGameTimestamp),
-	)
-
-	g.Quickdata.OriginalRatings = []float64{rat0.Rating, rat1.Rating}
-	g.Quickdata.NewRatings = []float64{p0rat, p1rat}
-
-	p0SingleRating := &entity.SingleRating{
-		Rating:            p0rat,
-		RatingDeviation:   p0rd,
-		Volatility:        p0v,
-		LastGameTimestamp: now,
-	}
-	p1SingleRating := &entity.SingleRating{
-		Rating:            p1rat,
-		RatingDeviation:   p1rd,
-		Volatility:        p1v,
-		LastGameTimestamp: now,
-	}
-
-	err = userStore.SetRatings(ctx, users[0].UUID, users[1].UUID, ratingKey, p0SingleRating, p1SingleRating)
-	if err != nil {
-		return nil, err
+		if users[i].Profile.Ratings.Data == nil {
+			users[i].Profile.Ratings.Data = map[entity.VariantKey]entity.SingleRating{}
+		}
+		users[i].Profile.Ratings.Data[ratingKey] = *r
 	}
 
 	return map[string][2]int32{
-		usernames[0]: [2]int32{int32(math.Round(rat0.Rating)), int32(math.Round(p0rat))},
-		usernames[1]: [2]int32{int32(math.Round(rat1.Rating)), int32(math.Round(p1rat))},
+		usernames[0]: [2]int32{int32(math.Round(before[0].Rating)), int32(math.Round(newRat[0]))},
+		usernames[1]: [2]int32{int32(math.Round(before[1].Rating)), int32(math.Round(newRat[1]))},
 	}, nil
+}
+
+// RatingSpread is the spread a game is rated with, from player 0's point of
+// view. winnerIdx is the winner's index, or -1 if there is none. Games that
+// end by resignation, time, forfeit or triple challenge count as the maximum
+// spread; otherwise it's the score difference, which must agree with the
+// winner.
+func RatingSpread(reason pb.GameEndReason, winnerIdx int, score0, score1 int32) (int, error) {
+	switch reason {
+	case pb.GameEndReason_RESIGNED, pb.GameEndReason_TIME,
+		pb.GameEndReason_FORCE_FORFEIT, pb.GameEndReason_TRIPLE_CHALLENGE:
+		switch winnerIdx {
+		case 0:
+			return glicko.SpreadScaling, nil
+		case 1:
+			return -glicko.SpreadScaling, nil
+		}
+		return 0, errors.New("no winner, but maximum penalty?")
+	}
+	spread := int(score0 - score1)
+	if spread > 0 && winnerIdx != 0 || spread < 0 && winnerIdx != 1 {
+		return 0, errors.New("winner does not match spread")
+	}
+	return spread, nil
 }

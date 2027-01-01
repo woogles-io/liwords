@@ -5,19 +5,23 @@ package bus
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gomodule/redigo/redis"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sync/errgroup"
 
 	nats "github.com/nats-io/nats.go"
 	"google.golang.org/protobuf/proto"
@@ -26,6 +30,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/config"
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/gameplay"
+	"github.com/woogles-io/liwords/pkg/natstrace"
 	"github.com/woogles-io/liwords/pkg/omgwords"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/tournament"
@@ -36,11 +41,8 @@ import (
 const (
 	MaxMessageLength = 500
 
-	AdjudicateInterval               = 10 * time.Second
-	AdjudicateCorrespondenceInterval = 60 * time.Second
-	GamesCounterInterval             = 60 * time.Minute
-	SeeksExpireInterval              = 10 * time.Minute
-	ChannelMonitorInterval           = 5 * time.Second
+	GamesCounterInterval   = 60 * time.Minute
+	ChannelMonitorInterval = 5 * time.Second
 	// Cancel a game if it hasn't started after this much time.
 	CancelAfter = 60 * time.Second
 )
@@ -57,8 +59,15 @@ type Bus struct {
 
 	redisPool *redis.Pool
 
-	subscriptions []*nats.Subscription
+	subscriptions []subscription
 	subchans      map[string]chan *nats.Msg
+
+	// For shutting down without dropping work in progress; see Drain.
+	inFlight    atomic.Int64 // handler goroutines running (trackHandler)
+	drainChecks chan drainCheck
+	// publish sends the events the loop publishes; natsconn.PublishMsg, but
+	// tests replace it.
+	publish func(msg *nats.Msg) error
 
 	gameEventChan       chan *entity.EventWrapper
 	tournamentEventChan chan *entity.EventWrapper
@@ -71,7 +80,9 @@ func NewBus(cfg *config.Config, natsconn *nats.Conn, stores *stores.Stores, redi
 	bus := &Bus{
 		natsconn:            natsconn,
 		stores:              stores,
-		subscriptions:       []*nats.Subscription{},
+		subscriptions:       []subscription{},
+		drainChecks:         make(chan drainCheck),
+		publish:             natsconn.PublishMsg,
 		subchans:            map[string]chan *nats.Msg{},
 		config:              cfg,
 		gameEventChan:       make(chan *entity.EventWrapper, 64),
@@ -107,21 +118,37 @@ func NewBus(cfg *config.Config, natsconn *nats.Conn, stores *stores.Stores, redi
 		ch := make(chan *nats.Msg, 512)
 		var err error
 		var sub *nats.Subscription
-		if strings.Contains(topic, ".request.") {
-			sub, err = natsconn.ChanQueueSubscribe(topic, "requestworkers", ch)
-			if err != nil {
-				return nil, err
-			}
+		if group := queueGroup(topic); group != "" {
+			sub, err = natsconn.ChanQueueSubscribe(topic, group, ch)
 		} else {
-			sub, err = natsconn.ChanQueueSubscribe(topic, "pbworkers", ch)
-			if err != nil {
-				return nil, err
-			}
+			sub, err = natsconn.ChanSubscribe(topic, ch)
+		}
+		if err != nil {
+			return nil, err
 		}
 		bus.subscriptions = append(bus.subscriptions, sub)
 		bus.subchans[topic] = ch
 	}
 	return bus, nil
+}
+
+// queueGroup is the NATS queue group the API servers share for a topic, or
+// "" for a plain subscription.
+//
+// Messages that must be handled once (socket messages, requests, bot moves)
+// go to one server of the group. user.> and game.> only feed the event-stream
+// API, whose clients are each connected to one server: every server needs
+// every message, or a client on one server misses what was delivered to the
+// other.
+func queueGroup(topic string) string {
+	switch {
+	case topic == "user.>" || topic == "game.>":
+		return ""
+	case strings.Contains(topic, ".request."):
+		return "requestworkers"
+	default:
+		return "pbworkers"
+	}
 }
 
 func (b *Bus) EventAPIServerInstance() *EventAPIServer {
@@ -134,19 +161,15 @@ func (b *Bus) ProcessMessages(ctx context.Context) {
 	ctx = b.config.WithContext(ctx)
 	ctx = log.Logger.WithContext(ctx)
 	log := zerolog.Ctx(ctx)
-	// Adjudicate unfinished real-time games every few seconds.
-	adjudicator := time.NewTicker(AdjudicateInterval)
-	defer adjudicator.Stop()
-
-	// Adjudicate correspondence games once a minute
-	correspondenceAdjudicator := time.NewTicker(AdjudicateCorrespondenceInterval)
-	defer correspondenceAdjudicator.Stop()
-
-	seekExpirer := time.NewTicker(SeeksExpireInterval)
-	defer seekExpirer.Stop()
+	// Adjudication and seek expiry are jobs (pkg/jobs), run once across all
+	// servers; see AdjudicateRealtimeGames and the others below.
 
 	channelMonitor := time.NewTicker(ChannelMonitorInterval)
 	defer channelMonitor.Stop()
+
+	// Drain's checks (see drainCheck), answered between iterations.
+	var checks pendingDrainChecks
+	defer checks.stop()
 
 outerfor:
 	for {
@@ -167,10 +190,12 @@ outerfor:
 				}
 			}
 
-			// Start a new trace for this message (makes DB queries visible in Jaeger)
+			// A span for this message (makes DB queries visible in Jaeger): in
+			// the socket server's trace if the message carries one, else the
+			// start of a new trace.
 			tracer := otel.Tracer("bus-message-processor")
 			spanName := "nats.publish." + msgType
-			msgCtx, span := tracer.Start(ctx, spanName,
+			msgCtx, span := tracer.Start(natstrace.Extract(ctx, msg), spanName,
 				trace.WithAttributes(
 					attribute.String("msg.subject", msg.Subject),
 					attribute.String("msg.type", msgType),
@@ -183,10 +208,14 @@ outerfor:
 			// Update context with scoped logger
 			msgCtx = scopedLogger.WithContext(msgCtx)
 
+			done := b.trackHandler()
 			go func(msgCtx context.Context, span trace.Span, subtopics []string, data []byte) {
+				defer done()
 				defer span.End()
 				log := zerolog.Ctx(msgCtx)
-				err := b.handleNatsPublish(msgCtx, subtopics[2:], data)
+				err := recoverToError(msgCtx, func() error {
+					return b.handleNatsPublish(msgCtx, subtopics[2:], data)
+				})
 				if err != nil {
 					span.RecordError(err)
 					log.Err(err).Msg("process-message-publish-error")
@@ -195,8 +224,8 @@ outerfor:
 					if len(subtopics) > 5 {
 						userID := subtopics[4]
 						connID := subtopics[5]
-						b.pubToConnectionID(connID, userID, entity.WrapEvent(&pb.ErrorMessage{Message: err.Error()},
-							pb.MessageType_ERROR_MESSAGE))
+						b.pubToConnectionID(connID, userID, entity.WrapEvent(errorMessage(err),
+							pb.MessageType_ERROR_MESSAGE).WithTrace(msgCtx))
 					}
 				}
 			}(msgCtx, span, subtopics, msg.Data)
@@ -212,10 +241,11 @@ outerfor:
 				requestTopic = subtopics[2]
 			}
 
-			// Start a new trace for this request (makes DB queries visible in Jaeger)
+			// A span for this request (makes DB queries visible in Jaeger), in
+			// the requester's trace if it sent one.
 			tracer := otel.Tracer("bus-message-processor")
 			spanName := "nats.request." + requestTopic
-			reqCtx, span := tracer.Start(ctx, spanName,
+			reqCtx, span := tracer.Start(natstrace.Extract(ctx, msg), spanName,
 				trace.WithAttributes(
 					attribute.String("msg.subject", msg.Subject),
 					attribute.String("msg.request_topic", requestTopic),
@@ -229,10 +259,14 @@ outerfor:
 			// Update context with scoped logger
 			reqCtx = scopedLogger.WithContext(reqCtx)
 
+			done := b.trackHandler()
 			go func(reqCtx context.Context, span trace.Span) {
+				defer done()
 				defer span.End()
 				log := zerolog.Ctx(reqCtx)
-				err := b.handleNatsRequest(reqCtx, subtopics[2], msg.Reply, msg.Data)
+				err := recoverToError(reqCtx, func() error {
+					return b.handleNatsRequest(reqCtx, subtopics[2], msg.Reply, msg.Data)
+				})
 				if err != nil {
 					span.RecordError(err)
 					log.Err(err).Msg("process-message-request-error")
@@ -299,7 +333,9 @@ outerfor:
 						// but continue anyway
 					} else {
 						// this should be async because b.broadcastChannelChanges sends to b.genericEventChan and while we are here <-b.genericEventChan is not being drained
+						done := b.trackHandler()
 						go func() {
+							defer done()
 							for idx, chans := range ret {
 								oldChannels := chans[0]
 								newChannels := chans[1]
@@ -340,7 +376,7 @@ outerfor:
 					}
 
 				} else {
-					err := b.natsconn.Publish(topic, data)
+					err := b.publishEvent(msg, topic, data)
 					if err != nil {
 						log.Err(err).Str("topic", topic).Msg("pub-error")
 					}
@@ -358,7 +394,11 @@ outerfor:
 				break
 			}
 			for _, topic := range topics {
-				b.natsconn.Publish(topic, data)
+				// Fails for a message over the server's max_payload (1MB by
+				// default), which would otherwise vanish without a trace.
+				if err := b.publishEvent(msg, topic, data); err != nil {
+					log.Err(err).Str("topic", topic).Int("bytes", len(data)).Msg("pub-error")
+				}
 			}
 
 		// Regular Go chan message from within liwords:
@@ -374,36 +414,22 @@ outerfor:
 				break
 			}
 			for _, topic := range topics {
-				b.natsconn.Publish(topic, data)
+				// Fails for a message over the server's max_payload (1MB by
+				// default), which would otherwise vanish without a trace.
+				if err := b.publishEvent(msg, topic, data); err != nil {
+					log.Err(err).Str("topic", topic).Int("bytes", len(data)).Msg("pub-error")
+				}
 			}
+
+		case c := <-b.drainChecks:
+			checks.add(c)
+
+		case <-checks.tick():
+			// Idle: nothing else would wake the loop to check.
 
 		case <-ctx.Done():
 			log.Info().Msg("pubsub context done, breaking")
 			break outerfor
-
-		case <-adjudicator.C:
-			go func() {
-				err := b.adjudicateGames(ctx, false) // false = real-time games only
-				if err != nil {
-					log.Err(err).Msg("adjudicate-error")
-				}
-			}()
-
-		case <-correspondenceAdjudicator.C:
-			go func() {
-				err := b.adjudicateGames(ctx, true) // true = correspondence games only
-				if err != nil {
-					log.Err(err).Msg("adjudicate-correspondence-error")
-				}
-			}()
-
-		case <-seekExpirer.C:
-			go func() {
-				err := b.stores.SoughtGameStore.ExpireOld(ctx)
-				if err != nil {
-					log.Err(err).Msg("expiration-error")
-				}
-			}()
 
 		case <-channelMonitor.C:
 			go func() {
@@ -422,10 +448,29 @@ outerfor:
 			}()
 
 		}
-
+		// Between iterations: nothing taken is in the loop's hands.
+		checks.check()
 	}
 
 	log.Info().Msg("exiting processMessages loop")
+}
+
+// AdjudicateRealtimeGames ends the real-time games whose clocks ran out.
+// A job; its schedule is in cmd/liwords-api/jobs.go.
+func (b *Bus) AdjudicateRealtimeGames(ctx context.Context) error {
+	return b.adjudicateGames(b.config.WithContext(ctx), false)
+}
+
+// AdjudicateCorrespondenceGames ends the correspondence games whose clocks
+// ran out. A job; its schedule is in cmd/liwords-api/jobs.go.
+func (b *Bus) AdjudicateCorrespondenceGames(ctx context.Context) error {
+	return b.adjudicateGames(b.config.WithContext(ctx), true)
+}
+
+// ExpireSeeks deletes old seeks. A job; its schedule is in
+// cmd/liwords-api/jobs.go.
+func (b *Bus) ExpireSeeks(ctx context.Context) error {
+	return b.stores.SoughtGameStore.ExpireOld(b.config.WithContext(ctx))
 }
 
 func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
@@ -479,11 +524,11 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 			}
 
 		} else if strings.HasPrefix(path, "/tournament/") || strings.HasPrefix(path, "/club/") {
-			t, err := b.stores.TournamentStore.GetBySlug(ctx, path)
+			tid, err := b.stores.TournamentStore.GetUUIDBySlug(ctx, path)
 			if err != nil {
 				return err
 			}
-			currentTournamentID = t.UUID
+			currentTournamentID = tid
 			tournamentRealm := "tournament-" + currentTournamentID
 			resp.Realms = append(resp.Realms, tournamentRealm, "chat-"+tournamentRealm)
 		} else if strings.HasPrefix(path, "/leagues/") {
@@ -494,7 +539,9 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 			}
 			currentLeagueID := strings.ReplaceAll(league.Uuid.String(), "-", "")
 			leagueRealm := "league-" + currentLeagueID
-			resp.Realms = append(resp.Realms, leagueRealm, "chat-"+leagueRealm)
+			resp.Realms = append(resp.Realms, leagueRealm, "chat-"+leagueRealm,
+				// news of the league's games, to keep the page current
+				"channel-"+gameplay.LeagueChannel(league.Uuid))
 		} else if strings.HasPrefix(path, "/puzzle/") {
 			// We are appending a chat realm for two reasons:
 			// 1. In the future we could probably have a puzzle lobby chat
@@ -522,6 +569,15 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 			}
 			realm := "broadcasts-" + b.Uuid.String()
 			resp.Realms = append(resp.Realms, realm)
+		} else if strings.HasPrefix(path, "/events/") {
+			// The page of a real-life event hears of its broadcast, if any.
+			slug := strings.TrimPrefix(path, "/events/")
+			id, err := b.stores.Queries.GetBroadcastUUIDOfEvent(ctx, slug)
+			if err == nil {
+				resp.Realms = append(resp.Realms, "broadcasts-"+id.String())
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		} else {
 			log.Debug().Str("path", path).Msg("realm-req-not-handled")
 		}
@@ -549,46 +605,6 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 		log.Debug().Str("topic", topic).Str("replyTopic", replyTopic).Interface("realms", resp.Realms).
 			Msg("published response")
 
-	case "getFollowers":
-		msg := &pb.GetFollowersRequest{}
-		err := proto.Unmarshal(data, msg)
-		if err != nil {
-			return err
-		}
-
-		log.Debug().Str("userID", msg.UserId).Msg("received-get-followers-request")
-
-		// Get user by UUID
-		user, err := b.stores.UserStore.GetByUUID(ctx, msg.UserId)
-		if err != nil {
-			return err
-		}
-
-		// Get all followers
-		followerUsers, err := b.stores.UserStore.GetFollowedBy(ctx, user.ID)
-		if err != nil {
-			return err
-		}
-
-		// Convert to user IDs
-		followerIDs := make([]string, len(followerUsers))
-		for i, fu := range followerUsers {
-			followerIDs[i] = fu.UUID
-		}
-
-		resp := &pb.GetFollowersResponse{
-			FollowerUserIds: followerIDs,
-		}
-
-		retdata, err := proto.Marshal(resp)
-		if err != nil {
-			return err
-		}
-
-		b.natsconn.Publish(replyTopic, retdata)
-		log.Debug().Str("topic", topic).Str("userID", msg.UserId).Int("follower_count", len(followerIDs)).
-			Msg("published get-followers response")
-
 	case "getFollows":
 		msg := &pb.GetFollowsRequest{}
 		err := proto.Unmarshal(data, msg)
@@ -598,22 +614,9 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 
 		log.Debug().Str("userID", msg.UserId).Msg("received-get-follows-request")
 
-		// Get user by UUID
-		user, err := b.stores.UserStore.GetByUUID(ctx, msg.UserId)
+		followIDs, err := b.followedUserIDs(ctx, msg.UserId)
 		if err != nil {
 			return err
-		}
-
-		// Get all users that this user follows
-		followUsers, err := b.stores.UserStore.GetFollows(ctx, user.ID)
-		if err != nil {
-			return err
-		}
-
-		// Convert to user IDs
-		followIDs := make([]string, len(followUsers))
-		for i, fu := range followUsers {
-			followIDs[i] = fu.UUID
 		}
 
 		resp := &pb.GetFollowsResponse{
@@ -633,6 +636,23 @@ func (b *Bus) handleNatsRequest(ctx context.Context, topic string,
 		return fmt.Errorf("unhandled-req-topic: %v", topic)
 	}
 	return nil
+}
+
+// followedUserIDs returns the IDs of the users that userID follows.
+func (b *Bus) followedUserIDs(ctx context.Context, userID string) ([]string, error) {
+	user, err := b.stores.UserStore.GetByUUID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	follows, err := b.stores.UserStore.GetFollows(ctx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(follows))
+	for i, u := range follows {
+		ids[i] = u.UUID
+	}
+	return ids, nil
 }
 
 // handleNatsPublish runs in a separate goroutine
@@ -671,7 +691,10 @@ func (b *Bus) handleNatsPublish(ctx context.Context, subtopics []string, data []
 			return err
 		}
 		log.Debug().Str("user", userID).Str("msg", evt.Message).Str("channel", evt.Channel).Msg("chat")
-		return b.chat(ctx, userID, evt)
+		if err := b.chat(ctx, userID, evt); err != nil {
+			return &refusedChat{err: err, chat: &pb.ChatMessage{Channel: evt.Channel, Message: evt.Message}}
+		}
+		return nil
 
 	case pb.MessageType_DECLINE_SEEK_REQUEST.String():
 		evt := &pb.DeclineSeekRequest{}
@@ -754,7 +777,7 @@ func (b *Bus) handleNatsPublish(ctx context.Context, subtopics []string, data []
 		if err != nil {
 			return err
 		}
-		return b.pongReceived(ctx, userID, wsConnID, evt.Ips)
+		return b.pongReceived(ctx, userID, wsConnID, evt)
 
 	default:
 		return fmt.Errorf("unhandled-publish-topic: %v", subtopics)
@@ -823,7 +846,14 @@ func (b *Bus) pubToUser(userID string, evt *entity.EventWrapper,
 		fullChannel = "user." + userID + "." + channel
 	}
 
-	return b.natsconn.Publish(fullChannel, bts)
+	return b.publishEvent(evt, fullChannel, bts)
+}
+
+// publishEvent publishes an event's serialized data to subject, with the
+// event's trace in the message headers if it has one (see
+// EventWrapper.WithTrace), so the socket server can continue that trace.
+func (b *Bus) publishEvent(evt *entity.EventWrapper, subject string, data []byte) error {
+	return b.publish(natstrace.NewMsg(evt.TraceContext(context.Background()), subject, data))
 }
 
 func (b *Bus) pubToConnectionID(connID, userID string, evt *entity.EventWrapper) error {
@@ -836,7 +866,7 @@ func (b *Bus) pubToConnectionID(connID, userID string, evt *entity.EventWrapper)
 	if err != nil {
 		return err
 	}
-	return b.natsconn.Publish("connid."+connID, bts)
+	return b.publishEvent(evt, "connid."+connID, bts)
 }
 
 func didChannelsChange(oldChannels, newChannels []string) bool {
@@ -925,11 +955,7 @@ func (b *Bus) initRealmInfo(ctx context.Context, evt *pb.InitRealmInfo, connID s
 
 	for _, realm := range evt.Realms {
 
-		presenceChan := strings.ReplaceAll(realm, "-", ".")
-		if !strings.HasPrefix(presenceChan, "chat.") {
-			// presenceChan / presenceStore is only used for chat purposes for now.
-			presenceChan = ""
-		}
+		presenceChan := presenceChannel(realm)
 
 		if presenceChan != "" {
 			log.Debug().Str("presence-chan", presenceChan).Str("username", username).Msg("SetPresence")
@@ -1029,7 +1055,7 @@ func (b *Bus) leaveTab(ctx context.Context, userID, connID string) error {
 		return err
 	}
 
-	err = b.deleteSoughtForConnID(ctx, connID)
+	err = b.deleteSoughtForConnID(ctx, userID, connID)
 	if err != nil {
 		return err
 	}
@@ -1045,28 +1071,73 @@ func (b *Bus) leaveTab(ctx context.Context, userID, connID string) error {
 }
 
 func (b *Bus) deleteTournamentReadyMsgs(ctx context.Context, userID, connID string) error {
-	// When a user leaves the site, we want to make sure to clear any of their
-	// "tournament ready" messages in the actual tournament.
-	conn := b.redisPool.Get()
-	defer conn.Close()
-	bts, err := redis.Bytes(conn.Do("GET", "tready:"+connID))
+	// When a tab closes, unready whoever readied from it and is still waiting
+	// for their opponent, and tell both players.
+	unreadied, err := b.stores.TournamentStore.UnreadyConnection(ctx, connID)
 	if err != nil {
-		// There are probably no such messages for this connection.
+		return err
+	}
+	for _, r := range unreadied {
+		for i, playerID := range r.Players {
+			if r.Flag&(1<<i) == 0 {
+				continue
+			}
+			evt := entity.WrapEvent(&pb.ReadyForTournamentGame{
+				TournamentId: r.TournamentID,
+				Division:     r.Division,
+				Round:        int32(r.Round),
+				PlayerId:     playerID,
+				Unready:      true,
+			}, pb.MessageType_READY_FOR_TOURNAMENT_GAME)
+			for _, p := range r.Players {
+				uuid, _, _ := strings.Cut(p, ":")
+				b.pubToUser(uuid, evt, "")
+			}
+			header, err := b.stores.TournamentStore.GetHeader(ctx, r.TournamentID)
+			if err != nil {
+				log.Err(err).Str("tid", r.TournamentID).Msg("unready-directors-lookup")
+				continue
+			}
+			b.pubReadyToDirectors(header.Directors, r.TournamentID, evt, r.Players[:])
+		}
+	}
+	return nil
+}
+
+// pubReadyToDirectors sends a ready or unready message to the tournament's
+// directors as well as the two players, so they can see who hasn't readied
+// yet. Only their connections on the tournament (or one of its games) get
+// it.
+func (b *Bus) pubReadyToDirectors(directors *pb.TournamentPersons, tid string,
+	evt *entity.EventWrapper, players []string) {
+	for _, uuid := range readyDirectorRecipients(directors, players) {
+		b.pubToUser(uuid, evt, "tournament."+tid)
+	}
+}
+
+// readyDirectorRecipients returns the user IDs of the directors to send a
+// ready message to: each once, and not the pairing's players, who were sent
+// it already. Player and director IDs are "uuid:username", and players may
+// carry a connection ID after that.
+func readyDirectorRecipients(directors *pb.TournamentPersons, players []string) []string {
+	if directors == nil {
 		return nil
 	}
-	readyEvt := pb.ReadyForTournamentGame{}
-	err = json.Unmarshal(bts, &readyEvt)
-	if err != nil {
-		return err
+	sent := map[string]bool{}
+	for _, p := range players {
+		uuid, _, _ := strings.Cut(p, ":")
+		sent[uuid] = true
 	}
-	readyEvt.Unready = true
-	err = b.readyForTournamentGame(ctx, &readyEvt, userID, connID)
-	if err != nil {
-		return err
+	var ids []string
+	for _, d := range directors.Persons {
+		uuid, _, _ := strings.Cut(d.Id, ":")
+		if uuid == "" || sent[uuid] {
+			continue
+		}
+		sent[uuid] = true
+		ids = append(ids, uuid)
 	}
-	// and delete the ready event from redis
-	_, err = conn.Do("DEL", "tready:"+connID)
-	return err
+	return ids
 }
 
 func (b *Bus) leaveSite(ctx context.Context, userID string) error {
@@ -1080,29 +1151,49 @@ func (b *Bus) leaveSite(ctx context.Context, userID string) error {
 	return nil
 }
 
-func (b *Bus) pongReceived(ctx context.Context, userID, connID, ips string) error {
-	var anon bool
-	var username string
-	var err error
-	if userIsAnon(userID) {
-		anon = true
-		username = userID
-	} else {
-		username, err = b.stores.UserStore.Username(ctx, userID)
-		if err != nil {
-			return err
+// presenceChannel is the presence channel of a socket realm, or "" if it has
+// none: only chat realms have presence.
+func presenceChannel(realm string) string {
+	c := strings.ReplaceAll(realm, "-", ".")
+	if !strings.HasPrefix(c, "chat.") {
+		return ""
+	}
+	return c
+}
+
+func (b *Bus) pongReceived(ctx context.Context, userID, connID string, pong *pb.Pong) error {
+	anon := userIsAnon(userID)
+	username := userID
+	if !anon {
+		// Socket servers send the name from the socket's token; older ones
+		// don't.
+		username = pong.Username
+		if username == "" {
+			var err error
+			if username, err = b.stores.UserStore.Username(ctx, userID); err != nil {
+				return err
+			}
 		}
 	}
-	log.Debug().Str("username", username).Str("connID", connID).Str("ips", ips).Msg("pong-received")
+	log.Debug().Str("username", username).Str("connID", connID).Str("ips", pong.Ips).Msg("pong-received")
 
-	oldChannels, newChannels, err := b.stores.PresenceStore.RenewPresence(ctx, userID, username, anon, connID)
+	var channels []string
+	for _, r := range pong.Realms {
+		if c := presenceChannel(r); c != "" {
+			channels = append(channels, c)
+		}
+	}
+	oldChannels, newChannels, restored, err := b.stores.PresenceStore.RenewPresence(ctx, userID, username, anon, connID, channels)
 	if err != nil {
 		return err
 	}
-	if err = b.broadcastChannelChanges(ctx, oldChannels, newChannels, userID, username); err != nil {
-		return err
+	if len(restored) > 0 {
+		// Back in the rooms' lists, as when the tab joined.
+		if err := b.broadcastPresence(username, userID, anon, restored, false); err != nil {
+			return err
+		}
 	}
-	return nil
+	return b.broadcastChannelChanges(ctx, oldChannels, newChannels, userID, username)
 }
 
 func (b *Bus) activeGames(ctx context.Context, tourneyID string) (*entity.EventWrapper, error) {
@@ -1131,16 +1222,32 @@ func (b *Bus) correspondenceGamesForUser(ctx context.Context, userID string) (*e
 	return evt, nil
 }
 
-// correspondenceSeeksForUser returns all correspondence match requests and open seeks for a specific user
-func (b *Bus) correspondenceSeeksForUser(ctx context.Context, userID string) (*entity.EventWrapper, error) {
+// correspondenceSeeksForUser returns all correspondence match requests and open seeks for a specific user.
+// If receiver is non-nil, it is used as the already-resolved user instead of re-fetching by UUID.
+// blockedByReceiver, if non-nil, is used as the already-computed "who blocks the receiver" set
+// (see blockedByUUIDSet) instead of recomputing it; pass nil to have it computed here.
+func (b *Bus) correspondenceSeeksForUser(ctx context.Context, userID string, receiver *entity.User, blockedByReceiver map[string]bool) (*entity.EventWrapper, error) {
 	seeks, err := b.stores.SoughtGameStore.ListCorrespondenceSeeksForUser(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
 
-	var receiver *entity.User
-	if !userIsAnon(userID) {
+	if receiver == nil && !userIsAnon(userID) {
 		receiver, err = b.stores.UserStore.GetByUUID(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	var seekers map[string]*entity.User
+	if receiver != nil {
+		if blockedByReceiver == nil {
+			blockedByReceiver, err = b.blockedByUUIDSet(ctx, receiver.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		seekers, err = b.seekersByUUID(ctx, seeks)
 		if err != nil {
 			return nil, err
 		}
@@ -1153,7 +1260,7 @@ func (b *Bus) correspondenceSeeksForUser(ctx context.Context, userID string) (*e
 		}
 
 		// Use shared filtering logic (blocks, established rating, followed players)
-		if b.shouldIncludeSeek(ctx, seek, receiver) {
+		if b.shouldIncludeSeek(ctx, seek, receiver, blockedByReceiver, seekers) {
 			seekRequests = append(seekRequests, seek.SeekRequest)
 		}
 	}
@@ -1213,13 +1320,23 @@ func (b *Bus) blockExists(ctx context.Context, u1, u2 *entity.User) (int, error)
 }
 
 func (b *Bus) sendLobbyContext(ctx context.Context, userID, connID string) error {
+	// Resolve the connecting user once and reuse it below (openSeeks and
+	// correspondenceSeeksForUser both need it), instead of each re-fetching by UUID. Likewise,
+	// compute the "who blocks the receiver" set once here rather than once per seek list.
+	var u *entity.User
+	var blockedByReceiver map[string]bool
 	if !userIsAnon(userID) {
-		u, err := b.stores.UserStore.GetByUUID(ctx, userID)
+		var err error
+		u, err = b.stores.UserStore.GetByUUID(ctx, userID)
+		if err != nil {
+			return err
+		}
+		blockedByReceiver, err = b.blockedByUUIDSet(ctx, u.ID)
 		if err != nil {
 			return err
 		}
 		// send ratings first.
-		ratingProto, err := u.GetProtoRatings()
+		ratingProto, err := gameplay.LiveRatingSystem(ctx).ProtoRatings(u)
 		if err != nil {
 			return err
 		}
@@ -1233,45 +1350,57 @@ func (b *Bus) sendLobbyContext(ctx context.Context, userID, connID string) error
 			return err
 		}
 	}
-	// open seeks
-	seeks, err := b.openSeeks(ctx, userID, "")
-	if err != nil {
+	// The remaining sections are independent of one another (each is its own set of
+	// DB reads), so fetch them concurrently. Publishing still happens afterward in the
+	// original order (seeks, active games, correspondence games, correspondence seeks)
+	// since clients may rely on that ordering.
+	var seeks, activeGames, correspondenceGames, correspondenceSeeks *entity.EventWrapper
+	g, gctx := errgroup.WithContext(ctx)
+
+	g.Go(func() error {
+		var err error
+		seeks, err = b.openSeeks(gctx, userID, "", u, blockedByReceiver)
+		return err
+	})
+	g.Go(func() error {
+		var err error
+		activeGames, err = b.activeGames(gctx, "")
+		return err
+	})
+	if !userIsAnon(userID) {
+		g.Go(func() error {
+			var err error
+			correspondenceGames, err = b.correspondenceGamesForUser(gctx, userID)
+			return err
+		})
+		g.Go(func() error {
+			var err error
+			correspondenceSeeks, err = b.correspondenceSeeksForUser(gctx, userID, u, blockedByReceiver)
+			return err
+		})
+	}
+	if err := g.Wait(); err != nil {
 		return err
 	}
+
+	// open seeks
 	if seeks != nil {
-		err = b.pubToConnectionID(connID, userID, seeks)
-		if err != nil {
+		if err := b.pubToConnectionID(connID, userID, seeks); err != nil {
 			return err
 		}
 	}
 	// live games
-	activeGames, err := b.activeGames(ctx, "")
-	if err != nil {
-		return err
-	}
-	err = b.pubToConnectionID(connID, userID, activeGames)
-	if err != nil {
+	if err := b.pubToConnectionID(connID, userID, activeGames); err != nil {
 		return err
 	}
 
-	// correspondence games (only for logged-in users)
+	// correspondence games and seeks (only for logged-in users)
 	if !userIsAnon(userID) {
-		correspondenceGames, err := b.correspondenceGamesForUser(ctx, userID)
-		if err != nil {
+		if err := b.pubToConnectionID(connID, userID, correspondenceGames); err != nil {
 			return err
 		}
-		err = b.pubToConnectionID(connID, userID, correspondenceGames)
-		if err != nil {
-			return err
-		}
-
 		// correspondence seeks (pending match requests)
-		correspondenceSeeks, err := b.correspondenceSeeksForUser(ctx, userID)
-		if err != nil {
-			return err
-		}
-		err = b.pubToConnectionID(connID, userID, correspondenceSeeks)
-		if err != nil {
+		if err := b.pubToConnectionID(connID, userID, correspondenceSeeks); err != nil {
 			return err
 		}
 	}
@@ -1293,7 +1422,7 @@ func (b *Bus) sendTournamentContext(ctx context.Context, realm, userID, connID s
 		return err
 	}
 	// open match reqs
-	matches, err := b.openSeeks(ctx, userID, tourneyID)
+	matches, err := b.openSeeks(ctx, userID, tourneyID, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -1336,4 +1465,21 @@ func (b *Bus) sendPresenceContext(ctx context.Context, userID, username string, 
 	}
 	// Also send OUR presence to users in this channel.
 	return b.broadcastPresence(username, userID, anon, []string{presenceChan}, false)
+}
+
+// recoverToError runs f and turns a panic in it into an error, so that one bad
+// message fails alone instead of taking down the whole process. It must run
+// inside the deferred span.End(): the otel SDK records a panic that reaches
+// End and then panics again.
+func recoverToError(ctx context.Context, f func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			zerolog.Ctx(ctx).Error().
+				Interface("panic", r).
+				Str("stack", string(debug.Stack())).
+				Msg("recovered-panic-in-message-handler")
+			err = errors.New("internal server error")
+		}
+	}()
+	return f()
 }

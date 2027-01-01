@@ -1,17 +1,23 @@
+// A tile as drawn. Whether it's a blank can't be told from its face: a blank
+// played as an OMGNums 5 shows a 5, which has no lowercase.
+export type Tile3D = {
+  face: string;
+  score: number;
+  isBlank: boolean; // a blank played as this face
+};
+
 export type Board3DData = {
-  // 2D grid of display letters. Uppercase = normal, lowercase = blank, "" = empty.
-  boardArray: string[][];
+  // 2D grid of tiles, null where a square is empty.
+  boardArray: (Tile3D | null)[][];
   // Bonus square layout — one string per row, each char is a bonus code.
   // Codes: '=' triple word, '-' double word, '"' triple letter, "'" double letter,
   //        '~' quad word, '^' quad letter, '*' starting square, ' ' no bonus.
   gridLayout: string[];
   boardDimension: number;
-  // Current player's rack as display strings (e.g. ["A","B","CH",...])
-  rack: string[];
-  // Unseen tiles (bag + opponent rack): display-string → count
-  remainingTiles: Record<string, number>;
-  // Letter → point value (uppercase key, e.g. "A" → 1, "?" → 0)
-  alphabetScores: Record<string, number>;
+  // Current player's rack
+  rack: Tile3D[];
+  // Unseen tiles (bag + opponent rack)
+  remainingTiles: { tile: Tile3D; count: number }[];
   player0Name: string;
   player1Name: string;
   player0Score: number;

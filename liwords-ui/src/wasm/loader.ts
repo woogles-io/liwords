@@ -1,4 +1,5 @@
 import { Unrace } from "../utils/unrace";
+import { importWolges } from "./wolges";
 
 // Good enough for now. If need to reload, just refresh the whole page.
 class Loadable {
@@ -53,8 +54,14 @@ class Loadable {
 }
 
 const loadablesByKey: { [key: string]: Array<Loadable> } = {};
+// Which Loadable a cached name came from, so a name that is dropped from the
+// wasm can also be put back into a fetchable state. See dropUnneeded.
+const loadableByCacheKey: { [cacheKey: string]: Loadable } = {};
 {
   const filenames = [
+    "CSW15.kad",
+    "CSW15.klv2",
+    "CSW15.kwg",
     "CSW19.kad",
     "CSW19.klv2",
     "CSW19.kwg",
@@ -97,6 +104,9 @@ const loadablesByKey: { [key: string]: Array<Loadable> } = {};
     "NSF25.kad",
     "NSF25.klv2",
     "NSF25.kwg",
+    "NSF26.kad",
+    "NSF26.klv2",
+    "NSF26.kwg",
     "NSWL20.kad",
     "NSWL20.klv2",
     "NSWL20.kwg",
@@ -127,6 +137,10 @@ const loadablesByKey: { [key: string]: Array<Loadable> } = {};
     "RD29.kad",
     "RD29.klv2",
     "RD29.kwg",
+    "SLV26.klv2",
+    "SLV26.kwg",
+    "SLV26.kad",
+    "super-CSW15.klv2",
     "super-CSW19.klv2",
     "super-CSW19X.klv2",
     "super-CSW21.klv2",
@@ -138,6 +152,7 @@ const loadablesByKey: { [key: string]: Array<Loadable> } = {};
     "super-NWL20.klv2",
     "super-NWL23.klv2",
     "super-NSWL23.klv2",
+    "super-RD29.klv2",
   ];
 
   // convention-over-configuration.
@@ -160,7 +175,8 @@ const loadablesByKey: { [key: string]: Array<Loadable> } = {};
               : null;
       if (cacheKey) {
         lexicons[lexicon] = true;
-        loadables[filename] = new Loadable(cacheKey, `/wasm/2024/${filename}`);
+        loadables[filename] = new Loadable(cacheKey, `/wasm/2026/${filename}`);
+        loadableByCacheKey[cacheKey] = loadables[filename];
         continue;
       }
     }
@@ -216,10 +232,68 @@ export const getLexiconKey = (loadableKey: string) =>
 export const getLeaveKey = (loadableKey: string) =>
   loadablesByKey[loadableKey]?.[1]?.cacheKey?.replace(/^klv\//, "");
 
+// The files an analysis under this key reads, each with its cache key and where
+// it is served, for a wasm instance that loads them for itself: the analyzer
+// lab's worker.
+export const getLoadableFiles = (loadableKey: string) =>
+  (loadablesByKey[loadableKey] ?? []).map((loadable) => ({
+    cacheKey: loadable.cacheKey,
+    path: loadable.path,
+  }));
+
+// Forget everything the wasm is holding that this request does not want. A tab
+// that opens several games otherwise accumulates every lexicon it has ever
+// touched, and none of them are small. A wasm built before wolges-wasm had
+// evict_kwg and evict_klv has nothing to drop them with, and keeps them all,
+// as before.
+//
+// Resetting the Loadable is not optional. It is single-use: once its buffer has
+// been handed over it reports itself done, and asking again yields undefined,
+// which reaches precache_kwg as an empty array and panics the wasm on the next
+// lookup ("index out of bounds: the len is 0 but the index is 1", kwg.rs). A
+// panic there is not recoverable -- nothing unwinds, so the instance is spent.
+// Dropping a name without making its file fetchable again would therefore trade
+// a little memory for a dead module.
+//
+// A wasm with sims refuses to drop a lexicon while a live sim made with it holds
+// it, and throws to say so. That lexicon is still loaded, so it stays cached.
+const dropUnneeded = (
+  wolges: Awaited<ReturnType<typeof importWolges>>,
+  cachedStuffs: { [cacheKey: string]: boolean },
+  needed: Set<string>,
+) => {
+  const evicting = wolges as typeof wolges & {
+    evict_kwg?: (key: string) => boolean;
+    evict_klv?: (key: string) => boolean;
+  };
+  const { evict_kwg, evict_klv } = evicting;
+  if (!evict_kwg || !evict_klv) return;
+  for (const cacheKey of Object.keys(cachedStuffs)) {
+    if (needed.has(cacheKey)) continue;
+    const splitAt = cacheKey.indexOf("/");
+    const type = cacheKey.substring(0, splitAt);
+    const name = cacheKey.substring(splitAt + 1);
+    if (type !== "klv" && type !== "kwg") {
+      continue; // not ours to drop, and not something we put there
+    }
+    try {
+      if (type === "klv") {
+        evict_klv(name);
+      } else {
+        evict_kwg(name);
+      }
+    } catch {
+      continue;
+    }
+    loadableByCacheKey[cacheKey]?.reset();
+    delete cachedStuffs[cacheKey];
+  }
+};
+
 export const getWolges = async (loadableKey: string) =>
   unrace.run(async () => {
     // Allow these files to start loading.
-    const wolgesPromise = import("wolges-wasm");
+    const wolgesPromise = importWolges();
     const effectiveLoadables = loadablesByKey[loadableKey] ?? [];
     for (const loadable of effectiveLoadables) {
       loadable.startFetch();
@@ -229,7 +303,17 @@ export const getWolges = async (loadableKey: string) =>
     let cachedStuffs = wolgesCache.get(wolges);
     if (!cachedStuffs) {
       wolgesCache.set(wolges, (cachedStuffs = {}));
+      // Once a page, so the build in use can be read from the console.
+      console.log(wolges.version());
     }
+
+    // Before loading rather than after, so the outgoing tables are gone by the
+    // time the incoming ones are built and the two are never both resident.
+    dropUnneeded(
+      wolges,
+      cachedStuffs,
+      new Set(effectiveLoadables.map((loadable) => loadable.cacheKey)),
+    );
 
     await Promise.all(
       effectiveLoadables.map(async (loadable) => {

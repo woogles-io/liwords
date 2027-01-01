@@ -2,7 +2,10 @@ package gameplay
 
 import (
 	"context"
+	"net/http"
 	"regexp"
+	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/rs/zerolog/log"
@@ -13,6 +16,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/entity"
 	entityutils "github.com/woogles-io/liwords/pkg/entity/utilities"
 	"github.com/woogles-io/liwords/pkg/mod"
 	"github.com/woogles-io/liwords/pkg/omgwords/stores"
@@ -57,7 +61,7 @@ func (gs *GameService) GetMetadata(ctx context.Context, req *connect.Request[pb.
 	return connect.NewResponse(gir), nil
 }
 
-// GetRematchStreak gets quickdata for the given rematch streak.
+// GetRematchStreak gets the games of the given rematch streak.
 func (gs *GameService) GetRematchStreak(ctx context.Context, req *connect.Request[pb.RematchStreakRequest],
 ) (*connect.Response[pb.StreakInfoResponse], error) {
 	resp, err := gs.gameStore.GetRematchStreak(ctx, req.Msg.OriginalRequestId)
@@ -69,12 +73,26 @@ func (gs *GameService) GetRematchStreak(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(resp), nil
 }
 
-//	GetRecentGames gets quickdata for the numGames most recent games of the player
+//	GetRecentGames gets the numGames most recent games of the player
 //
 // offset by offset.
 func (gs *GameService) GetRecentGames(ctx context.Context, req *connect.Request[pb.RecentGamesRequest],
 ) (*connect.Response[ipc.GameInfoResponses], error) {
-	resp, err := gs.gameStore.GetRecentGames(ctx, req.Msg.Username, int(req.Msg.NumGames), int(req.Msg.Offset))
+	var resp *ipc.GameInfoResponses
+	var err error
+	if req.Msg.BeforeGameId != "" || req.Msg.Before != 0 || req.Msg.AfterGameId != "" || req.Msg.After != 0 {
+		page := entity.RecentGamesPage{
+			BeforeGameID: req.Msg.BeforeGameId,
+			Before:       time.UnixMilli(req.Msg.Before),
+			AfterGameID:  req.Msg.AfterGameId,
+		}
+		if req.Msg.After != 0 {
+			page.After = time.UnixMilli(req.Msg.After)
+		}
+		resp, err = gs.gameStore.GetRecentGamesPage(ctx, req.Msg.Username, int(req.Msg.NumGames), page)
+	} else {
+		resp, err = gs.gameStore.GetRecentGames(ctx, req.Msg.Username, int(req.Msg.NumGames), int(req.Msg.Offset))
+	}
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
@@ -131,7 +149,9 @@ func (gs *GameService) GetRecentGames(ctx context.Context, req *connect.Request[
 	return connect.NewResponse(resp), nil
 }
 
-// GetActiveCorrespondenceGames gets all active correspondence games for the authenticated user.
+// GetActiveCorrespondenceGames gets all active correspondence games for the
+// authenticated user or, for a viewer who can see private user data (the
+// admin user lookup), for the user named in the request.
 func (gs *GameService) GetActiveCorrespondenceGames(ctx context.Context, req *connect.Request[pb.ActiveCorrespondenceGamesRequest],
 ) (*connect.Response[ipc.GameInfoResponses], error) {
 	// Authenticate the user
@@ -146,13 +166,43 @@ func (gs *GameService) GetActiveCorrespondenceGames(ctx context.Context, req *co
 		return nil, apiserver.InternalErr(err)
 	}
 
-	resp, err := gs.gameStore.ListActiveCorrespondenceForUser(ctx, user.UUID)
+	target, err := correspondenceGamesUser(ctx, gs.userStore, user, req.Msg.Username, func() (bool, error) {
+		return rbac.HasPermission(ctx, gs.queries, user.ID, rbac.CanSeePrivateUserData)
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := gs.gameStore.ListActiveCorrespondenceForUser(ctx, target.UUID)
 	if err != nil {
 		return nil, apiserver.InternalErr(err)
 	}
 
-	// No need to censor since user is only getting their own games
+	// No need to censor: the viewer either plays in these games or may see
+	// private user data.
 	return connect.NewResponse(resp), nil
+}
+
+// correspondenceGamesUser picks whose correspondence games to list: the
+// viewer's own when no other username is given, else that user's, if the
+// viewer can see private user data.
+func correspondenceGamesUser(ctx context.Context, us user.Store, viewer *entity.User,
+	username string, canSeePrivateUserData func() (bool, error)) (*entity.User, error) {
+	if username == "" || strings.EqualFold(username, viewer.Username) {
+		return viewer, nil
+	}
+	allowed, err := canSeePrivateUserData()
+	if err != nil {
+		return nil, apiserver.InternalErr(err)
+	}
+	if !allowed {
+		return nil, apiserver.PermissionDenied("you can only list your own correspondence games")
+	}
+	target, err := us.Get(ctx, username)
+	if err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+	return target, nil
 }
 
 // GetRecentCorrespondenceGames gets recently ended correspondence games for a user.
@@ -215,12 +265,28 @@ func (gs *GameService) GetRecentCorrespondenceGames(ctx context.Context, req *co
 	return connect.NewResponse(resp), nil
 }
 
+// logHistoryLookupFailure records enough about a failed history request to
+// tell where it came from -- the app, a stale link, a crawler -- without
+// logging the client's address.
+func logHistoryLookupFailure(ctx context.Context, method, gameID string, h http.Header, err error) {
+	_, sessErr := apiserver.GetSession(ctx)
+	log.Warn().Err(err).
+		Str("method", method).
+		Str("gameID", gameID).
+		Int("gameIDLen", len(gameID)).
+		Bool("hasSession", sessErr == nil).
+		Str("userAgent", h.Get("User-Agent")).
+		Str("referer", h.Get("Referer")).
+		Msg("history-lookup-failed")
+}
+
 // GetGCG downloads a GCG for a full native game, or a partial GCG
 // for an annotated game.
 func (gs *GameService) GetGCG(ctx context.Context, req *connect.Request[pb.GCGRequest],
 ) (*connect.Response[pb.GCGResponse], error) {
 	hist, err := gs.gameStore.GetHistory(ctx, req.Msg.GameId)
 	if err != nil {
+		logHistoryLookupFailure(ctx, "GetGCG", req.Msg.GameId, req.Header(), err)
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 	anno := false
@@ -254,6 +320,7 @@ func (gs *GameService) GetGameHistory(ctx context.Context, req *connect.Request[
 ) (*connect.Response[pb.GameHistoryResponse], error) {
 	hist, err := gs.gameStore.GetHistory(ctx, req.Msg.GameId)
 	if err != nil {
+		logHistoryLookupFailure(ctx, "GetGameHistory", req.Msg.GameId, req.Header(), err)
 		return nil, apiserver.InvalidArg(err.Error())
 	}
 	if len(hist.Players) == 0 {

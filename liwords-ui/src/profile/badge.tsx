@@ -1,10 +1,29 @@
 import React, { useEffect, useState } from "react";
 import { useBriefProfile } from "../utils/brief_profiles";
 import { ConfigProvider, Tooltip } from "antd";
-import { getBadgesMetadata } from "../gen/api/proto/user_service/user_service-ProfileService_connectquery";
-import { useQuery } from "@connectrpc/connect-query";
+import { BADGE_DESCRIPTIONS } from "../gen/badges";
+import { useSquish } from "../shared/pettable_dog";
 
 const imageCache: Record<string, string> = {}; // Local cache
+
+// The badges whose picture is a dog, which can be petted.
+const dogBadges = new Set([
+  "Afghan",
+  "Basset Hound",
+  "Beagle",
+  "Chihuahua",
+  "Collie",
+  "Corgi",
+  "Dachshund",
+  "Dalmatian",
+  "Golden Retriever",
+  "Greyhound",
+  "Most Social",
+  "OG Team",
+  "Pug",
+  "Shar-Pei",
+  "Woogles",
+]);
 
 const getImage = async (badgeCode: string): Promise<string | null> => {
   try {
@@ -36,6 +55,7 @@ interface BadgeProps {
 
 export const Badge: React.FC<BadgeProps> = ({ name, width }) => {
   const [imgSrc, setImgSrc] = useState<string | null>(null);
+  const squish = useSquish();
 
   useEffect(() => {
     getImage(name).then(setImgSrc);
@@ -43,7 +63,16 @@ export const Badge: React.FC<BadgeProps> = ({ name, width }) => {
 
   if (!imgSrc) return <span>Loading...</span>;
 
-  return <img src={imgSrc} alt={name} width={width} />;
+  const dog = dogBadges.has(name);
+  return (
+    <img
+      src={imgSrc}
+      alt={name}
+      width={width}
+      className={dog ? squish.className : undefined}
+      {...(dog && { ...squish.handlers, draggable: false })}
+    />
+  );
 };
 
 interface DisplayUserBadgeProps {
@@ -54,7 +83,6 @@ export const DisplayUserBadges: React.FC<DisplayUserBadgeProps> = ({
   uuid,
 }) => {
   const briefProfile = useBriefProfile(uuid);
-  const { data: badgeMetadata } = useQuery(getBadgesMetadata);
   return (
     <ConfigProvider
       theme={{
@@ -76,12 +104,21 @@ export const DisplayUserBadges: React.FC<DisplayUserBadgeProps> = ({
                 <div
                   style={{ width: 272, flexShrink: 0, alignSelf: "stretch" }}
                 >
-                  {badgeMetadata?.badges[bc]}
+                  {BADGE_DESCRIPTIONS[bc]}
                 </div>
               </div>
             }
           >
-            <span style={{ marginLeft: 8 }}>
+            {/* laid out as the title circle is (display_title.tsx), so the
+                two line up wherever they sit, in a flex row too */}
+            <span
+              style={{
+                alignItems: "center",
+                display: "inline-flex",
+                marginLeft: 8,
+                verticalAlign: "middle",
+              }}
+            >
               <Badge width={20} name={bc} />
             </span>
           </Tooltip>

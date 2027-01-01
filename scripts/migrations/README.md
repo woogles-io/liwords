@@ -1,13 +1,9 @@
-Migration scripts.
+Data migration scripts.
 
-1. `cd` to the directory of the script and
+`puzzles` moves puzzles from one lexicon edition to the next, for a lexicon
+update. The other one-off migrations here ran years ago and were deleted;
+they are in git history.
 
-`GOOS=linux GOARCH=amd64 go build`
-
-2. `scp` the executable to the ECS host machine
-
-3. `docker cp my-script mycontainer:/my-script`
-
-4. `docker exec -it mycontainer bash`
-
-5. Run the script `./my-script` in the container.
+Run a script as a Fargate task from the API's image (it has to be built into
+`deploy/build-and-tag.sh` and `deploy/Dockerfile-apiserver` first), with
+`BINARY=<name> scripts/fargate/run-backfill-stats.sh`.

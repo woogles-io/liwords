@@ -33,6 +33,7 @@ import {
 import { LoginState } from "../login_state";
 import { ActiveGame } from "./lobby_reducer";
 import { MonitoringData } from "../../tournament/monitoring/types";
+import { openRounds } from "../selectors/round_selectors";
 
 type TournamentGame = {
   scores: Array<number>;
@@ -72,6 +73,7 @@ export const defaultCompetitorState = {
   isRegistered: false,
   isCheckedIn: false,
   currentRound: -1,
+  activeRound: -1,
 };
 
 export type MonitoringUIState = {
@@ -153,6 +155,35 @@ const deletePairings = (
   return updatedPairings;
 };
 
+// The server keeps ready states outside the pairings, so pairing updates
+// (sent after results, for example) carry them empty. When exactly one player
+// of an unplayed pairing is waiting for the other, keep that from the earlier
+// ready messages instead of wiping it. Both ready means the game was created,
+// and an update with them empty is the reset after that game was cancelled.
+const keptReadyStates = (
+  existing: SinglePairing | undefined,
+  newPlayers: Array<TournamentPerson>,
+  incoming: Pairing,
+): Array<string> => {
+  const incomingEmpty = incoming.readyStates.every((s) => s === "");
+  const noResult = incoming.outcomes.every(
+    (o) => o === TournamentGameResult.NO_RESULT,
+  );
+  if (
+    !incomingEmpty ||
+    !noResult ||
+    !existing?.players ||
+    existing.players.length !== 2 ||
+    newPlayers.length !== 2 ||
+    existing.players[0]?.id !== newPlayers[0]?.id ||
+    existing.players[1]?.id !== newPlayers[1]?.id
+  ) {
+    return incoming.readyStates;
+  }
+  const readyCount = existing.readyStates.filter((s) => s !== "").length;
+  return readyCount === 1 ? [...existing.readyStates] : incoming.readyStates;
+};
+
 const reducePairings = (
   players: Array<TournamentPerson>,
   playerIndexMap: { [playerID: string]: number },
@@ -162,10 +193,15 @@ const reducePairings = (
   const updatedPairings = [...existingPairings];
 
   newPairings.forEach((value: Pairing) => {
+    const newPlayers = value.players.map((v) => players[v]);
     const newSinglePairing = {
-      players: value.players.map((v) => players[v]),
+      players: newPlayers,
       outcomes: value.outcomes,
-      readyStates: value.readyStates,
+      readyStates: keptReadyStates(
+        updatedPairings[value.round]?.roundPairings[value.players[0]],
+        newPlayers,
+        value,
+      ),
       games: value.games.map((g) => ({
         scores: g.scores,
         gameEndReason: g.gameEndReason,
@@ -708,15 +744,20 @@ export function TournamentReducer(
       };
 
       const division = state.divisions[m.ready.division];
-      const fullPlayerID = `${m.loginState.userID}:${m.loginState.username}`;
-      if (m.ready.round !== division.currentRound) {
-        // this should not happen, the ready state should always be for the
-        // current round.
-        console.error("ready state current round does not match");
+      if (!division) {
+        return state;
+      }
+      if (!openRounds(division).includes(m.ready.round)) {
+        // this should not happen, the ready state should always be for an
+        // open round: the current round, or the round before it while a
+        // lagged current round runs alongside it.
+        console.error("ready state round is not an open round");
         return state;
       }
 
-      const pairing = getPairing(m.ready.round, fullPlayerID, division);
+      // The message is about m.ready.playerId: the viewer, their opponent,
+      // or, for a director, any player in the tournament.
+      const pairing = getPairing(m.ready.round, m.ready.playerId, division);
       if (!pairing) {
         return state;
       }
@@ -724,23 +765,11 @@ export function TournamentReducer(
         ...pairing,
         readyStates: [...pairing.readyStates],
       };
-      // find out where _we_ are
-      let usLoc;
       const involvedIDs = newPairing.players.map((x) => x.id);
-      if (newPairing.players[0].id === fullPlayerID) {
-        usLoc = 0;
-      } else if (newPairing.players[1].id === fullPlayerID) {
-        usLoc = 1;
-      } else {
-        console.error("unexpected usLoc", newPairing);
+      const toModify = involvedIDs.indexOf(m.ready.playerId);
+      if (toModify === -1) {
+        console.error("ready player not in their pairing", newPairing);
         return state;
-      }
-      let toModify;
-      if (m.ready.playerId === fullPlayerID) {
-        toModify = usLoc;
-      } else {
-        // it's the opponent
-        toModify = 1 - usLoc;
       }
 
       newPairing.readyStates[toModify] = m.ready.unready ? "" : "ready";

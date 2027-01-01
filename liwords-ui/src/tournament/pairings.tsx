@@ -1,6 +1,7 @@
 import React, { ReactNode, useMemo } from "react";
 import { useTournamentStoreContext } from "../store/store";
 import { Affix, Alert, Button, List, Table, Tag } from "antd";
+import { CheckCircleTwoTone } from "@ant-design/icons";
 import { Division, SinglePairing } from "../store/reducers/tournament_reducer";
 
 import { useNavigate } from "react-router";
@@ -14,6 +15,12 @@ import { create } from "@bufbuild/protobuf";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
 import { TourneyStatus } from "../store/selectors/tournament_selectors";
 import { ScoreEditPopover } from "./score_edit_popover";
+import { tableNumbers } from "./tables";
+import {
+  isLaggedRound,
+  openRounds,
+  pairingBasisRound,
+} from "../store/selectors/round_selectors";
 // import { PlayerTag } from './player_tags';
 
 const usernameFromPlayerEntry = (p: string) =>
@@ -139,10 +146,13 @@ type Props = {
   isDirector: boolean;
   isFullDirector?: boolean;
   showFirst?: boolean;
+  // Number the tables, for games played over the board.
+  showTables?: boolean;
   tentative: boolean;
 };
 
 type PairingTableData = {
+  table?: number;
   players: ReactNode;
   // ratings: ReactNode;
   wl: ReactNode;
@@ -165,6 +175,16 @@ export const Pairings = React.memo((props: Props) => {
         : competitorState.currentRound,
     [props.selectedDivision, divisions, competitorState],
   );
+  // The rounds being played: the current round, and the round before it
+  // while a lagged current round runs alongside it.
+  const open = useMemo(
+    () =>
+      props.selectedDivision && divisions[props.selectedDivision]
+        ? openRounds(divisions[props.selectedDivision])
+        : [currentRound],
+    [props.selectedDivision, divisions, currentRound],
+  );
+  const selectedRoundIsOpen = open.includes(props.selectedRound);
 
   if (!props.selectedDivision) {
     return null;
@@ -174,6 +194,37 @@ export const Pairings = React.memo((props: Props) => {
     props.selectedRound,
     divisions[props.selectedDivision],
   );
+  const tables =
+    props.showTables && divisions[props.selectedDivision]
+      ? tableNumbers(
+          divisions[props.selectedDivision],
+          props.selectedRound,
+          pairings,
+        )
+      : undefined;
+
+  const findGameIdFromActive = (playerName: string, round: number) => {
+    //This assumes one game per round per user
+    const game = tournamentContext.activeGames.find((game) => {
+      return (
+        game.players.map((pm) => pm.displayName).includes(playerName) &&
+        // With two rounds open, a player's game may be in either one.
+        (open.length < 2 || game.tournamentRound === round)
+      );
+    });
+    return game?.gameID;
+  };
+
+  // A pairing in an open round whose game hasn't started: the players may
+  // be ready or not. Directors see which.
+  const awaitingReady = (pairing: SinglePairing) =>
+    selectedRoundIsOpen &&
+    pairing.players[0].id !== pairing.players[1].id &&
+    pairing.outcomes[0] === TournamentGameResult.NO_RESULT &&
+    !findGameIdFromActive(
+      usernameFromPlayerEntry(pairing.players[0].id),
+      props.selectedRound,
+    );
 
   const formatPairingsData = (
     division: Division,
@@ -188,21 +239,16 @@ export const Pairings = React.memo((props: Props) => {
       return new Array<PairingTableData>();
     }
     const { status } = competitorState;
-
-    const findGameIdFromActive = (playerName: string) => {
-      //This assumes one game per round per user
-      const game = tournamentContext.activeGames.find((game) => {
-        return game.players.map((pm) => pm.displayName).includes(playerName);
-      });
-      return game?.gameID;
-    };
     const pairingsData = pairings.map(
       (pairing: SinglePairing): PairingTableData => {
         const playerFullIDs = pairing.players.map((v) => v.id);
         const playerNames = playerFullIDs.map(usernameFromPlayerEntry);
         const isBye = pairing.outcomes[0] === TournamentGameResult.BYE;
-        const isForfeit =
-          pairing.outcomes[0] === TournamentGameResult.FORFEIT_LOSS;
+        const isForfeit = pairing.outcomes.includes(
+          TournamentGameResult.FORFEIT_LOSS,
+        );
+        const isForfeitWin =
+          pairing.outcomes[0] === TournamentGameResult.FORFEIT_WIN;
         const isVoid = pairing.outcomes[0] === TournamentGameResult.VOID;
         const isMyGame = props.username && playerNames.includes(props.username);
         // sortPriorty -- The higher the number, the higher up the list,
@@ -212,13 +258,21 @@ export const Pairings = React.memo((props: Props) => {
         // followed by games in order of combined wl percentage, followed by
         // byes (ranked in order of their participants w/l percentage.
         let sortPriority =
-          isBye || isForfeit
+          isBye || isForfeit || isForfeitWin
             ? -2
             : getPerformance(playerNames[0], round, division).sortKey +
               getPerformance(playerNames[1], round, division).sortKey;
         if (isMyGame) {
           sortPriority = 2;
         }
+        // Numbered tables list in their order instead, and whatever takes no
+        // table after the last one.
+        const table = tables?.get(pairing);
+        if (tables) {
+          sortPriority = -(table ?? tables.size + 1);
+        }
+        // Directors see who has clicked ready, to nudge who hasn't.
+        const showReady = props.isDirector && awaitingReady(pairing);
         const isRemoved = (playerID: string) =>
           division.players[division.playerIndexMap[playerID]]?.suspended;
 
@@ -255,6 +309,9 @@ export const Pairings = React.memo((props: Props) => {
                   <Tag className="ant-tag-repeat">{repeatCount}</Tag>
                 )}
                 {isForfeit && <Tag className="ant-tag-forfeit">Forfeit</Tag>}
+                {isForfeitWin && (
+                  <Tag className="ant-tag-forfeit">Forfeit win</Tag>
+                )}
                 {isVoid && <Tag className="ant-tag-bye">Not playing</Tag>}
                 {isRemoved(playerFullIDs[0]) && (
                   <Tag className="ant-tag-removed">Removed</Tag>
@@ -277,6 +334,10 @@ export const Pairings = React.memo((props: Props) => {
                     // />
                   }
                   {idx === 0 && props.showFirst && <Tag color="green">1st</Tag>}
+                  {pairing.outcomes[idx] ===
+                    TournamentGameResult.FORFEIT_LOSS && (
+                    <Tag className="ant-tag-forfeit">Forfeit</Tag>
+                  )}
                   {isRemoved(playerID) && (
                     <Tag className="ant-tag-removed">Removed</Tag>
                   )}
@@ -286,26 +347,28 @@ export const Pairings = React.memo((props: Props) => {
                   {isGibsonized(playerID) && (
                     <Tag className="ant-tag-gibsonized">Gibsonized</Tag>
                   )}
-                  {/* {props.isDirector && pairing.readyStates[idx] !== '' && (
-                    <CheckCircleTwoTone />
-                    Temporary for https://github.com/woogles-io/liwords/issues/825
-
-                    This requires a back-end change to send the ready state to
-                    the directors as well as the involved players.
-
-                    The reducer would have to significantly change as well,
-                    as it expects any Ready state messages to be directed
-                    to a player currently in the tournament.
-                  )} */}
+                  {showReady && !!pairing.readyStates[idx] && (
+                    <CheckCircleTwoTone
+                      twoToneColor="#52c41a"
+                      title="Ready"
+                      aria-label="Ready"
+                    />
+                  )}
                 </p>
               ))}
             </div>
           );
         let actions;
-        //Current round gets special buttons
-        if (round === currentRound) {
+        //Open rounds get special buttons
+        if (open.includes(round)) {
           if (isMyGame && status) {
+            // The player's status is for their active round only.
             if (
+              competitorState.division === props.selectedDivision &&
+              round !== competitorState.activeRound
+            ) {
+              // No special buttons for my game in the other open round.
+            } else if (
               [
                 TourneyStatus.ROUND_OPEN,
                 TourneyStatus.ROUND_LATE,
@@ -320,7 +383,7 @@ export const Pairings = React.memo((props: Props) => {
                 if (
                   status === TourneyStatus.ROUND_GAME_ACTIVE &&
                   props.username &&
-                  findGameIdFromActive(props.username)
+                  findGameIdFromActive(props.username, round)
                 ) {
                   actions = (
                     <Button
@@ -329,7 +392,7 @@ export const Pairings = React.memo((props: Props) => {
                         if (props.username) {
                           navigate(
                             `/game/${encodeURIComponent(
-                              findGameIdFromActive(props.username) || "",
+                              findGameIdFromActive(props.username, round) || "",
                             )}`,
                           );
                         }
@@ -343,7 +406,7 @@ export const Pairings = React.memo((props: Props) => {
             }
           } else {
             //it's not my game
-            const otherGameId = findGameIdFromActive(playerNames[0]);
+            const otherGameId = findGameIdFromActive(playerNames[0], round);
 
             if (otherGameId && !pairing.games[0]?.gameEndReason) {
               actions = (
@@ -483,6 +546,7 @@ export const Pairings = React.memo((props: Props) => {
         }
 
         return {
+          table,
           players,
           key: playerNames.join(":"),
           sort: sortPriority || 0,
@@ -512,6 +576,14 @@ export const Pairings = React.memo((props: Props) => {
     },
   ];
 
+  if (tables) {
+    columns.unshift({
+      title: "Table",
+      dataIndex: "table",
+      key: "table",
+      className: "table-number",
+    });
+  }
   if (!(props.selectedRound > currentRound)) {
     columns.push({
       title: "Score",
@@ -533,8 +605,22 @@ export const Pairings = React.memo((props: Props) => {
     pairings,
   );
 
+  const selectedDivisionData = divisions[props.selectedDivision];
+  const laggedBasis =
+    selectedDivisionData &&
+    isLaggedRound(selectedDivisionData, props.selectedRound)
+      ? pairingBasisRound(selectedDivisionData, props.selectedRound)
+      : null;
+
   return (
     <>
+      {laggedBasis !== null && (
+        <p className="readable-text-color lagged-pairings-note">
+          {laggedBasis < 0
+            ? "Paired from the initial seeding, before any results"
+            : `Paired from results through round ${laggedBasis + 1}`}
+        </p>
+      )}
       {props.tentative && tableData.length > 0 && (
         <Affix offsetTop={10}>
           <Alert
@@ -576,7 +662,7 @@ export const Pairings = React.memo((props: Props) => {
         className={`pairings ${
           currentRound < props.selectedRound
             ? "future"
-            : currentRound > props.selectedRound
+            : currentRound > props.selectedRound && !selectedRoundIsOpen
               ? "completed"
               : "current"
         }`}
@@ -594,7 +680,7 @@ export const Pairings = React.memo((props: Props) => {
           if (record.isMine) {
             computedClass += " mine";
           }
-          if (props.selectedRound === currentRound) {
+          if (selectedRoundIsOpen) {
             computedClass += " current";
           }
           return computedClass;

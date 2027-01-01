@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import {
   Col,
+  Collapse,
   Row,
   Card,
   Spin,
@@ -31,20 +32,29 @@ import { TopBar } from "../navigation/topbar";
 import { Chat, ChatHandle } from "../chat/chat";
 import {
   getLeague,
+  getLeagueRoster,
   getAllSeasons,
   getAllDivisionStandings,
   getSeasonRegistrations,
   registerForSeason,
   unregisterFromSeason,
-  openRegistration,
   getDivisionTimeBankWarnings,
 } from "../gen/api/proto/league_service/league_service-LeagueService_connectquery";
 import { hasPermission, Perm } from "../mod/perms";
 import { DivisionStandings } from "./standings";
+import { DivisionCrosstable } from "./crosstable";
 import { LeagueRoster } from "./league_roster";
 import { LeagueCorrespondenceGames } from "./league_correspondence_games";
+import { FollowBar } from "./follow_bar";
+import {
+  FollowedPlayer,
+  followedDivision,
+  followNeighbors,
+  followPlayer,
+} from "./follow_player";
 import {
   PromotionFormula,
+  SeasonStatus,
   StandingResult,
 } from "../gen/api/proto/ipc/league_pb";
 import { getDefaultDivisionId } from "./division_selector";
@@ -122,6 +132,10 @@ export const LeaguePage = (props: Props) => {
 
   const [selectedSeasonId, setSelectedSeasonId] = useState<string | null>(null);
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("");
+  // the cross-table failed to load (e.g. a server without it); stop
+  // offering it.
+  const [crosstableFailed, setCrosstableFailed] = useState(false);
+  const onCrosstableError = useCallback(() => setCrosstableFailed(true), []);
   const [showPlayersModal, setShowPlayersModal] = useState<boolean>(false);
   const [showCommitmentModal, setShowCommitmentModal] =
     useState<boolean>(false);
@@ -133,6 +147,16 @@ export const LeaguePage = (props: Props) => {
   const rosterMounted = useRef(false);
   if (showRoster) rosterMounted.current = true;
   const pendingDivisionJump = useRef<number>(0);
+  // The player whose seasons the previous / next buttons step through: set by
+  // picking one of their seasons in the all-time roster, cleared by "Stop" or
+  // by opening the roster. While set, a newly shown season opens on their
+  // division if they played it.
+  const [following, setFollowing] = useState<FollowedPlayer | null>(null);
+  // For the default-division effect, which runs only when new standings
+  // arrive: whom the page follows, and which season it shows, right now.
+  const followingRef = useRef<FollowedPlayer | null>(null);
+  followingRef.current = following;
+  const displayedSeasonNumberRef = useRef<number | undefined>(undefined);
 
   // Ref to the league Chat so that player-name menus on sibling surfaces
   // (standings, players-needing-to-start, season-games modal) can open a
@@ -164,6 +188,22 @@ export const LeaguePage = (props: Props) => {
 
   // Data processing - get all seasons and find the active one
   const league = leagueData?.league;
+  // Every player's seasons, so a name in the standings can be tracked. The
+  // roster asks the same, so the two share one fetch.
+  const { data: rosterData } = useQuery(
+    getLeagueRoster,
+    { leagueId: league?.uuid ?? "" },
+    { enabled: !!league },
+  );
+  // Tracks a player through their seasons, from a name's menu anywhere on
+  // the page (standings, cross-table, season games).
+  const trackPlayer = useCallback(
+    (userId: string) => {
+      const player = rosterData?.players.find((p) => p.userId === userId);
+      if (player) setFollowing(followPlayer(player));
+    },
+    [rosterData],
+  );
   const allSeasons = useMemo(() => {
     const seasons = allSeasonsData?.seasons || [];
     // Sort by season number descending (newest first)
@@ -175,6 +215,29 @@ export const LeaguePage = (props: Props) => {
   // Find the current season (status = ACTIVE = 1)
   const currentSeason = useMemo(() => {
     return allSeasons.find((s) => s.status === 1) || null;
+  }, [allSeasons]);
+
+  // The seasons not completed yet, upcoming or current, whose ranks the roster
+  // takes as no finish yet. A cancelled season stays as it was.
+  const seasonsInProgress = useMemo(
+    () =>
+      allSeasons
+        .filter((s) =>
+          [
+            SeasonStatus.SEASON_SCHEDULED,
+            SeasonStatus.SEASON_ACTIVE,
+            SeasonStatus.SEASON_REGISTRATION_OPEN,
+          ].includes(s.status),
+        )
+        .map((s) => s.seasonNumber),
+    [allSeasons],
+  );
+
+  // The season that closed last (status = COMPLETED = 2; allSeasons is newest
+  // first), whose results decided at closing My League Games still lists.
+  const lastClosedSeason = useMemo(() => {
+    const s = allSeasons.find((season) => season.status === 2);
+    return s ? { uuid: s.uuid, seasonNumber: s.seasonNumber } : undefined;
   }, [allSeasons]);
 
   // Determine which season to display standings for
@@ -209,6 +272,24 @@ export const LeaguePage = (props: Props) => {
         // new season. Keep the ref and wait for the next update.
         return;
       }
+      // Following someone: their division, or division 1 if they sat this
+      // season out. Otherwise the viewer's own division, else division 1.
+      if (followingRef.current) {
+        const followed =
+          displayedSeasonNumberRef.current !== undefined
+            ? followedDivision(
+                followingRef.current,
+                displayedSeasonNumberRef.current,
+              )
+            : undefined;
+        const followedDivId = standingsData.divisions.find(
+          (d) => followed !== undefined && d.divisionNumber === followed,
+        )?.uuid;
+        setSelectedDivisionId(
+          followedDivId ?? getDefaultDivisionId(standingsData.divisions),
+        );
+        return;
+      }
       const defaultDivId = getDefaultDivisionId(
         standingsData.divisions,
         userID,
@@ -223,6 +304,30 @@ export const LeaguePage = (props: Props) => {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   }, [selectedSeasonId]);
+
+  // Shows the standings of season seasonNum, on division divNum (0: the
+  // default division), from the roster or the follow bar.
+  const jumpToSeason = (seasonNum: number, divNum: number) => {
+    const season = allSeasons.find((s) => s.seasonNumber === seasonNum);
+    if (!season) return;
+    const isSameSeason = season.uuid === displaySeasonId;
+    setSelectedSeasonId(season.uuid);
+    setShowRoster(false);
+    if (isSameSeason && divNum > 0 && standingsData) {
+      // Already on this season — select division directly.
+      const targetDiv = standingsData.divisions.find(
+        (d) => d.divisionNumber === divNum,
+      );
+      if (targetDiv) {
+        setSelectedDivisionId(targetDiv.uuid);
+        return;
+      }
+    }
+    // Different season — defer until standings load.
+    if (divNum > 0) {
+      pendingDivisionJump.current = divNum;
+    }
+  };
 
   // Fetch registrations for selected season
   const { data: registrationsData } = useQuery(
@@ -298,6 +403,7 @@ export const LeaguePage = (props: Props) => {
     });
     return season;
   }, [allSeasons, displaySeasonId]);
+  displayedSeasonNumberRef.current = displayedSeason?.seasonNumber;
 
   // Check if user is registered for the displayed season
   const isUserRegistered = useMemo(() => {
@@ -327,6 +433,12 @@ export const LeaguePage = (props: Props) => {
     }
     return null;
   }, [userID, standingsData]);
+  // The division starred in the picker: the followed player's while
+  // following someone, else the viewer's own.
+  const starredDivisionNumber =
+    following && displayedSeason
+      ? followedDivision(following, displayedSeason.seasonNumber)
+      : userSeasonInfo?.divisionNumber;
 
   // Get all registrants for the displayed season
   const registrants = useMemo(() => {
@@ -460,24 +572,6 @@ export const LeaguePage = (props: Props) => {
     },
   });
 
-  // Admin mutation to open registration
-  const openRegistrationMutation = useMutation(openRegistration, {
-    onSuccess: async (response) => {
-      // Refetch queries with proper Connect Query syntax
-      await queryClient.refetchQueries({
-        queryKey: ["connect-query", { methodName: "GetAllSeasons" }],
-      });
-      const seasonNumber = response.season?.seasonNumber || "next";
-      notification.success({
-        message: "Registration Opened",
-        description: `Registration has been opened for Season ${seasonNumber}.`,
-      });
-    },
-    onError: (error) => {
-      flashError(error);
-    },
-  });
-
   // Handler functions
   const handleRegister = () => {
     // Show commitment modal before registering
@@ -508,19 +602,6 @@ export const LeaguePage = (props: Props) => {
     });
     setShowUnregisterConfirm(false);
   };
-
-  const handleOpenRegistration = () => {
-    if (!slug || !scheduledSeason) return;
-    openRegistrationMutation.mutate({
-      leagueId: slug,
-      seasonId: scheduledSeason.uuid,
-    });
-  };
-
-  // Check if registration is open (any season has REGISTRATION_OPEN status)
-  const isRegistrationOpen = useMemo(() => {
-    return registrationOpenSeason !== null;
-  }, [registrationOpenSeason]);
 
   // Define "next season".
   const nextSeason = registrationOpenSeason ?? scheduledSeason;
@@ -615,10 +696,14 @@ export const LeaguePage = (props: Props) => {
             <a
               role="button"
               tabIndex={0}
-              onClick={() => setShowRoster((r) => !r)}
+              onClick={() => {
+                setFollowing(null);
+                setShowRoster((r) => !r);
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
+                  setFollowing(null);
                   setShowRoster((r) => !r);
                 }
               }}
@@ -707,8 +792,7 @@ export const LeaguePage = (props: Props) => {
                         >
                           {division.divisionName ||
                             `Division ${division.divisionNumber}`}
-                          {userSeasonInfo?.divisionNumber ===
-                          division.divisionNumber
+                          {starredDivisionNumber === division.divisionNumber
                             ? " \u2605"
                             : ""}
                           {totalGamesRemaining
@@ -719,22 +803,18 @@ export const LeaguePage = (props: Props) => {
                     })}
                   </Select>
                 )}
-                {/* Admin button to open registration */}
-                {canManageLeagues &&
-                  loggedIn &&
-                  !isRegistrationOpen &&
-                  scheduledSeason && (
-                    <Button
-                      type="default"
-                      size="small"
-                      onClick={handleOpenRegistration}
-                      loading={openRegistrationMutation.isPending}
-                    >
-                      Open Registration
-                    </Button>
-                  )}
               </div>
             </div>
+
+            {/* Previous / next season of the player picked in the roster */}
+            {following && !showRoster && displayedSeason && (
+              <FollowBar
+                username={following.username}
+                {...followNeighbors(following, displayedSeason.seasonNumber)}
+                onGo={(s) => jumpToSeason(s.seasonNumber, s.divisionNumber)}
+                onStop={() => setFollowing(null)}
+              />
+            )}
 
             {/* Registration button for current season - centered */}
             {loggedIn &&
@@ -802,31 +882,15 @@ export const LeaguePage = (props: Props) => {
               <div style={{ display: showRoster ? undefined : "none" }}>
                 <LeagueRoster
                   leagueId={league.uuid}
+                  shown={showRoster}
                   currentUserId={userID}
                   activeSeasonNumber={currentSeason?.seasonNumber}
+                  activeSeasonId={currentSeason?.uuid}
+                  seasonsInProgress={seasonsInProgress}
                   defaultSortSeason={displayedSeason?.seasonNumber}
-                  onJumpToSeason={(seasonNum, divNum) => {
-                    const season = allSeasons.find(
-                      (s) => s.seasonNumber === seasonNum,
-                    );
-                    if (!season) return;
-                    const isSameSeason = season.uuid === displaySeasonId;
-                    setSelectedSeasonId(season.uuid);
-                    setShowRoster(false);
-                    if (isSameSeason && divNum > 0 && standingsData) {
-                      // Already on this season — select division directly.
-                      const targetDiv = standingsData.divisions.find(
-                        (d) => d.divisionNumber === divNum,
-                      );
-                      if (targetDiv) {
-                        setSelectedDivisionId(targetDiv.uuid);
-                        return;
-                      }
-                    }
-                    // Different season — defer until standings load.
-                    if (divNum > 0) {
-                      pendingDivisionJump.current = divNum;
-                    }
+                  onJumpToSeason={(seasonNum, divNum, player) => {
+                    setFollowing(followPlayer(player));
+                    jumpToSeason(seasonNum, divNum);
                   }}
                 />
               </div>
@@ -887,7 +951,10 @@ export const LeaguePage = (props: Props) => {
                         totalDivisions={standingsData.divisions.length}
                         seasonId={displaySeasonId || ""}
                         seasonNumber={displayedSeason?.seasonNumber || 0}
+                        seasonStartDate={displayedSeason?.startDate}
                         currentUserId={userID}
+                        highlightUserId={following ? following.userId : userID}
+                        onFollow={trackPlayer}
                         onChat={openDirectMessage}
                         promotionFormula={displayedSeason?.promotionFormula}
                         timeBankWarnings={timeBankWarningsMap}
@@ -902,6 +969,36 @@ export const LeaguePage = (props: Props) => {
                         }
                       />
                     ))}
+                  {/* Mounted only when opened, so the games load on demand. */}
+                  {standingsData.divisions
+                    .filter(
+                      (division) =>
+                        !crosstableFailed &&
+                        division.uuid === selectedDivisionId,
+                    )
+                    .map((division) => (
+                      <Collapse
+                        key={division.uuid}
+                        style={{ marginBottom: 24 }}
+                        items={[
+                          {
+                            key: "crosstable",
+                            label: "Cross-table",
+                            children: (
+                              <DivisionCrosstable
+                                division={division}
+                                onChat={openDirectMessage}
+                                onError={onCrosstableError}
+                                onTrack={trackPlayer}
+                                seasonId={displaySeasonId || ""}
+                                seasonNumber={displayedSeason?.seasonNumber}
+                                seasonStartDate={displayedSeason?.startDate}
+                              />
+                            ),
+                          },
+                        ]}
+                      />
+                    ))}
                   <div className="standings-legend">
                     <p>
                       <strong>Promotion/Relegation Zones:</strong> Green
@@ -910,7 +1007,9 @@ export const LeaguePage = (props: Props) => {
                       next division). Red rows indicate relegation zones (bottom
                       players will move down). The number of players in the
                       promotion and relegation zones is determined by the size
-                      of the division.
+                      of the division; at the end of the season, players tied on
+                      both points and spread at the edge of a zone share the
+                      better outcome.
                     </p>
                     <p>
                       <strong>Note:</strong> If additional divisions are added
@@ -950,7 +1049,11 @@ export const LeaguePage = (props: Props) => {
             {/* League Games */}
             {loggedIn && slug && (
               <div style={{ marginBottom: 16 }}>
-                <LeagueCorrespondenceGames leagueSlug={slug} />
+                <LeagueCorrespondenceGames
+                  leagueSlug={slug}
+                  seasonId={currentSeason?.uuid}
+                  closedSeason={lastClosedSeason}
+                />
               </div>
             )}
 

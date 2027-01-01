@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,12 +44,29 @@ type ActiveMonitoringStream struct {
 }
 
 type TournamentStore interface {
+	// Get loads the tournament to read. Every call loads it from the
+	// database; there is no cache. Changes go through LockForChange.
 	Get(context.Context, string) (*entity.Tournament, error)
 	GetBySlug(context.Context, string) (*entity.Tournament, error)
-	Set(context.Context, *entity.Tournament) error
+	// GetHeader is the tournament without its divisions.
+	GetHeader(ctx context.Context, id string) (*entity.TournamentHeader, error)
+	GetUUIDBySlug(ctx context.Context, slug string) (string, error)
+	// GetSummary and GetSummaryBySlug have divisions with players and
+	// controls, but no pairings or standings.
+	GetSummary(ctx context.Context, id string) (*entity.Tournament, error)
+	GetSummaryBySlug(ctx context.Context, slug string) (*entity.Tournament, error)
+
+	// Ready states of pairings, kept out of the divisions. See DBStore.SetReady.
+	SetReady(ctx context.Context, k entity.TournamentPairingKey, idx int, connID string) (flag int, conns [2]string, already bool, err error)
+	Unready(ctx context.Context, k entity.TournamentPairingKey, idx int) (changed bool, conns [2]string, err error)
+	ClearReady(ctx context.Context, tid, division string, round int, playerID string) error
+	UnreadyConnection(ctx context.Context, connID string) ([]entity.TournamentReady, error)
+	WaitingReady(ctx context.Context, tid string) ([]entity.TournamentReady, error)
+	// LockForChange loads the tournament for a change, under its lock. See
+	// pkg/stores/tournament/lock.go: run no queries between it and Save.
+	LockForChange(ctx context.Context, id string) (*entity.Tournament, TournamentLock, error)
 	Create(context.Context, *entity.Tournament) error
 	GetRecentGames(ctx context.Context, tourneyID string, numGames int, offset int) (*pb.RecentGamesResponse, error)
-	Unload(context.Context, string)
 	SetTournamentEventChan(c chan<- *entity.EventWrapper)
 	TournamentEventChan() chan<- *entity.EventWrapper
 	ListAllIDs(context.Context) ([]string, error)
@@ -71,6 +89,15 @@ type TournamentStore interface {
 	GetMonitoringStream(ctx context.Context, tournamentID, userID string) (*ipc.MonitoringData, error)
 	DeleteMonitoringStreamsForTournament(ctx context.Context, tournamentID string) error
 	GetActiveMonitoringStreams(ctx context.Context) ([]ActiveMonitoringStream, error)
+}
+
+// TournamentLock holds a tournament loaded by LockForChange.
+type TournamentLock interface {
+	// Save writes the tournament, commits, and releases the lock.
+	Save(ctx context.Context) error
+	// Release abandons the change if it wasn't saved, and releases the
+	// lock. It does nothing after Save, so it can always be deferred.
+	Release()
 }
 
 func md5hash(s string) string {
@@ -118,6 +145,7 @@ func NewTournament(ctx context.Context,
 	scheduledStartTime *time.Time,
 	scheduledEndTime *time.Time,
 	createdBy uint,
+	irlMode bool,
 ) (*entity.Tournament, error) {
 	id := shortuuid.New()
 
@@ -130,7 +158,7 @@ func NewTournament(ctx context.Context,
 		Type:               ttype,
 		ParentID:           parent,
 		Slug:               slug,
-		ExtraMeta:          &entity.TournamentMeta{},
+		ExtraMeta:          &entity.TournamentMeta{IRLMode: irlMode},
 		ScheduledStartTime: scheduledStartTime,
 		ScheduledEndTime:   scheduledEndTime,
 		CreatedBy:          createdBy,
@@ -144,13 +172,12 @@ func NewTournament(ctx context.Context,
 }
 
 // SendTournamentMessage sends updated tournament information on the channel.
+//
+// It doesn't check that the tournament exists: every caller has just loaded
+// or saved it, and without the cache a check would load it a second time.
+// Call it after Save, never while holding a tournament from LockForChange:
+// the channel can block.
 func SendTournamentMessage(ctx context.Context, ts TournamentStore, id string, wrapped *entity.EventWrapper) error {
-
-	_, err := ts.Get(ctx, id)
-	if err != nil {
-		return err
-	}
-
 	eventChannel := ts.TournamentEventChan()
 
 	wrapped.AddAudience(entity.AudTournament, id)
@@ -182,13 +209,11 @@ func SetTournamentMetadata(ctx context.Context, ts TournamentStore, meta *pb.Tou
 		}
 	}
 
-	t, err := ts.Get(ctx, meta.Id)
+	t, lk, err := ts.LockForChange(ctx, meta.Id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	name := strings.TrimSpace(meta.Name)
 	if name == "" && !merge {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_EMPTY_NAME, t.Name)
@@ -224,7 +249,13 @@ func SetTournamentMetadata(ctx context.Context, ts TournamentStore, meta *pb.Tou
 	t.Slug = ternary(merge && meta.Slug == "", t.Slug, meta.Slug)
 	t.Type = ternary(merge && meta.Type == pb.TType_STANDARD, t.Type, ttype)
 
+	// The link to other sites' entrants lists isn't part of these settings.
+	var sync *entity.EntrantsSync
+	if t.ExtraMeta != nil {
+		sync = t.ExtraMeta.EntrantsSync
+	}
 	t.ExtraMeta = &entity.TournamentMeta{
+		EntrantsSync: sync,
 		Disclaimer: ternary(merge && meta.Disclaimer == "" && t.ExtraMeta != nil,
 			t.ExtraMeta.Disclaimer, meta.Disclaimer),
 		TileStyle: ternary(merge && meta.TileStyle == "" && t.ExtraMeta != nil,
@@ -273,75 +304,93 @@ func SetTournamentMetadata(ctx context.Context, ts TournamentStore, meta *pb.Tou
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_SCHEDULED_START_AFTER_END, t.Name)
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
-	tdevt, err := TournamentDataResponse(ctx, ts, meta.Id)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, meta.Id, wrapped)
 }
 
-func SetSingleRoundControls(ctx context.Context, ts TournamentStore, id string, division string, round int, controls *ipc.RoundControl) error {
+// SetSingleRoundControls sets the controls for a future round. It returns
+// whether the round was paired because of the change (see
+// ClassicDivision.SetSingleRoundControls).
+func SetSingleRoundControls(ctx context.Context, ts TournamentStore, id string, division string, round int, controls *ipc.RoundControl) (bool, []string, error) {
 
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+		return false, nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
 	}
 	if !t.IsStarted {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_STARTED, t.Name, division)
+		return false, nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_STARTED, t.Name, division)
 	}
 
 	divisionObject, ok := t.Divisions[division]
 
 	if !ok {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
+		return false, nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
 	}
 
 	if divisionObject.DivisionManager == nil {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NIL_DIVISION_MANAGER, t.Name, division)
+		return false, nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NIL_DIVISION_MANAGER, t.Name, division)
 	}
 
 	currentRound := divisionObject.DivisionManager.GetCurrentRound()
 	if round < currentRound+1 {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_SET_NON_FUTURE_ROUND_CONTROLS, t.Name, division, strconv.Itoa(currentRound+1))
+		return false, nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_SET_NON_FUTURE_ROUND_CONTROLS, t.Name, division, strconv.Itoa(currentRound+1))
 	}
 
-	newControls, err := divisionObject.DivisionManager.SetSingleRoundControls(round, controls)
+	pairingsResp, newControls, err := divisionObject.DivisionManager.SetSingleRoundControls(round, controls)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
-		return err
+		return false, nil, err
 	}
 	wrapped := entity.WrapEvent(&ipc.DivisionRoundControls{
 		Id:            id,
 		Division:      division,
 		RoundControls: []*ipc.RoundControl{newControls},
 	}, ipc.MessageType_TOURNAMENT_DIVISION_ROUND_CONTROLS_MESSAGE)
-	return SendTournamentMessage(ctx, ts, id, wrapped)
+	err = SendTournamentMessage(ctx, ts, id, wrapped)
+	if err != nil {
+		return false, nil, err
+	}
+
+	paired := len(pairingsResp.DivisionPairings) > 0
+	if paired {
+		pairingsResp.Id = id
+		pairingsResp.Division = division
+		wrapped = entity.WrapEvent(pairingsResp, ipc.MessageType_TOURNAMENT_DIVISION_PAIRINGS_MESSAGE)
+		err = SendTournamentMessage(ctx, ts, id, wrapped)
+		if err != nil {
+			return false, nil, err
+		}
+	}
+	// AutoStart can open the round that was just paired.
+	for r := currentRound + 1; r <= divisionObject.DivisionManager.GetCurrentRound(); r++ {
+		err = sendDivisionStart(ts, t.UUID, division, r)
+		if err != nil {
+			return false, nil, err
+		}
+	}
+	return paired, autoPairingWarnings(t, division), nil
 }
 
 func SetRoundControls(ctx context.Context, ts TournamentStore, id string, division string, roundControls []*ipc.RoundControl) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -361,7 +410,7 @@ func SetRoundControls(ctx context.Context, ts TournamentStore, id string, divisi
 		return err
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -376,13 +425,11 @@ func SetRoundControls(ctx context.Context, ts TournamentStore, id string, divisi
 
 func SetDivisionControls(ctx context.Context, ts TournamentStore, id string, division string, controls *ipc.DivisionControls) error {
 
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -403,7 +450,7 @@ func SetDivisionControls(ctx context.Context, ts TournamentStore, id string, div
 	if err != nil {
 		return err
 	}
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -418,13 +465,11 @@ func SetDivisionControls(ctx context.Context, ts TournamentStore, id string, div
 }
 
 func AddDivision(ctx context.Context, ts TournamentStore, id string, division string) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -445,7 +490,7 @@ func AddDivision(ctx context.Context, ts TournamentStore, id string, division st
 
 	t.Divisions[division] = &entity.TournamentDivision{DivisionManager: NewClassicDivision(t.Name, division)}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -460,13 +505,11 @@ func AddDivision(ctx context.Context, ts TournamentStore, id string, division st
 }
 
 func RenameDivision(ctx context.Context, ts TournamentStore, id string, division, newName string) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -503,8 +546,9 @@ func RenameDivision(ctx context.Context, ts TournamentStore, id string, division
 	div.DivisionManager.ChangeName(newName)
 	t.Divisions[newName] = div
 	delete(t.Divisions, division)
+	renameSyncedDivision(t, division, newName)
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -529,13 +573,11 @@ func RenameDivision(ctx context.Context, ts TournamentStore, id string, division
 }
 
 func RemoveDivision(ctx context.Context, ts TournamentStore, id string, division string) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -555,7 +597,8 @@ func RemoveDivision(ctx context.Context, ts TournamentStore, id string, division
 	}
 
 	delete(t.Divisions, division)
-	err = ts.Set(ctx, t)
+	forgetSyncedDivision(t, division)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -565,22 +608,58 @@ func RemoveDivision(ctx context.Context, ts TournamentStore, id string, division
 	return SendTournamentMessage(ctx, ts, id, wrapped)
 }
 
-func constructFullID(tournamentName string, divisionName string, ctx context.Context, us user.Store, user string) (string, string, error) {
-	u, err := us.Get(ctx, user)
-	if err != nil {
-		return "", "", entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PLAYER_ID_CONSTRUCTION, tournamentName, divisionName, user)
+// lookupFullIDs looks up the tournament IDs (uuid:username) of the named
+// users. It runs before LockForChange, since no queries may run while a
+// tournament is held. A user who can't be found is left out, and fullID
+// reports them once the tournament's name is known.
+func lookupFullIDs(ctx context.Context, us user.Store, usernames ...string) map[string]string {
+	ids := make(map[string]string, len(usernames))
+	for _, name := range usernames {
+		if _, ok := ids[name]; ok {
+			continue
+		}
+		if u, err := us.Get(ctx, name); err == nil {
+			ids[name] = u.TournamentID()
+		}
 	}
-	return u.TournamentID(), u.UUID, nil
+	return ids
+}
+
+// lookupPlayerIDs is lookupFullIDs for players, who in IRL tournaments have
+// no Woogles account: it looks them up only if the tournament isn't IRL.
+func lookupPlayerIDs(ctx context.Context, ts TournamentStore, us user.Store, id string, usernames ...string) (map[string]string, error) {
+	h, err := ts.GetHeader(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if h.ExtraMeta != nil && h.ExtraMeta.IRLMode {
+		return nil, nil
+	}
+	return lookupFullIDs(ctx, us, usernames...), nil
+}
+
+func lookedUpID(ids map[string]string, tournamentName, divisionName, username string) (string, error) {
+	if id, ok := ids[username]; ok {
+		return id, nil
+	}
+	return "", entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PLAYER_ID_CONSTRUCTION, tournamentName, divisionName, username)
+}
+
+func personIDs(persons *ipc.TournamentPersons) []string {
+	ids := make([]string, len(persons.GetPersons()))
+	for i, p := range persons.GetPersons() {
+		ids[i] = p.Id
+	}
+	return ids
 }
 
 func AddDirectors(ctx context.Context, ts TournamentStore, us user.Store, id string, directors *ipc.TournamentPersons) error {
-	t, err := ts.Get(ctx, id)
+	ids := lookupFullIDs(ctx, us, personIDs(directors)...)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
@@ -588,7 +667,7 @@ func AddDirectors(ctx context.Context, ts TournamentStore, us user.Store, id str
 	// Only perform the add operation if all persons can be added.
 
 	for _, director := range directors.Persons {
-		fullID, _, err := constructFullID(t.Name, "", ctx, us, director.Id)
+		fullID, err := lookedUpID(ids, t.Name, "", director.Id)
 		if err != nil {
 			return err
 		}
@@ -608,35 +687,31 @@ func AddDirectors(ctx context.Context, ts TournamentStore, us user.Store, id str
 
 	t.Directors.Persons = append(t.Directors.Persons, directors.Persons...)
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
 
-	tdevt, err := TournamentDataResponse(ctx, ts, id)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, id, wrapped)
 }
 
 func RemoveDirectors(ctx context.Context, ts TournamentStore, us user.Store, id string, directors *ipc.TournamentPersons) error {
-	t, err := ts.Get(ctx, id)
+	ids := lookupFullIDs(ctx, us, personIDs(directors)...)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
 	}
 
 	for _, newDirector := range directors.Persons {
-		newDirectorfullID, _, err := constructFullID(t.Name, "", ctx, us, newDirector.Id)
+		newDirectorfullID, err := lookedUpID(ids, t.Name, "", newDirector.Id)
 		if err != nil {
 			return err
 		}
@@ -650,26 +725,25 @@ func RemoveDirectors(ctx context.Context, ts TournamentStore, us user.Store, id 
 
 	t.Directors = newDirectors
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
-	tdevt, err := TournamentDataResponse(ctx, ts, id)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, id, wrapped)
 }
 
 func AddPlayers(ctx context.Context, ts TournamentStore, us user.Store, id string, division string, players *ipc.TournamentPersons) error {
-	t, err := ts.Get(ctx, id)
+	ids, err := lookupPlayerIDs(ctx, ts, us, id, personIDs(players)...)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	t, lk, err := ts.LockForChange(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -696,16 +770,36 @@ func AddPlayers(ctx context.Context, ts TournamentStore, us user.Store, id strin
 
 	// Only perform the add operation if all persons can be added.
 
+	// IDs picked for earlier players in this request, so that later ones
+	// avoid their QR code prefixes too.
+	newIRLIDs := []string{}
 	for _, player := range players.Persons {
-		var UUID string
 		var fullID string
 		var err error
 		if t.ExtraMeta.IRLMode {
-			// Use a deterministic "uuid"
-			UUID = md5hash(player.Id)
-			fullID = UUID + ":" + player.Id
+			// The ID is a token, a colon, and the name, which exports
+			// split apart at the colon.
+			if strings.Contains(player.Id, ":") {
+				return errors.New("name must not contain a colon: " + player.Id)
+			}
+			if existing, dname, ok := findIRLPlayerID(t, "", player.Id); ok {
+				if dname != division {
+					return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PLAYER_ALREADY_EXISTS, t.Name, dname, existing)
+				}
+				// The division manager decides whether this is a
+				// duplicate or a removed player coming back.
+				fullID = existing
+			} else {
+				for _, id := range newIRLIDs {
+					if irlPlayerName(id) == player.Id {
+						return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PLAYER_ALREADY_EXISTS, t.Name, division, id)
+					}
+				}
+				fullID = newIRLPlayerID(t, newIRLIDs, player.Id)
+				newIRLIDs = append(newIRLIDs, fullID)
+			}
 		} else {
-			fullID, _, err = constructFullID(t.Name, division, ctx, us, player.Id)
+			fullID, err = lookedUpID(ids, t.Name, division, player.Id)
 			if err != nil {
 				return err
 			}
@@ -730,7 +824,7 @@ func AddPlayers(ctx context.Context, ts TournamentStore, us user.Store, id strin
 	// 	}
 	// }
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -744,17 +838,24 @@ func AddPlayers(ctx context.Context, ts TournamentStore, us user.Store, id strin
 		DivisionPairings:  pairingsResp.DivisionPairings,
 		DivisionStandings: pairingsResp.DivisionStandings}
 	wrapped := entity.WrapEvent(addPlayersMessage, ipc.MessageType_TOURNAMENT_DIVISION_PLAYER_CHANGE_MESSAGE)
-	return SendTournamentMessage(ctx, ts, id, wrapped)
-}
-
-func RemovePlayers(ctx context.Context, ts TournamentStore, us user.Store, id string, division string, players *ipc.TournamentPersons) error {
-	t, err := ts.Get(ctx, id)
+	err = SendTournamentMessage(ctx, ts, id, wrapped)
 	if err != nil {
 		return err
 	}
+	notifyDirectors(ts, t, autoPairingWarnings(t, division))
+	return nil
+}
 
-	t.Lock()
-	defer t.Unlock()
+func RemovePlayers(ctx context.Context, ts TournamentStore, us user.Store, id string, division string, players *ipc.TournamentPersons) error {
+	ids, err := lookupPlayerIDs(ctx, ts, us, id, personIDs(players)...)
+	if err != nil {
+		return err
+	}
+	t, lk, err := ts.LockForChange(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -771,14 +872,12 @@ func RemovePlayers(ctx context.Context, ts TournamentStore, us user.Store, id st
 
 	// Only perform the remove operation if all persons can be removed.
 	for _, player := range players.Persons {
-		var UUID string
 		var fullID string
 		var err error
 		if t.ExtraMeta.IRLMode {
-			UUID = md5hash(player.Id)
-			fullID = UUID + ":" + player.Id
+			fullID = irlPlayerIDOrDefault(t, division, player.Id)
 		} else {
-			fullID, _, err = constructFullID(t.Name, division, ctx, us, player.Id)
+			fullID, err = lookedUpID(ids, t.Name, division, player.Id)
 			if err != nil {
 				return err
 			}
@@ -800,7 +899,7 @@ func RemovePlayers(ctx context.Context, ts TournamentStore, us user.Store, id st
 	// 	}
 	// }
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -814,17 +913,189 @@ func RemovePlayers(ctx context.Context, ts TournamentStore, us user.Store, id st
 		DivisionPairings:  pairingsResp.DivisionPairings,
 		DivisionStandings: pairingsResp.DivisionStandings}
 	wrapped := entity.WrapEvent(removePlayersMessage, ipc.MessageType_TOURNAMENT_DIVISION_PLAYER_CHANGE_MESSAGE)
-	return SendTournamentMessage(ctx, ts, id, wrapped)
+	err = SendTournamentMessage(ctx, ts, id, wrapped)
+	if err != nil {
+		return err
+	}
+	notifyDirectors(ts, t, autoPairingWarnings(t, division))
+	return nil
 }
 
-func MovePlayer(ctx context.Context, ts TournamentStore, us user.Store, id string, sourceDivision string, targetDivision string, playerID string) error {
-	t, err := ts.Get(ctx, id)
+// EditPlayer changes an existing player's details. playerID is the
+// username (or name, in IRL mode), as with RemovePlayers. Any nil field is
+// left unchanged.
+func EditPlayer(ctx context.Context, ts TournamentStore, us user.Store, id string, division string, playerID string, rating *int32, newName *string, team *string) error {
+	ids, err := lookupPlayerIDs(ctx, ts, us, id, playerID)
+	if err != nil {
+		return err
+	}
+	t, lk, err := ts.LockForChange(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
+
+	// Edits are allowed on finished tournaments so directors can fix names
+	// and ratings after the fact.
+	// TODO: maybe disallow edits on finished tournaments again.
+	divisionObject, ok := t.Divisions[division]
+	if !ok {
+		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
+	}
+	if divisionObject.DivisionManager == nil {
+		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NIL_DIVISION_MANAGER, t.Name, division)
+	}
+
+	var fullID string
+	if t.ExtraMeta.IRLMode {
+		fullID = irlPlayerIDOrDefault(t, division, playerID)
+	} else {
+		fullID, err = lookedUpID(ids, t.Name, division, playerID)
+		if err != nil {
+			return err
+		}
+	}
+
+	// Validate the rename before changing anything. (A rejected edit is
+	// never saved, but checking first keeps the errors in a clear order.)
+	newID := ""
+	if newName != nil {
+		// Online, a player's ID is their Woogles user, so a "rename" would
+		// really be swapping in a different account. Only IRL mode, where
+		// the ID is just a token and a name, supports renaming.
+		if !t.ExtraMeta.IRLMode {
+			return errors.New("renaming players is only supported in IRL tournaments")
+		}
+		name := strings.TrimSpace(*newName)
+		if name == "" {
+			return errors.New("new name must not be empty")
+		}
+		if strings.Contains(name, ":") {
+			return errors.New("new name must not contain a colon")
+		}
+		if existing, dname, ok := findIRLPlayerID(t, "", name); ok {
+			return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PLAYER_ALREADY_EXISTS, t.Name, dname, existing)
+		}
+		// Keep the token. The printed scorecard QR code is a prefix of the
+		// ID, so it keeps working for whoever now holds this spot, and it
+		// can't clash with anyone else's.
+		token, _, _ := strings.Cut(fullID, ":")
+		newID = token + ":" + name
+	}
+
+	// The team goes first: it's the edit most likely to be refused, as
+	// teams are fixed once the division starts.
+	if team != nil {
+		err = divisionObject.DivisionManager.SetPlayerTeam(fullID, *team)
+		if err != nil {
+			return err
+		}
+	}
+	if rating != nil {
+		err = divisionObject.DivisionManager.SetPlayerRating(fullID, *rating)
+		if err != nil {
+			return err
+		}
+	}
+	if newID != "" {
+		err = divisionObject.DivisionManager.RenamePlayer(fullID, newID)
+		if err != nil {
+			return err
+		}
+	}
+
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
 
-	t.Lock()
-	defer t.Unlock()
+	// Send the whole division: a re-seed can change every pairing, and a
+	// rename changes the player in every pairing and standing.
+	tdevt, err := divisionObject.DivisionManager.GetXHRResponse()
+	if err != nil {
+		return err
+	}
+	tdevt.Id = id
+	tdevt.Division = division
+	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_DIVISION_MESSAGE)
+	return SendTournamentMessage(ctx, ts, id, wrapped)
+}
+
+// IRL players have no Woogles account, so their ID is token:name. The
+// token starts out as md5(name), but a rename keeps the old token (so the
+// player's printed scorecard keeps working), and newIRLPlayerID may pick
+// another one. So never recompute it from the name: look players up by
+// name instead.
+
+func irlPlayerName(id string) string {
+	_, name, _ := strings.Cut(id, ":")
+	return name
+}
+
+// findIRLPlayerID returns the ID and division of the player with the given
+// name, searching only the given division unless it is empty.
+func findIRLPlayerID(t *entity.Tournament, division string, name string) (string, string, bool) {
+	for dname, div := range t.Divisions {
+		if (division != "" && dname != division) || div.DivisionManager == nil {
+			continue
+		}
+		for _, p := range div.DivisionManager.GetPlayers().Persons {
+			if irlPlayerName(p.Id) == name {
+				return p.Id, dname, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// irlPlayerIDOrDefault returns the ID of the named player in the division,
+// or the ID they would have had if they were never renamed. The latter
+// matches nobody, so callers get their usual "nonexistent player" error.
+func irlPlayerIDOrDefault(t *entity.Tournament, division string, name string) string {
+	if id, _, ok := findIRLPlayerID(t, division, name); ok {
+		return id
+	}
+	return md5hash(name) + ":" + name
+}
+
+// newIRLPlayerID picks the ID for a player being added to an IRL
+// tournament. The token is md5(name) unless another player already holds
+// it, which happens when a renamed player kept their old name's token.
+// Two players must never share a token: scorecard links and IRL score
+// entry identify players by it. pending holds IDs picked earlier in the
+// same request.
+func newIRLPlayerID(t *entity.Tournament, pending []string, name string) string {
+	taken := map[string]bool{}
+	for _, id := range pending {
+		token, _, _ := strings.Cut(id, ":")
+		taken[token] = true
+	}
+	for _, div := range t.Divisions {
+		if div.DivisionManager == nil {
+			continue
+		}
+		for _, p := range div.DivisionManager.GetPlayers().Persons {
+			token, _, _ := strings.Cut(p.Id, ":")
+			taken[token] = true
+		}
+	}
+	token := md5hash(name)
+	for n := 1; taken[token]; n++ {
+		token = md5hash(name + "\n" + strconv.Itoa(n))
+	}
+	return token + ":" + name
+}
+
+func MovePlayer(ctx context.Context, ts TournamentStore, us user.Store, id string, sourceDivision string, targetDivision string, playerID string) error {
+	ids, err := lookupPlayerIDs(ctx, ts, us, id, playerID)
+	if err != nil {
+		return err
+	}
+	t, lk, err := ts.LockForChange(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, sourceDivision)
@@ -862,10 +1133,9 @@ func MovePlayer(ctx context.Context, ts TournamentStore, us user.Store, id strin
 	// Construct full player ID
 	var fullID string
 	if t.ExtraMeta.IRLMode {
-		UUID := md5hash(playerID)
-		fullID = UUID + ":" + playerID
+		fullID = irlPlayerIDOrDefault(t, sourceDivision, playerID)
 	} else {
-		fullID, _, err = constructFullID(t.Name, sourceDivision, ctx, us, playerID)
+		fullID, err = lookedUpID(ids, t.Name, sourceDivision, playerID)
 		if err != nil {
 			return err
 		}
@@ -901,7 +1171,7 @@ func MovePlayer(ctx context.Context, ts TournamentStore, us user.Store, id strin
 		return err
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -932,52 +1202,84 @@ func MovePlayer(ctx context.Context, ts TournamentStore, us user.Store, id strin
 }
 
 // SetPairings is only called by the API
-func SetPairings(ctx context.Context, ts TournamentStore, id string, division string, pairings []*pb.TournamentPairingRequest) error {
+// SetPairings sets pairings for a director. It returns warnings for
+// follow-on work that failed without failing the request.
+func SetPairings(ctx context.Context, ts TournamentStore, id string, division string, pairings []*pb.TournamentPairingRequest) ([]string, error) {
 
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+		return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
 	}
 	pairingsResponse := []*ipc.Pairing{}
 	standingsResponse := make(map[int32]*ipc.RoundStandings)
+
+	// Note which rounds were not fully paired, since a lagged round after a
+	// round these pairings complete may have been waiting for it.
+	wasPaired := map[int]bool{}
+	if divisionObject, ok := t.Divisions[division]; ok && divisionObject.DivisionManager != nil {
+		for _, pairing := range pairings {
+			wasPaired[int(pairing.Round)] = divisionObject.DivisionManager.IsRoundPaired(int(pairing.Round))
+		}
+	}
 
 	for _, pairing := range pairings {
 		divisionObject, ok := t.Divisions[division]
 
 		if !ok {
-			return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
+			return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
 		}
 
 		if divisionObject.DivisionManager == nil {
 			// Not enough players or rounds to make a manager, most likely
-			return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NIL_DIVISION_MANAGER, t.Name, division)
+			return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NIL_DIVISION_MANAGER, t.Name, division)
 		}
 
 		pairingsResp, err := divisionObject.DivisionManager.SetPairing(pairing.PlayerOneId, pairing.PlayerTwoId, int(pairing.Round), pairing.SelfPlayResult)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pairingsResponse = combinePairingsResponses(pairingsResponse, pairingsResp.DivisionPairings)
 		standingsResponse = combineStandingsResponses(standingsResponse, pairingsResp.DivisionStandings)
 	}
+	rounds := []int{}
+	for round, paired := range wasPaired {
+		if !paired {
+			rounds = append(rounds, round)
+		}
+	}
+	sort.Ints(rounds)
+	for _, round := range rounds {
+		dm := t.Divisions[division].DivisionManager
+		if !dm.IsRoundPaired(round) {
+			continue
+		}
+		// Pairing the lagged round is follow-on work: if it fails, the
+		// director's pairings still stand and are saved and sent out, and
+		// the director can pair the lagged round with Pair entire round.
+		laggedResp, err := dm.PairLaggedRoundAfter(round)
+		if err != nil {
+			log.Err(err).Str("tid", id).Str("division", division).Int("round", round+2).Msg("pair-lagged-round-after-set-pairings")
+			continue
+		}
+		pairingsResponse = combinePairingsResponses(pairingsResponse, laggedResp.DivisionPairings)
+		standingsResponse = combineStandingsResponses(standingsResponse, laggedResp.DivisionStandings)
+	}
 	err = possiblyEndTournament(ctx, ts, t, division)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pairingsMessage := PairingsToResponse(id, division, pairingsResponse, standingsResponse)
 	wrapped := entity.WrapEvent(pairingsMessage, ipc.MessageType_TOURNAMENT_DIVISION_PAIRINGS_MESSAGE)
-	return SendTournamentMessage(ctx, ts, id, wrapped)
+	return autoPairingWarnings(t, division), SendTournamentMessage(ctx, ts, id, wrapped)
 }
 
 // SetResult sets the result for the game. Note: playerOne and playerTwo
@@ -1004,32 +1306,30 @@ func SetResult(ctx context.Context,
 
 	log.Info().Str("tid", id).Str("playerOneId", playerOneId).Str("playerTwoId", playerTwoId).Msg("tSetResult")
 
-	t, err := ts.Get(ctx, id)
+	// Everything that needs a query happens before LockForChange. This runs
+	// at the end of a game, under the game's lock, which already holds one
+	// connection (see pkg/stores/tournament/lock.go).
+	h, err := ts.GetHeader(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
-
-	span.AddEvent("lock", trace.WithAttributes(attribute.String("tid", id)))
-
-	if t.IsFinished {
+	if h.IsFinished {
 		log.Error().Str("tid", id).Msg("cant-set-score-tournament-finished")
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, h.Name, division)
 	}
 	testMode := false
 	if strings.HasSuffix(os.Args[0], ".test") {
 		testMode = true
 	}
 
-	if !testMode && (t.Type == entity.TypeClub || t.Type == entity.TypeLegacy) {
+	if !testMode && (h.Type == entity.TypeClub || h.Type == entity.TypeLegacy) {
 		// This game was played in a legacy "Clubhouse".
 		// This is a tournament of "club" type (note, not a club *session*) or
 		// a tournament of "legacy" type.
 		// This is a casual type of tournament game with no defined divisions, pairings,
 		// game settings, etc, so we bypass all of this code and just send a
-		// tournament game ended message.
+		// tournament game ended message. Nothing is saved, so the tournament
+		// isn't locked.
 
 		p1user, err := us.GetByUUID(ctx, playerOneId)
 		if err != nil {
@@ -1071,6 +1371,47 @@ func SetResult(ctx context.Context,
 		return nil
 	}
 
+	// We need to send the division manager the "full" user ID, so look that up here.
+	// IRL mode can't change once there are players, so the header's setting
+	// still holds when the tournament is loaded.
+	// A lookup error is returned after the checks below, as before the
+	// lookups moved here.
+	var p1TID, p2TID string
+	var lookupErr error
+	if h.ExtraMeta != nil && h.ExtraMeta.IRLMode {
+		// note this is only the first part of the full tournamentt ID in this case
+		// we do not look up the player in the DB since IRLMode does not use
+		// Woogles IDs
+		p1TID = playerOneId
+		p2TID = playerTwoId
+	} else {
+		p1, err := us.GetByUUID(ctx, playerOneId)
+		if err == nil {
+			p1TID = p1.TournamentID()
+			var p2 *entity.User
+			p2, err = us.GetByUUID(ctx, playerTwoId)
+			if err == nil {
+				p2TID = p2.TournamentID()
+				log.Debug().Str("p1", p1.Username).Str("p2", p2.Username).Msg("after-get-by-uuid")
+			}
+		}
+		lookupErr = err
+	}
+
+	t, lk, err := ts.LockForChange(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
+
+	span.AddEvent("lock", trace.WithAttributes(attribute.String("tid", id)))
+
+	// Checked again: a director may have finished it since the header was read.
+	if t.IsFinished {
+		log.Error().Str("tid", id).Msg("cant-set-score-tournament-finished")
+		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+	}
+
 	divisionObject, ok := t.Divisions[division]
 
 	if !ok {
@@ -1080,27 +1421,8 @@ func SetResult(ctx context.Context,
 	if !t.IsStarted {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_STARTED, t.Name, division)
 	}
-
-	// We need to send the division manager the "full" user ID, so look that up here.
-	var p1TID, p2TID string
-	if t.ExtraMeta.IRLMode {
-		// note this is only the first part of the full tournamentt ID in this case
-		// we do not look up the player in the DB since IRLMode does not use
-		// Woogles IDs
-		p1TID = playerOneId
-		p2TID = playerTwoId
-	} else {
-		p1, err := us.GetByUUID(ctx, playerOneId)
-		if err != nil {
-			return err
-		}
-		p2, err := us.GetByUUID(ctx, playerTwoId)
-		if err != nil {
-			return err
-		}
-		log.Debug().Str("p1", p1.Username).Str("p2", p2.Username).Msg("after-get-by-uuid")
-		p1TID = p1.TournamentID()
-		p2TID = p2.TournamentID()
+	if lookupErr != nil {
+		return lookupErr
 	}
 
 	gid := ""
@@ -1109,6 +1431,9 @@ func SetResult(ctx context.Context,
 	}
 	span.AddEvent("about-to-submit-result")
 
+	// AutoStart can open rounds when a result comes in, so note the
+	// current round to announce any rounds that were opened.
+	roundBefore := divisionObject.DivisionManager.GetCurrentRound()
 	pairingsResp, err := divisionObject.DivisionManager.SubmitResult(round,
 		p1TID,
 		p2TID,
@@ -1130,7 +1455,7 @@ func SetResult(ctx context.Context,
 		return err
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1139,7 +1464,53 @@ func SetResult(ctx context.Context,
 	pairingsResp.Id = id
 	pairingsResp.Division = division
 	wrapped := entity.WrapEvent(pairingsResp, ipc.MessageType_TOURNAMENT_DIVISION_PAIRINGS_MESSAGE)
-	return SendTournamentMessage(ctx, ts, id, wrapped)
+	err = SendTournamentMessage(ctx, ts, id, wrapped)
+	if err != nil {
+		return err
+	}
+
+	for r := roundBefore + 1; r <= divisionObject.DivisionManager.GetCurrentRound(); r++ {
+		err = sendDivisionStart(ts, t.UUID, division, r)
+		if err != nil {
+			return err
+		}
+	}
+	// Nobody is waiting on a result to hear that follow-on pairing failed,
+	// so tell the directors.
+	notifyDirectors(ts, t, autoPairingWarnings(t, division))
+	return nil
+}
+
+// autoPairingWarnings returns WooglesError strings for the rounds that
+// follow-on pairing in the division failed to pair (see
+// ClassicDivision.TakeAutoPairingFailures). Those rounds kept the pairings
+// they had.
+func autoPairingWarnings(t *entity.Tournament, division string) []string {
+	divisionObject, ok := t.Divisions[division]
+	if !ok || divisionObject.DivisionManager == nil {
+		return nil
+	}
+	warnings := []string{}
+	for _, round := range divisionObject.DivisionManager.TakeAutoPairingFailures() {
+		warnings = append(warnings, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_AUTO_PAIR_FAILED,
+			t.Name, division, strconv.Itoa(round+1)).Error())
+	}
+	return warnings
+}
+
+// notifyDirectors sends each warning to every director of the tournament.
+func notifyDirectors(ts TournamentStore, t *entity.Tournament, warnings []string) {
+	eventChannel := ts.TournamentEventChan()
+	if eventChannel == nil || t.Directors == nil {
+		return
+	}
+	for _, warning := range warnings {
+		for _, director := range t.Directors.Persons {
+			evt := entity.WrapEvent(&ipc.ErrorMessage{Message: warning}, ipc.MessageType_ERROR_MESSAGE)
+			evt.AddAudience(entity.AudUser, strings.Split(director.Id, ":")[0])
+			eventChannel <- evt
+		}
+	}
 }
 
 func possiblyEndTournament(ctx context.Context, ts TournamentStore, t *entity.Tournament,
@@ -1251,13 +1622,11 @@ func sendDivisionStart(ts TournamentStore, tuuid string, division string, round 
 }
 
 func StartAllRoundCountdowns(ctx context.Context, ts TournamentStore, id string, round int) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	err = startTournamentChecks(t)
 	if err != nil {
@@ -1280,7 +1649,7 @@ func StartAllRoundCountdowns(ctx context.Context, ts TournamentStore, id string,
 	t.IsStarted = true
 	t.ExtraMeta.CheckinsOpen = false
 	t.ExtraMeta.RegistrationOpen = false
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1297,13 +1666,11 @@ func StartAllRoundCountdowns(ctx context.Context, ts TournamentStore, id string,
 
 func StartRoundCountdown(ctx context.Context, ts TournamentStore, id string,
 	division string, round int) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	err = startTournamentChecks(t)
 	if err != nil {
@@ -1320,7 +1687,7 @@ func StartRoundCountdown(ctx context.Context, ts TournamentStore, id string,
 		return err
 	}
 	t.IsStarted = true
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1334,59 +1701,77 @@ func DivisionChannelName(tid, division string) string {
 	return base64.URLEncoding.EncodeToString([]byte(tid + ":" + division))
 }
 
-func PairRound(ctx context.Context, ts TournamentStore, id string, division string, round int, preserveByes bool) error {
-	t, err := ts.Get(ctx, id)
+// PairRound pairs the round for a director. It returns warnings for
+// follow-on work that failed without failing the request.
+func PairRound(ctx context.Context, ts TournamentStore, id string, division string, round int, preserveByes bool, keepPairings bool) ([]string, error) {
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+		return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
 	}
 	divisionObject, ok := t.Divisions[division]
 
 	if !ok {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
+		return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
 	}
 
 	if !t.IsStarted {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_STARTED, t.Name, division)
+		return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_STARTED, t.Name, division)
 	}
 
 	currentRound := divisionObject.DivisionManager.GetCurrentRound()
 	if round < currentRound+1 {
-		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PAIR_NON_FUTURE_ROUND, t.Name, division, strconv.Itoa(round+1), strconv.Itoa(currentRound+1))
+		return nil, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_PAIR_NON_FUTURE_ROUND, t.Name, division, strconv.Itoa(round+1), strconv.Itoa(currentRound+1))
 	}
 
-	pairingsResp, err := divisionObject.DivisionManager.PairRound(round, preserveByes)
-
-	if err != nil {
-		return err
+	dm := divisionObject.DivisionManager
+	wasPaired := dm.IsRoundPaired(round)
+	var pairingsResp *ipc.DivisionPairingsResponse
+	if keepPairings {
+		pairingsResp, err = dm.PairRoundKeepingPairings(round)
+	} else {
+		pairingsResp, err = dm.PairRound(round, preserveByes)
 	}
 
-	err = ts.Set(ctx, t)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if !wasPaired {
+		// A lagged round after this one may have been waiting for it.
+		// Pairing it is follow-on work: if it fails, this round's pairings
+		// still stand and are saved and sent out, and the director can pair
+		// the lagged round with Pair entire round.
+		laggedResp, err := dm.PairLaggedRoundAfter(round)
+		if err != nil {
+			log.Err(err).Str("tid", id).Str("division", division).Int("round", round+2).Msg("pair-lagged-round-after-pair-round")
+		} else {
+			pairingsResp.DivisionPairings = combinePairingsResponses(pairingsResp.DivisionPairings, laggedResp.DivisionPairings)
+			pairingsResp.DivisionStandings = combineStandingsResponses(pairingsResp.DivisionStandings, laggedResp.DivisionStandings)
+		}
+	}
+
+	err = lk.Save(ctx)
+	if err != nil {
+		return nil, err
 	}
 
 	pairingsResp.Id = id
 	pairingsResp.Division = division
 	wrapped := entity.WrapEvent(pairingsResp, ipc.MessageType_TOURNAMENT_DIVISION_PAIRINGS_MESSAGE)
 
-	return SendTournamentMessage(ctx, ts, id, wrapped)
+	return autoPairingWarnings(t, division), SendTournamentMessage(ctx, ts, id, wrapped)
 }
 
 func DeletePairings(ctx context.Context, ts TournamentStore, id string, division string, round int) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
-
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
@@ -1412,7 +1797,7 @@ func DeletePairings(ctx context.Context, ts TournamentStore, id string, division
 		return err
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1424,7 +1809,7 @@ func DeletePairings(ctx context.Context, ts TournamentStore, id string, division
 }
 
 func IsStarted(ctx context.Context, ts TournamentStore, id string) (bool, error) {
-	t, err := ts.Get(ctx, id)
+	t, err := ts.GetHeader(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -1436,34 +1821,12 @@ func IsStarted(ctx context.Context, ts TournamentStore, id string) (bool, error)
 	return t.IsStarted, nil
 }
 
-func IsRoundComplete(ctx context.Context, ts TournamentStore, id string, division string, round int) (bool, error) {
-	t, err := ts.Get(ctx, id)
-	if err != nil {
-		return false, err
-	}
-
-	if t.IsFinished {
-		return true, nil
-	}
-
-	if !t.IsStarted {
-		return false, nil
-	}
-
-	_, ok := t.Divisions[division]
-
-	if !ok {
-		return false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
-	}
-
-	return t.Divisions[division].DivisionManager.IsRoundComplete(round)
-}
-
 func SetFinished(ctx context.Context, ts TournamentStore, id string) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
+	defer lk.Release()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
@@ -1489,7 +1852,7 @@ func SetFinished(ctx context.Context, ts TournamentStore, id string) error {
 	log.Info().Str("tid", id).Msg("tourney-set-is-finished")
 	t.IsFinished = true
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1498,10 +1861,11 @@ func SetFinished(ctx context.Context, ts TournamentStore, id string) error {
 }
 
 func SetUnfinished(ctx context.Context, ts TournamentStore, id string) error {
-	t, err := ts.Get(ctx, id)
+	t, lk, err := ts.LockForChange(ctx, id)
 	if err != nil {
 		return err
 	}
+	defer lk.Release()
 
 	if !t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_FINISHED, t.Name, "")
@@ -1509,11 +1873,11 @@ func SetUnfinished(ctx context.Context, ts TournamentStore, id string) error {
 
 	t.IsFinished = false
 	// Don't bother sending an event at this time; this is mostly a debug operation.
-	return ts.Set(ctx, t)
+	return lk.Save(ctx)
 }
 
 func IsFinished(ctx context.Context, ts TournamentStore, id string) (bool, error) {
-	t, err := ts.Get(ctx, id)
+	t, err := ts.GetHeader(ctx, id)
 	if err != nil {
 		return false, err
 	}
@@ -1529,9 +1893,10 @@ func GetXHRResponse(ctx context.Context, ts TournamentStore, id string) (*ipc.Fu
 	if err != nil {
 		return nil, err
 	}
-	t.RLock()
-	defer t.RUnlock()
-
+	waiting, err := ts.WaitingReady(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	response := &ipc.FullTournamentDivisions{Divisions: make(map[string]*ipc.TournamentDivisionDataResponse),
 		Started: t.IsStarted}
 	for divisionKey, division := range t.Divisions {
@@ -1547,64 +1912,127 @@ func GetXHRResponse(ctx context.Context, ts TournamentStore, id string) (*ipc.Fu
 		xhr.Division = divisionKey
 		response.Divisions[divisionKey] = xhr
 	}
+	addReadyStates(t, response, waiting)
 	return response, nil
 }
 
+// addReadyStates fills in the ready states of the pairings where a player is
+// waiting for their opponent, so a page loaded then shows who is ready. The
+// tournament was loaded for this response alone, so its pairings are changed
+// in place.
+func addReadyStates(t *entity.Tournament, response *ipc.FullTournamentDivisions, waiting []entity.TournamentReady) {
+	for _, r := range waiting {
+		division, ok := t.Divisions[r.Division]
+		xhr := response.Divisions[r.Division]
+		if !ok || xhr == nil || xhr.Players == nil {
+			continue
+		}
+		key, err := division.DivisionManager.PairingKey(r.Players[0], r.Round)
+		if err != nil || key == "" {
+			continue
+		}
+		pairing := xhr.PairingMap[key]
+		// The row may be for an earlier pairing of this round, since re-paired.
+		if pairing == nil || len(pairing.Players) != 2 || pairing.Round != int32(r.Round) ||
+			!samePlayer(xhr.Players, pairing.Players[0], r.Players[0]) ||
+			!samePlayer(xhr.Players, pairing.Players[1], r.Players[1]) {
+			continue
+		}
+		pairing.ReadyStates = []string{"", ""}
+		for i := range 2 {
+			if r.Flag&(1<<i) != 0 {
+				pairing.ReadyStates[i] = "ready"
+			}
+		}
+	}
+}
+
+func samePlayer(persons *ipc.TournamentPersons, idx int32, id string) bool {
+	return idx >= 0 && int(idx) < len(persons.Persons) && persons.Persons[idx].Id == id
+}
+
+// SetReadyForGame marks the player ready (or unready) for their game in the
+// round. It checks the click against the division and stores the ready state
+// in the tournament_ready table; the tournament itself isn't saved.
+//
+// It returns both players of the pairing as playerID:connID (connID empty
+// for a player who isn't ready), and whether both are now ready. Exactly one
+// call sees both ready, even across servers, and that caller starts the game.
+// An unready that changes nothing (the player wasn't ready, or the game has
+// started) returns no players.
 func SetReadyForGame(ctx context.Context, ts TournamentStore, t *entity.Tournament,
 	playerID, connID, division string,
 	round, gameIndex int, unready bool) ([]string, bool, error) {
 
-	t.Lock()
-	defer t.Unlock()
-
+	name := t.Name
 	if t.IsFinished {
-		return nil, false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
+		return nil, false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, name, division)
 	}
-
-	_, ok := t.Divisions[division]
+	div, ok := t.Divisions[division]
 	if !ok {
-		return nil, false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
+		return nil, false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, name, division)
 	}
-	connIDs, bothReady, err := t.Divisions[division].DivisionManager.SetReadyForGame(playerID, connID, round, gameIndex, unready)
+	players, idx, err := div.DivisionManager.ReadyPairing(playerID, round, unready)
 	if err != nil {
 		return nil, false, err
 	}
-	return connIDs, bothReady, ts.Set(ctx, t)
+
+	key := entity.TournamentPairingKey{TournamentID: t.UUID, Division: division, Round: round, Players: players}
+	var conns [2]string
+	bothReady := false
+	if unready {
+		var changed bool
+		changed, conns, err = ts.Unready(ctx, key, idx)
+		if err != nil {
+			return nil, false, err
+		}
+		if !changed {
+			return nil, false, nil
+		}
+	} else {
+		var flag int
+		var already bool
+		flag, conns, already, err = ts.SetReady(ctx, key, idx, connID)
+		if err != nil {
+			return nil, false, err
+		}
+		if already {
+			return nil, false, entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_ALREADY_READY, name, division, strconv.Itoa(round+1), playerID)
+		}
+		bothReady = flag == 3
+	}
+	return []string{players[0] + ":" + conns[0], players[1] + ":" + conns[1]}, bothReady, nil
 }
 
+// ClearReadyStates resets the ready states of the player's pairing in the
+// round, after its game was cancelled, so both players can ready again.
 func ClearReadyStates(ctx context.Context, ts TournamentStore, t *entity.Tournament,
 	division, userID string, round, gameIndex int) error {
-
-	t.Lock()
-	defer t.Unlock()
 
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, division)
 	}
-
-	_, ok := t.Divisions[division]
+	div, ok := t.Divisions[division]
 	if !ok {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NONEXISTENT_DIVISION, t.Name, division)
 	}
+	pairing, err := div.DivisionManager.GetPairing(userID, round)
+	if err != nil {
+		return err
+	}
 
-	pairing, err := t.Divisions[division].DivisionManager.ClearReadyStates(userID, round, gameIndex)
-	if err != nil {
+	if err := ts.ClearReady(ctx, t.UUID, division, round, userID); err != nil {
 		return err
 	}
-	err = ts.Set(ctx, t)
-	if err != nil {
-		return err
-	}
-	pairingsMessage := PairingsToResponse(t.UUID, division, pairing, make(map[int32]*ipc.RoundStandings))
+	pairing.ReadyStates = []string{"", ""}
+	pairingsMessage := PairingsToResponse(t.UUID, division, []*ipc.Pairing{pairing}, make(map[int32]*ipc.RoundStandings))
 	wrapped := entity.WrapEvent(pairingsMessage, ipc.MessageType_TOURNAMENT_DIVISION_PAIRINGS_MESSAGE)
 	return SendTournamentMessage(ctx, ts, t.UUID, wrapped)
 }
 
-func TournamentDataResponse(ctx context.Context, ts TournamentStore, id string) (*ipc.TournamentDataResponse, error) {
-	t, err := ts.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+// tournamentDataResponse is the message that sends the tournament's own
+// fields, built from the tournament just saved.
+func tournamentDataResponse(t *entity.Tournament) *ipc.TournamentDataResponse {
 	var scheduledStartTime *timestamppb.Timestamp
 	if t.ScheduledStartTime != nil {
 		scheduledStartTime = timestamppb.New(*t.ScheduledStartTime)
@@ -1613,7 +2041,6 @@ func TournamentDataResponse(ctx context.Context, ts TournamentStore, id string) 
 	if t.ScheduledEndTime != nil {
 		scheduledEndTime = timestamppb.New(*t.ScheduledEndTime)
 	}
-	// no lock needed; only gets called while already locked.
 	return &ipc.TournamentDataResponse{Id: t.UUID,
 		Name:               t.Name,
 		Description:        t.Description,
@@ -1623,7 +2050,7 @@ func TournamentDataResponse(ctx context.Context, ts TournamentStore, id string) 
 		ScheduledEndTime:   scheduledEndTime,
 		CheckinsOpen:       t.ExtraMeta.CheckinsOpen,
 		RegistrationOpen:   t.ExtraMeta.RegistrationOpen,
-	}, nil
+	}
 }
 
 func PairingsToResponse(id string, division string, pairings []*ipc.Pairing, standings map[int32]*ipc.RoundStandings) *ipc.DivisionPairingsResponse {
@@ -1691,7 +2118,17 @@ func removeTournamentPersons(tournamentName string, divisionName string, persons
 	return persons, nil
 }
 
+// visitableSlugRe matches slugs that a browser leaves unchanged in a URL path.
+// It excludes "%" and "+" (both stand in for a space, so they would smuggle
+// spaces back in) and anything a browser would percent-encode (notably a
+// literal space); such a slug would never match the encoded URL when visited,
+// making the tournament unreachable.
+var visitableSlugRe = regexp.MustCompile(`^[A-Za-z0-9\-._~!$&'()*,;=:@/]*$`)
+
 func validateTournamentTypeMatchesSlug(ttype pb.TType, slug string) (entity.CompetitionType, error) {
+	if !visitableSlugRe.MatchString(slug) {
+		return "", apiserver.InvalidArg("tournament slug may only contain URL-safe characters (letters, digits, and - . _ ~ etc.) and cannot contain spaces")
+	}
 	var tt entity.CompetitionType
 	switch ttype {
 	case pb.TType_CLUB:
@@ -1722,12 +2159,11 @@ func validateTournamentTypeMatchesSlug(ttype pb.TType, slug string) (entity.Comp
 }
 
 func Register(ctx context.Context, ts TournamentStore, tid, division, playerid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if !t.ExtraMeta.RegistrationOpen {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_REGISTRATIONS_CLOSED, t.Name)
 	}
@@ -1763,7 +2199,7 @@ func Register(ctx context.Context, ts TournamentStore, tid, division, playerid s
 
 	allCurrentPlayers := mgr.GetPlayers()
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1782,12 +2218,11 @@ func Register(ctx context.Context, ts TournamentStore, tid, division, playerid s
 }
 
 func CheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if !t.ExtraMeta.CheckinsOpen {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_CHECKINS_CLOSED, t.Name)
 	}
@@ -1819,7 +2254,7 @@ func CheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) erro
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_REGISTERED, t.Name)
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1836,12 +2271,11 @@ func CheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) erro
 }
 
 func UncheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if !t.ExtraMeta.CheckinsOpen {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_CHECKINS_CLOSED, t.Name)
 	}
@@ -1870,7 +2304,7 @@ func UncheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) er
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_NOT_REGISTERED, t.Name)
 	}
 
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
@@ -1887,13 +2321,14 @@ func UncheckIn(ctx context.Context, ts TournamentStore, tid, playerid string) er
 }
 
 func UncheckAllIn(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 
+	// Sent after the save, so nobody hears of a change that wasn't kept.
+	msgs := []*entity.EventWrapper{}
 	for dname, d := range t.Divisions {
 		mgr := d.DivisionManager
 		if mgr == nil {
@@ -1911,24 +2346,28 @@ func UncheckAllIn(ctx context.Context, ts TournamentStore, tid string) error {
 		}
 		tdevt.Id = tid
 		tdevt.Division = dname
-		wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_DIVISION_MESSAGE)
+		msgs = append(msgs, entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_DIVISION_MESSAGE))
+	}
+
+	err = lk.Save(ctx)
+	if err != nil {
+		return err
+	}
+	for _, wrapped := range msgs {
 		err = SendTournamentMessage(ctx, ts, tid, wrapped)
 		if err != nil {
 			log.Err(err).Msg("sending-tournament-division-msg")
 		}
-
 	}
-
-	return ts.Set(ctx, t)
+	return nil
 }
 
 func OpenCheckins(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
 	}
@@ -1939,52 +2378,44 @@ func OpenCheckins(ctx context.Context, ts TournamentStore, tid string) error {
 		return errors.New("cannot open checkins for IRL tournaments")
 	}
 	t.ExtraMeta.CheckinsOpen = true
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
-	tdevt, err := TournamentDataResponse(ctx, ts, tid)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, tid, wrapped)
 }
 
 func CloseCheckins(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
 	}
 
 	t.ExtraMeta.CheckinsOpen = false
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
 
-	tdevt, err := TournamentDataResponse(ctx, ts, tid)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, tid, wrapped)
 }
 
 func RemoveAllPlayersNotCheckedIn(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name, "")
 	}
@@ -1998,6 +2429,8 @@ func RemoveAllPlayersNotCheckedIn(ctx context.Context, ts TournamentStore, tid s
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_CANNOT_REMOVE_UNCHECKED_IN_IF_CHECKINS_OPEN, t.Name)
 	}
 
+	// Sent after the save, so nobody hears of a change that wasn't kept.
+	msgs := []*entity.EventWrapper{}
 	for dname, v := range t.Divisions {
 		players := &ipc.TournamentPersons{Persons: []*ipc.TournamentPerson{}}
 		dp := v.DivisionManager.GetPlayers()
@@ -2019,23 +2452,28 @@ func RemoveAllPlayersNotCheckedIn(ctx context.Context, ts TournamentStore, tid s
 			Players:           allCurrentPlayers,
 			DivisionPairings:  pairingsResp.DivisionPairings,
 			DivisionStandings: pairingsResp.DivisionStandings}
-		wrapped := entity.WrapEvent(removePlayersMessage, ipc.MessageType_TOURNAMENT_DIVISION_PLAYER_CHANGE_MESSAGE)
+		msgs = append(msgs, entity.WrapEvent(removePlayersMessage, ipc.MessageType_TOURNAMENT_DIVISION_PLAYER_CHANGE_MESSAGE))
+	}
+
+	err = lk.Save(ctx)
+	if err != nil {
+		return err
+	}
+	for _, wrapped := range msgs {
 		err = SendTournamentMessage(ctx, ts, tid, wrapped)
 		if err != nil {
 			return err
 		}
 	}
-
-	return ts.Set(ctx, t)
+	return nil
 }
 
 func OpenRegistration(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name)
 	}
@@ -2046,40 +2484,33 @@ func OpenRegistration(ctx context.Context, ts TournamentStore, tid string) error
 		return errors.New("cannot open self-registration for IRL tournaments. Players must be added manually by the director.")
 	}
 	t.ExtraMeta.RegistrationOpen = true
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
-	tdevt, err := TournamentDataResponse(ctx, ts, tid)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, tid, wrapped)
 }
 
 func CloseRegistration(ctx context.Context, ts TournamentStore, tid string) error {
-	t, err := ts.Get(ctx, tid)
+	t, lk, err := ts.LockForChange(ctx, tid)
 	if err != nil {
 		return err
 	}
-	t.Lock()
-	defer t.Unlock()
+	defer lk.Release()
 	if t.IsFinished {
 		return entity.NewWooglesError(ipc.WooglesError_TOURNAMENT_FINISHED, t.Name)
 	}
 
 	t.ExtraMeta.RegistrationOpen = false
-	err = ts.Set(ctx, t)
+	err = lk.Save(ctx)
 	if err != nil {
 		return err
 	}
 
-	tdevt, err := TournamentDataResponse(ctx, ts, tid)
-	if err != nil {
-		return err
-	}
+	tdevt := tournamentDataResponse(t)
 
 	wrapped := entity.WrapEvent(tdevt, ipc.MessageType_TOURNAMENT_MESSAGE)
 	return SendTournamentMessage(ctx, ts, tid, wrapped)
@@ -2157,16 +2588,15 @@ func ResetMonitoringStream(ctx context.Context, ts TournamentStore, tournamentID
 // This is used by directors to poll for stream status updates
 // Returns ALL tournament players across all divisions, with monitoring status if available
 func GetTournamentMonitoring(ctx context.Context, ts TournamentStore, tournamentID string) ([]*ipc.MonitoringData, error) {
-	// First check if monitoring is enabled by reading tournament (read-only)
-	t, err := ts.Get(ctx, tournamentID)
+	// First check if monitoring is enabled. The summary has every division's
+	// players, which is all this needs.
+	t, err := ts.GetSummary(ctx, tournamentID)
 	if err != nil {
 		return nil, err
 	}
 
-	t.RLock()
 	monitored := t.ExtraMeta.Monitored
 	divisions := t.Divisions
-	t.RUnlock()
 
 	if !monitored {
 		return nil, errors.New("monitoring is not enabled for this tournament")
@@ -2227,14 +2657,12 @@ func GetTournamentMonitoring(ctx context.Context, ts TournamentStore, tournament
 // InitializeMonitoringKeys generates and stores stream keys for a user if they don't already exist
 // This is called when a user first opens the monitoring modal
 func InitializeMonitoringKeys(ctx context.Context, ts TournamentStore, tournamentID, userID string) error {
-	t, err := ts.Get(ctx, tournamentID)
+	t, err := ts.GetHeader(ctx, tournamentID)
 	if err != nil {
 		return err
 	}
 
-	t.RLock()
 	monitored := t.ExtraMeta.Monitored
-	t.RUnlock()
 
 	if !monitored {
 		return errors.New("monitoring is not enabled for this tournament")

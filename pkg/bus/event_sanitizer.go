@@ -19,7 +19,7 @@ import (
 // Events need to be sanitized so that we don't send user racks to people
 // who shouldn't get them. Note that sanitize only runs for events that are
 // sent DIRECTLY to a player (see AudUser), and not for AudGameTv for example.
-func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.Cache, evt *entity.EventWrapper, userID string) (*entity.EventWrapper, error) {
+func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.DBStore, evt *entity.EventWrapper, userID string) (*entity.EventWrapper, error) {
 	// Depending on the event type and even the state of the game, we return a
 	// sanitized event (or not).
 	switch evt.Type {
@@ -52,24 +52,22 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.Cache, evt *e
 				if game.IsCorrespondence() || game.LeagueID != nil {
 					shouldCensor = true
 				} else if game.TournamentData != nil && game.TournamentData.Id != "" && ts != nil {
-					t, err := ts.Get(context.Background(), game.TournamentData.Id)
+					private, err := ts.PrivateAnalysis(context.Background(), game.TournamentData.Id)
 					if err != nil {
 						shouldCensor = true // Can't verify — censor to be safe.
-					} else if t.ExtraMeta != nil && t.ExtraMeta.PrivateAnalysis {
+					} else if private {
 						shouldCensor = true
 					}
 				}
 			}
 
 			if shouldCensor {
-				for _, evt := range cloned.History.Events {
-					evt.Rack = ""
-					if evt.Type == macondopb.GameEvent_EXCHANGE {
-						evt.Exchanged = ""
-					}
+				// No racks, but how many tiles each player holds.
+				var sizes [2]int32
+				if game != nil {
+					sizes = game.RackSizes()
 				}
-				cloned.History.LastKnownRacks[0] = ""
-				cloned.History.LastKnownRacks[1] = ""
+				entity.CensorHistoryRacks(cloned, sizes)
 			}
 
 			return entity.WrapEvent(cloned, pb.MessageType_GAME_HISTORY_REFRESHER), nil
@@ -112,9 +110,34 @@ func sanitize(us user.Store, gs gameplay.GameStore, ts *tournament.Cache, evt *e
 		entity.CensorRacks(cloned)
 		return entity.WrapEvent(cloned, pb.MessageType_SERVER_GAMEPLAY_EVENT), nil
 
+	case pb.MessageType_SEEK_REQUEST:
+		if sr, ok := evt.Event.(*pb.SeekRequest); ok {
+			return entity.WrapEvent(publicSeek(sr), pb.MessageType_SEEK_REQUEST), nil
+		}
+		return evt, nil
+
+	case pb.MessageType_SEEK_REQUESTS:
+		if srs, ok := evt.Event.(*pb.SeekRequests); ok {
+			out := &pb.SeekRequests{Requests: make([]*pb.SeekRequest, len(srs.Requests))}
+			for i, sr := range srs.Requests {
+				out.Requests[i] = publicSeek(sr)
+			}
+			return entity.WrapEvent(out, pb.MessageType_SEEK_REQUESTS), nil
+		}
+		return evt, nil
+
 	default:
 		return evt, nil
 	}
+}
+
+// publicSeek is a seek as clients get it: without the connection IDs of the
+// tabs it was made from and sent to, which only the server uses.
+func publicSeek(sr *pb.SeekRequest) *pb.SeekRequest {
+	c := proto.Clone(sr).(*pb.SeekRequest)
+	c.SeekerConnectionId = ""
+	c.ReceiverConnectionId = ""
+	return c
 }
 
 func playerIndexFromUserID(userid string, playerinfo []*macondopb.PlayerInfo) int {

@@ -34,8 +34,8 @@ WHERE uuid = $1;
 -- Season operations
 
 -- name: CreateSeason :one
-INSERT INTO league_seasons (uuid, league_id, season_number, start_date, end_date, status, promotion_formula)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO league_seasons (uuid, league_id, season_number, start_date, end_date, status, promotion_formula, registration_notice_pending)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING *;
 
 -- name: GetSeason :one
@@ -118,6 +118,31 @@ WHERE uuid = $1;
 UPDATE league_seasons
 SET starting_soon_notification_sent_at = NOW(), updated_at = NOW()
 WHERE uuid = $1;
+
+-- name: ClaimRegistrationNotice :execrows
+-- Clears registration_notice_pending, in the transaction that writes the
+-- registration-open messages. 0 rows: they were written already.
+UPDATE league_seasons
+SET registration_notice_pending = FALSE,
+    registration_opened_at = COALESCE(registration_opened_at, NOW()),
+    updated_at = NOW()
+WHERE uuid = $1 AND registration_notice_pending;
+
+-- name: ClaimStartingSoonNotice :execrows
+-- Sets starting_soon_notification_sent_at, in the transaction that writes
+-- the starting-soon messages. 0 rows: they were written already.
+UPDATE league_seasons
+SET starting_soon_notification_sent_at = NOW(), updated_at = NOW()
+WHERE uuid = $1 AND starting_soon_notification_sent_at IS NULL;
+
+-- name: ClaimSeasonStartedNotice :execrows
+-- Marks every game of the season created (games_created_at, and started_at
+-- if unset), in the transaction that writes the season-started messages.
+-- 0 rows: they were written already.
+UPDATE league_seasons
+SET games_created_at = NOW(), started_at = COALESCE(started_at, NOW()),
+    updated_at = NOW()
+WHERE uuid = $1 AND games_created_at IS NULL;
 
 -- name: MarkSeasonComplete :exec
 UPDATE league_seasons
@@ -209,7 +234,9 @@ WHERE prev_s.league_id = $1
 SELECT lr.*, u.uuid as user_uuid, u.username FROM league_registrations lr
 JOIN users u ON lr.user_id = u.id
 WHERE lr.division_id = $1
-ORDER BY lr.registration_date;
+-- user_id breaks ties: season start pairs players by their place in this
+-- order, and a start cut off partway must pair them the same way again.
+ORDER BY lr.registration_date, lr.user_id;
 
 -- name: UpdatePlayerDivision :exec
 UPDATE league_registrations
@@ -261,7 +288,8 @@ SELECT
     COALESCE(lst.losses, 0) as losses,
     COALESCE(lst.draws, 0) as draws,
     COALESCE(lst.spread, 0) as spread,
-    COALESCE(lst.result, 0) as result
+    COALESCE(lst.result, 0) as result,
+    COALESCE(lst.timeouts, 0) as timeouts
 FROM league_registrations lr
 JOIN users u ON lr.user_id = u.id
 JOIN league_seasons ls ON lr.season_id = ls.uuid
@@ -298,8 +326,9 @@ DO UPDATE SET
     blanks_played = EXCLUDED.blanks_played,
     total_tiles_played = EXCLUDED.total_tiles_played,
     total_opponent_tiles_played = EXCLUDED.total_opponent_tiles_played,
-    total_mistake_index = EXCLUDED.total_mistake_index,
-    games_analyzed = EXCLUDED.games_analyzed,
+    -- total_mistake_index and games_analyzed are deliberately not updated:
+    -- they are owned by RefreshDivisionMistakeIndex, and copying back a value
+    -- read earlier would undo a refresh that ran in between.
     updated_at = NOW();
 
 -- name: UpdateStandingResult :exec
@@ -325,19 +354,80 @@ WHERE ls.division_id = $1;
 SELECT * FROM league_standings
 WHERE division_id = $1 AND user_id = $2;
 
--- name: IncrementStandingMistakeIndex :exec
-UPDATE league_standings
-SET total_mistake_index = total_mistake_index + $3,
-    games_analyzed = games_analyzed + 1,
+-- name: RefreshDivisionMistakeIndex :exec
+-- Rebuilds total_mistake_index and games_analyzed for every standing in a
+-- division from the jobs' summary columns, so a refresh is idempotent and
+-- repairs any earlier drift. Each game counts once, using its newest job that
+-- has both players' mistake indexes. A requeued job keeps its old columns
+-- until the new result lands (ResetAnalysisJobKeepResult), so the game stays
+-- counted during reanalysis, whatever the job's status.
+WITH latest AS (
+    SELECT DISTINCT ON (aj.game_id)
+        g.player0_id,
+        g.player1_id,
+        aj.player0_mistake_index AS mi0,
+        aj.player1_mistake_index AS mi1
+    FROM analysis_jobs aj
+    JOIN games g ON g.uuid = aj.game_id
+    WHERE g.league_division_id = sqlc.arg(division_id)::uuid
+      AND aj.player0_mistake_index IS NOT NULL
+      AND aj.player1_mistake_index IS NOT NULL
+    ORDER BY aj.game_id, aj.created_at DESC
+),
+per_player AS (
+    SELECT player0_id AS user_id, mi0 AS mi FROM latest WHERE player0_id IS NOT NULL
+    UNION ALL
+    SELECT player1_id AS user_id, mi1 AS mi FROM latest WHERE player1_id IS NOT NULL
+),
+totals AS (
+    SELECT user_id, SUM(mi) AS total, COUNT(*)::INT AS n
+    FROM per_player
+    GROUP BY user_id
+)
+UPDATE league_standings ls
+SET total_mistake_index = COALESCE(t.total, 0),
+    games_analyzed = COALESCE(t.n, 0),
     updated_at = NOW()
-WHERE division_id = $1 AND user_id = $2;
+FROM league_standings cur
+LEFT JOIN totals t ON t.user_id = cur.user_id
+WHERE ls.id = cur.id
+  AND cur.division_id = sqlc.arg(division_id)::uuid;
 
--- name: DecrementStandingMistakeIndex :exec
-UPDATE league_standings
-SET total_mistake_index = total_mistake_index - $3,
-    games_analyzed = GREATEST(0, games_analyzed - 1),
-    updated_at = NOW()
-WHERE division_id = $1 AND user_id = $2;
+-- name: GetSeasonOpponentMistakeIndex :many
+-- Sums, per player, the mistake index their opponents scored in the season's
+-- analyzed games. It counts the same games as RefreshDivisionMistakeIndex
+-- (each game once, its newest job with both players' indexes), so dividing
+-- by n gives the average opponent mistake index over the player's analyzed
+-- games. Players come from game_players rather than games: its rows are
+-- small and stay cached, while reading old seasons' games rows was slow.
+--
+-- The season's game_players rows are read once, through the season index, and
+-- used both to pick the games and to name their players. Looking the players
+-- up again by game_uuid walked game_players_pkey once per game, and for an old
+-- season those index pages are cold: about 0.5 ms a game, most of a second
+-- for a full season.
+WITH season_players AS (
+    SELECT gp.game_uuid, gp.player_id, gp.player_index
+    FROM game_players gp
+    WHERE gp.league_season_id = sqlc.arg(season_id)::uuid
+),
+latest AS (
+    SELECT DISTINCT ON (aj.game_id)
+        aj.game_id,
+        aj.player0_mistake_index AS mi0,
+        aj.player1_mistake_index AS mi1
+    FROM analysis_jobs aj
+    WHERE aj.game_id IN (SELECT sp.game_uuid FROM season_players sp)
+      AND aj.player0_mistake_index IS NOT NULL
+      AND aj.player1_mistake_index IS NOT NULL
+    ORDER BY aj.game_id, aj.created_at DESC
+)
+SELECT sp.player_id::INT AS user_id,
+       SUM(CASE sp.player_index WHEN 0 THEN l.mi1 ELSE l.mi0 END)::FLOAT8 AS total,
+       COUNT(*)::INT AS n
+FROM latest l
+JOIN season_players sp ON sp.game_uuid = l.game_id
+GROUP BY sp.player_id;
 
 -- name: DeleteDivisionStandings :exec
 DELETE FROM league_standings
@@ -373,28 +463,13 @@ DO UPDATE SET
 
 -- Game queries for league games
 
--- name: GetLeagueGames :many
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games
-WHERE league_division_id = $1
-ORDER BY created_at;
-
--- name: GetLeagueGamesByStatus :many
-SELECT
-    id, created_at, updated_at, deleted_at, uuid,
-    player0_id, player1_id, timers, started, game_end_reason,
-    winner_idx, loser_idx, history, stats, quickdata,
-    tournament_data, tournament_id, ready_flag, meta_events, type,
-    game_request, player_on_turn, league_id, season_id, league_division_id
-FROM games
-WHERE league_division_id = $1
-  AND (@include_finished::boolean = true OR game_end_reason = 0)
-ORDER BY created_at;
+-- name: ListDivisionLiveGames :many
+-- The games of a division still being played, oldest first.
+SELECT o.game_uuid
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
+WHERE o.league_division_id = @division_id::uuid
+ORDER BY g.created_at;
 
 -- name: CountDivisionGamesComplete :one
 SELECT COUNT(*) FROM games
@@ -406,25 +481,67 @@ WHERE league_division_id = $1;
 
 -- name: GetUnfinishedLeagueGames :many
 SELECT
-    uuid as game_id,
-    player0_id,
-    player1_id
-FROM games
-WHERE season_id = $1
-  AND game_end_reason = 0;
+    o.game_uuid as game_id,
+    o.player0_id,
+    o.player1_id
+FROM ongoing_games o
+WHERE o.season_id = $1;
 
 -- name: GetUnfinishedDivisionGames :many
 -- Get unfinished games for a specific division (lightweight: just player IDs)
 SELECT
-    player0_id,
-    player1_id
-FROM games
-WHERE league_division_id = $1
-  AND game_end_reason = 0;
+    o.player0_id,
+    o.player1_id
+FROM ongoing_games o
+WHERE o.league_division_id = $1;
+
+-- name: GetStandingsForDivisions :many
+-- Batched GetStandings for a whole season: fetch every listed division's
+-- standings in one query, ordered by division_number so the caller can split
+-- the flat result into contiguous per-division buckets (groupByDivision).
+-- Reuses idx_league_standings_division_id via = ANY. Row shape matches
+-- GetStandings; sorting within a division is still done in Go.
+SELECT ls.id, ls.division_id, ls.user_id, ls.wins, ls.losses, ls.draws,
+       ls.spread, ls.games_played, ls.games_remaining, ls.result, ls.updated_at,
+       ls.total_score, ls.total_opponent_score, ls.total_bingos, ls.total_opponent_bingos,
+       ls.total_turns, ls.high_turn, ls.high_game, ls.timeouts, ls.blanks_played,
+       ls.total_tiles_played, ls.total_opponent_tiles_played,
+       ls.total_mistake_index, ls.games_analyzed,
+       u.uuid as user_uuid, u.username
+FROM league_standings ls
+JOIN users u ON ls.user_id = u.id
+JOIN league_divisions d ON d.uuid = ls.division_id
+WHERE ls.division_id = ANY(@division_ids::uuid[])
+ORDER BY d.division_number;
+
+-- name: GetDivisionRegistrationsForDivisions :many
+-- Batched GetDivisionRegistrations for a whole season, ordered by
+-- division_number then registration_date (preserving the single-division
+-- order within each division). Reuses idx_league_registrations_division_id
+-- via = ANY.
+SELECT lr.*, u.uuid as user_uuid, u.username
+FROM league_registrations lr
+JOIN users u ON lr.user_id = u.id
+JOIN league_divisions d ON d.uuid = lr.division_id
+WHERE lr.division_id = ANY(@division_ids::uuid[])
+ORDER BY d.division_number, lr.registration_date, lr.user_id;
+
+-- name: GetUnfinishedGamesForDivisions :many
+-- Batched GetUnfinishedDivisionGames for a whole season. Adds league_division_id
+-- to the projection (the single-division query omits it) so the flat result can
+-- be split by division. Ordered by division_number to align with the
+-- divisions list.
+SELECT o.league_division_id AS division_id,
+       o.player0_id,
+       o.player1_id
+FROM ongoing_games o
+JOIN league_divisions d ON d.uuid = o.league_division_id
+WHERE o.league_division_id = ANY(@division_ids::uuid[])
+ORDER BY d.division_number;
 
 -- name: GetSeasonZeroMoveGames :many
 -- Get all in-progress games in a season that have zero moves
--- Uses timers field: if lu (last update) == ts (time started), no moves have been made
+-- Uses the ongoing row's timers: if lu (last update) == ts (time started), no moves have been made
 -- This helps league managers identify players who haven't started their games
 SELECT
     g.uuid as game_uuid,
@@ -436,12 +553,12 @@ SELECT
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
     g.league_division_id as division_id
-FROM games g
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
 INNER JOIN users u_player0 ON g.player0_id = u_player0.id
 INNER JOIN users u_player1 ON g.player1_id = u_player1.id
-WHERE g.season_id = $1
-  AND g.game_end_reason = 0
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+WHERE o.season_id = $1
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 ORDER BY g.created_at ASC;
 
 -- name: GetSeasonPlayersWithUnstartedGames :many
@@ -451,52 +568,16 @@ SELECT
     u.uuid as user_uuid,
     u.username,
     COUNT(*) as unstarted_game_count
-FROM games g
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
 INNER JOIN users u ON (
-    (g.player_on_turn = 0 AND u.id = g.player0_id) OR
-    (g.player_on_turn = 1 AND u.id = g.player1_id)
+    (o.on_turn = 0 AND u.id = o.player0_id) OR
+    (o.on_turn = 1 AND u.id = o.player1_id)
 )
-WHERE g.season_id = $1
-  AND g.game_end_reason = 0
-  AND (g.timers->>'lu')::bigint = (g.timers->>'ts')::bigint
+WHERE o.season_id = $1
+  AND (o.timers->>'lu')::bigint = (o.timers->>'ts')::bigint
 GROUP BY u.uuid, u.username
 ORDER BY unstarted_game_count DESC, u.username;
-
--- name: ForceFinishGame :exec
-WITH game_update AS (
-    UPDATE games
-    SET game_end_reason = 8,  -- FORCE_FORFEIT
-        winner_idx = $2,
-        loser_idx = $3,
-        updated_at = NOW()
-    WHERE uuid = $1
-    RETURNING uuid, winner_idx, loser_idx
-)
-UPDATE game_players gp
-SET game_end_reason = 8,  -- FORCE_FORFEIT
-    won = CASE
-        WHEN gu.winner_idx IS NULL THEN NULL  -- Tie: both players get NULL
-        WHEN gp.player_index = gu.winner_idx THEN true
-        WHEN gp.player_index = gu.loser_idx THEN false
-        ELSE NULL
-    END,
-    updated_at = NOW()
-FROM game_update gu
-WHERE gp.game_uuid = gu.uuid;
-
--- name: GetForceFinishedGamesMissingPlayers :many
--- Find force-finished or adjudicated games in a season that are missing game_players rows
--- This is used by the repair tool to backfill missing data
-SELECT
-    g.uuid as game_id,
-    g.player0_id,
-    g.player1_id,
-    g.game_end_reason
-FROM games g
-LEFT JOIN game_players gp ON g.uuid = gp.game_uuid
-WHERE g.season_id = $1
-  AND g.game_end_reason IN (8, 9)  -- FORCE_FORFEIT or ADJUDICATED
-  AND gp.game_uuid IS NULL;  -- No game_players rows exist
 
 -- name: GetDivisionGameResults :many
 SELECT
@@ -516,44 +597,29 @@ WHERE g.league_division_id = $1
   AND gp0.game_end_reason != 5  -- Exclude ABORTED
   AND gp0.game_end_reason != 7; -- Exclude CANCELLED
 
--- name: GetDivisionGamesWithStats :many
--- Get all finished games for a division including the stats JSON blob
--- Used for recalculating extended standings stats from historical games
+-- name: GetDivisionCrosstableGames :many
+-- Every game of a division that is in progress or finished (not aborted or
+-- canceled), for the cross-table. Finished games take their scores from
+-- game_players; games in progress take theirs, and the tiles left, from their
+-- ongoing row.
 SELECT
-    g.uuid,
-    g.player0_id,
-    g.player1_id,
-    gp0.score as player0_score,
-    gp1.score as player1_score,
-    gp0.won as player0_won,
-    gp1.won as player1_won,
-    gp0.game_end_reason,
-    g.stats
+    g.uuid AS game_uuid,
+    u0.uuid AS player0_uuid,
+    u1.uuid AS player1_uuid,
+    g.game_end_reason,
+    g.winner_idx,
+    o.on_turn AS player_on_turn,
+    COALESCE(gp0.score, 0)::INT AS player0_score,
+    COALESCE(gp1.score, 0)::INT AS player1_score,
+    o.score0 AS live_score0, o.score1 AS live_score1, o.tiles_unplayed
 FROM games g
-INNER JOIN game_players gp0 ON g.uuid = gp0.game_uuid AND gp0.player_index = 0
-INNER JOIN game_players gp1 ON g.uuid = gp1.game_uuid AND gp1.player_index = 1
-WHERE g.league_division_id = $1
-  AND gp0.game_end_reason != 0  -- Only finished games
-  AND gp0.game_end_reason != 5  -- Exclude ABORTED
-  AND gp0.game_end_reason != 7; -- Exclude CANCELLED
-
--- name: GetDivisionAnalyzedGames :many
--- Get the latest completed analysis for each game in a division.
--- Used to recalculate mistake index totals from source data.
-SELECT DISTINCT ON (aj.game_id)
-    aj.game_id,
-    g.player0_id,
-    g.player1_id,
-    (aj.result->'playerSummaries'->0->>'mistakeIndex')::DOUBLE PRECISION as player0_mistake_index,
-    (aj.result->'playerSummaries'->1->>'mistakeIndex')::DOUBLE PRECISION as player1_mistake_index
-FROM analysis_jobs aj
-JOIN games g ON g.uuid = aj.game_id
-WHERE g.league_division_id = $1
-  AND aj.status = 'completed'
-  AND aj.result IS NOT NULL
-  AND aj.result->'playerSummaries'->0->>'mistakeIndex' IS NOT NULL
-  AND aj.result->'playerSummaries'->1->>'mistakeIndex' IS NOT NULL
-ORDER BY aj.game_id, aj.completed_at DESC;
+LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
+INNER JOIN users u0 ON g.player0_id = u0.id
+INNER JOIN users u1 ON g.player1_id = u1.id
+LEFT JOIN game_players gp0 ON g.uuid = gp0.game_uuid AND gp0.player_index = 0
+LEFT JOIN game_players gp1 ON g.uuid = gp1.game_uuid AND gp1.player_index = 1
+WHERE g.league_division_id = @division_id::uuid
+  AND g.game_end_reason NOT IN (5, 7); -- ABORTED, CANCELLED
 
 -- name: GetGameLeagueInfo :one
 SELECT
@@ -585,16 +651,47 @@ SELECT
     gp_player.won,
     gp_player.game_end_reason,
     u_opponent.uuid as opponent_uuid,
-    u_opponent.username as opponent_username
+    u_opponent.username as opponent_username,
+    -- This player's mistake index from the latest completed analysis of the
+    -- game, picking the right playerSummaries entry by this player's slot.
+    -- has_mistake_index is false when the game has not been analyzed yet, which
+    -- lets the caller tell "unanalyzed" apart from a genuine 0 (a perfect game).
+    (mi.mistake_index IS NOT NULL)::boolean AS has_mistake_index,
+    COALESCE(mi.mistake_index, 0) AS player_mistake_index,
+    -- The opponent's, from the same kind of lookup by the opponent's slot.
+    (omi.mistake_index IS NOT NULL)::boolean AS has_opponent_mistake_index,
+    COALESCE(omi.mistake_index, 0) AS opponent_mistake_index
 FROM game_players gp_player
 INNER JOIN games g ON gp_player.game_uuid = g.uuid
 INNER JOIN users u_opponent ON gp_player.opponent_id = u_opponent.id
+LEFT JOIN LATERAL (
+    SELECT (CASE gp_player.player_index WHEN 0 THEN aj.player0_mistake_index
+                                        ELSE aj.player1_mistake_index END)::DOUBLE PRECISION AS mistake_index
+    FROM analysis_jobs aj
+    WHERE aj.game_id = gp_player.game_uuid
+      AND aj.status = 'completed'
+      AND CASE gp_player.player_index WHEN 0 THEN aj.player0_mistake_index
+                                      ELSE aj.player1_mistake_index END IS NOT NULL
+    ORDER BY aj.completed_at DESC
+    LIMIT 1
+) mi ON true
+LEFT JOIN LATERAL (
+    SELECT (CASE gp_player.player_index WHEN 0 THEN aj.player1_mistake_index
+                                        ELSE aj.player0_mistake_index END)::DOUBLE PRECISION AS mistake_index
+    FROM analysis_jobs aj
+    WHERE aj.game_id = gp_player.game_uuid
+      AND aj.status = 'completed'
+      AND CASE gp_player.player_index WHEN 0 THEN aj.player1_mistake_index
+                                      ELSE aj.player0_mistake_index END IS NOT NULL
+    ORDER BY aj.completed_at DESC
+    LIMIT 1
+) omi ON true
 WHERE gp_player.player_id = (SELECT id FROM users WHERE users.uuid = @user_uuid)
   AND gp_player.league_season_id = @season_id
 ORDER BY gp_player.created_at DESC;
 
 -- name: GetPlayerSeasonInProgressGames :many
--- Get in-progress games for a specific player in a season (fast query on indexed fields)
+-- Get in-progress games for a specific player in a season
 SELECT
     g.uuid as game_uuid,
     g.created_at,
@@ -605,14 +702,19 @@ SELECT
     u_player0.username as player0_username,
     u_player1.uuid as player1_uuid,
     u_player1.username as player1_username,
-    g.player_on_turn,
-    g.history
-FROM games g
+    o.on_turn AS player_on_turn,
+    -- The running scores and tiles, from the ongoing row.
+    o.score0, o.score1, o.tiles_played0, o.tiles_played1, o.tiles_unplayed,
+    o.timers,
+    g.game_request
+FROM ongoing_games o
+JOIN games g ON g.uuid = o.game_uuid
 INNER JOIN users u_player0 ON g.player0_id = u_player0.id
 INNER JOIN users u_player1 ON g.player1_id = u_player1.id
-WHERE g.season_id = @season_id
-  AND g.game_end_reason = 0
-  AND (u_player0.uuid = @user_uuid OR u_player1.uuid = @user_uuid)
+WHERE o.season_id = @season_id
+  -- On ongoing_games' player indexes, so only this player's games are joined.
+  AND (o.player0_id = (SELECT id FROM users WHERE users.uuid = @user_uuid::text)
+       OR o.player1_id = (SELECT id FROM users WHERE users.uuid = @user_uuid::text))
 ORDER BY g.created_at DESC;
 
 -- name: GetPlayerSeasonOpponents :many
@@ -640,78 +742,63 @@ SELECT
     u.uuid as user_uuid,
     u.username,
     COUNT(*) as low_timebank_game_count
-FROM games g
+FROM ongoing_games o
 JOIN users u ON (
-    (g.player_on_turn = 0 AND u.id = g.player0_id) OR
-    (g.player_on_turn = 1 AND u.id = g.player1_id)
+    (o.on_turn = 0 AND u.id = o.player0_id) OR
+    (o.on_turn = 1 AND u.id = o.player1_id)
 )
-WHERE g.league_division_id = @division_id
-  AND g.game_end_reason = 0
-  AND g.timers->'tb' IS NOT NULL
-  AND jsonb_array_length(g.timers->'tb') = 2
+WHERE o.league_division_id = @division_id
+  AND o.timers->'tb' IS NOT NULL
+  AND jsonb_array_length(o.timers->'tb') = 2
   AND (
     -- Effective time bank = stored_tb + MIN(effective_tr, 0)
-    (g.timers->'tb'->(g.player_on_turn))::bigint +
+    (o.timers->'tb'->(o.on_turn::int))::bigint +
     LEAST(
-        (g.timers->'tr'->(g.player_on_turn))::bigint -
-        (sqlc.arg(now_ms)::bigint - (g.timers->>'lu')::bigint),
+        (o.timers->'tr'->(o.on_turn::int))::bigint -
+        (sqlc.arg(now_ms)::bigint - (o.timers->>'lu')::bigint),
         0
     )
   ) < sqlc.arg(threshold_ms)::bigint
 GROUP BY u.id, u.uuid, u.username;
 
--- name: AddTimeBankSinglePlayer :execrows
--- Add time bank to only the specified player's side in their in-progress games
-UPDATE games
-SET timers = jsonb_set(
-    timers,
-    CASE WHEN player0_id = @player_id THEN '{tb,0}' ELSE '{tb,1}' END,
-    to_jsonb((timers->'tb'->(CASE WHEN player0_id = @player_id THEN 0 ELSE 1 END))::bigint + @additional_ms::bigint)
-),
-updated_at = NOW()
-WHERE season_id = @season_id
-  AND game_end_reason = 0
-  AND (player0_id = @player_id OR player1_id = @player_id)
-  AND timers->'tb' IS NOT NULL
-  AND jsonb_array_length(timers->'tb') = 2;
+-- name: ListTimeBankGames :many
+-- A season's in-progress games with time banks, to add time to: all of them,
+-- or one player's if player_id isn't 0.
+SELECT o.game_uuid
+FROM ongoing_games o
+WHERE o.season_id = @season_id
+  AND (@player_id::int = 0 OR o.player0_id = @player_id::int OR o.player1_id = @player_id::int)
+  AND jsonb_array_length(o.timers->'tb') = 2
+ORDER BY o.game_uuid;
 
--- name: AddTimeBankPlayerAndOpponent :execrows
--- Add time bank to both sides of a player's in-progress games
-UPDATE games
-SET timers = jsonb_set(
-    jsonb_set(timers, '{tb,0}', to_jsonb((timers->'tb'->0)::bigint + @additional_ms::bigint)),
-    '{tb,1}',
-    to_jsonb((timers->'tb'->1)::bigint + @additional_ms::bigint)
-),
-updated_at = NOW()
-WHERE season_id = @season_id
-  AND game_end_reason = 0
-  AND (player0_id = @player_id OR player1_id = @player_id)
-  AND timers->'tb' IS NOT NULL
-  AND jsonb_array_length(timers->'tb') = 2;
-
--- name: AddTimeBankAllPlayers :execrows
--- Add time bank to all in-progress games in a season
-UPDATE games
-SET timers = jsonb_set(
-    jsonb_set(timers, '{tb,0}', to_jsonb((timers->'tb'->0)::bigint + @additional_ms::bigint)),
-    '{tb,1}',
-    to_jsonb((timers->'tb'->1)::bigint + @additional_ms::bigint)
-),
-updated_at = NOW()
-WHERE season_id = @season_id
-  AND game_end_reason = 0
-  AND timers->'tb' IS NOT NULL
-  AND jsonb_array_length(timers->'tb') = 2;
+-- name: AddTimeBank :execrows
+-- Add time to a game's time banks: both players', or one player's if
+-- only_player_id isn't 0. No rows if the game has ended.
+-- Hold the game's lock (LockGame): a move saves the clocks it loaded, and
+-- would undo this if it came in between.
+WITH updated AS (
+    UPDATE ongoing_games o
+    SET timers = jsonb_set(o.timers, '{tb}', jsonb_build_array(
+        (o.timers->'tb'->0)::bigint + CASE WHEN @only_player_id::int IN (0, o.player0_id)
+            THEN @additional_ms::bigint ELSE 0 END,
+        (o.timers->'tb'->1)::bigint + CASE WHEN @only_player_id::int IN (0, o.player1_id)
+            THEN @additional_ms::bigint ELSE 0 END))
+    WHERE o.game_uuid = @game_uuid
+      AND jsonb_array_length(o.timers->'tb') = 2
+    RETURNING o.game_uuid
+)
+UPDATE games g
+SET updated_at = NOW()
+FROM updated
+WHERE g.uuid = updated.game_uuid;
 
 -- name: GetPlayerUnfinishedSeasonGames :many
 -- Get all unfinished (ongoing) games for a specific player in a season.
 -- Used when cancelling a cheater's results to find games that need to be force-forfeited.
-SELECT uuid as game_id, player0_id, player1_id
-FROM games
-WHERE season_id = @season_id
-  AND (player0_id = @player_id OR player1_id = @player_id)
-  AND game_end_reason = 0;
+SELECT o.game_uuid as game_id, o.player0_id, o.player1_id
+FROM ongoing_games o
+WHERE o.season_id = @season_id
+  AND (o.player0_id = @player_id OR o.player1_id = @player_id);
 
 -- name: GetPlayerLeagueH2H :many
 -- Get head-to-head records for a player against all opponents across all seasons of a league.
@@ -782,10 +869,29 @@ opponent_update AS (
     WHERE gp.game_uuid = gtp.game_uuid
       AND gp.opponent_id = @cheater_id
     RETURNING gp.game_uuid
+),
+-- Their stats are exported again, with the result changed
+-- (pkg/finishedgames).
+requeue AS (
+    INSERT INTO finished_games (game_uuid)
+    SELECT game_uuid FROM games_to_penalize
+    ON CONFLICT (game_uuid) DO UPDATE
+       SET queued_at = NOW(), exported_at = NULL, attempts = 0,
+           last_error = '', next_attempt_at = NOW()
 )
+-- games.updated_at stays when the game ended: the stats database dates the
+-- game by it, and the re-export the penalty queues must match the first.
 UPDATE games g
 SET winner_idx = CASE WHEN g.player0_id = @cheater_id THEN 1 ELSE 0 END,
-    loser_idx = CASE WHEN g.player0_id = @cheater_id THEN 0 ELSE 1 END,
-    updated_at = NOW()
+    loser_idx = CASE WHEN g.player0_id = @cheater_id THEN 0 ELSE 1 END
 FROM games_to_penalize gtp
 WHERE g.uuid = gtp.game_uuid;
+
+-- name: GetDivisionGamePlayers :many
+-- Every game in a division, with its players and whether it started, for a
+-- season start carrying on after being cut off. A game with no ongoing row
+-- has ended, so it had started.
+SELECT g.uuid, g.player0_id, g.player1_id, COALESCE(o.started, true)::boolean AS started
+FROM games g
+LEFT JOIN ongoing_games o ON o.game_uuid = g.uuid
+WHERE g.league_division_id = $1;

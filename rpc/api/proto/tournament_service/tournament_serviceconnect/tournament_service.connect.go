@@ -88,6 +88,12 @@ const (
 	// TournamentServiceMovePlayerProcedure is the fully-qualified name of the TournamentService's
 	// MovePlayer RPC.
 	TournamentServiceMovePlayerProcedure = "/tournament_service.TournamentService/MovePlayer"
+	// TournamentServiceEditPlayerProcedure is the fully-qualified name of the TournamentService's
+	// EditPlayer RPC.
+	TournamentServiceEditPlayerProcedure = "/tournament_service.TournamentService/EditPlayer"
+	// TournamentServiceSyncEntrantsProcedure is the fully-qualified name of the TournamentService's
+	// SyncEntrants RPC.
+	TournamentServiceSyncEntrantsProcedure = "/tournament_service.TournamentService/SyncEntrants"
 	// TournamentServiceSetPairingProcedure is the fully-qualified name of the TournamentService's
 	// SetPairing RPC.
 	TournamentServiceSetPairingProcedure = "/tournament_service.TournamentService/SetPairing"
@@ -148,9 +154,15 @@ const (
 	// TournamentServiceGetMyTournamentsProcedure is the fully-qualified name of the TournamentService's
 	// GetMyTournaments RPC.
 	TournamentServiceGetMyTournamentsProcedure = "/tournament_service.TournamentService/GetMyTournaments"
+	// TournamentServiceGetEnteredTournamentsProcedure is the fully-qualified name of the
+	// TournamentService's GetEnteredTournaments RPC.
+	TournamentServiceGetEnteredTournamentsProcedure = "/tournament_service.TournamentService/GetEnteredTournaments"
 	// TournamentServiceRunCOPProcedure is the fully-qualified name of the TournamentService's RunCOP
 	// RPC.
 	TournamentServiceRunCOPProcedure = "/tournament_service.TournamentService/RunCOP"
+	// TournamentServicePreviewPairingsProcedure is the fully-qualified name of the TournamentService's
+	// PreviewPairings RPC.
+	TournamentServicePreviewPairingsProcedure = "/tournament_service.TournamentService/PreviewPairings"
 	// TournamentServiceInitializeMonitoringKeysProcedure is the fully-qualified name of the
 	// TournamentService's InitializeMonitoringKeys RPC.
 	TournamentServiceInitializeMonitoringKeysProcedure = "/tournament_service.TournamentService/InitializeMonitoringKeys"
@@ -174,7 +186,7 @@ type TournamentServiceClient interface {
 	FinishTournament(context.Context, *connect.Request[tournament_service.FinishTournamentRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetTournamentMetadata(context.Context, *connect.Request[tournament_service.SetTournamentMetadataRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	PairRound(context.Context, *connect.Request[tournament_service.PairRoundRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
-	SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
+	SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.SingleRoundControlsResponse], error)
 	SetRoundControls(context.Context, *connect.Request[ipc.DivisionRoundControls]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetDivisionControls(context.Context, *connect.Request[ipc.DivisionControls]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// Input to AddDirectors should be director usernames.
@@ -190,6 +202,9 @@ type TournamentServiceClient interface {
 	RemovePlayers(context.Context, *connect.Request[ipc.TournamentPersons]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// MovePlayer moves a player from one division to another
 	MovePlayer(context.Context, *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
+	// EditPlayer changes an existing player's rating, or (in IRL mode) name.
+	EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error)
+	SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error)
 	SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetResult(context.Context, *connect.Request[tournament_service.TournamentResultOverrideRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	StartRoundCountdown(context.Context, *connect.Request[tournament_service.TournamentStartRoundCountdownRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -213,7 +228,13 @@ type TournamentServiceClient interface {
 	GetPastTournaments(context.Context, *connect.Request[tournament_service.GetPastTournamentsRequest]) (*connect.Response[tournament_service.GetPastTournamentsResponse], error)
 	// GetMyTournaments returns tournaments where the authenticated user is a director.
 	GetMyTournaments(context.Context, *connect.Request[tournament_service.GetMyTournamentsRequest]) (*connect.Response[tournament_service.GetMyTournamentsResponse], error)
+	// GetEnteredTournaments returns the tournaments and clubs a user played in
+	// or is registered in, the last played first.
+	GetEnteredTournaments(context.Context, *connect.Request[tournament_service.GetEnteredTournamentsRequest]) (*connect.Response[tournament_service.GetEnteredTournamentsResponse], error)
 	RunCOP(context.Context, *connect.Request[tournament_service.RunCopRequest]) (*connect.Response[ipc.PairResponse], error)
+	// PreviewPairings shows how each pre-paired scheme would pair the division,
+	// ranked for what the director wants. Nothing is changed.
+	PreviewPairings(context.Context, *connect.Request[tournament_service.PreviewPairingsRequest]) (*connect.Response[tournament_service.PreviewPairingsResponse], error)
 	// Monitoring/invigilation endpoints
 	InitializeMonitoringKeys(context.Context, *connect.Request[tournament_service.InitializeMonitoringKeysRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	RequestMonitoringStream(context.Context, *connect.Request[tournament_service.RequestMonitoringStreamRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -276,7 +297,7 @@ func NewTournamentServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(tournamentServiceMethods.ByName("PairRound")),
 			connect.WithClientOptions(opts...),
 		),
-		setSingleRoundControls: connect.NewClient[tournament_service.SingleRoundControlsRequest, tournament_service.TournamentResponse](
+		setSingleRoundControls: connect.NewClient[tournament_service.SingleRoundControlsRequest, tournament_service.SingleRoundControlsResponse](
 			httpClient,
 			baseURL+TournamentServiceSetSingleRoundControlsProcedure,
 			connect.WithSchema(tournamentServiceMethods.ByName("SetSingleRoundControls")),
@@ -340,6 +361,18 @@ func NewTournamentServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			httpClient,
 			baseURL+TournamentServiceMovePlayerProcedure,
 			connect.WithSchema(tournamentServiceMethods.ByName("MovePlayer")),
+			connect.WithClientOptions(opts...),
+		),
+		editPlayer: connect.NewClient[tournament_service.EditPlayerRequest, tournament_service.EditPlayerResponse](
+			httpClient,
+			baseURL+TournamentServiceEditPlayerProcedure,
+			connect.WithSchema(tournamentServiceMethods.ByName("EditPlayer")),
+			connect.WithClientOptions(opts...),
+		),
+		syncEntrants: connect.NewClient[tournament_service.SyncEntrantsRequest, tournament_service.SyncEntrantsResponse](
+			httpClient,
+			baseURL+TournamentServiceSyncEntrantsProcedure,
+			connect.WithSchema(tournamentServiceMethods.ByName("SyncEntrants")),
 			connect.WithClientOptions(opts...),
 		),
 		setPairing: connect.NewClient[tournament_service.TournamentPairingsRequest, tournament_service.TournamentResponse](
@@ -469,10 +502,23 @@ func NewTournamentServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		getEnteredTournaments: connect.NewClient[tournament_service.GetEnteredTournamentsRequest, tournament_service.GetEnteredTournamentsResponse](
+			httpClient,
+			baseURL+TournamentServiceGetEnteredTournamentsProcedure,
+			connect.WithSchema(tournamentServiceMethods.ByName("GetEnteredTournaments")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		runCOP: connect.NewClient[tournament_service.RunCopRequest, ipc.PairResponse](
 			httpClient,
 			baseURL+TournamentServiceRunCOPProcedure,
 			connect.WithSchema(tournamentServiceMethods.ByName("RunCOP")),
+			connect.WithClientOptions(opts...),
+		),
+		previewPairings: connect.NewClient[tournament_service.PreviewPairingsRequest, tournament_service.PreviewPairingsResponse](
+			httpClient,
+			baseURL+TournamentServicePreviewPairingsProcedure,
+			connect.WithSchema(tournamentServiceMethods.ByName("PreviewPairings")),
 			connect.WithClientOptions(opts...),
 		),
 		initializeMonitoringKeys: connect.NewClient[tournament_service.InitializeMonitoringKeysRequest, tournament_service.TournamentResponse](
@@ -512,7 +558,7 @@ type tournamentServiceClient struct {
 	finishTournament                *connect.Client[tournament_service.FinishTournamentRequest, tournament_service.TournamentResponse]
 	setTournamentMetadata           *connect.Client[tournament_service.SetTournamentMetadataRequest, tournament_service.TournamentResponse]
 	pairRound                       *connect.Client[tournament_service.PairRoundRequest, tournament_service.TournamentResponse]
-	setSingleRoundControls          *connect.Client[tournament_service.SingleRoundControlsRequest, tournament_service.TournamentResponse]
+	setSingleRoundControls          *connect.Client[tournament_service.SingleRoundControlsRequest, tournament_service.SingleRoundControlsResponse]
 	setRoundControls                *connect.Client[ipc.DivisionRoundControls, tournament_service.TournamentResponse]
 	setDivisionControls             *connect.Client[ipc.DivisionControls, tournament_service.TournamentResponse]
 	addDirectors                    *connect.Client[ipc.TournamentPersons, tournament_service.TournamentResponse]
@@ -523,6 +569,8 @@ type tournamentServiceClient struct {
 	addPlayers                      *connect.Client[ipc.TournamentPersons, tournament_service.TournamentResponse]
 	removePlayers                   *connect.Client[ipc.TournamentPersons, tournament_service.TournamentResponse]
 	movePlayer                      *connect.Client[tournament_service.MovePlayerRequest, tournament_service.TournamentResponse]
+	editPlayer                      *connect.Client[tournament_service.EditPlayerRequest, tournament_service.EditPlayerResponse]
+	syncEntrants                    *connect.Client[tournament_service.SyncEntrantsRequest, tournament_service.SyncEntrantsResponse]
 	setPairing                      *connect.Client[tournament_service.TournamentPairingsRequest, tournament_service.TournamentResponse]
 	setResult                       *connect.Client[tournament_service.TournamentResultOverrideRequest, tournament_service.TournamentResponse]
 	startRoundCountdown             *connect.Client[tournament_service.TournamentStartRoundCountdownRequest, tournament_service.TournamentResponse]
@@ -543,7 +591,9 @@ type tournamentServiceClient struct {
 	getRecentAndUpcomingTournaments *connect.Client[tournament_service.GetRecentAndUpcomingTournamentsRequest, tournament_service.GetRecentAndUpcomingTournamentsResponse]
 	getPastTournaments              *connect.Client[tournament_service.GetPastTournamentsRequest, tournament_service.GetPastTournamentsResponse]
 	getMyTournaments                *connect.Client[tournament_service.GetMyTournamentsRequest, tournament_service.GetMyTournamentsResponse]
+	getEnteredTournaments           *connect.Client[tournament_service.GetEnteredTournamentsRequest, tournament_service.GetEnteredTournamentsResponse]
 	runCOP                          *connect.Client[tournament_service.RunCopRequest, ipc.PairResponse]
+	previewPairings                 *connect.Client[tournament_service.PreviewPairingsRequest, tournament_service.PreviewPairingsResponse]
 	initializeMonitoringKeys        *connect.Client[tournament_service.InitializeMonitoringKeysRequest, tournament_service.TournamentResponse]
 	requestMonitoringStream         *connect.Client[tournament_service.RequestMonitoringStreamRequest, tournament_service.TournamentResponse]
 	resetMonitoringStream           *connect.Client[tournament_service.ResetMonitoringStreamRequest, tournament_service.TournamentResponse]
@@ -586,7 +636,7 @@ func (c *tournamentServiceClient) PairRound(ctx context.Context, req *connect.Re
 }
 
 // SetSingleRoundControls calls tournament_service.TournamentService.SetSingleRoundControls.
-func (c *tournamentServiceClient) SetSingleRoundControls(ctx context.Context, req *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {
+func (c *tournamentServiceClient) SetSingleRoundControls(ctx context.Context, req *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.SingleRoundControlsResponse], error) {
 	return c.setSingleRoundControls.CallUnary(ctx, req)
 }
 
@@ -638,6 +688,16 @@ func (c *tournamentServiceClient) RemovePlayers(ctx context.Context, req *connec
 // MovePlayer calls tournament_service.TournamentService.MovePlayer.
 func (c *tournamentServiceClient) MovePlayer(ctx context.Context, req *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {
 	return c.movePlayer.CallUnary(ctx, req)
+}
+
+// EditPlayer calls tournament_service.TournamentService.EditPlayer.
+func (c *tournamentServiceClient) EditPlayer(ctx context.Context, req *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error) {
+	return c.editPlayer.CallUnary(ctx, req)
+}
+
+// SyncEntrants calls tournament_service.TournamentService.SyncEntrants.
+func (c *tournamentServiceClient) SyncEntrants(ctx context.Context, req *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error) {
+	return c.syncEntrants.CallUnary(ctx, req)
 }
 
 // SetPairing calls tournament_service.TournamentService.SetPairing.
@@ -742,9 +802,19 @@ func (c *tournamentServiceClient) GetMyTournaments(ctx context.Context, req *con
 	return c.getMyTournaments.CallUnary(ctx, req)
 }
 
+// GetEnteredTournaments calls tournament_service.TournamentService.GetEnteredTournaments.
+func (c *tournamentServiceClient) GetEnteredTournaments(ctx context.Context, req *connect.Request[tournament_service.GetEnteredTournamentsRequest]) (*connect.Response[tournament_service.GetEnteredTournamentsResponse], error) {
+	return c.getEnteredTournaments.CallUnary(ctx, req)
+}
+
 // RunCOP calls tournament_service.TournamentService.RunCOP.
 func (c *tournamentServiceClient) RunCOP(ctx context.Context, req *connect.Request[tournament_service.RunCopRequest]) (*connect.Response[ipc.PairResponse], error) {
 	return c.runCOP.CallUnary(ctx, req)
+}
+
+// PreviewPairings calls tournament_service.TournamentService.PreviewPairings.
+func (c *tournamentServiceClient) PreviewPairings(ctx context.Context, req *connect.Request[tournament_service.PreviewPairingsRequest]) (*connect.Response[tournament_service.PreviewPairingsResponse], error) {
+	return c.previewPairings.CallUnary(ctx, req)
 }
 
 // InitializeMonitoringKeys calls tournament_service.TournamentService.InitializeMonitoringKeys.
@@ -777,7 +847,7 @@ type TournamentServiceHandler interface {
 	FinishTournament(context.Context, *connect.Request[tournament_service.FinishTournamentRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetTournamentMetadata(context.Context, *connect.Request[tournament_service.SetTournamentMetadataRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	PairRound(context.Context, *connect.Request[tournament_service.PairRoundRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
-	SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
+	SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.SingleRoundControlsResponse], error)
 	SetRoundControls(context.Context, *connect.Request[ipc.DivisionRoundControls]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetDivisionControls(context.Context, *connect.Request[ipc.DivisionControls]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// Input to AddDirectors should be director usernames.
@@ -793,6 +863,9 @@ type TournamentServiceHandler interface {
 	RemovePlayers(context.Context, *connect.Request[ipc.TournamentPersons]) (*connect.Response[tournament_service.TournamentResponse], error)
 	// MovePlayer moves a player from one division to another
 	MovePlayer(context.Context, *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
+	// EditPlayer changes an existing player's rating, or (in IRL mode) name.
+	EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error)
+	SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error)
 	SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	SetResult(context.Context, *connect.Request[tournament_service.TournamentResultOverrideRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	StartRoundCountdown(context.Context, *connect.Request[tournament_service.TournamentStartRoundCountdownRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -816,7 +889,13 @@ type TournamentServiceHandler interface {
 	GetPastTournaments(context.Context, *connect.Request[tournament_service.GetPastTournamentsRequest]) (*connect.Response[tournament_service.GetPastTournamentsResponse], error)
 	// GetMyTournaments returns tournaments where the authenticated user is a director.
 	GetMyTournaments(context.Context, *connect.Request[tournament_service.GetMyTournamentsRequest]) (*connect.Response[tournament_service.GetMyTournamentsResponse], error)
+	// GetEnteredTournaments returns the tournaments and clubs a user played in
+	// or is registered in, the last played first.
+	GetEnteredTournaments(context.Context, *connect.Request[tournament_service.GetEnteredTournamentsRequest]) (*connect.Response[tournament_service.GetEnteredTournamentsResponse], error)
 	RunCOP(context.Context, *connect.Request[tournament_service.RunCopRequest]) (*connect.Response[ipc.PairResponse], error)
+	// PreviewPairings shows how each pre-paired scheme would pair the division,
+	// ranked for what the director wants. Nothing is changed.
+	PreviewPairings(context.Context, *connect.Request[tournament_service.PreviewPairingsRequest]) (*connect.Response[tournament_service.PreviewPairingsResponse], error)
 	// Monitoring/invigilation endpoints
 	InitializeMonitoringKeys(context.Context, *connect.Request[tournament_service.InitializeMonitoringKeysRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
 	RequestMonitoringStream(context.Context, *connect.Request[tournament_service.RequestMonitoringStreamRequest]) (*connect.Response[tournament_service.TournamentResponse], error)
@@ -939,6 +1018,18 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 		TournamentServiceMovePlayerProcedure,
 		svc.MovePlayer,
 		connect.WithSchema(tournamentServiceMethods.ByName("MovePlayer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	tournamentServiceEditPlayerHandler := connect.NewUnaryHandler(
+		TournamentServiceEditPlayerProcedure,
+		svc.EditPlayer,
+		connect.WithSchema(tournamentServiceMethods.ByName("EditPlayer")),
+		connect.WithHandlerOptions(opts...),
+	)
+	tournamentServiceSyncEntrantsHandler := connect.NewUnaryHandler(
+		TournamentServiceSyncEntrantsProcedure,
+		svc.SyncEntrants,
+		connect.WithSchema(tournamentServiceMethods.ByName("SyncEntrants")),
 		connect.WithHandlerOptions(opts...),
 	)
 	tournamentServiceSetPairingHandler := connect.NewUnaryHandler(
@@ -1068,10 +1159,23 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	tournamentServiceGetEnteredTournamentsHandler := connect.NewUnaryHandler(
+		TournamentServiceGetEnteredTournamentsProcedure,
+		svc.GetEnteredTournaments,
+		connect.WithSchema(tournamentServiceMethods.ByName("GetEnteredTournaments")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	tournamentServiceRunCOPHandler := connect.NewUnaryHandler(
 		TournamentServiceRunCOPProcedure,
 		svc.RunCOP,
 		connect.WithSchema(tournamentServiceMethods.ByName("RunCOP")),
+		connect.WithHandlerOptions(opts...),
+	)
+	tournamentServicePreviewPairingsHandler := connect.NewUnaryHandler(
+		TournamentServicePreviewPairingsProcedure,
+		svc.PreviewPairings,
+		connect.WithSchema(tournamentServiceMethods.ByName("PreviewPairings")),
 		connect.WithHandlerOptions(opts...),
 	)
 	tournamentServiceInitializeMonitoringKeysHandler := connect.NewUnaryHandler(
@@ -1137,6 +1241,10 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 			tournamentServiceRemovePlayersHandler.ServeHTTP(w, r)
 		case TournamentServiceMovePlayerProcedure:
 			tournamentServiceMovePlayerHandler.ServeHTTP(w, r)
+		case TournamentServiceEditPlayerProcedure:
+			tournamentServiceEditPlayerHandler.ServeHTTP(w, r)
+		case TournamentServiceSyncEntrantsProcedure:
+			tournamentServiceSyncEntrantsHandler.ServeHTTP(w, r)
 		case TournamentServiceSetPairingProcedure:
 			tournamentServiceSetPairingHandler.ServeHTTP(w, r)
 		case TournamentServiceSetResultProcedure:
@@ -1177,8 +1285,12 @@ func NewTournamentServiceHandler(svc TournamentServiceHandler, opts ...connect.H
 			tournamentServiceGetPastTournamentsHandler.ServeHTTP(w, r)
 		case TournamentServiceGetMyTournamentsProcedure:
 			tournamentServiceGetMyTournamentsHandler.ServeHTTP(w, r)
+		case TournamentServiceGetEnteredTournamentsProcedure:
+			tournamentServiceGetEnteredTournamentsHandler.ServeHTTP(w, r)
 		case TournamentServiceRunCOPProcedure:
 			tournamentServiceRunCOPHandler.ServeHTTP(w, r)
+		case TournamentServicePreviewPairingsProcedure:
+			tournamentServicePreviewPairingsHandler.ServeHTTP(w, r)
 		case TournamentServiceInitializeMonitoringKeysProcedure:
 			tournamentServiceInitializeMonitoringKeysHandler.ServeHTTP(w, r)
 		case TournamentServiceRequestMonitoringStreamProcedure:
@@ -1224,7 +1336,7 @@ func (UnimplementedTournamentServiceHandler) PairRound(context.Context, *connect
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.PairRound is not implemented"))
 }
 
-func (UnimplementedTournamentServiceHandler) SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {
+func (UnimplementedTournamentServiceHandler) SetSingleRoundControls(context.Context, *connect.Request[tournament_service.SingleRoundControlsRequest]) (*connect.Response[tournament_service.SingleRoundControlsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.SetSingleRoundControls is not implemented"))
 }
 
@@ -1266,6 +1378,14 @@ func (UnimplementedTournamentServiceHandler) RemovePlayers(context.Context, *con
 
 func (UnimplementedTournamentServiceHandler) MovePlayer(context.Context, *connect.Request[tournament_service.MovePlayerRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.MovePlayer is not implemented"))
+}
+
+func (UnimplementedTournamentServiceHandler) EditPlayer(context.Context, *connect.Request[tournament_service.EditPlayerRequest]) (*connect.Response[tournament_service.EditPlayerResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.EditPlayer is not implemented"))
+}
+
+func (UnimplementedTournamentServiceHandler) SyncEntrants(context.Context, *connect.Request[tournament_service.SyncEntrantsRequest]) (*connect.Response[tournament_service.SyncEntrantsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.SyncEntrants is not implemented"))
 }
 
 func (UnimplementedTournamentServiceHandler) SetPairing(context.Context, *connect.Request[tournament_service.TournamentPairingsRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {
@@ -1348,8 +1468,16 @@ func (UnimplementedTournamentServiceHandler) GetMyTournaments(context.Context, *
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.GetMyTournaments is not implemented"))
 }
 
+func (UnimplementedTournamentServiceHandler) GetEnteredTournaments(context.Context, *connect.Request[tournament_service.GetEnteredTournamentsRequest]) (*connect.Response[tournament_service.GetEnteredTournamentsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.GetEnteredTournaments is not implemented"))
+}
+
 func (UnimplementedTournamentServiceHandler) RunCOP(context.Context, *connect.Request[tournament_service.RunCopRequest]) (*connect.Response[ipc.PairResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.RunCOP is not implemented"))
+}
+
+func (UnimplementedTournamentServiceHandler) PreviewPairings(context.Context, *connect.Request[tournament_service.PreviewPairingsRequest]) (*connect.Response[tournament_service.PreviewPairingsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tournament_service.TournamentService.PreviewPairings is not implemented"))
 }
 
 func (UnimplementedTournamentServiceHandler) InitializeMonitoringKeys(context.Context, *connect.Request[tournament_service.InitializeMonitoringKeysRequest]) (*connect.Response[tournament_service.TournamentResponse], error) {

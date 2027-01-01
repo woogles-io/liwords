@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/lithammer/shortuuid/v4"
@@ -19,6 +20,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/integrations/organizations"
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/models"
+	"github.com/woogles-io/liwords/pkg/user"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	ms "github.com/woogles-io/liwords/rpc/api/proto/mod_service"
@@ -91,7 +93,7 @@ func userFromRow(id int32, username, uuid, email, password string, internalBot b
 // profileFromRow converts the LEFT JOIN profile fields to an entity.Profile.
 // Returns nil if the profile row doesn't exist (first_name is NULL).
 func profileFromRow(firstName, lastName, birthDate, countryCode, title, about, avatarURL pgtype.Text,
-	ratings entity.Ratings, stats entity.ProfileStats) *entity.Profile {
+	ratings entity.Ratings) *entity.Profile {
 	if !firstName.Valid {
 		return nil
 	}
@@ -104,7 +106,6 @@ func profileFromRow(firstName, lastName, birthDate, countryCode, title, about, a
 		About:       about.String,
 		AvatarUrl:   avatarURL.String,
 		Ratings:     ratings,
-		Stats:       stats,
 	}
 }
 
@@ -120,7 +121,7 @@ func (s *DBStore) Get(ctx context.Context, username string) (*entity.User, error
 	u := userFromRow(row.ID, row.Username, row.Uuid, row.Email, row.Password, row.InternalBot, row.Notoriety,
 		row.Verified, row.VerificationToken, row.VerificationExpiresAt)
 	u.Profile = profileFromRow(row.FirstName, row.LastName, row.BirthDate, row.CountryCode, row.Title,
-		row.About, row.AvatarUrl, row.Ratings, row.Stats)
+		row.About, row.AvatarUrl, row.Ratings)
 	if u.Profile == nil {
 		return nil, errors.New("profile not found")
 	}
@@ -132,6 +133,26 @@ func (s *DBStore) SetNotoriety(ctx context.Context, uuid string, notoriety int) 
 		Notoriety: int32(notoriety),
 		Uuid:      uuid,
 	})
+}
+
+func (s *DBStore) SetRegistrationClient(ctx context.Context, uuid string, ip string, clientID string) error {
+	return s.queries.SetRegistrationClient(ctx, models.SetRegistrationClientParams{
+		Ip:       ip,
+		ClientID: clientID,
+		Uuid:     uuid,
+	})
+}
+
+func (s *DBStore) RecordClient(ctx context.Context, uuid string, ip string, clientID string) error {
+	return s.queries.UpsertUserClient(ctx, models.UpsertUserClientParams{
+		Ip:       ip,
+		ClientID: clientID,
+		Uuid:     uuid,
+	})
+}
+
+func (s *DBStore) PruneClients(ctx context.Context, cutoff time.Time) (int64, error) {
+	return s.queries.PruneUserClients(ctx, pgtype.Timestamptz{Time: cutoff, Valid: true})
 }
 
 // GetByEmail gets the user by email. It does not try to get the profile.
@@ -161,11 +182,37 @@ func (s *DBStore) GetByUUID(ctx context.Context, uuid string) (*entity.User, err
 	u := userFromRow(row.ID, row.Username, row.Uuid, row.Email, row.Password, row.InternalBot, row.Notoriety,
 		row.Verified, row.VerificationToken, row.VerificationExpiresAt)
 	u.Profile = profileFromRow(row.FirstName, row.LastName, row.BirthDate, row.CountryCode, row.Title,
-		row.About, row.AvatarUrl, row.Ratings, row.Stats)
+		row.About, row.AvatarUrl, row.Ratings)
 	if u.Profile == nil {
 		return nil, errors.New("profile not found")
 	}
 	return u, nil
+}
+
+// GetByUUIDs batch-fetches users (with profiles) by UUID in a single query, to avoid
+// N+1 lookups when a caller needs several users at once (e.g. filtering a list of seeks).
+// Users with no profile row, or UUIDs with no matching user, are silently omitted from
+// the result rather than erroring, so callers should look up by UUID in the returned map.
+func (s *DBStore) GetByUUIDs(ctx context.Context, uuids []string) (map[string]*entity.User, error) {
+	if len(uuids) == 0 {
+		return map[string]*entity.User{}, nil
+	}
+	rows, err := s.queries.GetUsersWithProfileByUUIDs(ctx, uuids)
+	if err != nil {
+		return nil, err
+	}
+	users := make(map[string]*entity.User, len(rows))
+	for _, row := range rows {
+		u := userFromRow(row.ID, row.Username, row.Uuid, row.Email, row.Password, row.InternalBot, row.Notoriety,
+			row.Verified, row.VerificationToken, row.VerificationExpiresAt)
+		u.Profile = profileFromRow(row.FirstName, row.LastName, row.BirthDate, row.CountryCode, row.Title,
+			row.About, row.AvatarUrl, row.Ratings)
+		if u.Profile == nil {
+			continue
+		}
+		users[u.UUID] = u
+	}
+	return users, nil
 }
 
 // GetByAPIKey gets a user by api key. It does not try to fetch the profile. We only
@@ -200,7 +247,7 @@ func (s *DBStore) GetByVerificationToken(ctx context.Context, token string) (*en
 	u := userFromRow(row.ID, row.Username, row.Uuid, row.Email, row.Password, row.InternalBot, row.Notoriety,
 		row.Verified, row.VerificationToken, row.VerificationExpiresAt)
 	u.Profile = profileFromRow(row.FirstName, row.LastName, row.BirthDate, row.CountryCode, row.Title,
-		row.About, row.AvatarUrl, row.Ratings, row.Stats)
+		row.About, row.AvatarUrl, row.Ratings)
 	if u.Profile == nil {
 		return nil, errors.New("profile not found")
 	}
@@ -222,48 +269,9 @@ func (s *DBStore) UpdateVerificationToken(ctx context.Context, uuid string, toke
 	})
 }
 
-// DeleteUnverifiedUsers deletes users who haven't verified their email after the specified duration
-func (s *DBStore) DeleteUnverifiedUsers(ctx context.Context, olderThan time.Duration) (int, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-
-	cutoffTime := time.Now().Add(-olderThan)
-
-	// Delete profiles first (foreign key constraint)
-	_, err = tx.Exec(ctx, `
-		DELETE FROM profiles
-		WHERE user_id IN (
-			SELECT id FROM users
-			WHERE verified = false AND created_at < $1
-		)
-	`, cutoffTime)
-	if err != nil {
-		return 0, fmt.Errorf("failed to delete unverified user profiles: %w", err)
-	}
-
-	// Delete users
-	result, err := tx.Exec(ctx, `
-		DELETE FROM users
-		WHERE verified = false AND created_at < $1
-	`, cutoffTime)
-	if err != nil {
-		return 0, fmt.Errorf("failed to delete unverified users: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-
-	rowsAffected := int(result.RowsAffected())
-	if rowsAffected > 0 {
-		log.Info().Int("count", rowsAffected).Dur("older_than", olderThan).Msg("deleted-unverified-users")
-	}
-
-	return rowsAffected, nil
-}
+// NOTE: DeleteUnverifiedUsers used to live here, but it was never called and
+// its delete ordering was incomplete (it missed both followings and blockings).
+// The real cleanup is UnverifiedUsersCleanup in pkg/maintenance/cleanup.go.
 
 // New creates a new user in the DB.
 func (s *DBStore) New(ctx context.Context, u *entity.User) error {
@@ -289,8 +297,8 @@ func (s *DBStore) New(ctx context.Context, u *entity.User) error {
 		prof = &entity.Profile{}
 	}
 
-	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, last_name, country_code, title, about, ratings, stats, avatar_url, birth_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())`,
-		userId, prof.FirstName, prof.LastName, prof.CountryCode, prof.Title, prof.About, prof.Ratings, prof.Stats, prof.AvatarUrl, prof.BirthDate)
+	_, err = tx.Exec(ctx, `INSERT INTO profiles (user_id, first_name, last_name, country_code, title, about, ratings, avatar_url, birth_date, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), NOW())`,
+		userId, prof.FirstName, prof.LastName, prof.CountryCode, prof.Title, prof.About, prof.Ratings, prof.AvatarUrl, prof.BirthDate)
 	if err != nil {
 		return err
 	}
@@ -375,15 +383,10 @@ func (s *DBStore) GetBriefProfiles(ctx context.Context, uuids []string) (map[str
 	return response, nil
 }
 
-func (s *DBStore) SetPersonalInfo(ctx context.Context, uuid string, email string, firstName string, lastName string, birthDate string, countryCode string, about string) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	qtx := s.queries.WithTx(tx)
-	err = qtx.SetProfilePersonalInfo(ctx, models.SetProfilePersonalInfoParams{
+// SetPersonalInfo sets a user's name, birth date, country and about. The email
+// is changed only with ChangeEmail, which records the change.
+func (s *DBStore) SetPersonalInfo(ctx context.Context, uuid string, firstName string, lastName string, birthDate string, countryCode string, about string) error {
+	return s.queries.SetProfilePersonalInfo(ctx, models.SetProfilePersonalInfoParams{
 		FirstName:   pgtype.Text{String: firstName, Valid: true},
 		LastName:    pgtype.Text{String: lastName, Valid: true},
 		BirthDate:   pgtype.Text{String: birthDate, Valid: true},
@@ -391,69 +394,214 @@ func (s *DBStore) SetPersonalInfo(ctx context.Context, uuid string, email string
 		About:       pgtype.Text{String: about, Valid: true},
 		Uuid:        uuid,
 	})
+}
+
+// ChangeEmail sets a user's email and records the change in email_changes, in
+// one transaction: an email is never changed with no record of it, nor
+// recorded without being changed. changedBy is the UUID of whoever made the
+// change, the user or an admin. Setting the email the user already has, in
+// the same case, does nothing. It returns user.ErrEmailTaken if another
+// account has the address in any case. It does not check the address's form;
+// user.CheckNewEmail does.
+func (s *DBStore) ChangeEmail(ctx context.Context, uuid string, email string, changedBy string) error {
+	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback(ctx)
+	if _, err := changeEmail(ctx, s.queries.WithTx(tx), uuid, email, changedBy); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+// changeEmail is ChangeEmail within the caller's transaction. It returns the
+// email the user had.
+func changeEmail(ctx context.Context, qtx *models.Queries, uuid string, email string,
+	changedBy string) (string, error) {
+	oldEmail, err := qtx.GetUserEmailForUpdate(ctx, uuid)
+	if err != nil {
+		return "", err
+	}
+	if oldEmail == email {
+		return oldEmail, nil
+	}
 	err = qtx.SetUserEmail(ctx, models.SetUserEmailParams{Email: email, Uuid: uuid})
 	if err != nil {
-		return err
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && // unique_violation
+			pgErr.ConstraintName == "email_idx" {
+			return "", user.ErrEmailTaken
+		}
+		return "", err
 	}
-
-	return tx.Commit(ctx)
+	n, err := qtx.AddEmailChange(ctx, models.AddEmailChangeParams{
+		UserUuid: uuid, OldEmail: oldEmail, NewEmail: email, ChangedByUuid: changedBy})
+	if err != nil {
+		return "", err
+	}
+	if n != 1 {
+		return "", fmt.Errorf("email change not recorded for user %s by %s", uuid, changedBy)
+	}
+	return oldEmail, nil
 }
 
-// SetRatings set the specific ratings for the given variant in a transaction.
-func (s *DBStore) SetRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-	p0Rating *entity.SingleRating, p1Rating *entity.SingleRating) error {
+// RequestEmailChange records that the user wants the given email, until
+// expiresAt, replacing any change the user was already waiting on. The email
+// stays as it is until ConfirmEmailChange is given the token.
+func (s *DBStore) RequestEmailChange(ctx context.Context, uuid string, email string, token string,
+	expiresAt time.Time) error {
+	n, err := s.queries.SetPendingEmailChange(ctx, models.SetPendingEmailChangeParams{
+		UserUuid:  uuid,
+		NewEmail:  email,
+		Token:     token,
+		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+	})
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return fmt.Errorf("no user %s to change the email of", uuid)
+	}
+	return nil
+}
+
+// ConfirmEmailChange makes the pending change with this token, as the user's
+// own change, if check allows the new email, and returns the user's UUID and
+// old and new emails. The token works once; a change that fails leaves it pending. It
+// returns user.ErrEmailChangeNotFound for a token that is unknown or expired,
+// user.ErrEmailTaken if another account took the address in the meantime,
+// and whatever check returns.
+func (s *DBStore) ConfirmEmailChange(ctx context.Context, token string,
+	check func(uuid string, email string) error) (user.EmailChange, error) {
+	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	if err != nil {
+		return user.EmailChange{}, err
+	}
+	defer tx.Rollback(ctx)
+	qtx := s.queries.WithTx(tx)
+
+	pending, err := qtx.TakePendingEmailChange(ctx, token)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return user.EmailChange{}, user.ErrEmailChangeNotFound
+	}
+	if err != nil {
+		return user.EmailChange{}, err
+	}
+	if !pending.ExpiresAt.Time.After(time.Now()) {
+		return user.EmailChange{}, user.ErrEmailChangeNotFound
+	}
+	uuid, err := qtx.GetUserUUIDFromDBID(ctx, pending.UserID)
+	if err != nil {
+		return user.EmailChange{}, err
+	}
+	if err := check(uuid, pending.NewEmail); err != nil {
+		return user.EmailChange{}, err
+	}
+	oldEmail, err := changeEmail(ctx, qtx, uuid, pending.NewEmail, uuid)
+	if err != nil {
+		return user.EmailChange{}, err
+	}
+	return user.EmailChange{UserUUID: uuid, OldEmail: oldEmail, NewEmail: pending.NewEmail},
+		tx.Commit(ctx)
+}
+
+// IsEmailKeyTaken reports whether an account other than the one with the
+// given UUID has an email with the same email_key as the address.
+func (s *DBStore) IsEmailKeyTaken(ctx context.Context, uuid string, email string) (bool, error) {
+	return s.queries.IsEmailKeyTaken(ctx, models.IsEmailKeyTakenParams{Email: email, Uuid: uuid})
+}
+
+// IsEmailOfSuspendedAccount reports whether the address, ignoring case and
+// any +tag, is the current or a past email of an account suspended by
+// someone other than its owner.
+func (s *DBStore) IsEmailOfSuspendedAccount(ctx context.Context, email string) (bool, error) {
+	return s.queries.IsEmailOfSuspendedAccount(ctx, email)
+}
+
+// lockProfiles locks the profile rows of the users with these UUIDs for the
+// rest of tx, and returns each one's user ID. Rows are locked in user ID
+// order, so that two transactions locking the same pair can't deadlock.
+func lockProfiles(ctx context.Context, tx pgx.Tx, uuids ...string) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, `SELECT u.uuid, u.id FROM users u
+		JOIN profiles p ON p.user_id = u.id
+		WHERE u.uuid = ANY($1)
+		ORDER BY u.id
+		FOR UPDATE OF p`, uuids)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]int64{}
+	for rows.Next() {
+		var uuid string
+		var id int64
+		if err := rows.Scan(&uuid, &id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids[uuid] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, uuid := range uuids {
+		if _, ok := ids[uuid]; !ok {
+			return nil, fmt.Errorf("profile not found: %s", uuid)
+		}
+	}
+	return ids, nil
+}
+
+// UpdateRatings changes both players' ratings in the variant, in one
+// transaction with both profiles locked: rate gets each one's current
+// rating (nil if they have none in the variant yet) and returns their new
+// ones, which are saved. Another update for either player waits for this
+// one to finish and then sees its result, so two games ending at once for
+// the same player both count.
+func (s *DBStore) UpdateRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
+	record *entity.RatingRecord, rate func(r0, r1 *entity.SingleRating) (entity.RatedGame, error)) error {
 	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
-	qtx := s.queries.WithTx(tx)
-	p0id, err := qtx.GetUserDBIDFromUUID(ctx, p0uuid)
+	ids, err := lockProfiles(ctx, tx, p0uuid, p1uuid)
 	if err != nil {
 		return err
 	}
-	p1id, err := qtx.GetUserDBIDFromUUID(ctx, p1uuid)
+	cur := [2]*entity.SingleRating{}
+	for i, uuid := range []string{p0uuid, p1uuid} {
+		if err := tx.QueryRow(ctx, "SELECT ratings->'Data'->$1 FROM profiles WHERE user_id = $2",
+			variant, ids[uuid]).Scan(&cur[i]); err != nil {
+			return err
+		}
+	}
+	rated, err := rate(cur[0], cur[1])
 	if err != nil {
 		return err
 	}
-
-	if err = common.UpdateUserRating(ctx, tx, int64(p0id), variant, p0Rating); err != nil {
-		return err
-	}
-	if err = common.UpdateUserRating(ctx, tx, int64(p1id), variant, p1Rating); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-func (s *DBStore) SetStats(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-	p0Stats *entity.Stats, p1Stats *entity.Stats) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	qtx := s.queries.WithTx(tx)
-	p0id, err := qtx.GetUserDBIDFromUUID(ctx, p0uuid)
-	if err != nil {
-		return err
-	}
-	p1id, err := qtx.GetUserDBIDFromUUID(ctx, p1uuid)
-	if err != nil {
-		return err
-	}
-
-	if err = common.UpdateUserStats(ctx, tx, int64(p0id), variant, p0Stats); err != nil {
-		return err
-	}
-	if err = common.UpdateUserStats(ctx, tx, int64(p1id), variant, p1Stats); err != nil {
-		return err
+	for i, n := range rated.After {
+		if n == nil {
+			continue // not rerated: a bot with a fixed rating
+		}
+		id := ids[[]string{p0uuid, p1uuid}[i]]
+		if err = common.UpdateUserRating(ctx, tx, id, variant, n); err != nil {
+			return err
+		}
+		if record == nil || rated.Before[i] == nil {
+			continue
+		}
+		// The change, on its way to the rating history (pkg/statsexport):
+		// committed with the rating, or not at all.
+		if _, err = tx.Exec(ctx, `INSERT INTO rating_outbox (game_uuid, user_id, system_version,
+			rating_key, lexicon, variant, time_control, rating_before, rating_after, rd_after,
+			volatility_after, ended_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			record.GameUUID, id, record.SystemVersion, string(variant), record.Lexicon,
+			record.Variant, record.TimeControl, rated.Before[i].Rating, n.Rating,
+			n.RatingDeviation, n.Volatility, record.EndedAt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }
@@ -486,7 +634,7 @@ func (s *DBStore) GetBot(ctx context.Context, botType macondopb.BotRequest_BotCo
 	u := userFromRow(row.ID, row.Username, row.Uuid, row.Email, row.Password, row.InternalBot, row.Notoriety,
 		row.Verified, row.VerificationToken, row.VerificationExpiresAt)
 	u.Profile = profileFromRow(row.FirstName, row.LastName, row.BirthDate, row.CountryCode, row.Title,
-		row.About, row.AvatarUrl, row.Ratings, row.Stats)
+		row.About, row.AvatarUrl, row.Ratings)
 	if u.Profile == nil {
 		return nil, errors.New("profile not found")
 	}
@@ -495,90 +643,47 @@ func (s *DBStore) GetBot(ctx context.Context, botType macondopb.BotRequest_BotCo
 
 // AddFollower creates a follower -> target follow.
 func (s *DBStore) AddFollower(ctx context.Context, targetUser, follower uint) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	_, err = tx.Exec(ctx, `INSERT INTO followings (user_id, follower_id) VALUES ($1, $2)`, targetUser, follower)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return s.queries.AddFollower(ctx, models.AddFollowerParams{
+		TargetUser: pgtype.Int4{Int32: int32(targetUser), Valid: true},
+		Follower:   pgtype.Int4{Int32: int32(follower), Valid: true},
+	})
 }
 
 // RemoveFollower removes a follower -> target follow.
 func (s *DBStore) RemoveFollower(ctx context.Context, targetUser, follower uint) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	_, err = tx.Exec(ctx, `DELETE FROM followings WHERE user_id = $1 AND follower_id = $2`, targetUser, follower)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return s.queries.RemoveFollower(ctx, models.RemoveFollowerParams{
+		TargetUser: pgtype.Int4{Int32: int32(targetUser), Valid: true},
+		Follower:   pgtype.Int4{Int32: int32(follower), Valid: true},
+	})
 }
 
 // GetFollows gets all the users that the passed-in user DB ID is following.
+// Read-only single-statement query: no explicit transaction needed, which avoids
+// a wasted BEGIN/ROLLBACK round-trip on this hot path.
 func (s *DBStore) GetFollows(ctx context.Context, uid uint) ([]*entity.User, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	rows, err := s.queries.GetFollows(ctx, pgtype.Int4{Int32: int32(uid), Valid: true})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT u0.uuid, u0.username FROM followings JOIN users AS u0 ON u0.id = user_id WHERE follower_id = $1`, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var UUID string
-	var username string
 	entUsers := []*entity.User{}
-	for rows.Next() {
-		if err := rows.Scan(&UUID, &username); err != nil {
-			return nil, err
-		}
-		entUsers = append(entUsers, &entity.User{UUID: UUID, Username: username})
+	for _, row := range rows {
+		entUsers = append(entUsers, &entity.User{UUID: row.Uuid, Username: row.Username})
 	}
 	return entUsers, nil
 }
 
 // GetFollowedBy gets all the users that are following the passed-in user DB ID.
+// Read-only single-statement query: no explicit transaction needed.
 func (s *DBStore) GetFollowedBy(ctx context.Context, uid uint) ([]*entity.User, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	rows, err := s.queries.GetFollowedBy(ctx, pgtype.Int4{Int32: int32(uid), Valid: true})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT u0.uuid, u0.username FROM followings JOIN users AS u0 ON u0.id = follower_id WHERE user_id = $1`, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var UUID string
-	var username string
 	entUsers := []*entity.User{}
-	for rows.Next() {
-		if err := rows.Scan(&UUID, &username); err != nil {
-			return nil, err
-		}
-		entUsers = append(entUsers, &entity.User{UUID: UUID, Username: username})
+	for _, row := range rows {
+		entUsers = append(entUsers, &entity.User{UUID: row.Uuid, Username: row.Username})
 	}
 	return entUsers, nil
 }
@@ -593,92 +698,52 @@ func (s *DBStore) IsFollowing(ctx context.Context, followerID, userID uint) (boo
 }
 
 func (s *DBStore) AddBlock(ctx context.Context, targetUser, blocker uint) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-
-	_, err = tx.Exec(ctx, `INSERT INTO blockings (user_id, blocker_id) VALUES ($1, $2)`, targetUser, blocker)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return s.queries.AddBlock(ctx, models.AddBlockParams{
+		TargetUser: pgtype.Int4{Int32: int32(targetUser), Valid: true},
+		Blocker:    pgtype.Int4{Int32: int32(blocker), Valid: true},
+	})
 }
 
 func (s *DBStore) RemoveBlock(ctx context.Context, targetUser, blocker uint) error {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	rowsAffected, err := s.queries.RemoveBlock(ctx, models.RemoveBlockParams{
+		TargetUser: pgtype.Int4{Int32: int32(targetUser), Valid: true},
+		Blocker:    pgtype.Int4{Int32: int32(blocker), Valid: true},
+	})
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
-
-	result, err := tx.Exec(ctx, `DELETE FROM blockings WHERE user_id = $1 AND blocker_id = $2`, targetUser, blocker)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() != 1 {
+	if rowsAffected != 1 {
 		return errors.New("block does not exist")
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
 	return nil
 }
 
 // GetBlocks gets all the users that the passed-in user DB ID is blocking.
+// Read-only single-statement query: no explicit transaction needed.
 func (s *DBStore) GetBlocks(ctx context.Context, uid uint) ([]*entity.User, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	rows, err := s.queries.GetBlocks(ctx, pgtype.Int4{Int32: int32(uid), Valid: true})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT u0.uuid, u0.username FROM blockings JOIN users AS u0 ON u0.id = user_id WHERE blocker_id = $1`, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var UUID string
-	var username string
 	entUsers := []*entity.User{}
-	for rows.Next() {
-		if err := rows.Scan(&UUID, &username); err != nil {
-			return nil, err
-		}
-		entUsers = append(entUsers, &entity.User{UUID: UUID, Username: username})
+	for _, row := range rows {
+		entUsers = append(entUsers, &entity.User{UUID: row.Uuid, Username: row.Username})
 	}
 	return entUsers, nil
 }
 
 // GetBlockedBy gets all the users that are blocking the passed-in user DB ID.
+// Read-only single-statement query: no explicit transaction needed.
 func (s *DBStore) GetBlockedBy(ctx context.Context, uid uint) ([]*entity.User, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	rows, err := s.queries.GetBlockedBy(ctx, pgtype.Int4{Int32: int32(uid), Valid: true})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT u0.uuid, u0.username FROM blockings JOIN users AS u0 ON u0.id = blocker_id WHERE user_id = $1`, uid)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var UUID string
-	var username string
 	entUsers := []*entity.User{}
-	for rows.Next() {
-		if err := rows.Scan(&UUID, &username); err != nil {
-			return nil, err
-		}
-		entUsers = append(entUsers, &entity.User{UUID: UUID, Username: username})
+	for _, row := range rows {
+		entUsers = append(entUsers, &entity.User{UUID: row.Uuid, Username: row.Username})
 	}
 	return entUsers, nil
 }
@@ -713,70 +778,35 @@ func (s *DBStore) GetFullBlocks(ctx context.Context, uid uint) ([]*entity.User, 
 	return plist, nil
 }
 
+// maxPrefixResults caps an autocomplete answer. A one- or two-letter prefix
+// matches thousands of users, more than any list shows.
+const maxPrefixResults = 100
+
+// UsersByPrefix is a read-only single-statement query: no explicit transaction needed.
 func (s *DBStore) UsersByPrefix(ctx context.Context, prefix string) ([]*pb.BasicUser, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	if prefix == "" {
+		// Every user matches; callers show their own defaults for an empty box.
+		return []*pb.BasicUser{}, nil
+	}
+	rows, err := s.queries.UsersByPrefix(ctx, models.UsersByPrefixParams{
+		Prefix:            strings.ToLower(prefix),
+		SuspendActionType: int32(ms.ModActionType_SUSPEND_ACCOUNT),
+		MaxResults:        maxPrefixResults,
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
 
-	rows, err := tx.Query(ctx, `SELECT username, uuid FROM users
-	WHERE substr(lower(users.username), 1, length($1)) = $1
-	AND users.internal_bot IS FALSE
-	AND NOT EXISTS(
-		SELECT 1 FROM user_actions
-		WHERE user_actions.user_id = users.id AND
-		user_actions.removed_time IS NULL AND
-		user_actions.end_time IS NULL AND
-		user_actions.action_type = $2
-	)`, strings.ToLower(prefix), ms.ModActionType_SUSPEND_ACCOUNT)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var UUID string
-	var username string
 	users := []*pb.BasicUser{}
-	for rows.Next() {
-		if err := rows.Scan(&username, &UUID); err != nil {
-			return nil, err
-		}
-		users = append(users, &pb.BasicUser{Uuid: UUID, Username: username})
+	for _, row := range rows {
+		users = append(users, &pb.BasicUser{Uuid: row.Uuid, Username: row.Username})
 	}
 	return users, nil
 }
 
 // List all user IDs.
 func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	rows, err := tx.Query(ctx, `SELECT uuid FROM users`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	users := []string{}
-	var UUID string
-	for rows.Next() {
-		if err := rows.Scan(&UUID); err != nil {
-			return nil, err
-		}
-		users = append(users, UUID)
-	}
-	return users, nil
-}
-
-func (s *DBStore) ResetStats(ctx context.Context, uuid string) error {
-	return s.queries.ResetProfileStats(ctx, models.ResetProfileStatsParams{
-		Stats: entity.ProfileStats{},
-		Uuid:  uuid,
-	})
+	return s.queries.ListAllUserIDs(ctx)
 }
 
 func (s *DBStore) ResetRatings(ctx context.Context, uuid string) error {
@@ -786,68 +816,24 @@ func (s *DBStore) ResetRatings(ctx context.Context, uuid string) error {
 	})
 }
 
-func (s *DBStore) ResetStatsAndRatings(ctx context.Context, uuid string) error {
-	return s.queries.ResetProfileStatsAndRatings(ctx, models.ResetProfileStatsAndRatingsParams{
-		Stats:   entity.ProfileStats{},
-		Ratings: entity.Ratings{},
-		Uuid:    uuid,
-	})
-}
-
 func (s *DBStore) ResetPersonalInfo(ctx context.Context, uuid string) error {
 	return s.queries.ResetProfilePersonalInfo(ctx, uuid)
 }
 
-func (s *DBStore) ResetProfile(ctx context.Context, uid string) error {
-	err := s.ResetStatsAndRatings(ctx, uid)
-	if err != nil {
-		return err
-	}
-	return s.ResetPersonalInfo(ctx, uid)
-}
-
 func (s *DBStore) Count(ctx context.Context) (int64, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback(ctx)
-
-	var count int64
-	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return 0, err
-	}
-
-	return count, nil
-}
-
-func (s *DBStore) CachedCount(ctx context.Context) int {
-	return 0
+	return s.queries.CountUsers(ctx)
 }
 
 func (s *DBStore) Username(ctx context.Context, uuid string) (string, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback(ctx)
+	return s.queries.GetUsernameFromUUID(ctx, uuid)
+}
 
-	var username string
-	err = tx.QueryRow(ctx, "SELECT username FROM users WHERE uuid = $1", uuid).Scan(&username)
-	if err != nil {
-		return "", err
+func (s *DBStore) IsBot(ctx context.Context, uuid string) (bool, error) {
+	isBot, err := s.queries.GetUserIsBotByUUID(ctx, uuid)
+	if err == pgx.ErrNoRows {
+		return false, errors.New("user not found")
 	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return "", err
-	}
-
-	return username, nil
+	return isBot, err
 }
 
 func (s *DBStore) GetAPIKey(ctx context.Context, uuid string) (string, error) {
@@ -862,28 +848,22 @@ func (s *DBStore) GetAPIKey(ctx context.Context, uuid string) (string, error) {
 }
 
 func (s *DBStore) ResetAPIKey(ctx context.Context, uuid string) (string, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback(ctx)
 	apikey := shortuuid.New() + shortuuid.New()
 
-	result, err := tx.Exec(ctx, `
-		UPDATE users SET api_key = $1 WHERE uuid = $2`, apikey, uuid)
-	if result.RowsAffected() != 1 {
-		return "", fmt.Errorf("unable to reset api key")
-	}
+	rowsAffected, err := s.queries.SetUserAPIKey(ctx, models.SetUserAPIKeyParams{
+		ApiKey: pgtype.Text{String: apikey, Valid: true},
+		Uuid:   uuid,
+	})
 	if err != nil {
 		return "", err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return "", err
+	if rowsAffected != 1 {
+		return "", fmt.Errorf("unable to reset api key")
 	}
 	return apikey, nil
 }
 
-func scanRowsIntoModActions(ctx context.Context, tx pgx.Tx, rows pgx.Rows) ([]*ms.ModAction, []*DBUniqueValues, error) {
+func scanRowsIntoModActions(ctx context.Context, tx models.DBTX, rows pgx.Rows) ([]*ms.ModAction, []*DBUniqueValues, error) {
 	defer rows.Close()
 	actions := []*ms.ModAction{}
 	dbUniqueValues := []*DBUniqueValues{}
@@ -985,7 +965,7 @@ func getSingleActionDB(ctx context.Context, tx pgx.Tx, userUUID string, actionTy
 	return modActions[0], dbUniqueValues[0], nil
 }
 
-func getActionsDB(ctx context.Context, tx pgx.Tx, userUUID string) (map[string]*ms.ModAction, map[string]*DBUniqueValues, error) {
+func getActionsDB(ctx context.Context, tx models.DBTX, userUUID string) (map[string]*ms.ModAction, map[string]*DBUniqueValues, error) {
 	// Only get current actions that are in effect.
 	query := fmt.Sprintf(`SELECT DISTINCT ON (action_type) %s
 	FROM users JOIN user_actions ON users.id = user_actions.user_id
@@ -1122,15 +1102,11 @@ func addUserUUIDsToActions(ctx context.Context, qtx *models.Queries, actions []*
 }
 
 func (s *DBStore) GetActions(ctx context.Context, userUUID string) (map[string]*ms.ModAction, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	// Straight from the pool: a transaction would add a BEGIN and a COMMIT
+	// to a check run on every chat message, for a single query in the
+	// usual case of no actions.
+	actions, _, err := getActionsDB(ctx, s.dbPool, userUUID)
 	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
-	actions, _, err := getActionsDB(ctx, tx, userUUID)
-
-	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return actions, nil
@@ -1189,7 +1165,7 @@ func (s *DBStore) GetActionsBatch(ctx context.Context, userUUIDs []string) (map[
 }
 
 func (s *DBStore) GetActionHistory(ctx context.Context, userUUID string) ([]*ms.ModAction, error) {
-	tx, err := s.dbPool.BeginTx(ctx, common.DefaultTxOptions)
+	tx, err := s.dbPool.BeginTx(ctx, common.ReadOnlyTxOptions)
 	if err != nil {
 		return nil, err
 	}

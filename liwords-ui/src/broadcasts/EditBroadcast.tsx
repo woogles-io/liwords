@@ -1,33 +1,14 @@
 import React, { useEffect } from "react";
-import {
-  Form,
-  Input,
-  InputNumber,
-  Button,
-  Card,
-  Space,
-  Select,
-  Switch,
-  App,
-  Spin,
-} from "antd";
-import { DatePicker } from "antd";
-import { useNavigate, useParams } from "react-router";
+import { Form, Input, Button, Card, Space, Switch, App, Spin } from "antd";
+import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useMutation } from "@connectrpc/connect-query";
 import { TopBar } from "../navigation/topbar";
 import { useLoginStateStoreContext } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
-import { LexiconFormItem } from "../shared/lexicon_display";
-import { ChallengeRulesFormItem } from "../lobby/challenge_rules_form_item";
 import {
   getBroadcast,
   updateBroadcast,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
-import {
-  dayjsToProtobufTimestampIgnoringNanos,
-  protobufTimestampToDayjsIgnoringNanos,
-} from "../utils/datetime";
-import { defaultLetterDistribution } from "../lobby/sought_game_interactions";
 import { flashError } from "../utils/hooks/connect";
 
 const { TextArea } = Input;
@@ -49,25 +30,13 @@ export const EditBroadcast: React.FC = () => {
 
   const canEdit =
     loginState.loggedIn &&
-    (hasPermission(loginState.permissions, Perm.CanCreateBroadcasts) ||
-      broadcast?.creatorUsername === loginState.username);
-
+    (hasPermission(loginState.permissions, Perm.CanManageBroadcasts) ||
+      !!data?.directorUsernames.includes(loginState.username));
   useEffect(() => {
     if (!broadcast) return;
     form.setFieldsValue({
       name: broadcast.name,
       description: broadcast.description,
-      broadcastUrl: broadcast.broadcastUrl,
-      broadcastUrlFormat: broadcast.broadcastUrlFormat || "tsh_newt_json",
-      pollIntervalSeconds: broadcast.pollIntervalSeconds,
-      pollStartTime: broadcast.pollStartTime
-        ? protobufTimestampToDayjsIgnoringNanos(broadcast.pollStartTime)
-        : null,
-      pollEndTime: broadcast.pollEndTime
-        ? protobufTimestampToDayjsIgnoringNanos(broadcast.pollEndTime)
-        : null,
-      lexicon: broadcast.lexicon,
-      challengerule: broadcast.challengeRule,
       active: broadcast.active,
     });
   }, [broadcast, form]);
@@ -100,37 +69,29 @@ export const EditBroadcast: React.FC = () => {
     );
   }
 
-  const onFinish = (vals: Record<string, unknown>) => {
-    const lexicon = (vals.lexicon as string) ?? broadcast.lexicon;
+  const onFinish = (vals: {
+    name: string;
+    description?: string;
+    active: boolean;
+  }) =>
     updateMutation.mutate({
-      slug: slug ?? "",
-      name: vals.name as string,
-      description: (vals.description as string) ?? "",
-      broadcastUrl: vals.broadcastUrl as string,
-      broadcastUrlFormat:
-        (vals.broadcastUrlFormat as string) ?? "tsh_newt_json",
-      pollIntervalSeconds: (vals.pollIntervalSeconds as number) ?? 300,
-      pollStartTime: vals.pollStartTime
-        ? dayjsToProtobufTimestampIgnoringNanos(
-            vals.pollStartTime as Parameters<
-              typeof dayjsToProtobufTimestampIgnoringNanos
-            >[0],
-          )
-        : undefined,
-      pollEndTime: vals.pollEndTime
-        ? dayjsToProtobufTimestampIgnoringNanos(
-            vals.pollEndTime as Parameters<
-              typeof dayjsToProtobufTimestampIgnoringNanos
-            >[0],
-          )
-        : undefined,
-      lexicon,
-      boardLayout: broadcast.boardLayout || "CrosswordGame",
-      letterDistribution: defaultLetterDistribution(lexicon),
-      challengeRule: (vals.challengerule as number) ?? 0,
-      active: vals.active as boolean,
+      slug: broadcast.slug,
+      name: vals.name,
+      description: vals.description ?? "",
+      active: vals.active,
+      // A server from before feeds saves these too. Remove this once none runs.
+      ...(data?.feeds.length === 0 && {
+        broadcastUrl: broadcast.broadcastUrl,
+        broadcastUrlFormat: broadcast.broadcastUrlFormat,
+        pollIntervalSeconds: broadcast.pollIntervalSeconds,
+        pollStartTime: broadcast.pollStartTime,
+        pollEndTime: broadcast.pollEndTime,
+        lexicon: broadcast.lexicon,
+        boardLayout: broadcast.boardLayout,
+        letterDistribution: broadcast.letterDistribution,
+        challengeRule: broadcast.challengeRule,
+      }),
     });
-  };
 
   return (
     <div>
@@ -147,48 +108,11 @@ export const EditBroadcast: React.FC = () => {
             <Form.Item label="Description" name="description">
               <TextArea rows={3} />
             </Form.Item>
-            <Form.Item
-              label="Feed URL"
-              name="broadcastUrl"
-              rules={[{ required: true }]}
-              extra="URL of the TSH tourney.js file"
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item label="Feed format" name="broadcastUrlFormat">
-              <Select>
-                <Select.Option value="tsh_newt_json">
-                  tsh_newt_json
-                </Select.Option>
-              </Select>
-            </Form.Item>
-            <Form.Item
-              label="Poll interval (seconds)"
-              name="pollIntervalSeconds"
-            >
-              <InputNumber min={30} max={3600} />
-            </Form.Item>
-            <Form.Item label="Poll start time" name="pollStartTime">
-              <DatePicker showTime />
-            </Form.Item>
-            <Form.Item
-              label="Poll end time"
-              name="pollEndTime"
-              rules={[
-                {
-                  validator: async (_, value) => {
-                    const start = form.getFieldValue("pollStartTime");
-                    if (start && value && !value.isAfter(start)) {
-                      throw new Error("End time must be after start time");
-                    }
-                  },
-                },
-              ]}
-            >
-              <DatePicker showTime />
-            </Form.Item>
-            <LexiconFormItem />
-            <ChallengeRulesFormItem disabled={false} />
+            <p>
+              Its feeds, poll times, dictionaries and challenge rules are in the
+              Feeds tab of the Director Panel, on{" "}
+              <Link to={`/broadcasts/${broadcast.slug}`}>its page</Link>.
+            </p>
             <Form.Item label="Active" name="active" valuePropName="checked">
               <Switch />
             </Form.Item>

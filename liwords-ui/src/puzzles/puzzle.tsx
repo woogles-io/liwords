@@ -320,7 +320,8 @@ export const SinglePuzzle = (props: Props) => {
       setPuzzleInfo((x) => ({
         ...x,
         attempts: answerResponse.attempts,
-        solved: PuzzleStatus.INCORRECT,
+        // Giving up on a retry leaves an earlier solve as it was.
+        solved: answerResponse.status,
         solution: solution,
         gameId: answerResponse.gameId,
         turn: answerResponse.turnNumber,

@@ -21,22 +21,51 @@ type Store interface {
 	GetByVerificationToken(ctx context.Context, token string) (*entity.User, error)
 	// Username by UUID. Good for fast lookups.
 	Username(ctx context.Context, uuid string) (string, error)
+	// IsBot reports whether the user with this UUID is a bot, without
+	// loading the profile.
+	IsBot(ctx context.Context, uuid string) (bool, error)
 	New(ctx context.Context, user *entity.User) error
 	SetPassword(ctx context.Context, uuid string, hashpass string) error
 	SetEmailVerified(ctx context.Context, uuid string, verified bool) error
 	UpdateVerificationToken(ctx context.Context, uuid string, token string, expiresAt time.Time) error
-	DeleteUnverifiedUsers(ctx context.Context, olderThan time.Duration) (int, error)
 	SetAvatarUrl(ctx context.Context, uuid string, avatarUrl string) error
 	GetBriefProfiles(ctx context.Context, uuids []string) (map[string]*upb.BriefProfile, error)
-	SetPersonalInfo(ctx context.Context, uuid string, email string, firstName string, lastName string, birthDate string, countryCode string, about string) error
-	SetRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-		p1Rating *entity.SingleRating, p2Rating *entity.SingleRating) error
-	SetStats(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
-		p0stats *entity.Stats, p1stats *entity.Stats) error
+	// SetPersonalInfo sets everything in the personal info but the email.
+	SetPersonalInfo(ctx context.Context, uuid string, firstName string, lastName string, birthDate string, countryCode string, about string) error
+	// ChangeEmail sets a user's email and records the change, made by the
+	// user with the UUID changedBy, in one transaction. It returns
+	// ErrEmailTaken if another account has the address.
+	ChangeEmail(ctx context.Context, uuid string, email string, changedBy string) error
+	// RequestEmailChange keeps an email change the user asked for, under a
+	// token sent to the new address, until expiresAt. It replaces any change
+	// the user was already waiting on.
+	RequestEmailChange(ctx context.Context, uuid string, email string, token string, expiresAt time.Time) error
+	// ConfirmEmailChange makes the pending change with the token, as the
+	// user's own, if check allows the new email, and returns the change.
+	ConfirmEmailChange(ctx context.Context, token string, check func(uuid string, email string) error) (EmailChange, error)
+	// IsEmailOfSuspendedAccount reports whether the address is the current or
+	// a past email of an account that someone other than its owner suspended.
+	IsEmailOfSuspendedAccount(ctx context.Context, email string) (bool, error)
+	// IsEmailKeyTaken reports whether an account other than the one with the
+	// given UUID has an email reaching the same inbox, ignoring case and a
+	// +tag. The UUID is empty for a new account.
+	IsEmailKeyTaken(ctx context.Context, uuid string, email string) (bool, error)
+	// UpdateRatings changes both players' ratings in a variant from their
+	// current ones, with both profiles locked, so that concurrent updates for
+	// a player don't undo each other. rate gets the current ratings (nil if
+	// none yet) and returns the new. It leaves a player's rating as it is if rate returns no After
+	// for them. Given a record, it also writes each change to the ratings
+	// outbox, in the same transaction, for the rating history.
+	UpdateRatings(ctx context.Context, p0uuid string, p1uuid string, variant entity.VariantKey,
+		record *entity.RatingRecord, rate func(r0, r1 *entity.SingleRating) (entity.RatedGame, error)) error
 	SetNotoriety(ctx context.Context, uuid string, notoriety int) error
+	// SetRegistrationClient records the IP and client ID an account was created from.
+	SetRegistrationClient(ctx context.Context, uuid string, ip string, clientID string) error
+	// RecordClient records that the user was seen from the given IP and client ID.
+	RecordClient(ctx context.Context, uuid string, ip string, clientID string) error
+	// PruneClients deletes client records not seen since before the cutoff.
+	PruneClients(ctx context.Context, cutoff time.Time) (int64, error)
 	ResetRatings(ctx context.Context, uuid string) error
-	ResetStats(ctx context.Context, uuid string) error
-	ResetProfile(ctx context.Context, uuid string) error
 	ResetPersonalInfo(ctx context.Context, uuid string) error
 	GetBot(ctx context.Context, botType macondopb.BotRequest_BotCode) (*entity.User, error)
 
@@ -57,7 +86,6 @@ type Store interface {
 	GetFullBlocks(ctx context.Context, uid uint) ([]*entity.User, error)
 
 	UsersByPrefix(ctx context.Context, prefix string) ([]*upb.BasicUser, error)
-	CachedCount(ctx context.Context) int
 
 	GetAPIKey(ctx context.Context, uuid string) (string, error)
 	ResetAPIKey(ctx context.Context, uuid string) (string, error)
@@ -82,15 +110,13 @@ type PresenceStore interface {
 	// RenewPresence prevents the presence store from expiring the relevant keys.
 	// Basically, we're telling the presence store "this user and connection are still here".
 	// Otherwise, missing a few of these events will destroy the relevant presences.
-	RenewPresence(ctx context.Context, uuid, username string, anon bool, connID string) ([]string, []string, error)
+	// Given the connection's channels, it also puts back missing entries and
+	// returns those channels as the third list.
+	RenewPresence(ctx context.Context, uuid, username string, anon bool, connID string,
+		channels []string) ([]string, []string, []string, error)
 
 	CountInChannel(ctx context.Context, channel string) (int, error)
 	GetInChannel(ctx context.Context, channel string) ([]*entity.User, error)
-	// BatchGetPresence returns a list of the users with their presence.
-	// Can use for buddy/follower lists.
-	BatchGetPresence(ctx context.Context, users []*entity.User) ([]*entity.User, error)
-
-	LastSeen(ctx context.Context, uuid string) (int64, error)
 
 	SetEventChan(chan *entity.EventWrapper)
 	EventChan() chan *entity.EventWrapper
@@ -100,14 +126,57 @@ type PresenceStore interface {
 	UpdateActiveGame(ctx context.Context, activeGameEntry *pb.ActiveGameEntry) ([][][]string, error)
 }
 
-// ChatStore stores user and channel chats and messages
+// ChatStore stores chat messages and how far each user has read. Message
+// IDs sort by time.
 type ChatStore interface {
-	AddChat(ctx context.Context, senderUsername, senderUID, msg, channel, channelFriendly string, regulateChat bool) (*pb.ChatMessage, error)
+	// AddChat stores a message. A regulated message is refused if it comes
+	// too soon after, or repeats, the sender's previous regulated message.
+	// senderUID is "" for lines the server posts.
+	AddChat(ctx context.Context, senderUsername, senderUID, msg, channel string, regulateChat bool) (*pb.ChatMessage, error)
+	// OldChats returns the channel's newest n messages, oldest first.
 	OldChats(ctx context.Context, channel string, n int) ([]*pb.ChatMessage, error)
-	LatestChannels(ctx context.Context, count, offset int, uid, tid, lid string) (*upb.ActiveChatChannels, error)
+	// History returns a page of the channel's messages; see ChatQuery.
+	History(ctx context.Context, channel string, q ChatQuery) (*ChatPage, error)
+	// Containing returns a page of the channel's messages that hold text, in
+	// any case: the newest, or those older than before, oldest first.
+	Containing(ctx context.Context, channel, text, before string) (*ChatPage, error)
+	// LatestChannels returns up to count of the user's private chats, most
+	// recent first: those whose newest message is older than before, if it
+	// isn't "". The first page (no before) also lists all unread ones.
+	LatestChannels(ctx context.Context, count int, before, uid string) (*upb.ActiveChatChannels, error)
+
+	// MarkRead moves the user's read position in the channel forward to
+	// msgID. It never moves it back.
+	MarkRead(ctx context.Context, uid, channel, msgID string) error
+	// LastRead returns the newest message the user has read in the channel,
+	// or "".
+	// LastRead is the newest message uid has read in channel ("" if none),
+	// and whether uid is a member of it (a private chat).
+	LastRead(ctx context.Context, uid, channel string) (lastRead string, member bool, err error)
 
 	GetChat(ctx context.Context, channel string, msgID string) (*pb.ChatMessage, error)
-	DeleteChat(ctx context.Context, channel string, msgID string) error
+	// DeleteChat removes a message; deletedBy is the moderator's UUID.
+	DeleteChat(ctx context.Context, channel, msgID, deletedBy string) error
+	ScanChannels(ctx context.Context, cursor, prefix string, count int) ([]string, string, error)
 	SetEventChan(chan *entity.EventWrapper)
 	EventChan() chan *entity.EventWrapper
+}
+
+// A ChatQuery picks a page of a channel's history. With no cursor, it is
+// the newest Limit messages; set at most one of Before, After and Around
+// (message IDs).
+type ChatQuery struct {
+	Before string // messages older than this one
+	After  string // messages newer than this one
+	Around string // this message, with up to Limit/2 older and the rest newer
+	// The channel's first Limit messages, if no cursor is given.
+	FromStart bool
+	Limit     int
+}
+
+// A ChatPage is a page of a channel's history, oldest first.
+type ChatPage struct {
+	Messages []*pb.ChatMessage
+	// Whether the channel has messages before the first or after the last.
+	HasOlder, HasNewer bool
 }

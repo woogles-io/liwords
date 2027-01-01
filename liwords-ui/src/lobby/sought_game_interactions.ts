@@ -1,4 +1,5 @@
 import { create, toBinary } from "@bufbuild/protobuf";
+import { notification } from "antd";
 import { MessageType } from "../gen/api/proto/ipc/ipc_pb";
 import {
   DeclineSeekRequestSchema,
@@ -13,6 +14,7 @@ import {
 } from "../gen/api/proto/ipc/omgwords_pb";
 import { SoughtGame } from "../store/reducers/lobby_reducer";
 import { encodeToSocketFmt } from "../utils/protobuf";
+import { OMGNUMS_LEXICON } from "../shared/lexica";
 import { BotTypesEnumProperties } from "./bots";
 
 export const defaultLetterDistribution = (lexicon: string): string => {
@@ -29,6 +31,10 @@ export const defaultLetterDistribution = (lexicon: string): string => {
     return "polish";
   } else if (lowercasedLexicon.startsWith("file")) {
     return "spanish";
+  } else if (lowercasedLexicon.startsWith("slv")) {
+    return "slovene";
+  } else if (lexicon === OMGNUMS_LEXICON) {
+    return "omgnums";
   } else {
     return "english";
   }
@@ -41,7 +47,8 @@ export const sendSeek = (
   const sr = create(SeekRequestSchema);
   const gr = create(GameRequestSchema);
   const rules = create(GameRulesSchema);
-  rules.boardLayoutName = "CrosswordGame";
+  rules.boardLayoutName =
+    game.variant === "omgnums" ? "OMGNums" : "CrosswordGame";
   rules.variantName = game.variant;
   rules.letterDistributionName = defaultLetterDistribution(game.lexicon);
 
@@ -84,13 +91,41 @@ export const sendSeek = (
   );
 };
 
+// Sends a seek from a form whose "Create game" button is disabled while it
+// goes, and re-enables the button half a second later whatever happens. A
+// seek that cannot be sent fails here in the page, before anything reaches
+// the server, so no error comes back for it; tell the player instead.
+export const submitSeekFromForm = (
+  sg: SoughtGame,
+  onSeekSubmit: (sg: SoughtGame) => void,
+  setFormDisabled: (disabled: boolean) => void,
+): void => {
+  try {
+    onSeekSubmit(sg);
+  } catch (e) {
+    console.error(e);
+    notification.open({
+      message: "Error",
+      description: `Your request could not be sent: ${
+        e instanceof Error ? e.message : String(e)
+      }`,
+    });
+  } finally {
+    setTimeout(() => {
+      setFormDisabled(false);
+    }, 500);
+  }
+};
+
 export const sendAccept = (
   seekID: string,
   sendSocketMsg: (msg: Uint8Array) => void,
+  alternatives: Array<string> = [],
 ): void => {
   // Eventually use the ID.
   const sa = create(SoughtGameProcessEventSchema, {});
   sa.requestId = seekID;
+  sa.alternatives = alternatives;
   sendSocketMsg(
     encodeToSocketFmt(
       MessageType.SOUGHT_GAME_PROCESS_EVENT,

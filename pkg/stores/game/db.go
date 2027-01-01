@@ -5,19 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -26,9 +25,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/stores/common"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 
-	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
-	"github.com/woogles-io/liwords/pkg/cwgame/board"
 	pkguser "github.com/woogles-io/liwords/pkg/user"
 	gs "github.com/woogles-io/liwords/rpc/api/proto/game_service"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/ipc"
@@ -44,13 +41,29 @@ type HistoryFetcher interface {
 	Fetch(ctx context.Context, s3Key string) (*macondopb.GameHistory, error)
 }
 
+// TimerModuleCreator makes the timer module for a game loaded from the
+// database.
+type TimerModuleCreator func() entity.Nower
+
+var errNoID = errors.New("game ID was not defined")
+
 // DBStore is a postgres-backed store for games.
 type DBStore struct {
 	cfg     *config.Config
 	dbPool  *pgxpool.Pool
 	queries *models.Queries
 
+	// Bounds how many game locks this process holds at once; see
+	// lockSemaphore. Lazily built so a DBStore assembled without the
+	// constructor is still bounded rather than unbounded.
+	lockSlotsOnce sync.Once
+	lockSlots     chan struct{}
+
 	userStore pkguser.Store
+
+	// activeList is the site-wide active games listing, for a few seconds
+	// (active_list.go).
+	activeList activeList
 
 	// This reference is here so we can copy it to every game we pull
 	// from the database.
@@ -66,6 +79,10 @@ type DBStore struct {
 	historyFetcher HistoryFetcher
 }
 
+// ErrAnnotatedGame is returned by Get for annotated games, which are stored as
+// GameDocuments and must be loaded via GetDocument instead.
+var ErrAnnotatedGame = errors.New("annotated game should be accessed via GetDocument, not Get")
+
 // SetHistoryFetcher wires the S3-backed history reader into the store.
 // Call once after NewDBStore, before any requests are served.
 func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
@@ -74,9 +91,6 @@ func (s *DBStore) SetHistoryFetcher(f HistoryFetcher) {
 
 // NewDBStore creates a new DB store for games.
 func NewDBStore(config *config.Config, userStore pkguser.Store, dbPool *pgxpool.Pool) (*DBStore, error) {
-	// Note: We need to manually add the following index on production:
-	// create index rematch_req_idx ON games using hash ((quickdata->>'o'));
-
 	return &DBStore{
 		cfg:       config,
 		dbPool:    dbPool,
@@ -118,8 +132,19 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	)
 	defer span.End()
 
-	// Database query is already instrumented by otelpgx, but we track it in our span
-	g, err := s.queries.GetGame(ctx, common.ToPGTypeText(id))
+	// One statement for the games row and, when anything needs it, the event
+	// log with it. Two queries would be two snapshots on two connections, and a
+	// load landing mid-move would read the row from before the move and the
+	// turns from after it. See the comment on GetGameWithTurns.
+	//
+	// A live game's position is rebuilt from its turn rows, so they always
+	// come with the g. A finished game keeps them only until the
+	// finished_games job is done with it (pkg/finishedgames).
+	withTurns := true
+	g, err := s.queries.GetGameWithTurns(ctx, models.GetGameWithTurnsParams{
+		WithTurns: withTurns,
+		Uuid:      common.ToPGTypeText(id),
+	})
 	if err != nil {
 		span.RecordError(err)
 		log.Err(err).Str("gid", id).Msg("error-get-game")
@@ -130,16 +155,13 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	gamereq := &g.GameRequest
 
 	entGame := &entity.Game{
-		Started:        g.Started.Bool,
-		Timers:         g.Timers,
 		GameEndReason:  pb.GameEndReason(g.GameEndReason.Int32),
 		WinnerIdx:      int(g.WinnerIdx.Int32),
 		LoserIdx:       int(g.LoserIdx.Int32),
 		ChangeHook:     s.gameEventChan,
 		PlayerDBIDs:    [2]uint{uint(g.Player0ID.Int32), uint(g.Player1ID.Int32)},
-		Stats:          &g.Stats,
-		MetaEvents:     &g.MetaEvents,
-		Quickdata:      &g.Quickdata,
+		MetaEvents:     &entity.MetaEventData{},
+		StartRatings:   [2]string{g.Player0StartRating, g.Player1StartRating},
 		CreatedAt:      g.CreatedAt.Time,
 		Type:           pb.GameType(g.Type.Int32),
 		DBID:           uint(g.ID),
@@ -171,69 +193,59 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 	// Check if this is an annotated game first - they should not use this code path
 	// Annotated games are stored as GameDocuments and should be accessed via GetDocument
 	if entGame.Type == pb.GameType_ANNOTATED {
-		return nil, fmt.Errorf("annotated game %s should be accessed via GetDocument, not Get", id)
+		return nil, fmt.Errorf("%w: %s", ErrAnnotatedGame, id)
 	}
 
-	// Load history: S3 for finished games → turns for active games → bytea fallback.
-	var hist *macondopb.GameHistory
-	loadSource := "bytea"
-	s3Key := g.HistoryS3Key.String
-	if s3Key != "" && s3Key != "0" && g.HistoryS3Key.Valid && s.historyFetcher != nil {
-		hist, err = s.historyFetcher.Fetch(ctx, s3Key)
-		if err != nil {
-			log.Warn().Err(err).Str("gid", id).Str("s3key", s3Key).
-				Msg("s3-fetch-failed, falling back to bytea")
-			hist = nil
-		} else {
-			loadSource = "s3"
-			log.Debug().Str("gid", id).Str("s3key", s3Key).Msg("game-loaded-from-s3")
+	// A live game's clocks and meta events are its ongoing row's. Every live
+	// game has one, from its creation to the save that ends it.
+	live := entGame.GameEndReason == pb.GameEndReason_NONE
+	if live {
+		if !g.HasOngoing {
+			err := fmt.Errorf("live game %s has no ongoing_games row", id)
+			span.RecordError(err)
+			return nil, err
+		}
+		entGame.Started = g.LiveStarted.Bool
+		entGame.Timers = g.LiveTimers
+		// Timers written before they carried the increment get it from the
+		// request; the next save stores it.
+		entGame.Timers.FillIncrement(gamereq.GameRequest)
+		if g.LiveMetaEvents != nil {
+			if err := entGame.MetaEvents.Scan(g.LiveMetaEvents); err != nil {
+				span.RecordError(err)
+				return nil, fmt.Errorf("game %s: ongoing meta events: %w", id, err)
+			}
 		}
 	}
 
-	// TODO(cache-removal phase 4): re-enable after pg_advisory_xact_lock wraps
-	// AppendTurns+Set in a single transaction. The turns-read path races with the
-	// end-of-game write sequence: AppendTurns commits terminal events to game_turns
-	// before Set commits game_end_reason to the games row, so a load between those
-	// two commits sees GameEndReason==NONE + a terminal event in turns → broken
-	// PLAYING state. See docs/mikado/remove-game-caches.dot for context.
-	//
-	// if hist == nil &&
-	// 	pb.GameEndReason(g.GameEndReason.Int32) == pb.GameEndReason_NONE &&
-	// 	len(g.LastKnownRacks) == 2 &&
-	// 	(g.LastKnownRacks[0] != "" || g.LastKnownRacks[1] != "") {
-	// 	turns, terr := s.queries.GetGameTurns(ctx, id)
-	// 	if terr == nil && len(turns) > 0 {
-	// 		hist, err = s.buildHistoryFromTurns(ctx, g, turns)
-	// 		if err == nil {
-	// 			loadSource = "turns"
-	// 			log.Debug().Str("gid", id).Int("turns", len(turns)).Msg("game-loaded-from-turns")
-	// 		} else {
-	// 			log.Warn().Err(err).Str("gid", id).Msg("turns-build-failed, falling back to bytea")
-	// 			hist = nil
-	// 			err = nil
-	// 		}
-	// 	}
-	// }
-
-	if hist == nil {
-		_, unmarshalSpan := tracer.Start(ctx, "game.unmarshal_history",
-			trace.WithAttributes(
-				attribute.Int("history.size_bytes", len(g.History)),
-			),
-		)
-		hist = &macondopb.GameHistory{}
-		err = proto.Unmarshal(g.History, hist)
-		unmarshalSpan.End()
+	// Load history: S3 for an archived game; for any other, a live one or a
+	// finished one not archived yet, from its turn rows and games row
+	// (livehistory.go). The history bytea is no longer read.
+	var hist *macondopb.GameHistory
+	var loadSource string
+	s3Key := g.HistoryS3Key.String
+	archived := s3Key != "" && s3Key != "0" && g.HistoryS3Key.Valid
+	switch {
+	case archived && s.historyFetcher == nil:
+		err = fmt.Errorf("game %s is archived, and there is no S3 to read it from", id)
+	case archived:
+		hist, err = s.historyFetcher.Fetch(ctx, s3Key)
+		if err != nil {
+			err = fmt.Errorf("game %s: reading its archive %s: %w", id, s3Key, err)
+		}
+		loadSource = "s3"
+	default:
+		hist, err = historyFromRows(g, entGame)
+		if err != nil {
+			err = fmt.Errorf("game %s: building its history from its rows: %w", id, err)
+		}
+		loadSource = "turns"
 	}
-	span.SetAttributes(attribute.String("game.load.source", loadSource))
-
 	if err != nil {
 		span.RecordError(err)
+		log.Err(err).Str("gid", id).Msg("game-history-failed")
 		return nil, err
 	}
-	log.Debug().Interface("hist", hist).Msg("hist-unmarshal")
-
-	span.SetAttributes(attribute.Int("history.events_count", len(hist.Events)))
 
 	// Check if history has no players. This can indicate a null history, like
 	// for an annotated game, which should not be handled by this code path.
@@ -241,296 +253,48 @@ func (s *DBStore) Get(ctx context.Context, id string) (*entity.Game, error) {
 		return nil, fmt.Errorf("game %s has no players", id)
 	}
 
-	lexicon := hist.Lexicon
-	if lexicon == "" {
-		// This can happen for some early games where we didn't migrate this.
-		lexicon = gamereq.Lexicon
+	// What macondo filled in for a history that left it out, when it rebuilt
+	// a game from one: an ID (the row's, where macondo made one up) and a
+	// slot per player for their rack.
+	if hist.Uid == "" {
+		hist.Uid = id
 	}
-
-	// Handle cases where Rules might be nil for old games
-	// XXX: this really shouldn't happen but i don't want to crash
-	var boardLayoutName, letterDistributionName, variantName string
-	if gamereq.Rules != nil {
-		boardLayoutName = gamereq.Rules.BoardLayoutName
-		letterDistributionName = gamereq.Rules.LetterDistributionName
-		variantName = gamereq.Rules.VariantName
-	} else {
-		// Use sensible defaults for old games without Rules
-		boardLayoutName = board.CrosswordGameLayout
-		letterDistributionName = "english"
-		variantName = "classic"
+	if hist.LastKnownRacks == nil {
+		hist.LastKnownRacks = make([]string, len(hist.Players))
 	}
-
-	_, rulesSpan := tracer.Start(ctx, "game.create_rules",
-		trace.WithAttributes(
-			attribute.String("lexicon", lexicon),
-			attribute.String("board_layout", boardLayoutName),
-			attribute.String("letter_dist", letterDistributionName),
-			attribute.String("variant", variantName),
-		),
-	)
-	rules, err := macondogame.NewBasicGameRules(
-		s.cfg.MacondoConfig(), lexicon, boardLayoutName,
-		letterDistributionName, macondogame.CrossScoreOnly,
-		macondogame.Variant(variantName))
-	rulesSpan.End()
+	entGame.SetHistory(hist)
+	if !live {
+		// Its clocks went with its ongoing row; its events say how they stood.
+		started := startedAt(g.CreatedAt, entGame.GameEndReason)
+		entGame.Started = !started.IsZero()
+		entGame.Timers = entity.FinishedTimers(gamereq.GameRequest, hist.Events,
+			entGame.GameEndReason, entGame.LoserIdx, started, g.UpdatedAt.Time)
+	}
+	err = s.buildPosition(ctx, g, entGame)
+	if err == nil && loadSource == "turns" && live {
+		err = setLivePlayState(hist, entGame.Referee)
+	}
 	if err != nil {
 		span.RecordError(err)
+		log.Err(err).Str("gid", id).Msg("game-position-failed")
 		return nil, err
 	}
-
-	// There's a chance the game is over, so we want to get that state before
-	// the following function modifies it.
-	histPlayState := hist.GetPlayState()
-	// We also want to back up the challenge rule.
-	histChallRule := hist.GetChallengeRule()
-	// Temporarily set the challenge rule to SINGLE if it was VOID.
-	// We want to avoid situations where dictionaries may have been mistakenly
-	// updated in place to make some words phonies.
-	// (See RD28, which did not stay constant over time)
-	if histChallRule == macondopb.ChallengeRule_VOID {
-		hist.ChallengeRule = macondopb.ChallengeRule_SINGLE
-	}
-	log.Debug().Interface("old-play-state", histPlayState).Msg("play-state-loading-hist")
-
-	// This function modifies the history. (XXX it probably shouldn't)
-	// It modifies the play state as it plays the game from the beginning.
-	_, historySpan := tracer.Start(ctx, "game.replay_from_history",
-		trace.WithAttributes(
-			attribute.Int("events.count", len(hist.Events)),
-		),
-	)
-	mcg, err := macondogame.NewFromHistory(hist, rules, len(hist.Events))
-	historySpan.End()
-	if err != nil {
-		span.RecordError(err)
-		log.Err(err).Str("gid", id).Msg("new-from-history-failed")
-		return nil, err
-	}
-	// XXX: We should probably move this to `NewFromHistory`:
-	mcg.SetBackupMode(macondogame.InteractiveGameplayMode)
-	// Note: we don't need to set the stack length here, as NewFromHistory
-	// above does it.
-
-	entGame.Game = *mcg
-	log.Debug().Interface("history", entGame.History()).Msg("from-state")
-
-	// Finally, restore the play state from the passed-in history. This
-	// might immediately end the game (for example, the game could have timed
-	// out, but the NewFromHistory function doesn't actually handle that).
-	// We could consider changing NewFromHistory, but we want it to be as
-	// flexible as possible for things like analysis mode.
-	entGame.SetPlaying(histPlayState)
-	entGame.History().ChallengeRule = histChallRule
-	entGame.History().PlayState = histPlayState
-
+	span.SetAttributes(attribute.String("game.load.source", loadSource),
+		attribute.Int("history.events_count", len(hist.Events)))
 	span.SetAttributes(attribute.Bool("game.started", entGame.Started))
 
 	return entGame, nil
 }
 
-// TODO(cache-removal phase 4): uncomment buildHistoryFromTurns after
-// pg_advisory_xact_lock wraps AppendTurns+Set in a single transaction.
-// See the commented-out call sites in Get() and GetHistory() above.
-//
-// func (s *DBStore) buildHistoryFromTurns(
-// 	ctx context.Context,
-// 	g models.Game,
-// 	turns []models.GetGameTurnsRow,
-// ) (*macondopb.GameHistory, error) {
-// 	tracer := otel.Tracer("game-store")
-// 	_, span := tracer.Start(ctx, "game.build_from_turns",
-// 		trace.WithAttributes(attribute.Int("turns.count", len(turns))),
-// 	)
-// 	defer span.End()
-//
-// 	events := make([]*macondopb.GameEvent, len(turns))
-// 	for i, t := range turns {
-// 		evt := &macondopb.GameEvent{}
-// 		if err := protojson.Unmarshal(t.Event, evt); err != nil {
-// 			span.RecordError(err)
-// 			return nil, fmt.Errorf("buildHistoryFromTurns: unmarshal turn %d: %w", i, err)
-// 		}
-// 		events[i] = evt
-// 	}
-//
-// 	players := make([]*macondopb.PlayerInfo, len(g.Quickdata.PlayerInfo))
-// 	for i, pi := range g.Quickdata.PlayerInfo {
-// 		players[i] = &macondopb.PlayerInfo{
-// 			Nickname: pi.Nickname,
-// 			UserId:   pi.UserId,
-// 		}
-// 	}
-//
-// 	gamereq := g.GameRequest.GameRequest
-// 	var boardLayoutName, letterDistributionName, variantName string
-// 	if gamereq != nil && gamereq.Rules != nil {
-// 		boardLayoutName = gamereq.Rules.BoardLayoutName
-// 		letterDistributionName = gamereq.Rules.LetterDistributionName
-// 		variantName = gamereq.Rules.VariantName
-// 	} else {
-// 		boardLayoutName = board.CrosswordGameLayout
-// 		letterDistributionName = "english"
-// 		variantName = "classic"
-// 	}
-// 	lexicon := ""
-// 	var challengeRule macondopb.ChallengeRule
-// 	if gamereq != nil {
-// 		lexicon = gamereq.Lexicon
-// 		challengeRule = gamereq.ChallengeRule
-// 	}
-//
-// 	hist := &macondopb.GameHistory{
-// 		Events:             events,
-// 		Players:            players,
-// 		Lexicon:            lexicon,
-// 		ChallengeRule:      challengeRule,
-// 		Variant:            variantName,
-// 		BoardLayout:        boardLayoutName,
-// 		LetterDistribution: letterDistributionName,
-// 		LastKnownRacks:     g.LastKnownRacks,
-// 		Uid:                g.Uuid.String,
-// 		// These match what macondo's newHistory() and assembleHistory() set.
-// 		// NewFromHistory only defaults IdAuth when Uid=="", so we must set them
-// 		// explicitly — otherwise games loaded via the turns path end up with
-// 		// IdAuth="" and Version=0, which causes archive-verify-mismatch on game end.
-// 		IdAuth:      archivedIdAuth,
-// 		Version:     archivedVersion,
-// 		Description: archivedDesc,
-// 	}
-// 	return hist, nil
-// }
-
-// SpawnShadowCompare launches a shadow-compare goroutine using the post-move
-// state of g. Call this after a successful AppendTurns; at that point
-// game_turns and g.History().Events are both at the same count, so the
-// comparison is race-free regardless of game type.
-func (s *DBStore) SpawnShadowCompare(ctx context.Context, g *entity.Game) {
-	cfg, cfgErr := config.Ctx(ctx)
-	if cfgErr != nil || !cfg.ShadowTurns {
-		return
+// startedAt is about when a finished game's clocks started: when the game was
+// created, which is a second or two earlier for most (a real-time game waits up
+// to a minute for both players). The exact time goes with its ongoing row.
+// Zero for a game that never started: a cancelled one.
+func startedAt(created pgtype.Timestamptz, reason pb.GameEndReason) time.Time {
+	if reason == pb.GameEndReason_CANCELLED || !created.Valid {
+		return time.Time{}
 	}
-
-	hist := g.History()
-	gamereq := g.GameReq
-
-	lexicon := hist.Lexicon
-	if lexicon == "" && gamereq != nil {
-		lexicon = gamereq.Lexicon
-	}
-
-	var boardLayoutName, letterDistributionName, variantName string
-	if gamereq != nil && gamereq.Rules != nil {
-		boardLayoutName = gamereq.Rules.BoardLayoutName
-		letterDistributionName = gamereq.Rules.LetterDistributionName
-		variantName = gamereq.Rules.VariantName
-	} else {
-		boardLayoutName = board.CrosswordGameLayout
-		letterDistributionName = "english"
-		variantName = "classic"
-	}
-
-	rules, err := macondogame.NewBasicGameRules(
-		s.cfg.MacondoConfig(), lexicon, boardLayoutName,
-		letterDistributionName, macondogame.CrossScoreOnly,
-		macondogame.Variant(variantName))
-	if err != nil {
-		log.Err(err).Str("gameID", g.GameID()).Msg("shadow-spawn-rules-error")
-		return
-	}
-
-	mcg := &g.Game
-	go s.shadowCompareTurns(
-		zerolog.Ctx(ctx).WithContext(context.WithoutCancel(ctx)),
-		g.GameID(), rules,
-		mcg.Turn(), mcg.PointsFor(0), mcg.PointsFor(1),
-		len(hist.Events), hist.Players, hist.Lexicon, hist.ChallengeRule,
-	)
-}
-
-// shadowCompareTurns rebuilds a game from game_turns rows and compares the
-// resulting state against the history-based reconstruction. Discrepancies are
-// logged at ERROR level. Runs in a goroutine; never modifies entGame.
-func (s *DBStore) shadowCompareTurns(
-	ctx context.Context,
-	gameID string,
-	rules *macondogame.GameRules,
-	wantTurn, wantP0, wantP1 int,
-	wantEventCount int,
-	players []*macondopb.PlayerInfo,
-	lexicon string,
-	challengeRule macondopb.ChallengeRule,
-) {
-	log := zerolog.Ctx(ctx)
-
-	turns, err := s.queries.GetGameTurns(ctx, gameID)
-	if err != nil {
-		log.Err(err).Str("gameID", gameID).Msg("shadow-turns-load-error")
-		return
-	}
-	if len(turns) == 0 {
-		return // game predates dual-write or has no moves yet
-	}
-
-	if len(turns) != wantEventCount {
-		if len(turns) < wantEventCount {
-			// In-flight at dual-write cutover — partial rows, tolerated temporarily.
-			log.Warn().Str("gameID", gameID).
-				Int("want", wantEventCount).Int("got", len(turns)).
-				Msg("shadow-turns-skip: in-flight at dual-write cutover")
-			return
-		}
-		log.Error().Str("gameID", gameID).
-			Int("want", wantEventCount).Int("got", len(turns)).
-			Msg("shadow-turns-mismatch: more rows than events")
-		return
-	}
-
-	events := make([]*macondopb.GameEvent, len(turns))
-	for i, t := range turns {
-		evt := &macondopb.GameEvent{}
-		if err := protojson.Unmarshal(t.Event, evt); err != nil {
-			log.Err(err).Str("gameID", gameID).Msg("shadow-turns-unmarshal-error")
-			return
-		}
-		events[i] = evt
-	}
-
-	shadowHist := &macondopb.GameHistory{
-		Players:       players,
-		Events:        events,
-		Lexicon:       lexicon,
-		ChallengeRule: challengeRule,
-	}
-	shadowMcg, err := macondogame.NewFromHistory(shadowHist, rules, len(events))
-	if err != nil {
-		log.Err(err).Str("gameID", gameID).Msg("shadow-turns-rebuild-error")
-		return
-	}
-
-	ev := log.Error().Str("gameID", gameID)
-	mismatch := false
-
-	if shadowMcg.Turn() != wantTurn {
-		ev = ev.Int("want_turn", wantTurn).Int("got_turn", shadowMcg.Turn())
-		mismatch = true
-	}
-	if shadowMcg.PointsFor(0) != wantP0 || shadowMcg.PointsFor(1) != wantP1 {
-		ev = ev.Int("want_p0", wantP0).Int("got_p0", shadowMcg.PointsFor(0)).
-			Int("want_p1", wantP1).Int("got_p1", shadowMcg.PointsFor(1))
-		mismatch = true
-	}
-	// Note: Playing() is intentionally not compared here. NewFromHistory does
-	// not reliably reconstruct mid-game play states (e.g. it can return
-	// WAITING_FOR_FINAL_PASS when the first move is a PASS); the real game
-	// load works around this with an explicit SetPlaying override. The turn
-	// number and scores are sufficient to verify game_turns correctness.
-
-	if mismatch {
-		ev.Msg("shadow-turns-mismatch")
-	} else {
-		log.Debug().Str("gameID", gameID).Int("turns", len(events)).Msg("shadow-turns-ok")
-	}
+	return created.Time
 }
 
 // GetMetadata gets metadata about the game, but does not actually play the game.
@@ -540,8 +304,6 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 	if err != nil {
 		return nil, err
 	}
-
-	mdata := g.Quickdata
 
 	gamereq := &g.GameRequest
 
@@ -568,10 +330,17 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		gameType = pb.GameType(g.Type.Int32)
 	}
 
+	timeStarted := g.LiveStartedMs
+	if gameType == pb.GameType_NATIVE && gameEndReason != pb.GameEndReason_NONE {
+		if t := startedAt(g.CreatedAt, gameEndReason); !t.IsZero() {
+			timeStarted = t.UnixMilli()
+		}
+	}
+
 	info := &pb.GameInfoResponse{
-		Players:             mdata.PlayerInfo,
+		Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 		GameEndReason:       gameEndReason,
-		Scores:              mdata.FinalScores,
+		Scores:              finalScores(g.Player0Score, g.Player1Score),
 		Winner:              winner,
 		TimeControlName:     string(timefmt),
 		CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -583,6 +352,7 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 		TournamentRound:     int32(tRound),
 		TournamentGameIndex: int32(tGameIndex),
 		Type:                gameType,
+		TimeStarted:         timeStarted,
 	}
 
 	// Populate league fields if present
@@ -602,56 +372,67 @@ func (s *DBStore) GetMetadata(ctx context.Context, id string) (*pb.GameInfoRespo
 	return info, nil
 }
 
+// GetLatestRematchGame returns the id of the most recent finished game in a
+// rematch streak, or "" if there is none. Unlike GetRematchStreak it reads one
+// row, which matters for long streaks: StartGame calls it with the game lock
+// held.
+func (s *DBStore) GetLatestRematchGame(ctx context.Context, originalRequestId string) (string, error) {
+	id, err := s.queries.GetLatestRematchGame(ctx, originalRequestId)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *DBStore) GetRematchStreak(ctx context.Context, originalRequestId string) (*gs.StreakInfoResponse, error) {
-	games, err := s.queries.GetRematchStreak(ctx, originalRequestId)
+	rows, err := s.queries.GetRematchStreak(ctx, originalRequestId)
 	if err != nil {
 		return nil, err
 	}
 
 	resp := &gs.StreakInfoResponse{
-		Streak: make([]*gs.StreakInfoResponse_SingleGameInfo, len(games)),
+		Streak: make([]*gs.StreakInfoResponse_SingleGameInfo, 0, len(rows)/2),
 	}
 
-	if len(games) == 0 {
-		return resp, nil
-	}
+	// Rows come two per game, newest game first. The players are taken from
+	// the newest game and sorted by username descending; each game's winner
+	// is an index into that order, or -1 for a tie.
+	for i := 0; i < len(rows); {
+		j := i
+		for j < len(rows) && rows[j].GameUuid == rows[i].GameUuid {
+			j++
+		}
+		game := rows[i:j]
+		i = j
 
-	for idx, g := range games {
-		// Use quickdata from each individual game (like original GORM implementation)
-		mdata := g.Quickdata
-
-		if idx == 0 {
-			// Establish consistent player ordering from first game, sorted by nickname descending
-			playersInfo := make([]*gs.StreakInfoResponse_PlayerInfo, len(mdata.PlayerInfo))
-			for i, p := range mdata.PlayerInfo {
-				playersInfo[i] = &gs.StreakInfoResponse_PlayerInfo{
-					Nickname: p.Nickname,
-					Uuid:     p.UserId,
-				}
+		if resp.PlayersInfo == nil {
+			for _, r := range game {
+				resp.PlayersInfo = append(resp.PlayersInfo, &gs.StreakInfoResponse_PlayerInfo{
+					Nickname: r.Username,
+					Uuid:     r.UserUuid,
+				})
 			}
-			// Sort by nickname descending (like original)
-			sort.Slice(playersInfo, func(i, j int) bool { return playersInfo[i].Nickname > playersInfo[j].Nickname })
-			resp.PlayersInfo = playersInfo
+			sort.Slice(resp.PlayersInfo, func(a, b int) bool {
+				return resp.PlayersInfo[a].Nickname > resp.PlayersInfo[b].Nickname
+			})
 		}
 
 		winner := int32(-1)
-		if g.WinnerIdx.Valid {
-			winner = g.WinnerIdx.Int32
-		}
-
-		// Normalize winner index like original implementation
-		if len(resp.PlayersInfo) > 0 && len(mdata.PlayerInfo) > 0 &&
-			resp.PlayersInfo[0].Nickname != mdata.PlayerInfo[0].Nickname {
-
-			if winner != -1 {
-				winner = 1 - winner // Flip the winner index
+		for _, r := range game {
+			if !r.Won.Valid || !r.Won.Bool {
+				continue
+			}
+			for idx, p := range resp.PlayersInfo {
+				if p.Uuid == r.UserUuid {
+					winner = int32(idx)
+				}
 			}
 		}
 
-		resp.Streak[idx] = &gs.StreakInfoResponse_SingleGameInfo{
-			GameId: g.Uuid.String,
+		resp.Streak = append(resp.Streak, &gs.StreakInfoResponse_SingleGameInfo{
+			GameId: game[0].GameUuid,
 			Winner: winner,
-		}
+		})
 	}
 
 	return resp, nil
@@ -684,10 +465,14 @@ func (s *DBStore) GetRecentGames(ctx context.Context, username string, numGames 
 		return nil, err
 	}
 
+	return recentGameInfos(games), nil
+}
+
+// recentGameInfos turns rows of the recent-games queries into responses.
+func recentGameInfos(games []models.GetRecentGamesByUserIdRow) *pb.GameInfoResponses {
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -715,9 +500,9 @@ func (s *DBStore) GetRecentGames(ctx context.Context, username string, numGames 
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -729,23 +514,99 @@ func (s *DBStore) GetRecentGames(ctx context.Context, username string, numGames 
 			TournamentRound:     int32(tRound),
 			TournamentGameIndex: int32(tGameIndex),
 			Type:                gType,
+			// Empty unless the game's tournament still exists.
+			TournamentName: g.TournamentName,
+			TournamentSlug: g.TournamentSlug,
 		}
 
 		// Populate league fields if present
 		if g.LeagueID.Valid {
 			leagueUUID := uuid.UUID(g.LeagueID.Bytes)
 			info.LeagueId = leagueUUID.String()
-
-			league, err := qtx.GetLeagueByUUID(ctx, leagueUUID)
-			if err == nil {
-				info.LeagueSlug = league.Slug
-			}
+			info.LeagueSlug = g.LeagueSlug
+			info.LeagueName = g.LeagueName
 		}
 
 		responses = append(responses, info)
 	}
 
-	return &pb.GameInfoResponses{GameInfo: responses}, nil
+	return &pb.GameInfoResponses{GameInfo: responses}
+}
+
+// GetRecentGamesPage is GetRecentGames paged by position: each page is a
+// short walk of the (player_id, updated_at) index from its starting point,
+// however far back it is. Games come newest first either way.
+func (s *DBStore) GetRecentGamesPage(ctx context.Context, username string, numGames int, page entity.RecentGamesPage) (*pb.GameInfoResponses, error) {
+	if numGames > MaxRecentGames {
+		return nil, errors.New("too many games")
+	}
+
+	tx, err := s.dbPool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	qtx := s.queries.WithTx(tx)
+
+	userID, err := qtx.GetUserId(ctx, username)
+	if err != nil {
+		return nil, err
+	}
+
+	// A game's place in the history is its game_players updated_at with its
+	// id as the tiebreak; the client only names the game.
+	place := func(gameID string) (pgtype.Timestamptz, error) {
+		return qtx.GetGamePlayerUpdatedAt(ctx, models.GetGamePlayerUpdatedAtParams{
+			GameUuid: gameID,
+			UserID:   userID,
+		})
+	}
+
+	var rows []models.GetRecentGamesByUserIdRow
+	switch {
+	case page.AfterGameID != "" || !page.After.IsZero():
+		at := pgtype.Timestamptz{Time: page.After, Valid: true}
+		if page.AfterGameID != "" {
+			if at, err = place(page.AfterGameID); err != nil {
+				return nil, err
+			}
+		}
+		newer, err := qtx.GetRecentGamesAfter(ctx, models.GetRecentGamesAfterParams{
+			UserID:    userID,
+			AfterTime: at,
+			AfterUuid: page.AfterGameID,
+			NumGames:  int32(numGames),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for i := len(newer) - 1; i >= 0; i-- {
+			rows = append(rows, models.GetRecentGamesByUserIdRow(newer[i]))
+		}
+	default:
+		at := pgtype.Timestamptz{Time: page.Before, Valid: true}
+		id := ""
+		if page.BeforeGameID != "" {
+			if at, err = place(page.BeforeGameID); err != nil {
+				return nil, err
+			}
+			id = page.BeforeGameID
+		}
+		older, err := qtx.GetRecentGamesBefore(ctx, models.GetRecentGamesBeforeParams{
+			UserID:     userID,
+			BeforeTime: at,
+			BeforeUuid: id,
+			NumGames:   int32(numGames),
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range older {
+			rows = append(rows, models.GetRecentGamesByUserIdRow(r))
+		}
+	}
+	return recentGameInfos(rows), nil
 }
 
 func (s *DBStore) GetRecentTourneyGames(ctx context.Context, tourneyID string, numGames int, offset int) (*pb.GameInfoResponses, error) {
@@ -765,7 +626,6 @@ func (s *DBStore) GetRecentTourneyGames(ctx context.Context, tourneyID string, n
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentTourneyGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -793,9 +653,9 @@ func (s *DBStore) GetRecentTourneyGames(ctx context.Context, tourneyID string, n
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -843,7 +703,6 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 	responses := []*pb.GameInfoResponse{}
 	for _, g := range games {
 		// Convert directly from GetRecentCorrespondenceGamesRow
-		mdata := g.Quickdata
 
 		gamereq := &g.GameRequest
 
@@ -884,9 +743,9 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 		}
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, "", g.Player1Uuid, g.Player1Username, g.Player1Bot, ""),
 			GameEndReason:       endReason,
-			Scores:              mdata.FinalScores,
+			Scores:              finalScores(g.Player0Score, g.Player1Score),
 			Winner:              winner,
 			TimeControlName:     string(timefmt),
 			CreatedAt:           timestamppb.New(g.CreatedAt.Time),
@@ -910,9 +769,8 @@ func (s *DBStore) GetRecentCorrespondenceGames(ctx context.Context, username str
 // Set takes in a game entity that _already exists_ in the DB, and writes it to
 // the database.
 func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
+	if g.GameID() == "" {
+		return errNoID
 	}
 
 	var tourneyID pgtype.Text
@@ -936,102 +794,116 @@ func (s *DBStore) Set(ctx context.Context, g *entity.Game) error {
 	}
 
 	g.LastUpdatedAt = time.UnixMilli(g.TimerModule().Now())
-	return s.queries.UpdateGame(ctx, models.UpdateGameParams{
+
+	pending := g.PendingTurns()
+	params := models.UpdateGameParams{
 		UpdatedAt:        pgtype.Timestamptz{Time: g.LastUpdatedAt, Valid: true},
 		Player0ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[0]), Valid: true},
 		Player1ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[1]), Valid: true},
-		Timers:           g.Timers,
-		Started:          pgtype.Bool{Bool: g.Started, Valid: true},
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		History:          hist,
-		Stats:            safeDerefStats(g.Stats),
-		Quickdata:        safeDerefQuickdata(g.Quickdata),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
-		ReadyFlag:        pgtype.Int8{Int64: 0, Valid: true}, // Default to 0
-		MetaEvents:       safeDerefMetaEvents(g.MetaEvents),
 		Uuid:             common.ToPGTypeText(g.GameID()),
 		GameRequest:      safeDerefGameRequest(g.GameReq),
-		PlayerOnTurn:     pgtype.Int4{Int32: int32(g.PlayerOnTurn()), Valid: true},
 		LeagueID:         leagueID,
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
-	})
-}
+	}
 
-// UpdateTimers writes only the timers column for a game (e.g. after add-time).
-func (s *DBStore) UpdateTimers(ctx context.Context, gameID string, timers entity.Timers) error {
-	return s.queries.UpdateGameTimers(ctx, models.UpdateGameTimersParams{
-		Uuid:   common.ToPGTypeText(gameID),
-		Timers: timers,
-	})
-}
+	// One transaction containing both the event rows and the games row.
+	//
+	// Splitting them is what made the turns read path unusable: the rows landed
+	// hundreds of milliseconds before game_end_reason did -- the end-of-game
+	// path acquires two user mutexes, computes ratings and publishes to NATS in
+	// between -- so a load in that window saw a finished event log next to a row
+	// saying the game was still being played, and reconstructed a game that had
+	// ended as one in progress. Which is the May 2026 corruption reached by a
+	// different route.
+	//
+	// Serialization between writers is a separate concern and lives a level up:
+	// every move path holds the game's session lock across load, move and save.
+	// Taking an advisory lock here as well would deadlock against it -- this transaction
+	// runs on a different pooled connection, so a different session. See lock.go.
+	if err := withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
+		if len(pending) > 0 {
+			bins := make([][]byte, len(pending))
+			for i, t := range pending {
+				// AppendGameTurns derives each index as start_idx + ordinal, so
+				// it cannot express a gap -- it would write the wrong indices
+				// rather than refuse. Staged rows are consecutive by
+				// construction; say so loudly if that ever stops being true.
+				if want := pending[0].Idx + int32(i); t.Idx != want {
+					return fmt.Errorf("staged turns are not consecutive: row %d has index %d, expected %d", i, t.Idx, want)
+				}
+				bins[i] = t.EventBin
+			}
+			if err := q.AppendGameTurns(ctx, models.AppendGameTurnsParams{
+				GameUuid:  g.GameID(),
+				StartIdx:  pending[0].Idx,
+				EventBins: bins,
+			}); err != nil {
+				return fmt.Errorf("appending %d turns from %d: %w", len(bins), pending[0].Idx, err)
+			}
+		}
+		if err := q.UpdateGame(ctx, params); err != nil {
+			return err
+		}
+		// In the same transaction, so the listings can never name a game whose
+		// row says something else, and a live game's meta events (kept only in
+		// its ongoing row) are saved with the rest of it.
+		return syncOngoingGame(ctx, q, g)
+	}); err != nil {
+		return err
+	}
+	// Only now, and only the rows this transaction wrote. A rollback leaves them
+	// staged, so the next save retries them rather than losing the move.
+	g.ClearPendingTurns(len(pending))
 
-// UpdateMetaEvents writes only the meta_events column (e.g. after appending a nudge/abort).
-func (s *DBStore) UpdateMetaEvents(ctx context.Context, gameID string, events entity.MetaEventData) error {
-	return s.queries.UpdateGameMetaEvents(ctx, models.UpdateGameMetaEventsParams{
-		Uuid:       common.ToPGTypeText(gameID),
-		MetaEvents: events,
-	})
-}
-
-// UpdateStarted marks a game as started and persists its initial timer state.
-func (s *DBStore) UpdateStarted(ctx context.Context, gameID string, started bool, timers entity.Timers) error {
-	return s.queries.UpdateGameStarted(ctx, models.UpdateGameStartedParams{
-		Uuid:    common.ToPGTypeText(gameID),
-		Started: pgtype.Bool{Bool: started, Valid: true},
-		Timers:  timers,
-	})
-}
-
-// UpdateAfterMove writes history, timers, and player_on_turn after a gameplay event.
-func (s *DBStore) UpdateAfterMove(ctx context.Context, gameID string, hist []byte, timers entity.Timers, playerOnTurn int32) error {
-	return s.queries.UpdateGameAfterMove(ctx, models.UpdateGameAfterMoveParams{
-		Uuid:         common.ToPGTypeText(gameID),
-		History:      hist,
-		Timers:       timers,
-		PlayerOnTurn: pgtype.Int4{Int32: playerOnTurn, Valid: true},
-	})
-}
-
-// UpdateEnd writes all end-of-game columns atomically.
-func (s *DBStore) UpdateEnd(ctx context.Context, gameID string, endReason, winnerIdx, loserIdx int32, hist []byte, stats entity.Stats, qd entity.Quickdata, timers entity.Timers) error {
-	return s.queries.UpdateGameEnd(ctx, models.UpdateGameEndParams{
-		Uuid:          common.ToPGTypeText(gameID),
-		GameEndReason: pgtype.Int4{Int32: endReason, Valid: true},
-		WinnerIdx:     pgtype.Int4{Int32: winnerIdx, Valid: true},
-		LoserIdx:      pgtype.Int4{Int32: loserIdx, Valid: true},
-		History:       hist,
-		Stats:         stats,
-		Quickdata:     qd,
-		Timers:        timers,
-	})
+	return nil
 }
 
 // AppendTurns marshals each GameEvent and appends them to game_turns starting at startIdx.
 // Errors are best-effort logged by callers; this does not roll back the game save.
-func (s *DBStore) AppendTurns(ctx context.Context, gameUUID string, startIdx int, events []*macondopb.GameEvent) error {
+func (s *DBStore) StageTurns(g *entity.Game, startIdx int, events []*macondopb.GameEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	staged := make([]entity.PendingTurn, len(events))
 	for i, evt := range events {
-		b, err := protojson.Marshal(evt)
+		bin, err := proto.Marshal(evt)
 		if err != nil {
 			return err
 		}
-		if err := s.AppendTurn(ctx, gameUUID, int32(startIdx+i), b); err != nil {
-			return err
-		}
+		staged[i] = entity.PendingTurn{Idx: int32(startIdx + i), EventBin: bin}
 	}
+	g.StageTurns(staged)
 	return nil
 }
 
-// AppendTurn appends one proto-marshaled event to game_turns.
-func (s *DBStore) AppendTurn(ctx context.Context, gameUUID string, turnIdx int32, event []byte) error {
-	return s.queries.AppendGameTurn(ctx, models.AppendGameTurnParams{
-		GameUuid: gameUUID,
-		TurnIdx:  turnIdx,
-		Event:    event,
+// AppendTurns writes events to game_turns immediately, outside any save.
+//
+// Only for callers that own a game outright and will not call Set -- repair
+// tools and the like. The move path must use StageTurns, so that the rows and
+// the games row commit together.
+func (s *DBStore) AppendTurns(ctx context.Context, gameUUID string, startIdx int, events []*macondopb.GameEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	bins := make([][]byte, len(events))
+	for i, evt := range events {
+		bin, err := proto.Marshal(evt)
+		if err != nil {
+			return err
+		}
+		bins[i] = bin
+	}
+	return s.queries.AppendGameTurns(ctx, models.AppendGameTurnsParams{
+		GameUuid:  gameUUID,
+		StartIdx:  int32(startIdx),
+		EventBins: bins,
 	})
 }
 
@@ -1050,33 +922,33 @@ func (s *DBStore) DeleteTurns(ctx context.Context, gameUUID string) error {
 	return s.queries.DeleteGameTurns(ctx, gameUUID)
 }
 
-// CommitArchival atomically sets history_s3_key on the games row and deletes
-// all game_turns rows for the game. Must only be called after a confirmed S3 upload.
-func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key string) error {
-	tx, err := s.dbPool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx)
-	qtx := s.queries.WithTx(tx)
-	if err := qtx.SetGameHistoryS3Key(ctx, models.SetGameHistoryS3KeyParams{
-		Uuid:         common.ToPGTypeText(gameUUID),
-		HistoryS3Key: common.ToPGTypeText(s3Key),
-	}); err != nil {
-		return err
-	}
-	if err := qtx.DeleteGameTurns(ctx, gameUUID); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// SetHistoryS3Key sets history_s3_key on the games row without touching
-// game_turns. Used by the bytea backfill path where there are no turn rows.
-func (s *DBStore) SetHistoryS3Key(ctx context.Context, gameUUID string, s3Key string) error {
-	return s.queries.SetGameHistoryS3Key(ctx, models.SetGameHistoryS3KeyParams{
-		Uuid:         common.ToPGTypeText(gameUUID),
-		HistoryS3Key: common.ToPGTypeText(s3Key),
+// CommitArchival sets history_s3_key on the games row, once the turn rows it
+// was built from are checked to be the ones uploaded. It leaves the turn rows:
+// the finished-games job (pkg/finishedgames) deletes them once the game's
+// stats are read from them too. Must only be called after a confirmed S3
+// upload.
+func (s *DBStore) CommitArchival(ctx context.Context, gameUUID string, s3Key string, archivedTurns int) error {
+	return withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
+		// The rows were read, assembled and uploaded before this ran, and the
+		// upload is far too slow to hold a lock across. So check that the log is
+		// still the one that was archived. A move landing in that window would
+		// otherwise be deleted here, and the S3 object, written before it, would
+		// not have it either. Failing leaves the rows and the bytea history in
+		// place, and the game unarchived.
+		n, err := q.CountGameTurns(ctx, gameUUID)
+		if err != nil {
+			return err
+		}
+		if int(n) != archivedTurns {
+			return fmt.Errorf("archive-commit: game_turns changed under the archive: %d rows now, %d were uploaded", n, archivedTurns)
+		}
+		if err := q.SetGameHistoryS3Key(ctx, models.SetGameHistoryS3KeyParams{
+			Uuid:         common.ToPGTypeText(gameUUID),
+			HistoryS3Key: common.ToPGTypeText(s3Key),
+		}); err != nil {
+			return err
+		}
+		return nil
 	})
 }
 
@@ -1091,9 +963,8 @@ func (s *DBStore) Exists(ctx context.Context, id string) (bool, error) {
 
 // Create saves a brand new entity to the database
 func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
+	if g.GameID() == "" {
+		return errNoID
 	}
 
 	var tourneyID pgtype.Text
@@ -1116,57 +987,64 @@ func (s *DBStore) Create(ctx context.Context, g *entity.Game) error {
 		leagueDivisionID = pgtype.UUID{Bytes: *g.LeagueDivisionID, Valid: true}
 	}
 
-	return s.queries.CreateGame(ctx, models.CreateGameParams{
+	params := models.CreateGameParams{
 		CreatedAt:        pgtype.Timestamptz{Time: g.CreatedAt, Valid: true},
 		UpdatedAt:        pgtype.Timestamptz{Time: g.CreatedAt, Valid: true},
 		Uuid:             common.ToPGTypeText(g.GameID()),
 		Player0ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[0]), Valid: true},
 		Player1ID:        pgtype.Int4{Int32: int32(g.PlayerDBIDs[1]), Valid: true},
-		Timers:           g.Timers,
-		Started:          pgtype.Bool{Bool: g.Started, Valid: true},
 		GameEndReason:    pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
 		WinnerIdx:        pgtype.Int4{Int32: int32(g.WinnerIdx), Valid: true},
 		LoserIdx:         pgtype.Int4{Int32: int32(g.LoserIdx), Valid: true},
-		History:          hist,
-		Stats:            safeDerefStats(g.Stats),
-		Quickdata:        safeDerefQuickdata(g.Quickdata),
 		TournamentData:   safeDerefTournamentData(g.TournamentData),
 		TournamentID:     tourneyID,
-		ReadyFlag:        pgtype.Int8{Int64: 0, Valid: true}, // Default to 0
-		MetaEvents:       safeDerefMetaEvents(g.MetaEvents),
 		Type:             pgtype.Int4{Int32: int32(g.Type), Valid: true},
 		GameRequest:      safeDerefGameRequest(g.GameReq),
-		PlayerOnTurn:     pgtype.Int4{Int32: 0, Valid: true}, // First player starts
 		LeagueID:         leagueID,
 		SeasonID:         seasonID,
 		LeagueDivisionID: leagueDivisionID,
 		LastKnownRacks:   g.History().LastKnownRacks,
+	}
+
+	// A game is ongoing from the moment it exists, not from its first save:
+	// that is StartGame, after both players have readied, so a game waiting
+	// for its players -- or one that never starts and is aborted -- would
+	// otherwise be missing from the listings for its whole life. Same
+	// transaction as the games row, for the same reason as in Set.
+	return withGameTx(ctx, s.dbPool, func(ctx context.Context, q *models.Queries) error {
+		if err := q.CreateGame(ctx, params); err != nil {
+			return err
+		}
+		return syncOngoingGame(ctx, q, g)
 	})
 }
 
-func (s *DBStore) CreateRaw(ctx context.Context, g *entity.Game, gt pb.GameType) error {
-	if gt == pb.GameType_NATIVE {
-		return fmt.Errorf("this game already exists: %s", g.Uid())
-	}
-
-	hist, err := proto.Marshal(g.History())
-	if err != nil {
-		return err
-	}
-
-	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
-		Uuid:          common.ToPGTypeText(g.Uid()),
-		History:       hist,
-		Quickdata:     safeDerefQuickdata(g.Quickdata),
-		Timers:        g.Timers,
-		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
-		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
-		GameRequest:   safeDerefGameRequest(g.GameReq),
-	})
-}
+// CreateRaw stored a bot-vs-bot puzzle game (no players, no turn rows) as its
+// history bytea alone. Off with bot-vs-bot puzzle generation until it
+// archives such a game to S3 instead (HistoryArchiver), games.history being
+// no longer written.
+// func (s *DBStore) CreateRaw(ctx context.Context, g *entity.Game, gt pb.GameType) error {
+// 	if gt == pb.GameType_NATIVE {
+// 		return fmt.Errorf("this game already exists: %s", g.Uid())
+// 	}
+//
+// 	hist, err := proto.Marshal(g.History())
+// 	if err != nil {
+// 		return err
+// 	}
+//
+// 	return s.queries.CreateRawGame(ctx, models.CreateRawGameParams{
+// 		Uuid:          common.ToPGTypeText(g.Uid()),
+// 		History:       hist,
+// 		GameEndReason: pgtype.Int4{Int32: int32(g.GameEndReason), Valid: true},
+// 		Type:          pgtype.Int4{Int32: int32(gt), Valid: true},
+// 		GameRequest:   safeDerefGameRequest(g.GameReq),
+// 	})
+// }
 
 // ListActive lists all active games, except for correspondence games.
-func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (*pb.GameInfoResponses, error) {
+// listActive is ListActive read from the database.
+func (s *DBStore) listActive(ctx context.Context, tourneyID string) (*pb.GameInfoResponses, error) {
 	var responses []*pb.GameInfoResponse
 
 	if tourneyID != "" {
@@ -1175,14 +1053,13 @@ func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (
 			return nil, err
 		}
 		for _, g := range games {
-			mdata := g.Quickdata
 			trdata := g.TournamentData
 
 			// Get the GameRequest from the entity
 			gamereq := &g.GameRequest
 
 			info := &pb.GameInfoResponse{
-				Players:             mdata.PlayerInfo,
+				Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 				GameId:              g.Uuid.String,
 				GameRequest:         gamereq.GameRequest,
 				Type:                pb.GameType_NATIVE, // Default type for active games
@@ -1199,14 +1076,13 @@ func (s *DBStore) ListActive(ctx context.Context, tourneyID string, bust bool) (
 			return nil, err
 		}
 		for _, g := range games {
-			mdata := g.Quickdata
 			trdata := g.TournamentData
 
 			// Get the GameRequest from the entity
 			gamereq := &g.GameRequest
 
 			info := &pb.GameInfoResponse{
-				Players:             mdata.PlayerInfo,
+				Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 				GameId:              g.Uuid.String,
 				GameRequest:         gamereq.GameRequest,
 				Type:                pb.GameType_NATIVE, // Default type for active games
@@ -1232,14 +1108,13 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 	}
 
 	for _, g := range games {
-		mdata := g.Quickdata
 		trdata := g.TournamentData
 
 		// Get the GameRequest from the entity
 		gamereq := &g.GameRequest
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:              g.Uuid.String,
 			GameRequest:         gamereq.GameRequest,
 			Type:                pb.GameType_NATIVE,
@@ -1251,7 +1126,7 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1259,51 +1134,13 @@ func (s *DBStore) ListActiveCorrespondence(ctx context.Context) (*pb.GameInfoRes
 		if g.LeagueID.Valid {
 			leagueUUID := uuid.UUID(g.LeagueID.Bytes)
 			info.LeagueId = leagueUUID.String()
-
-			// Fetch league slug from database
-			league, err := s.queries.GetLeagueByUUID(ctx, leagueUUID)
-			if err == nil {
-				info.LeagueSlug = league.Slug
-			} else {
-				log.Warn().Err(err).Str("league_id", leagueUUID.String()).Msg("failed to fetch league slug")
-			}
+			info.LeagueSlug = g.LeagueSlug
 		}
 
 		responses = append(responses, info)
 	}
 	log.Debug().Int("num-correspondence", len(responses)).Msg("list-active-correspondence")
 	return &pb.GameInfoResponses{GameInfo: responses}, nil
-}
-
-// ScoresFromHistory extracts current scores from a serialized GameHistory proto.
-// Returns scores in order of player index [player0_score, player1_score].
-// Searches backwards from the end of events to find each player's last cumulative score.
-func ScoresFromHistory(historyBytes []byte) []int32 {
-	if len(historyBytes) == 0 {
-		return []int32{0, 0}
-	}
-
-	var history macondopb.GameHistory
-	if err := proto.Unmarshal(historyBytes, &history); err != nil {
-		log.Warn().Err(err).Msg("failed to unmarshal game history for scores")
-		return []int32{0, 0}
-	}
-
-	scores := []int32{0, 0}
-	found := [2]bool{false, false}
-
-	// Search backwards to find each player's last cumulative score
-	for i := len(history.Events) - 1; i >= 0; i-- {
-		evt := history.Events[i]
-		if evt.PlayerIndex < 2 && !found[evt.PlayerIndex] {
-			scores[evt.PlayerIndex] = evt.Cumulative
-			found[evt.PlayerIndex] = true
-			if found[0] && found[1] {
-				break
-			}
-		}
-	}
-	return scores
 }
 
 // ListActiveCorrespondenceForUser lists active correspondence games for a specific user.
@@ -1316,14 +1153,13 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 	}
 
 	for _, g := range games {
-		mdata := g.Quickdata
 		trdata := g.TournamentData
 
 		// Get the GameRequest from the entity
 		gamereq := &g.GameRequest
 
 		info := &pb.GameInfoResponse{
-			Players:             mdata.PlayerInfo,
+			Players:             listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:              g.Uuid.String,
 			GameRequest:         gamereq.GameRequest,
 			Type:                pb.GameType_NATIVE,
@@ -1332,11 +1168,11 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 			TournamentRound:     int32(trdata.Round),
 			TournamentGameIndex: int32(trdata.GameIndex),
 			LastUpdate:          timestamppb.New(g.UpdatedAt.Time),
-			Scores:              ScoresFromHistory(g.History),
+			Scores:              []int32{g.Score0, g.Score1},
 			TimeBank:            g.Timers.TimeBank,
 		}
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1344,14 +1180,7 @@ func (s *DBStore) ListActiveCorrespondenceForUser(ctx context.Context, userID st
 		if g.LeagueID.Valid {
 			leagueUUID := uuid.UUID(g.LeagueID.Bytes)
 			info.LeagueId = leagueUUID.String()
-
-			// Fetch league slug from database
-			league, err := s.queries.GetLeagueByUUID(ctx, leagueUUID)
-			if err == nil {
-				info.LeagueSlug = league.Slug
-			} else {
-				log.Warn().Err(err).Str("league_id", leagueUUID.String()).Msg("failed to fetch league slug")
-			}
+			info.LeagueSlug = g.LeagueSlug
 		}
 
 		responses = append(responses, info)
@@ -1383,19 +1212,19 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 
 	for _, g := range games {
 		info := &pb.GameInfoResponse{
-			Players:     g.Quickdata.PlayerInfo,
+			Players:     listedPlayers(g.Player0Uuid, g.Player0Username, g.Player0Bot, g.Player0Rating, g.Player1Uuid, g.Player1Username, g.Player1Bot, g.Player1Rating),
 			GameId:      g.Uuid.String,
 			GameRequest: g.GameRequest.GameRequest,
 			Type:        pb.GameType_NATIVE,
 			LastUpdate:  timestamppb.New(g.UpdatedAt.Time),
 			LeagueId:    leagueID.String(),
 			LeagueSlug:  league.Slug,
-			Scores:      ScoresFromHistory(g.History),
+			Scores:      []int32{g.Score0, g.Score1},
 			TimeBank:    g.Timers.TimeBank,
 		}
 
 		if g.PlayerOnTurn.Valid {
-			playerOnTurn := uint32(g.PlayerOnTurn.Int32)
+			playerOnTurn := uint32(g.PlayerOnTurn.Int16)
 			info.PlayerOnTurn = &playerOnTurn
 		}
 
@@ -1403,6 +1232,31 @@ func (s *DBStore) ListActiveCorrespondenceForUserAndLeague(ctx context.Context, 
 	}
 	log.Debug().Int("num-correspondence", len(responses)).Str("user", userID).Str("league", leagueID.String()).Msg("list-active-correspondence-for-user-and-league")
 	return &pb.GameInfoResponses{GameInfo: responses}, nil
+}
+
+// ListActiveRealTimeRaw returns the columns the adjudicator needs for every
+// ongoing real-time game, so it can find the games to act on without loading
+// each one.
+func (s *DBStore) ListActiveRealTimeRaw(ctx context.Context) ([]models.ListActiveRealTimeGamesForAdjudicationRow, error) {
+	return s.queries.ListActiveRealTimeGamesForAdjudication(ctx)
+}
+
+// ListCorrespondenceTimeoutCandidates returns the correspondence games the
+// adjudicator should check at nowMs: only those whose timers say the player on
+// turn may have run out (see the query), which is normally none. The
+// adjudicator decides each one with Timers.RanOut.
+func (s *DBStore) ListCorrespondenceTimeoutCandidates(ctx context.Context, nowMs int64) ([]models.ListActiveCorrespondenceGamesRow, error) {
+	rows, err := s.queries.ListCorrespondenceTimeoutCandidates(ctx, nowMs)
+	if err != nil {
+		return nil, err
+	}
+	// The query returns ListActiveCorrespondenceGames's columns, so the row
+	// types are identical. If they ever drift apart, this stops compiling.
+	out := make([]models.ListActiveCorrespondenceGamesRow, len(rows))
+	for i, r := range rows {
+		out[i] = models.ListActiveCorrespondenceGamesRow(r)
+	}
+	return out, nil
 }
 
 // ListActiveCorrespondenceRaw returns raw DB rows with timer data.
@@ -1438,32 +1292,27 @@ func (s *DBStore) ListAllIDs(ctx context.Context) ([]string, error) {
 	return gameIDs, nil
 }
 
+// SetReady marks a player ready and returns the flag as it now stands, one bit
+// per player; 0 for a game that isn't live. The caller holds the game's lock
+// (readyForGame does).
 func (s *DBStore) SetReady(ctx context.Context, gid string, pidx int) (int, error) {
-	readyFlag, err := s.queries.SetReady(ctx, models.SetReadyParams{
+	flag, err := s.queries.SetOngoingGameReady(ctx, models.SetOngoingGameReadyParams{
+		GameUuid:  gid,
 		PlayerIdx: int32(pidx),
-		Uuid:      common.ToPGTypeText(gid),
 	})
-
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
 	if err != nil {
-		// Handle case where no rows are updated (game doesn't exist or already ready)
-		if err == pgx.ErrNoRows {
-			return 0, nil
-		}
 		log.Err(err).Int("playerIdx", pidx).Str("gid", gid).Msg("setting-ready")
 		return 0, err
 	}
-
-	log.Debug().Int("playerIdx", pidx).Str("gid", gid).Int("readyFlag", int(readyFlag.Int64)).Msg("player-set-ready")
-	return int(readyFlag.Int64), nil
+	return int(flag), nil
 }
 
 func (s *DBStore) Disconnect() {
 	// pgxpool handles connection pooling, just log that we're "disconnecting"
 	log.Info().Msg("game-store-disconnect-called")
-}
-
-func (s *DBStore) CachedCount(ctx context.Context) int {
-	return 0
 }
 
 func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHistory, error) {
@@ -1476,62 +1325,46 @@ func (s *DBStore) GetHistory(ctx context.Context, id string) (*macondopb.GameHis
 	row, err := s.queries.GetHistory(ctx, common.ToPGTypeText(id))
 	if err != nil {
 		span.RecordError(err)
-		log.Err(err).Msg("error-get-history")
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Usually a request for a game that never existed or has been
+			// deleted, not a database problem. The callers log who asked.
+			log.Warn().Str("gameID", id).Msg("game-history-not-found")
+			return nil, err
+		}
+		log.Err(err).Str("gameID", id).Msg("error-get-history")
 		return nil, err
 	}
 
-	// Finished games → S3; bytea is the transition fallback.
-	// TODO(cache-removal phase 4): re-enable the turns path for active games after
-	// pg_advisory_xact_lock wraps AppendTurns+Set. See Get() above for the race
-	// explanation. The commented-out branch below is the implementation to restore.
-	//
-	// if pb.GameEndReason(row.GameEndReason.Int32) == pb.GameEndReason_NONE {
-	// 	// Active game: reconstruct from game_turns.
-	// 	if len(row.LastKnownRacks) == 2 && (row.LastKnownRacks[0] != "" || row.LastKnownRacks[1] != "") {
-	// 		turns, terr := s.queries.GetGameTurns(ctx, id)
-	// 		if terr == nil && len(turns) > 0 {
-	// 			g := models.Game{
-	// 				GameEndReason:  row.GameEndReason,
-	// 				LastKnownRacks: row.LastKnownRacks,
-	// 				Quickdata:      row.Quickdata,
-	// 				GameRequest:    row.GameRequest,
-	// 				Uuid:           row.Uuid,
-	// 			}
-	// 			hist, err = s.buildHistoryFromTurns(ctx, g, turns)
-	// 			if err == nil {
-	// 				loadSource = "turns"
-	// 				log.Debug().Str("gid", id).Int("turns", len(turns)).Msg("get-history-from-turns")
-	// 			} else {
-	// 				log.Warn().Err(err).Str("gid", id).Msg("get-history-turns-failed, falling back to bytea")
-	// 				hist = nil
-	// 				err = nil
-	// 			}
-	// 		}
-	// 	}
-	// } else { ... }
-
-	loadSource := "bytea"
+	// An archived game's from S3: one fetch, no position. Any other's as Get
+	// builds it -- a live game, or a finished one not archived yet, from its
+	// rows. An annotated game's is empty: callers read that as one, whose
+	// history is its document's.
+	var loadSource string
 	var hist *macondopb.GameHistory
-
 	s3Key := row.HistoryS3Key.String
-	if s3Key != "" && row.HistoryS3Key.Valid && s.historyFetcher != nil {
+	switch {
+	case s3Key != "" && s3Key != "0" && row.HistoryS3Key.Valid && s.historyFetcher != nil:
 		hist, err = s.historyFetcher.Fetch(ctx, s3Key)
-		if err == nil {
-			loadSource = "s3"
-			log.Debug().Str("gid", id).Str("s3key", s3Key).Msg("get-history-from-s3")
-		} else {
-			log.Warn().Err(err).Str("gid", id).Str("s3key", s3Key).Msg("s3-fetch-failed, falling back to bytea")
-			hist = nil
-			err = nil
+		loadSource = "s3"
+	default:
+		var g *entity.Game
+		g, err = s.Get(ctx, id)
+		switch {
+		case err == nil:
+			hist, loadSource = g.History(), "game"
+		case errors.Is(err, ErrAnnotatedGame):
+			hist, loadSource, err = &macondopb.GameHistory{}, "annotated", nil
 		}
 	}
-
-	if hist == nil {
-		hist = &macondopb.GameHistory{}
-		if err = proto.Unmarshal(row.History, hist); err != nil {
-			span.RecordError(err)
+	if err != nil {
+		span.RecordError(err)
+		if errors.Is(err, context.Canceled) {
+			// The caller gave up (a browser leaving the page): not a failure.
+			log.Info().Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-canceled")
 			return nil, err
 		}
+		log.Err(err).Str("gid", id).Str("s3key", s3Key).Msg("get-history-failed")
+		return nil, err
 	}
 
 	span.SetAttributes(
@@ -1558,32 +1391,11 @@ func safeTimeControlFromGameReq(gamereq *entity.GameRequest, gameID string) enti
 }
 
 // Helper functions to safely dereference potentially nil entity pointers
-func safeDerefStats(stats *entity.Stats) entity.Stats {
-	if stats != nil {
-		return *stats
-	}
-	return entity.Stats{} // Return zero value if nil
-}
-
-func safeDerefQuickdata(quickdata *entity.Quickdata) entity.Quickdata {
-	if quickdata != nil {
-		return *quickdata
-	}
-	return entity.Quickdata{} // Return zero value if nil
-}
-
 func safeDerefTournamentData(tournamentData *entity.TournamentData) entity.TournamentData {
 	if tournamentData != nil {
 		return *tournamentData
 	}
 	return entity.TournamentData{} // Return zero value if nil
-}
-
-func safeDerefMetaEvents(metaEvents *entity.MetaEventData) entity.MetaEventData {
-	if metaEvents != nil {
-		return *metaEvents
-	}
-	return entity.MetaEventData{} // Return zero value if nil
 }
 
 func safeDerefGameRequest(g *entity.GameRequest) entity.GameRequest {
@@ -1604,8 +1416,8 @@ func (s *DBStore) InsertGamePlayers(ctx context.Context, g *entity.Game) error {
 
 	// Extract original request ID for rematch tracking
 	var originalRequestID pgtype.Text
-	if g.Quickdata != nil && g.Quickdata.OriginalRequestId != "" {
-		originalRequestID = pgtype.Text{String: g.Quickdata.OriginalRequestId, Valid: true}
+	if g.GameReq != nil && g.GameReq.GameRequest != nil && g.GameReq.OriginalRequestId != "" {
+		originalRequestID = pgtype.Text{String: g.GameReq.OriginalRequestId, Valid: true}
 	}
 
 	// Get scores directly from the game object
@@ -1654,4 +1466,28 @@ func (s *DBStore) InsertGamePlayers(ctx context.Context, g *entity.Game) error {
 		UpdatedAt:         pgtype.Timestamptz{Time: g.LastUpdatedAt, Valid: true},
 		GameMode:          gameMode,
 	})
+}
+
+// listedPlayers is a listed game's two players, in the history's order (the
+// first to move first), as they are now: names from users, not the game's
+// snapshot. rating is the rating the game shows, for a live one; a finished
+// game shows none.
+func listedPlayers(uuid0, name0 string, bot0 bool, rating0 string,
+	uuid1, name1 string, bot1 bool, rating1 string) []*pb.PlayerInfo {
+	// Always two: callers read Players[0] and [1], even for a game with no
+	// players recorded anywhere.
+	return []*pb.PlayerInfo{
+		{UserId: uuid0, Nickname: name0, IsBot: bot0, Rating: rating0, First: true},
+		{UserId: uuid1, Nickname: name1, IsBot: bot1, Rating: rating1},
+	}
+}
+
+// finalScores is a finished game's scores, as game_players keeps them (the
+// official ones: a league penalty changes them), or none for a game without
+// game_players rows (cancelled, or annotated). An aborted game has them.
+func finalScores(score0, score1 pgtype.Int4) []int32 {
+	if !score0.Valid || !score1.Valid {
+		return nil
+	}
+	return []int32{score0.Int32, score1.Int32}
 }

@@ -26,6 +26,7 @@ import {
 } from "@ant-design/icons";
 import { MenuProps } from "antd/lib";
 import { GCGProcessForm } from "./gcg_process_form";
+import { GamePlace } from "../events/events";
 // When no game is visible, this is the page that is visible.
 
 type Props = {
@@ -34,6 +35,8 @@ type Props = {
     p2name: string,
     lex: string,
     chrule: ChallengeRule,
+    variant: string,
+    place?: GamePlace,
   ) => void;
 };
 

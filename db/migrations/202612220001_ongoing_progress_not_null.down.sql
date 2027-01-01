@@ -1,0 +1,6 @@
+ALTER TABLE ongoing_games
+    ALTER COLUMN score0 DROP NOT NULL,
+    ALTER COLUMN score1 DROP NOT NULL,
+    ALTER COLUMN tiles_played0 DROP NOT NULL,
+    ALTER COLUMN tiles_played1 DROP NOT NULL,
+    ALTER COLUMN tiles_unplayed DROP NOT NULL;

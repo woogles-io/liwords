@@ -4,32 +4,22 @@
   .ant-input,
   .ant-input-affix-wrapper,
   input {
-    @include colorModed() {
-      background: m($background);
-      color: m($gray-extreme);
-    }
+    background: m($background);
+    color: m($gray-extreme);
   }
 
   .ant-input-number {
-    @include colorModed() {
-      background: m($background);
-    }
+    background: m($background);
     .ant-input-number-input {
-      @include colorModed() {
-        background: m($background);
-        color: m($gray-extreme);
-      }
+      background: m($background);
+      color: m($gray-extreme);
     }
     .ant-input-number-handler-wrap {
-      @include colorModed() {
-        background: m($off-background);
-        border-color: m($gray-subtle);
-      }
+      background: m($off-background);
+      border-color: m($gray-subtle);
       .ant-input-number-handler {
-        @include colorModed() {
-          border-color: m($gray-subtle);
-          color: m($gray-medium);
-        }
+        border-color: m($gray-subtle);
+        color: m($gray-medium);
       }
     }
   }
@@ -37,29 +27,216 @@
   .ant-select-selector,
   .ant-select-item,
   .ant-select-dropdown {
-    @include colorModed() {
-      background: m($background);
-      color: m($gray-extreme);
-    }
+    background: m($background);
+    color: m($gray-extreme);
   }
 
   .ant-select:not(.ant-select-disabled) .ant-select-selector {
-    @include colorModed() {
-      background: m($background);
-      color: m($gray-extreme);
-      border-color: m($gray-subtle);
-    }
+    background: m($background);
+    color: m($gray-extreme);
+    border-color: m($gray-subtle);
   }
 
   .ant-input-affix-wrapper {
-    @include colorModed() {
-      border-color: m($gray-subtle);
-    }
+    border-color: m($gray-subtle);
     input {
-      @include colorModed() {
-        background: m($background);
-        color: m($gray-extreme);
-      }
+      background: m($background);
+      color: m($gray-extreme);
     }
+  }
+
+  // The card body holds the tab bar, so it shouldn't add its own top padding.
+  .ant-card-body {
+    padding-top: 0;
+  }
+
+  // base.scss's global tabs mixin zeroes the nav margin, which leaves the tab
+  // bar flush against the panel content. Put the gap back, but only here — the
+  // extra selector depth is what beats the mixin's own `.ant-tabs .ant-tabs-nav`.
+  .ant-tabs .ant-tabs-nav {
+    margin-bottom: 16px;
+  }
+}
+
+// Panel layout. These live outside .director-panel because the stream-slot
+// section is also rendered standalone in the game editor, where there is no
+// director panel around it.
+
+// Sub-heading inside a panel tab. Uses base.scss's overline type rather than
+// settings.scss's .section-header, which is only loaded on settings routes.
+.panel-section-title {
+  @include type-overline;
+  margin-bottom: 8px;
+
+  color: m($gray-extreme);
+}
+
+// Muted one-or-two-line explanation under a section heading.
+.panel-hint {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+
+  color: m($gray-medium);
+}
+
+.panel-empty {
+  display: block;
+  padding: 4px 0 10px;
+  font-size: 12px;
+
+  color: m($gray-medium);
+}
+
+// One slot. Deliberately a plain bordered row rather than a nested Card: these
+// already sit inside a card inside a tab, and a stack of cards at that depth
+// reads as clutter.
+.slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 3px;
+
+  background: m($off-background);
+
+  + .slot-row {
+    margin-top: 6px;
+  }
+}
+
+.slot-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.slot-row-name {
+  font-weight: 600;
+
+  color: m($gray-extreme);
+}
+
+.slot-row-detail {
+  font-size: 12px;
+
+  color: m($gray-medium);
+}
+
+.slot-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+// Inline create form. Each control is a labelled cell so they line up along
+// their baselines however the row wraps.
+.add-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.add-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.add-form-label {
+  font-size: 11px;
+
+  color: m($gray-medium);
+}
+
+.panel-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+
+  > * {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+}
+
+.user-list-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.submission-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.submission-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+
+  + .submission-row {
+    border-top: 1px solid m($gray-subtle);
+  }
+}
+
+.submit-to-broadcast,
+.submit-broadcast,
+.submit-table-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.submit-table-picker .ant-select {
+  max-width: 100%;
+}
+
+.submit-match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.feed-block + .feed-block {
+  margin-top: 16px;
+}
+
+.feed-details {
+  padding: 6px 10px 0;
+}
+
+.feed-url {
+  overflow-wrap: anywhere;
+}
+
+.feed-divisions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
   }
 }

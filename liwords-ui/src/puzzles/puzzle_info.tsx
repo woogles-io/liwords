@@ -84,12 +84,8 @@ export const PuzzleInfo = React.memo((props: Props) => {
     retryCompleted,
   } = props;
 
-  // Previously-finalized puzzles now enter retry mode immediately on load
-  // (see puzzle.tsx), so this is effectively always false in practice; kept
-  // so the notice below still has a fallback if that ever changes.
-  const isPreviouslyFinalized = !retryMode && solved !== PuzzleStatus.UNANSWERED;
-  const showAlreadySolvedNotice =
-    isPreviouslyFinalized || (retryMode && !retryCompleted);
+  // A puzzle finished on an earlier visit, being tried again (puzzle.tsx).
+  const retrying = !!retryMode && !retryCompleted;
 
   // TODO: should be determined on the back end and not hardcoded
   const puzzleType = "Equity puzzle";
@@ -130,11 +126,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
   }, [attempts, dateSolved, solved]);
 
   const actions = useMemo(() => {
-    if (
-      !solved ||
-      solved === PuzzleStatus.UNANSWERED ||
-      (retryMode && !retryCompleted)
-    ) {
+    if (!solved || solved === PuzzleStatus.UNANSWERED || retrying) {
       return (
         <div className="actions">
           <Button type="default" onClick={loadNewPuzzle}>
@@ -158,15 +150,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
         />
       </div>
     );
-  }, [
-    loadNewPuzzle,
-    showSolution,
-    solved,
-    puzzleID,
-    attempts,
-    retryMode,
-    retryCompleted,
-  ]);
+  }, [loadNewPuzzle, showSolution, solved, puzzleID, attempts, retrying]);
 
   const formattedGameDate = useMemo(() => {
     return moment(gameDate).format("MMMM D, YYYY");
@@ -204,8 +188,7 @@ export const PuzzleInfo = React.memo((props: Props) => {
       Game played by {player1NameDisplay} vs {player2NameDisplay}
     </span>
   );
-  const stillSolving =
-    solved === PuzzleStatus.UNANSWERED || (retryMode && !retryCompleted);
+  const stillSolving = solved === PuzzleStatus.UNANSWERED || retrying;
   let settingsDisplay;
   if (!initialTimeSeconds && !incrementSeconds && !maxOvertimeMinutes) {
     settingsDisplay = (
@@ -228,13 +211,14 @@ export const PuzzleInfo = React.memo((props: Props) => {
   return (
     <Card className="puzzle-info" title={`Puzzle Mode`} extra={puzzleType}>
       <div className="puzzle-details">
-        {showAlreadySolvedNotice && (
+        {retrying && (
           <div className="already-solved-notice">
-            You already solved this puzzle
             {dateSolved
-              ? ` on ${moment(dateSolved).format("MMMM D, YYYY")}`
-              : ""}
-            . Try again — it won't affect your rating.
+              ? `You already solved this puzzle on ${moment(dateSolved).format(
+                  "MMMM D, YYYY",
+                )}.`
+              : "You gave up on this puzzle before."}{" "}
+            Try again — it won't affect your rating.
           </div>
         )}
         {!stillSolving && (

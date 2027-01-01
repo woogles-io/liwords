@@ -2,8 +2,6 @@ package gameplay_test
 
 import (
 	"context"
-	"encoding/json"
-	"io/ioutil"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/lithammer/shortuuid/v4"
 	"github.com/matryer/is"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
@@ -58,53 +57,65 @@ func TestHandleAbort(t *testing.T) {
 	// game ended event, active game entry, abort accepted
 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
 	is.Equal(len(gsetup.consumer.evts), 6)
-	is.Equal(gsetup.g.Playing(), macondopb.PlayState_GAME_OVER)
+	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_GAME_OVER)
 
 	teardownGame(gsetup)
 }
 
+// Once a game is further along than AbortDisallowTurns, it can't be
+// cancelled.
 func TestHandleAbortTooManyTurns(t *testing.T) {
 	is := is.New(t)
+	ctx := context.Background()
 	gsetup := setupNewGame()
-	evtID := shortuuid.New()
+	defer teardownGame(gsetup)
+	setRacks(t, gsetup.g, "ACDEILT", "BEGHMOS")
+	is.NoErr(gsetup.stores.GameStore.Set(ctx, gsetup.g))
 
-	histjson, err := ioutil.ReadFile("./testdata/game2/history.json")
-	is.NoErr(err)
-	hist := &macondopb.GameHistory{}
-	err = json.Unmarshal(histjson, hist)
-	is.NoErr(err)
-
-	// Overwrite this test history a bit.
-	hist.Players[1].Nickname = "jesse"
-	hist.Players[1].UserId = "3xpEkpRAy3AizbVmDg3kdi"
-	hist.Uid = gsetup.g.GameID()
-
-	gsetup.g.SetHistory(hist)
-	// This test is a little broken in that the game is actually already over,
-	// but this wasn't changed in the gsetup.g -- it's ok, we're just measuring
-	// the length of the events for it, for now.
+	// Eight events, never six scoreless in a row: CAT, four passes, CATS,
+	// two more passes.
+	place := func(coords string, letters ...byte) *pb.ClientGameplayEvent {
+		return &pb.ClientGameplayEvent{Type: pb.ClientGameplayEvent_TILE_PLACEMENT,
+			PositionCoords: coords, MachineLetters: letters}
+	}
+	pass := &pb.ClientGameplayEvent{Type: pb.ClientGameplayEvent_PASS}
+	jesse, cesar := "3xpEkpRAy3AizbVmDg3kdi", "xjCWug7EZtDxDHX5fRZTLo"
+	for _, m := range []struct {
+		user string
+		cge  *pb.ClientGameplayEvent
+	}{
+		{jesse, place("8G", 3, 1, 20)}, // CAT
+		{cesar, pass}, {jesse, pass}, {cesar, pass}, {jesse, pass},
+		{cesar, place("8G", 0, 0, 0, 19)}, // CATS
+		{jesse, pass}, {cesar, pass},
+	} {
+		cge := proto.Clone(m.cge).(*pb.ClientGameplayEvent)
+		cge.GameId = gsetup.g.GameID()
+		gsetup.nower.Sleep(1000)
+		_, err := gameplay.HandleEvent(ctx, gsetup.stores, m.user, cge)
+		is.NoErr(err)
+	}
+	g := gsetup.reload(t)
+	is.True(len(g.History().Events) > gameplay.AbortDisallowTurns)
 
 	// Jesse requests an abort.
-	metaEvt := &pb.GameMetaEvent{
+	err := gameplay.HandleMetaEvent(ctx, &pb.GameMetaEvent{
 		Timestamp:   timestamppb.New(time.Now()),
 		Type:        pb.GameMetaEvent_REQUEST_ABORT,
-		PlayerId:    "3xpEkpRAy3AizbVmDg3kdi", // "jesse"
+		PlayerId:    jesse,
 		GameId:      gsetup.g.GameID(),
-		OrigEventId: evtID,
-	}
-
-	err = gameplay.HandleMetaEvent(context.Background(), metaEvt,
-		gsetup.consumer.ch, gsetup.stores)
+		OrigEventId: shortuuid.New(),
+	}, gsetup.consumer.ch, gsetup.stores)
 	is.Equal(err, gameplay.ErrTooManyTurns)
+
+	// Nothing changed: no request pending, the game as it was.
+	after := gsetup.reload(t)
+	is.Equal(len(after.History().Events), len(g.History().Events))
+	is.Equal(len(after.MetaEvents.Events), 0)
+	is.Equal(after.Playing(), macondopb.PlayState_PLAYING)
 
 	gsetup.cancel()
 	<-gsetup.donechan
-
-	// expected events: game history
-	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
-	is.Equal(len(gsetup.consumer.evts), 1)
-
-	teardownGame(gsetup)
 }
 
 func TestHandleAbortAcceptWrongId(t *testing.T) {
@@ -467,7 +478,7 @@ func TestHandleAbortDenyThenAccept(t *testing.T) {
 // 	// game ended event, abort accepted
 // 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
 // 	is.Equal(len(gsetup.consumer.evts), 6)
-// 	is.Equal(gsetup.g.Playing(), macondopb.PlayState_GAME_OVER)
+// 	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_GAME_OVER)
 
 // 	teardownGame(gsetup)
 // }
@@ -631,7 +642,7 @@ func TestDisallowAbortAndAdjudication(t *testing.T) {
 	// expected events: game history, request abort
 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
 	is.Equal(len(gsetup.consumer.evts), 2)
-	is.Equal(gsetup.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_PLAYING)
 
 	teardownGame(gsetup)
 }
@@ -658,7 +669,7 @@ func TestDisallowAnonymousAbortCreation(t *testing.T) {
 	gsetup.cancel()
 	<-gsetup.donechan
 
-	is.Equal(gsetup.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_PLAYING)
 
 	// expected events: game history
 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
@@ -702,7 +713,7 @@ func TestDisallowAnonymousAbortAcceptance(t *testing.T) {
 	gsetup.cancel()
 	<-gsetup.donechan
 
-	is.Equal(gsetup.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_PLAYING)
 
 	// expected events: game history, request abort
 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
@@ -746,7 +757,7 @@ func TestDisallowSamePlayerAbortAcceptance(t *testing.T) {
 	gsetup.cancel()
 	<-gsetup.donechan
 
-	is.Equal(gsetup.g.Playing(), macondopb.PlayState_PLAYING)
+	is.Equal(gsetup.reload(t).Playing(), macondopb.PlayState_PLAYING)
 
 	// expected events: game history, request abort
 	log.Debug().Interface("evts", gsetup.consumer.evts).Msg("evts")
@@ -758,6 +769,11 @@ func TestDisallowSamePlayerAbortAcceptance(t *testing.T) {
 func TestAddTimeDoesNotBroadcastRacksToGameChannel(t *testing.T) {
 	is := is.New(t)
 	gsetup := setupNewGame()
+	// Add-time is now gated to casual games, so make this one casual; otherwise
+	// the ADD_TIME event is rejected and no history refresher is broadcast.
+	gsetup.g.GameReq.RatingMode = pb.RatingMode_CASUAL
+	// And save it: HandleMetaEvent reads the game from the store, not from here.
+	is.NoErr(gsetup.stores.GameStore.Set(context.Background(), gsetup.g))
 
 	// Jesse adds time to their opponent.
 	opponentIdx := -1
@@ -783,7 +799,7 @@ func TestAddTimeDoesNotBroadcastRacksToGameChannel(t *testing.T) {
 	gsetup.cancel()
 	<-gsetup.donechan
 
-	is.Equal(gsetup.g.TimeRemaining(opponentIdx), opponentTimeBefore+15000)
+	is.Equal(gsetup.reload(t).TimeRemaining(opponentIdx), opponentTimeBefore+15000)
 
 	// History refreshers contain both players' racks. They must never be
 	// published to the plain game channel, which is unsanitized; they should
@@ -806,5 +822,22 @@ func TestAddTimeDoesNotBroadcastRacksToGameChannel(t *testing.T) {
 	// one refresher from StartGame, one from the ADD_TIME event.
 	is.Equal(refresherCt, 2)
 
+	teardownGame(gsetup)
+}
+
+func TestHandleAddTimeRejectedInRatedGame(t *testing.T) {
+	is := is.New(t)
+	gsetup := setupNewGame()
+	// The default test game is rated: add-time must be rejected server-side.
+	is.Equal(gsetup.g.GameReq.RatingMode, pb.RatingMode_RATED)
+	err := gameplay.HandleMetaEvent(context.Background(), &pb.GameMetaEvent{
+		Timestamp: timestamppb.New(time.Now()),
+		Type:      pb.GameMetaEvent_ADD_TIME,
+		PlayerId:  "3xpEkpRAy3AizbVmDg3kdi", // "jesse"
+		GameId:    gsetup.g.GameID(),
+	}, gsetup.consumer.ch, gsetup.stores)
+	is.Equal(err, gameplay.ErrNotAllowed)
+	gsetup.cancel()
+	<-gsetup.donechan
 	teardownGame(gsetup)
 }

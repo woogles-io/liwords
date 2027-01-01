@@ -17,6 +17,7 @@ import (
 	pb "github.com/woogles-io/liwords/rpc/api/proto/puzzle_service"
 	"lukechampine.com/frand"
 
+	macondogame "github.com/domino14/macondo/game"
 	macondopb "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/domino14/macondo/move"
 	macondopuzzles "github.com/domino14/macondo/puzzles"
@@ -51,15 +52,16 @@ type PuzzleStore interface {
 	GetUserRating(ctx context.Context, userId string, ratingKey entity.VariantKey) (*entity.SingleRating, error)
 	SetPuzzleVote(ctx context.Context, userId string, puzzleUUID string, vote int) error
 	GetJobInfo(ctx context.Context, genId int) (time.Time, time.Time, time.Duration, *bool, *string, int, int, [][]int, error)
-	GetPotentialPuzzleGames(ctx context.Context, time1, time2 time.Time, limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error)
+	GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, afterUUID string, limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error)
 	GetJobLogs(ctx context.Context, limit, offset int) ([]*pb.PuzzleJobLog, error)
 	GetPuzzleTags(ctx context.Context, puzzleUUID string) ([]string, error)
 }
 
 func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondopb.PuzzleGenerationRequest, reqId int, gs gameplay.GameStore, ps PuzzleStore,
-	g *entity.Game, authorId string, gt ipc.GameType, multiple bool) ([]*macondopb.PuzzleCreationResponse, error) {
+	g *entity.Game, mcg *macondogame.Game, authorId string, gt ipc.GameType, multiple bool, list macondopuzzles.MoveLister) ([]*macondopb.PuzzleCreationResponse, error) {
 
-	pzls, err := macondopuzzles.CreatePuzzlesFromGame(g.Config(), int(eqLossLimit), &g.Game, req)
+	// list gives each turn's moves (StartEngine's ListMoves).
+	pzls, err := macondopuzzles.CreatePuzzlesFromGame(mcg.Config(), int(eqLossLimit), mcg, req, list)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +72,7 @@ func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondo
 		bucketIndexToArrayIndex[bucket.Index] = arrayIndex
 	}
 	// Only create if there were puzzles
-	gameCreated := false
+	// gameCreated := false // bot-vs-bot games are off
 	if len(pzls) > 0 {
 		// If the mcg game is not from a game that already
 		// exists in the database, then create the game
@@ -89,12 +91,16 @@ func CreatePuzzlesFromGame(ctx context.Context, eqLossLimit uint32, req *macondo
 				return nil, fmt.Errorf("bucket index does not exist in buckets: %d", pzl.BucketIndex)
 			}
 			if req.Buckets[arrIndex].Size > 0 {
-				if gt != ipc.GameType_NATIVE && !gameCreated {
-					err = gs.CreateRaw(ctx, g, gt)
-					if err != nil {
-						return nil, err
-					}
-					gameCreated = true
+				// Bot-vs-bot games (gt BOT_VS_BOT) are off: see processJob.
+				// if gt != ipc.GameType_NATIVE && !gameCreated {
+				// 	err = gs.CreateRaw(ctx, g, gt)
+				// 	if err != nil {
+				// 		return nil, err
+				// 	}
+				// 	gameCreated = true
+				// }
+				if gt != ipc.GameType_NATIVE {
+					return nil, errors.New("bot-vs-bot puzzle games are off")
 				}
 				err := ps.CreatePuzzle(ctx, pzl.GameId, pzl.TurnNumber, pzl.Answer, authorId, g.GameReq.Lexicon, "", "", pzl.Tags, reqId, pzl.BucketIndex)
 				if err != nil {

@@ -6,7 +6,9 @@ import { Modal } from "../utils/focus_modal";
 import { SoughtGames } from "./sought_games";
 import { ActiveGames } from "./active_games";
 import { CorrespondenceGames } from "./correspondence_games";
+import { findMyRealtimeRequests } from "./realtime_request";
 import { SeekForm } from "./seek_form";
+import { submitSeekFromForm } from "./sought_game_interactions";
 import {
   useContextMatchContext,
   useLobbyStoreContext,
@@ -22,7 +24,7 @@ import "../shared/gameLists.scss";
 
 type Props = {
   loggedIn: boolean;
-  newGame: (seekID: string) => void;
+  newGame: (seekID: string, alternatives?: Array<string>) => void;
   declineGame?: (seekID: string) => void;
   userID?: string;
   username?: string;
@@ -155,6 +157,20 @@ export const GameLists = React.memo((props: Props) => {
     username,
   ]);
 
+  // The correspondence tab doesn't list real-time seeks, so it says when the
+  // user has some open; otherwise posting a correspondence seek (which opens
+  // that tab) makes them look canceled.
+  const myRealtimeRequests = React.useMemo(
+    () =>
+      findMyRealtimeRequests(
+        lobbyContext.soughtGames || [],
+        lobbyContext.matchRequests || [],
+        userID,
+        username,
+      ),
+    [lobbyContext.soughtGames, lobbyContext.matchRequests, userID, username],
+  );
+
   const renderGames = () => {
     if (selectedGameTab === "CORRESPONDENCE") {
       return (
@@ -166,6 +182,8 @@ export const GameLists = React.memo((props: Props) => {
           newGame={newGame}
           declineGame={declineGame}
           ratings={lobbyContext?.profile?.ratings}
+          myRealtimeRequests={myRealtimeRequests}
+          showRealtimeRequest={() => setSelectedGameTab("PLAY")}
         />
       );
     }
@@ -246,10 +264,7 @@ export const GameLists = React.memo((props: Props) => {
     setBotModalVisible(false);
     setFormDisabled(true);
     if (!formDisabled) {
-      onSeekSubmit(sg);
-      setTimeout(() => {
-        setFormDisabled(false);
-      }, 500);
+      submitSeekFromForm(sg, onSeekSubmit, setFormDisabled);
     }
     resetLobbyFilter(sg.lexicon);
     // Auto-select appropriate tab after creating a seek/match

@@ -1,5 +1,8 @@
 /** @fileoverview business logic for handling blindfold events */
 
+import { Alphabet, machineLetterToRune } from "../../constants/alphabets";
+import { MachineWord } from "./common";
+
 export type BlindfoldCoordinates = {
   row: number;
   col: number;
@@ -108,6 +111,34 @@ export const say = (text: string, moreText: string) => {
   };
   window.speechSynthesis.speak(speech);
 };
+
+const operatorNames: { [rune: string]: string } = {
+  "+": "plus",
+  "⊕": "plus",
+  "−": "minus",
+  "⊖": "minus",
+  "×": "times",
+  "⊗": "times",
+  "÷": "divided by",
+  "⊘": "divided by",
+  "=": "equals",
+  "±": "plus or minus",
+  "[×÷]": "times or divided by",
+};
+
+// OMGNums' tiles, said one by one: a 1 and a 3 are "1. 3. ", a 13 is "13. ".
+export const equationToSayString = (
+  tiles: MachineWord,
+  alphabet: Alphabet,
+): string =>
+  tiles
+    .map((ml) => {
+      const rune = machineLetterToRune(ml & 0x7f, alphabet);
+      if (rune === "?") return "blank, ";
+      const name = operatorNames[rune] ?? rune.replace(/[[\]]/g, "");
+      return `${ml & 0x80 ? "blank, " : ""}${name}. `;
+    })
+    .join("");
 
 export const wordToSayString = (word: string, useNPA: boolean): string => {
   let speech = "";

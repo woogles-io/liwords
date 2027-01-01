@@ -11,6 +11,7 @@ import {
   Space,
   App,
   Select,
+  Popconfirm,
   Popover,
 } from "antd";
 
@@ -30,9 +31,11 @@ import {
   getBroadcastGameStats,
   getBroadcastAllGames,
   claimGame,
+  unclaimGame,
   listSlots,
   assignSlot,
   getSlotCurrentGame,
+  getDivisionSettings,
 } from "../gen/api/proto/broadcast_service/broadcast_service-BroadcastService_connectquery";
 import type {
   BroadcastRoundGame,
@@ -42,7 +45,12 @@ import { TopBar } from "../navigation/topbar";
 import { useLoginStateStoreContext } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
 import { BroadcastDirectorPanel } from "./BroadcastDirectorPanel";
+import { BroadcastEvent } from "../events/BroadcastEvent";
 import { BroadcastAnnotatorPanel } from "./BroadcastAnnotatorPanel";
+import { FeedPicker } from "./FeedPicker";
+import { feedLabel, gameSettings } from "./feeds";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { AlignedScorePair } from "../shared/score_pair";
 import { flashError } from "../utils/hooks/connect";
 import { useQueryClient } from "@tanstack/react-query";
 import { StandingsTab } from "./tabs/StandingsTab";
@@ -61,6 +69,7 @@ export const BroadcastRoom: React.FC = () => {
   const queryClient = useQueryClient();
   const transport = useTransport();
   const [selectedRound, setSelectedRound] = useState<number>(0);
+  const [selectedFeed, setSelectedFeed] = useState(0);
   const [selectedDivision, setSelectedDivision] = useState<string>("");
   const [activeTab, setActiveTab] = useState("pairings");
   const screens = useBreakpoint();
@@ -69,11 +78,20 @@ export const BroadcastRoom: React.FC = () => {
     data: broadcastData,
     isLoading: broadcastLoading,
     error: broadcastError,
+    refetch: refetchBroadcast,
+    isFetching: broadcastFetching,
   } = useQuery(
     getBroadcast,
-    { slug: slug ?? "", division: selectedDivision },
+    { slug: slug ?? "", division: selectedDivision, feedId: selectedFeed },
     { enabled: !!slug },
   );
+  const feeds = broadcastData?.feeds ?? [];
+  const activeFeed = selectedFeed || (feeds[0]?.id ?? 0);
+  const pickFeed = (id: number) => {
+    setSelectedFeed(id);
+    setSelectedDivision("");
+    setSelectedRound(0);
+  };
 
   const activeDivision =
     broadcastData?.divisions?.[0] && !selectedDivision
@@ -87,7 +105,12 @@ export const BroadcastRoom: React.FC = () => {
 
   const { data: gamesData, isLoading: gamesLoading } = useQuery(
     getBroadcastGames,
-    { slug: slug ?? "", round: activeRound, division: activeDivision },
+    {
+      slug: slug ?? "",
+      round: activeRound,
+      division: activeDivision,
+      feedId: activeFeed,
+    },
     { enabled: !!slug && activeRound > 0, refetchInterval: 30_000 },
   );
 
@@ -118,6 +141,16 @@ export const BroadcastRoom: React.FC = () => {
     onError: (e) => message.error(`Could not claim game: ${e.message}`),
   });
 
+  const removeMutation = useMutation(unclaimGame, {
+    onSuccess: () =>
+      ["GetBroadcastGames", "GetBroadcastGameStats"].forEach((methodName) =>
+        queryClient.invalidateQueries({
+          queryKey: ["connect-query", { methodName }],
+        }),
+      ),
+    onError: (e) => flashError(e),
+  });
+
   const assignSlotMutation = useMutation(assignSlot, {
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -126,6 +159,20 @@ export const BroadcastRoom: React.FC = () => {
     },
     onError: (e) => flashError(e),
   });
+
+  const mayAnnotate =
+    !!broadcastData?.annotatorUsernames.includes(loginState.username) ||
+    !!broadcastData?.directorUsernames.includes(loginState.username) ||
+    hasPermission(loginState.permissions, Perm.CanManageBroadcasts);
+  const { data: settingsData } = useQuery(
+    getDivisionSettings,
+    { slug: slug ?? "" },
+    { enabled: !!slug && loginState.loggedIn && mayAnnotate, retry: false },
+  );
+  // What a game claimed here starts with.
+  const claimSettings = settingsData?.divisions.find(
+    (d) => d.feedId === activeFeed && d.division === activeDivision,
+  );
 
   if (broadcastLoading) {
     return (
@@ -138,12 +185,28 @@ export const BroadcastRoom: React.FC = () => {
     );
   }
 
-  if (broadcastError || !broadcastData?.broadcast) {
+  // A refetch that fails leaves what was read before.
+  if (!broadcastData?.broadcast) {
+    const missing =
+      !broadcastError ||
+      ConnectError.from(broadcastError).code === Code.NotFound;
     return (
       <div className="broadcast-room">
         <TopBar />
         <div style={{ textAlign: "center", marginTop: 80 }}>
-          <Text type="danger">Broadcast not found.</Text>
+          {missing ? (
+            <Text type="danger">Broadcast not found.</Text>
+          ) : (
+            <Space direction="vertical">
+              <Text type="danger">Couldn&apos;t load this broadcast.</Text>
+              <Button
+                loading={broadcastFetching}
+                onClick={() => refetchBroadcast()}
+              >
+                Try again
+              </Button>
+            </Space>
+          )}
         </div>
       </div>
     );
@@ -162,7 +225,7 @@ export const BroadcastRoom: React.FC = () => {
   );
   const canManageBroadcast = hasPermission(
     loginState.permissions,
-    Perm.CanCreateBroadcasts,
+    Perm.CanManageBroadcasts,
   );
 
   const slots: BroadcastSlot[] = slotsData?.slots ?? [];
@@ -177,6 +240,7 @@ export const BroadcastRoom: React.FC = () => {
       assignSlotMutation.mutate({
         slug: slug ?? "",
         slotName: slot.slotName,
+        feedId: activeFeed,
         division: newDivision,
         round: newRound,
         tableNumber: newTableNumber,
@@ -189,7 +253,9 @@ export const BroadcastRoom: React.FC = () => {
       });
 
       if (current.gameUuid && !current.annotationDone) {
+        const label = feedLabel(feeds, current.feedId);
         const currentDesc =
+          (label && `${label}, `) +
           `round ${current.round}, table ${current.tableNumber}` +
           (current.division ? ` (div ${current.division})` : "");
         modal.confirm({
@@ -220,7 +286,7 @@ export const BroadcastRoom: React.FC = () => {
 
   const slotsByTable = new Map<number, BroadcastSlot[]>();
   for (const slot of slots) {
-    if (slot.round !== activeRound) continue;
+    if (slot.feedId !== activeFeed || slot.round !== activeRound) continue;
     if (slot.division !== "" && slot.division !== activeDivision) continue;
     const existing = slotsByTable.get(slot.tableNumber) ?? [];
     existing.push(slot);
@@ -331,7 +397,10 @@ export const BroadcastRoom: React.FC = () => {
         }
         return (
           <span>
-            {row.player1Score} – {row.player2Score}
+            <AlignedScorePair
+              first={row.player1Score}
+              second={row.player2Score}
+            />
             {row.scoresFinalized && (
               <Tag color="green" style={{ marginLeft: 6 }}>
                 Final
@@ -357,29 +426,57 @@ export const BroadcastRoom: React.FC = () => {
               <Link to={`/anno/${row.gameUuid}`}>
                 <LinkOutlined /> {row.scoresFinalized ? "Review" : "Watch"}
               </Link>
+              {row.submitted && (isDirector || canManageBroadcast) && (
+                <Popconfirm
+                  title="Take this game off the broadcast?"
+                  description={`${row.annotatorUsername} submitted it, and keeps it.`}
+                  okText="Take it off"
+                  onConfirm={() =>
+                    removeMutation.mutate({
+                      slug: slug ?? "",
+                      round: activeRound,
+                      tableNumber: row.tableNumber,
+                      division: activeDivision,
+                      feedId: activeFeed,
+                    })
+                  }
+                >
+                  <Button size="small">Take off</Button>
+                </Popconfirm>
+              )}
             </Space>
           );
         }
         if (isAnnotator || isDirector || canManageBroadcast) {
           return (
-            <Button
-              size="small"
-              type="primary"
-              loading={
-                claimMutation.isPending &&
-                claimMutation.variables?.tableNumber === row.tableNumber
+            <Popconfirm
+              title={`Annotate ${row.player1Name} vs ${row.player2Name}?`}
+              description={
+                claimSettings &&
+                `The game starts as ${gameSettings(claimSettings)}.`
               }
-              onClick={() =>
+              okText="Claim & annotate"
+              onConfirm={() =>
                 claimMutation.mutate({
                   slug: slug ?? "",
                   round: activeRound,
                   tableNumber: row.tableNumber,
                   division: activeDivision,
+                  feedId: activeFeed,
                 })
               }
             >
-              Claim &amp; Annotate
-            </Button>
+              <Button
+                size="small"
+                type="primary"
+                loading={
+                  claimMutation.isPending &&
+                  claimMutation.variables?.tableNumber === row.tableNumber
+                }
+              >
+                Claim &amp; Annotate
+              </Button>
+            </Popconfirm>
           );
         }
         return <Text type="secondary">Not annotated</Text>;
@@ -396,6 +493,7 @@ export const BroadcastRoom: React.FC = () => {
       children: (
         <>
           <Space style={{ marginTop: 16 }} wrap>
+            <FeedPicker feeds={feeds} value={activeFeed} onChange={pickFeed} />
             {(broadcastData.divisions?.length ?? 0) >= 1 && (
               <>
                 <Text strong>Division:</Text>
@@ -446,20 +544,23 @@ export const BroadcastRoom: React.FC = () => {
       label: "Standings",
       children: (
         <>
-          {(broadcastData.divisions?.length ?? 0) >= 1 && (
-            <Space style={{ marginTop: 16 }}>
-              <Text strong>Division:</Text>
-              <Select
-                value={activeDivision}
-                onChange={(val) => setSelectedDivision(val)}
-                options={broadcastData.divisions.map((d) => ({
-                  value: d,
-                  label: `Division ${d}`,
-                }))}
-                style={{ minWidth: 140 }}
-              />
-            </Space>
-          )}
+          <Space style={{ marginTop: 16 }} wrap>
+            <FeedPicker feeds={feeds} value={activeFeed} onChange={pickFeed} />
+            {(broadcastData.divisions?.length ?? 0) >= 1 && (
+              <>
+                <Text strong>Division:</Text>
+                <Select
+                  value={activeDivision}
+                  onChange={(val) => setSelectedDivision(val)}
+                  options={broadcastData.divisions.map((d) => ({
+                    value: d,
+                    label: `Division ${d}`,
+                  }))}
+                  style={{ minWidth: 140 }}
+                />
+              </>
+            )}
+          </Space>
           <StandingsTab players={broadcastData.players ?? []} />
         </>
       ),
@@ -481,6 +582,7 @@ export const BroadcastRoom: React.FC = () => {
         <ArchiveTab
           stats={allGamesData?.stats ?? []}
           totalRounds={totalRounds}
+          feeds={feeds}
         />
       ),
     },
@@ -501,8 +603,7 @@ export const BroadcastRoom: React.FC = () => {
               {broadcast.name}
             </Title>
             {!broadcast.active && <Tag color="default">Archived</Tag>}
-            {(canManageBroadcast ||
-              broadcast.creatorUsername === loginState.username) && (
+            {(isDirector || canManageBroadcast) && (
               <Button
                 size="small"
                 onClick={() => navigate(`/broadcasts/${slug}/edit`)}
@@ -516,6 +617,11 @@ export const BroadcastRoom: React.FC = () => {
               <ReactMarkdown>{broadcast.description}</ReactMarkdown>
             </div>
           )}
+          <BroadcastEvent
+            slug={broadcast.slug}
+            canLink={isDirector || canManageBroadcast}
+            ended={broadcastData.ended}
+          />
         </Space>
 
         {screens.sm ? (
@@ -541,7 +647,7 @@ export const BroadcastRoom: React.FC = () => {
         )}
 
         {(isAnnotator || isDirector || canManageBroadcast) && (
-          <BroadcastAnnotatorPanel slug={slug ?? ""} />
+          <BroadcastAnnotatorPanel slug={slug ?? ""} feeds={feeds} />
         )}
 
         {(isDirector || canManageBroadcast) && (
@@ -549,7 +655,11 @@ export const BroadcastRoom: React.FC = () => {
             broadcast={broadcast}
             annotatorUsernames={broadcastData.annotatorUsernames}
             directorUsernames={broadcastData.directorUsernames}
-            divisions={broadcastData.divisions ?? []}
+            tournamentDirectorUsernames={
+              broadcastData.tournamentDirectorUsernames
+            }
+            feeds={feeds}
+            activeFeed={activeFeed}
             activeDivision={activeDivision}
             activeRound={activeRound}
           />

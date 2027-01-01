@@ -9,7 +9,7 @@ import React, {
 import { Button, Card } from "antd";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
-  useGameContextStoreContext,
+  useExaminableGameContextStoreContext,
   useTentativeTileContext,
 } from "../store/store";
 import { sortTiles } from "../store/constants";
@@ -17,7 +17,7 @@ import {
   contiguousTilesFromTileSet,
   simpletile,
 } from "../utils/cwgame/scoring";
-import { Direction, isMobile } from "../utils/cwgame/common";
+import { Direction, isMobile, plainRackTile } from "../utils/cwgame/common";
 import { BoopSounds } from "../sound/boop";
 import {
   machineLetterToRune,
@@ -93,6 +93,31 @@ export const NotepadContextProvider = ({
     return () => clearTimeout(timer);
   }, [curNotepad, gameID]);
 
+  // The notepad's sounds live here, once per page, not in Notepad: a game
+  // page shows two notepads, and each would ask for the sound.
+  const numWolgesWas = useRef(0);
+  const numWolges = useMemo(
+    () => curNotepad.match(/wolges/gi)?.length || 0,
+    [curNotepad],
+  );
+  useEffect(() => {
+    if (numWolges > numWolgesWas.current) {
+      BoopSounds.playSound("wolgesSound");
+    }
+    numWolgesWas.current = numWolges;
+  }, [numWolges]);
+  const numKofiWas = useRef(0);
+  const numKofi = useMemo(
+    () => curNotepad.match(/kofi/gi)?.length || 0,
+    [curNotepad],
+  );
+  useEffect(() => {
+    if (numKofi > numKofiWas.current) {
+      BoopSounds.playSound("eagleScreechSound");
+    }
+    numKofiWas.current = numKofi;
+  }, [numKofi]);
+
   const contextValue = useMemo(
     () => ({ curNotepad, setCurNotepad, feRackInfo }),
     [curNotepad, setCurNotepad, feRackInfo],
@@ -115,14 +140,16 @@ export const Notepad = React.memo((props: NotepadProps) => {
   const { curNotepad, setCurNotepad, feRackInfo } = useContext(NotepadContext);
   const { displayedRack, placedTiles, placedTilesTempScore } =
     useTentativeTileContext();
-  const { gameContext } = useGameContextStoreContext();
+  // The board shown: the position examined, if any, on which tiles are placed.
+  const { gameContext } = useExaminableGameContextStoreContext();
   const board = gameContext.board;
   const addPlay = useCallback(() => {
     const contiguousTiles = contiguousTilesFromTileSet(placedTiles, board);
     let play = "";
     let position = "";
     const leave = machineWordToRunes(
-      sortTiles(displayedRack, gameContext.alphabet),
+      // a blank showing a letter is written as a blank
+      sortTiles(displayedRack.map(plainRackTile), gameContext.alphabet),
       gameContext.alphabet,
     );
     if (contiguousTiles?.length === 2) {
@@ -169,6 +196,11 @@ export const Notepad = React.memo((props: NotepadProps) => {
   ]);
   const clearNotepad = useCallback(() => {
     setCurNotepad("");
+    // Focus the emptied notepad on all but mobile, so it can be written in at
+    // once
+    if (!isMobile()) {
+      notepadEl.current?.focus();
+    }
   }, [setCurNotepad]);
   useEffect(() => {
     if (notepadEl.current && !(notepadEl.current === document.activeElement)) {
@@ -185,30 +217,8 @@ export const Notepad = React.memo((props: NotepadProps) => {
     () => /catcam/i.test(curNotepad),
     [curNotepad],
   );
-  const numWolgesWas = useRef(0);
-  const numWolges = useMemo(
-    () => curNotepad.match(/wolges/gi)?.length || 0,
-    [curNotepad],
-  );
-  useEffect(() => {
-    if (numWolges > numWolgesWas.current) {
-      BoopSounds.playSound("wolgesSound");
-    }
-    numWolgesWas.current = numWolges;
-  }, [numWolges]);
-  const numKofiWas = useRef(0);
-  const numKofi = useMemo(
-    () => curNotepad.match(/kofi/gi)?.length || 0,
-    [curNotepad],
-  );
-  useEffect(() => {
-    if (numKofi > numKofiWas.current) {
-      BoopSounds.playSound("eagleScreechSound");
-    }
-    numKofiWas.current = numKofi;
-  }, [numKofi]);
   const notepadIsNotEmpty = curNotepad.length > 0;
-  const controls = useCallback(
+  const controls = useMemo(
     () => (
       <React.Fragment>
         {easterEggEnabled && <EasterEgg />}
@@ -240,12 +250,12 @@ export const Notepad = React.memo((props: NotepadProps) => {
         style={props.style}
         onChange={handleNotepadChange}
       />
-      <div className="controls">{controls()}</div>
+      <div className="controls">{controls}</div>
     </div>
   );
   if (props.includeCard) {
     return (
-      <Card title="Notepad" className="notepad-card " extra={controls()}>
+      <Card title="Notepad" className="notepad-card " extra={controls}>
         {notepadContainer}
       </Card>
     );

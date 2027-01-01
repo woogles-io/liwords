@@ -2,8 +2,10 @@ package tournament
 
 import (
 	"fmt"
+	"math"
 	"math/rand"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1040,6 +1042,121 @@ func TestClassicDivisionGibson(t *testing.T) {
 	is.True(tc.isGibsonized("g", 1))
 }
 
+// pairAndPlayWithBye pairs the players two by two, the first of each two
+// beating the second by the margin given for that game, and pairs bye with
+// themself for byeResult.
+func pairAndPlayWithBye(tc *ClassicDivision, pairings []string, margins []int, bye string, byeResult pb.TournamentGameResult, round int) error {
+	err := tc.DeletePairings(round)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(pairings); i += 2 {
+		_, err = tc.SetPairing(pairings[i], pairings[i+1], round, pb.TournamentGameResult_NO_RESULT)
+		if err != nil {
+			return err
+		}
+	}
+	_, err = tc.SetPairing(bye, bye, round, byeResult)
+	if err != nil {
+		return err
+	}
+	err = tc.StartRound(true)
+	if err != nil {
+		return err
+	}
+	for i := 0; i < len(pairings); i += 2 {
+		_, err = tc.SubmitResult(round, pairings[i], pairings[i+1], 300+margins[i/2], 300,
+			pb.TournamentGameResult_WIN,
+			pb.TournamentGameResult_LOSS,
+			pb.GameEndReason_STANDARD, false, 0, "")
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// newGibsonByeDivision makes a three round division of nine players, a to i
+// by seed, that gibsonizes with a gibson spread of 100.
+func newGibsonByeDivision(method pb.PairingMethod, minimumPlacement int32) (*ClassicDivision, error) {
+	roundControls := []*pb.RoundControl{}
+	for i := 0; i < 3; i++ {
+		roundControls = append(roundControls, &pb.RoundControl{FirstMethod: pb.FirstMethod_AUTOMATIC_FIRST,
+			PairingMethod: method,
+			GamesPerRound: defaultGamesPerRound,
+			Round:         int32(i)})
+	}
+	// The Australian Draw then forgives every earlier meeting, so it pairs
+	// the last round like King of the Hill.
+	roundControls[2].ResetRound = 2
+	players := makeTournamentPersons(map[string]int32{"a": 2000, "b": 1900, "c": 1800, "d": 1700, "e": 1600, "f": 1500, "g": 1400, "h": 1300, "i": 1200})
+	tc, err := compactNewClassicDivision(players, roundControls, false)
+	if err != nil {
+		return nil, err
+	}
+	divisionControls := newDivisionControls()
+	divisionControls.GibsonSpread = 100
+	divisionControls.MinimumPlacement = minimumPlacement
+	_, _, err = tc.SetDivisionControls(divisionControls)
+	if err != nil {
+		return nil, err
+	}
+	return tc, nil
+}
+
+func TestClassicDivisionGibsonPreservedBye(t *testing.T) {
+	is := is.New(t)
+
+	for _, method := range []pb.PairingMethod{pb.PairingMethod_KING_OF_THE_HILL, pb.PairingMethod_AUSTRALIAN_DRAW} {
+		// Prizes for first and second.
+		tc, err := newGibsonByeDivision(method, 1)
+		is.NoErr(err)
+
+		err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{300, 150, 120, 100}, "i", pb.TournamentGameResult_BYE, 0)
+		is.NoErr(err)
+		err = pairAndPlayWithBye(tc, []string{"a", "c", "b", "e", "d", "g", "f", "i"}, []int{300, 50, 20, 10}, "h", pb.TournamentGameResult_BYE, 1)
+		is.NoErr(err)
+		// a is 2-0 and 520 ahead of g with a round to go. Everyone else
+		// is 1-1: g, e, i, h, f, d, c, b.
+		is.True(tc.countGibsonizedPlayers(1) == 1)
+		is.True(tc.isGibsonized("a", 1))
+
+		// The director gives a the bye and pairs the rest, who are then
+		// paired as if a were not there.
+		err = tc.DeletePairings(2)
+		is.NoErr(err)
+		_, err = tc.SetPairing("a", "a", 2, pb.TournamentGameResult_BYE)
+		is.NoErr(err)
+		_, err = tc.PairRound(2, true)
+		is.NoErr(err)
+		is.NoErr(equalPairingStrings(tc.getPlayerPairings(2), [][]string{{"a"}, {"b", "c"}, {"d", "f"}, {"e", "g"}, {"h", "i"}}))
+	}
+
+	// A player on a bye still has their place in the standings when a
+	// gibsonized player is paired with someone who cannot cash.
+	tc, err := newGibsonByeDivision(pb.PairingMethod_KING_OF_THE_HILL, 6)
+	is.NoErr(err)
+
+	err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{300, 100, 100, 300}, "i", pb.TournamentGameResult_FORFEIT_LOSS, 0)
+	is.NoErr(err)
+	err = pairAndPlayWithBye(tc, []string{"a", "c", "b", "e", "d", "g", "f", "i"}, []int{300, 100, 50, 300}, "h", pb.TournamentGameResult_FORFEIT_LOSS, 1)
+	is.NoErr(err)
+	// a is 2-0 and gibsonized. g, f, e, d, b, and c are 1-1, and h and i
+	// are 0-2 and more than 100 behind every 1-1 player.
+	is.True(tc.countGibsonizedPlayers(1) == 1)
+	is.True(tc.isGibsonized("a", 1))
+
+	// The prizes go down to seventh place, which is c. With g on a bye,
+	// h is the first player who cannot reach it.
+	err = tc.DeletePairings(2)
+	is.NoErr(err)
+	_, err = tc.SetPairing("g", "g", 2, pb.TournamentGameResult_BYE)
+	is.NoErr(err)
+	_, err = tc.PairRound(2, true)
+	is.NoErr(err)
+	is.NoErr(equalPairingStrings(tc.getPlayerPairings(2), [][]string{{"a", "h"}, {"b", "d"}, {"c", "i"}, {"e", "f"}, {"g"}}))
+}
+
 func TestClassicDivisionFactor(t *testing.T) {
 	// This test is used to ensure that factor
 	// pairings work correctly
@@ -1626,6 +1743,33 @@ func TestClassicDivisionVoidResult(t *testing.T) {
 	is.NoErr(equalStandings(expectedstandings, standings))
 }
 
+// A round robin's games_per_round is how many rounds in a row each pair
+// plays, so however large a director sets it, each pairing holds one game.
+func TestClassicDivisionRoundRobinPairingHoldsOneGame(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		roundsPerOpponent int32
+	}{{"two", 2}, {"largest", math.MaxInt32}} {
+		t.Run(c.name, func(t *testing.T) {
+			is := is.New(t)
+			roundControls := []*pb.RoundControl{}
+			for i := 0; i < 6; i++ {
+				roundControls = append(roundControls, &pb.RoundControl{FirstMethod: pb.FirstMethod_MANUAL_FIRST,
+					PairingMethod: pb.PairingMethod_ROUND_ROBIN,
+					GamesPerRound: c.roundsPerOpponent,
+					Round:         int32(i)})
+			}
+			tc, err := compactNewClassicDivision(makeTournamentPersons(map[string]int32{"a": 4, "b": 3, "c": 2, "d": 1}), roundControls, false)
+			is.NoErr(err)
+			for round := range tc.Matrix {
+				for _, key := range tc.Matrix[round] {
+					is.Equal(len(tc.PairingMap[key].Games), 1)
+				}
+			}
+		})
+	}
+}
+
 func TestClassicDivisionRoundRobin(t *testing.T) {
 	// This test is used to ensure that round robin
 	// pairings work correctly
@@ -1774,6 +1918,230 @@ func TestClassicDivisionRoundRobin(t *testing.T) {
 
 	}
 
+}
+
+// roundRobinLayouts are divisions' rounds: R for a round robin round, x for
+// one paired another way. The round robin starts in round 1, or after three
+// other rounds, or has another round in the middle, between a pair's two
+// rounds.
+var roundRobinLayouts = []string{"RRRRRRRRRR", "xxxRRRRRRRRRR", "RRRxRRRRRRR"}
+
+// roundRobinDivision is a division of six, seeded A to F, whose rounds are
+// laid out as layout says, the round robin rounds playing each opponent two
+// rounds in a row, in seed order or not. It also returns the round robin's
+// rounds.
+func roundRobinDivision(is *is.I, layout string, seedOrder bool) (*ClassicDivision, []int) {
+	players := makeTournamentPersons(map[string]int32{"A": 2000, "B": 1900, "C": 1800, "D": 1700, "E": 1600, "F": 1500})
+	roundControls := defaultRoundControls(len(layout))
+	rrRounds := []int{}
+	for round, kind := range layout {
+		if kind == 'R' {
+			roundControls[round].PairingMethod = pb.PairingMethod_ROUND_ROBIN
+			roundControls[round].GamesPerRound = 2
+			roundControls[round].SeedOrder = seedOrder
+			rrRounds = append(rrRounds, round)
+		}
+	}
+	tc, err := compactNewClassicDivision(players, roundControls, false)
+	is.NoErr(err)
+	return tc, rrRounds
+}
+
+// TestClassicDivisionRoundRobinRoundsPerOpponent checks a round robin that
+// plays each opponent two rounds in a row, however its rounds are laid out
+// (roundRobinLayouts): each pair meets in two of its rounds in a row, going
+// first once each.
+func TestClassicDivisionRoundRobinRoundsPerOpponent(t *testing.T) {
+	is := is.New(t)
+	for _, layout := range roundRobinLayouts {
+		tc, rrRounds := roundRobinDivision(is, layout, false)
+
+		// Each pair, the round robin rounds they meet in, counting only the
+		// round robin's, and who goes first in each.
+		meetings := map[[2]int32][]int{}
+		firsts := map[[2]int32][]int32{}
+		for i, round := range rrRounds {
+			for p := range tc.Players.Persons {
+				pairing := tc.PairingMap[tc.Matrix[round][p]]
+				is.True(pairing != nil)
+				if pairing.Players[0] != int32(p) {
+					continue
+				}
+				pair := [2]int32{min(pairing.Players[0], pairing.Players[1]), max(pairing.Players[0], pairing.Players[1])}
+				is.True(pair[0] != pair[1])
+				meetings[pair] = append(meetings[pair], i)
+				firsts[pair] = append(firsts[pair], pairing.Players[0])
+			}
+		}
+		is.Equal(len(meetings), 15)
+		for pair, m := range meetings {
+			is.Equal(len(m), 2)
+			is.Equal(m[1], m[0]+1)
+			is.Equal(m[0]%2, 0)
+			is.True(firsts[pair][0] != firsts[pair][1])
+		}
+	}
+}
+
+// TestClassicDivisionRoundRobinSeedOrder checks a round robin in seed order
+// that plays each opponent two rounds in a row, however its rounds are laid
+// out (roundRobinLayouts): everyone plays the seed order's opponents twice
+// each, ending with seeds 1 and 2, 3 and 4, and 5 and 6, going first once
+// each.
+func TestClassicDivisionRoundRobinSeedOrder(t *testing.T) {
+	is := is.New(t)
+	// Each seed's opponents in a single round robin.
+	order := [][]int32{
+		{5, 4, 6, 3, 2},
+		{3, 5, 4, 6, 1},
+		{2, 6, 5, 1, 4},
+		{6, 1, 2, 5, 3},
+		{1, 2, 3, 4, 6},
+		{4, 3, 1, 2, 5},
+	}
+	for _, layout := range roundRobinLayouts {
+		tc, rrRounds := roundRobinDivision(is, layout, true)
+		firsts := map[[2]int32]int{}
+		for i, round := range rrRounds {
+			for p := range tc.Players.Persons {
+				pairing := tc.PairingMap[tc.Matrix[round][p]]
+				is.True(pairing != nil)
+				opponent := pairing.Players[0]
+				if opponent == int32(p) {
+					opponent = pairing.Players[1]
+				}
+				is.Equal(opponent+1, order[p][i/2])
+				if pairing.Players[0] == int32(p) {
+					firsts[[2]int32{min(int32(p), opponent), max(int32(p), opponent)}]++
+				}
+			}
+		}
+		is.Equal(len(firsts), 15)
+		for _, n := range firsts {
+			is.Equal(n, 2)
+		}
+		for p := range tc.Players.Persons {
+			n := 0
+			for _, round := range rrRounds {
+				if tc.PairingMap[tc.Matrix[round][p]].Players[0] == int32(p) {
+					n++
+				}
+			}
+			is.Equal(n, 5)
+		}
+	}
+}
+
+func TestClassicDivisionSnakedRoundRobin(t *testing.T) {
+	is := is.New(t)
+	for _, playWithinTeam := range []bool{false, true} {
+		for numPlayers := 2; numPlayers <= 20; numPlayers++ {
+			playerNames := make(map[string]int32)
+			for k := range numPlayers {
+				playerNames[fmt.Sprintf("Player %d", k)] = int32(k)
+			}
+			players := makeTournamentPersons(playerNames)
+
+			// Two whole round robins: one is half the field (with a bye seat)
+			// across teams; within teams, it is enough rounds for both teams'
+			// round robins to come round together.
+			cycle := (numPlayers + 1) / 2
+			if playWithinTeam {
+				cycle = 1
+				for _, size := range []int{(numPlayers + 1) / 2, numPlayers / 2} {
+					rounds := max(size-1+size%2, 1)
+					lcm := cycle
+					for lcm%rounds != 0 {
+						lcm += cycle
+					}
+					cycle = lcm
+				}
+			}
+			roundControls := []*pb.RoundControl{}
+			for round := range 2 * cycle {
+				roundControls = append(roundControls, &pb.RoundControl{FirstMethod: pb.FirstMethod_MANUAL_FIRST,
+					PairingMethod:               pb.PairingMethod_SNAKED_ROUND_ROBIN,
+					PlayWithinTeam:              playWithinTeam,
+					GamesPerRound:               1,
+					Round:                       int32(round),
+					Factor:                      1,
+					MaxRepeats:                  1,
+					AllowOverMaxRepeats:         true,
+					RepeatRelativeWeight:        1,
+					WinDifferenceRelativeWeight: 1})
+			}
+			tc, err := compactNewClassicDivision(players, roundControls, true)
+			is.NoErr(err)
+
+			for round := range 2 * cycle {
+				for playerIndex := range numPlayers {
+					pairing := tc.PairingMap[tc.Matrix[round][playerIndex]]
+					is.True(pairing != nil)
+					if pairing.Players[0] == pairing.Players[1] {
+						continue // a bye
+					}
+					// The division recorded the firsts the schedule decided.
+					goesFirst, err := pair.TeamRoundRobinGoesFirst(roundControls[round], numPlayers, round,
+						playerIndex, tc.Seed, nil)
+					is.NoErr(err)
+					is.Equal(goesFirst, pairing.Players[0] == int32(playerIndex))
+				}
+			}
+			for playerIndex := range numPlayers {
+				fs := getPlayerFirstsAndSeconds(tc, int32(playerIndex), 2*cycle-1)
+				is.Equal(fs[0], fs[1])
+			}
+		}
+	}
+}
+
+func TestClassicDivisionInitialFontesFirsts(t *testing.T) {
+	is := is.New(t)
+	divisions := 0
+	for _, numRounds := range []int{3, 5} {
+		for numPlayers := 2 * (numRounds + 1); numPlayers <= 24; numPlayers++ {
+			playerNames := make(map[string]int32)
+			for k := range numPlayers {
+				playerNames[fmt.Sprintf("Player %d", k)] = int32(k)
+			}
+			players := makeTournamentPersons(playerNames)
+
+			roundControls := []*pb.RoundControl{}
+			for round := range numRounds {
+				roundControls = append(roundControls, &pb.RoundControl{FirstMethod: pb.FirstMethod_AUTOMATIC_FIRST,
+					PairingMethod:               pb.PairingMethod_INITIAL_FONTES,
+					GamesPerRound:               1,
+					Round:                       int32(round),
+					Factor:                      1,
+					MaxRepeats:                  1,
+					AllowOverMaxRepeats:         true,
+					RepeatRelativeWeight:        1,
+					WinDifferenceRelativeWeight: 1})
+			}
+			tc, err := compactNewClassicDivision(players, roundControls, true)
+			if err != nil {
+				// Not every field size splits into even groups.
+				continue
+			}
+			divisions++
+
+			for round := range numRounds {
+				for playerIndex := range numPlayers {
+					pairing := tc.PairingMap[tc.Matrix[round][playerIndex]]
+					is.True(pairing != nil)
+					if pairing.Players[0] == pairing.Players[1] {
+						continue // a bye
+					}
+					// The division recorded the firsts the schedule decided.
+					goesFirst, err := pair.InitialFontesGoesFirst(numPlayers, numRounds+1, round, playerIndex, tc.Seed)
+					is.NoErr(err)
+					is.Equal(goesFirst, pairing.Players[0] == int32(playerIndex))
+				}
+			}
+		}
+	}
+	t.Logf("checked %d divisions", divisions)
+	is.True(divisions > 20)
 }
 
 func TestClassicDivisionInterleavedRoundRobin(t *testing.T) {
@@ -4321,4 +4689,400 @@ func makeTournamentPersons(persons map[string]int32) *pb.TournamentPersons {
 	}
 	sort.Sort(PlayerSorter(tp.Persons))
 	return tp
+}
+
+func TestFirstsCoinFlip(t *testing.T) {
+	is := is.New(t)
+	loFirsts := 0
+	for _, seed := range []uint64{0, 1, 12345} {
+		tc := &ClassicDivision{Seed: seed}
+		for round := range 10 {
+			for lo := int32(0); lo < 20; lo++ {
+				for hi := lo + 1; hi < 20; hi++ {
+					// The same player goes first whichever is playerOne, and
+					// the toss comes out the same every time.
+					loFirst := !tc.firstsCoinFlip(lo, hi, round)
+					is.Equal(loFirst, tc.firstsCoinFlip(hi, lo, round))
+					is.Equal(loFirst, !tc.firstsCoinFlip(lo, hi, round))
+					if loFirst {
+						loFirsts++
+					}
+				}
+			}
+		}
+	}
+	// 5700 tosses: a fair coin lands well within this.
+	is.True(loFirsts > 2650 && loFirsts < 3050)
+}
+
+func assignedTeamControls(numRounds int, method pb.PairingMethod) []*pb.RoundControl {
+	roundControls := []*pb.RoundControl{}
+	for round := range numRounds {
+		roundControls = append(roundControls, &pb.RoundControl{FirstMethod: pb.FirstMethod_AUTOMATIC_FIRST,
+			PairingMethod:               method,
+			GamesPerRound:               1,
+			Round:                       int32(round),
+			Factor:                      1,
+			MaxRepeats:                  1,
+			AllowOverMaxRepeats:         true,
+			RepeatRelativeWeight:        1,
+			WinDifferenceRelativeWeight: 1})
+	}
+	return roundControls
+}
+
+// portlandVsSeattle is a division of 7 Portland and 5 Seattle players, mixed
+// up in seed order, with a round robin between the teams.
+func portlandVsSeattle(is *is.I) *ClassicDivision {
+	players := &pb.TournamentPersons{}
+	for k := range 12 {
+		team := "Portland"
+		if k%5 == 2 || k%5 == 4 || k == 11 {
+			team = "Seattle"
+		}
+		players.Persons = append(players.Persons, &pb.TournamentPerson{Id: fmt.Sprintf("Player %d", k),
+			Rating: int32(2000 - k), Team: team})
+	}
+	tc, err := compactNewClassicDivision(players, assignedTeamControls(7, pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN), true)
+	is.NoErr(err)
+	return tc
+}
+
+func TestClassicDivisionAssignedTeams(t *testing.T) {
+	is := is.New(t)
+	tc := portlandVsSeattle(is)
+	teams := tc.playerTeams()
+	seattle := 0
+	for _, team := range teams {
+		if team == "Seattle" {
+			seattle++
+		}
+	}
+	is.Equal(seattle, 5)
+
+	met := map[[2]int]bool{}
+	for round := range 7 {
+		byes := 0
+		for playerIndex := range 12 {
+			pairing := tc.PairingMap[tc.Matrix[round][playerIndex]]
+			is.True(pairing != nil)
+			if pairing.Players[0] == pairing.Players[1] {
+				// Only the bigger team sits out.
+				is.Equal(teams[playerIndex], "Portland")
+				byes++
+				continue
+			}
+			opponent := int(pairing.Players[0])
+			if opponent == playerIndex {
+				opponent = int(pairing.Players[1])
+			}
+			is.True(teams[playerIndex] != teams[opponent])
+			is.True(!met[[2]int{playerIndex, opponent}])
+			met[[2]int{playerIndex, opponent}] = true
+			// The division recorded the firsts the schedule decided.
+			goesFirst, err := pair.TeamRoundRobinGoesFirst(tc.RoundControls[round], 12, round, playerIndex, tc.Seed, teams)
+			is.NoErr(err)
+			is.Equal(goesFirst, pairing.Players[0] == int32(playerIndex))
+		}
+		is.Equal(byes, 2)
+	}
+	// Everyone has played everyone on the other team.
+	is.Equal(len(met), 2*7*5)
+
+	// Teams are fixed once the division starts.
+	is.NoErr(tc.StartRound(true))
+	err := tc.SetPlayerTeam("Player 0", "Seattle")
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_EDIT_TEAM_AFTER_START, tournamentName, divisionName).Error())
+	_, err = tc.AddPlayers(&pb.TournamentPersons{Persons: []*pb.TournamentPerson{{Id: "Late", Rating: 1000}}})
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_EDIT_TEAM_AFTER_START, tournamentName, divisionName).Error())
+}
+
+func TestClassicDivisionAssignedTeamsErrors(t *testing.T) {
+	is := is.New(t)
+
+	// With teams, every round must keep teammates apart, COP included.
+	tc := portlandVsSeattle(is)
+	rcs := assignedTeamControls(7, pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN)
+	rcs[6].PairingMethod = pb.PairingMethod_PAIRING_METHOD_COP
+	_, _, err := tc.SetRoundControls(rcs)
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_TEAMS_NEED_ASSIGNED_TEAM_ROUND_ROBIN, tournamentName, divisionName, "7").Error())
+	_, _, err = tc.SetSingleRoundControls(3, assignedTeamControls(4, pb.PairingMethod_SWISS)[3])
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_TEAMS_NEED_ASSIGNED_TEAM_ROUND_ROBIN, tournamentName, divisionName, "4").Error())
+	// Manual pairing is fine.
+	rcs = assignedTeamControls(7, pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN)
+	rcs[6].PairingMethod = pb.PairingMethod_MANUAL
+	_, _, err = tc.SetRoundControls(rcs)
+	is.NoErr(err)
+
+	// Teammates would play each other within teams.
+	rcs = assignedTeamControls(7, pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN)
+	rcs[0].PlayWithinTeam = true
+	_, _, err = tc.SetRoundControls(rcs)
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_WITHIN_TEAM, tournamentName, divisionName, "1").Error())
+
+	// Players can be added and given teams one at a time, and the division
+	// says what's missing when it's started too soon.
+	tc, err = compactNewClassicDivision(makeTournamentPersons(map[string]int32{"A": 2000, "B": 1900}),
+		assignedTeamControls(3, pb.PairingMethod_ASSIGNED_TEAM_ROUND_ROBIN), true)
+	is.NoErr(err)
+	err = tc.StartRound(true)
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_INCOMPLETE, tournamentName, divisionName, "2").Error())
+	_, err = tc.AddPlayers(&pb.TournamentPersons{Persons: []*pb.TournamentPerson{{Id: "C", Rating: 1800, Team: "Portland"}}})
+	is.NoErr(err)
+	is.NoErr(tc.SetPlayerTeam("A", "Portland"))
+	is.NoErr(tc.SetPlayerTeam("B", "Portland"))
+	err = tc.StartRound(true)
+	is.Equal(err.Error(), entity.NewWooglesError(pb.WooglesError_TOURNAMENT_ASSIGNED_TEAMS_NOT_TWO, tournamentName, divisionName, "1").Error())
+	is.NoErr(tc.SetPlayerTeam("B", "Seattle"))
+	// Now the round robin is paired: two Portland players and one from
+	// Seattle make three rounds, with a Portland player sitting out each.
+	for round := range 3 {
+		is.True(tc.IsRoundPaired(round))
+	}
+	is.NoErr(tc.StartRound(true))
+}
+
+// keptPairingKeys returns the pairing key of each player in the round.
+func keptPairingKeys(tc *ClassicDivision, round int, players ...string) (map[string]string, error) {
+	keys := map[string]string{}
+	for _, p := range players {
+		pk, err := tc.getPairingKey(p, round)
+		if err != nil {
+			return nil, err
+		}
+		keys[p] = pk
+	}
+	return keys, nil
+}
+
+// pairedOnce checks that every unsuspended player in the round is in
+// exactly one pairing of the round.
+func pairedOnce(tc *ClassicDivision, round int) error {
+	seen := map[string]int{}
+	for _, players := range tc.getPlayerPairings(round) {
+		for _, p := range players {
+			seen[p]++
+		}
+	}
+	for _, p := range tc.Players.Persons {
+		if !p.Suspended && seen[p.Id] != 1 {
+			return fmt.Errorf("%s is paired %d times in round %d", p.Id, seen[p.Id], round+1)
+		}
+	}
+	return validatePairings(tc, round)
+}
+
+func TestClassicDivisionKeepPairings(t *testing.T) {
+	is := is.New(t)
+
+	for _, method := range []pb.PairingMethod{pb.PairingMethod_KING_OF_THE_HILL, pb.PairingMethod_AUSTRALIAN_DRAW} {
+		tc, err := newGibsonByeDivision(method, 1)
+		is.NoErr(err)
+		// No gibsonization: a is only 300 ahead with two rounds to go.
+		err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{30, 20, 10, 5}, "i", pb.TournamentGameResult_BYE, 0)
+		is.NoErr(err)
+		is.True(tc.countGibsonizedPlayers(0) == 0)
+
+		// The director has paired b with i and given e a bye, and the
+		// rest are unpaired.
+		is.NoErr(tc.DeletePairings(1))
+		_, err = tc.SetPairing("b", "i", 1, pb.TournamentGameResult_NO_RESULT)
+		is.NoErr(err)
+		_, err = tc.SetPairing("e", "e", 1, pb.TournamentGameResult_BYE)
+		is.NoErr(err)
+		before, err := keptPairingKeys(tc, 1, "b", "i", "e")
+		is.NoErr(err)
+		beforeBI := tc.PairingMap[before["b"]]
+		beforeE := tc.PairingMap[before["e"]]
+
+		_, err = tc.PairRoundKeepingPairings(1)
+		is.NoErr(err)
+		after, err := keptPairingKeys(tc, 1, "b", "i", "e")
+		is.NoErr(err)
+		is.Equal(before, after)
+		is.True(tc.PairingMap[after["b"]] == beforeBI)
+		is.True(tc.PairingMap[after["e"]] == beforeE)
+		is.Equal(beforeE.Outcomes[0], pb.TournamentGameResult_BYE)
+		is.NoErr(pairedOnce(tc, 1))
+		// The other six are paired among themselves, without a bye.
+		for _, p := range []string{"a", "c", "d", "f", "g", "h"} {
+			opp, err := tc.opponentOf(p, 1)
+			is.NoErr(err)
+			is.True(opp != p && opp != "b" && opp != "i" && opp != "e")
+		}
+
+		// With nothing unpaired, nothing changes.
+		allBefore := tc.getPlayerPairings(1)
+		_, err = tc.PairRoundKeepingPairings(1)
+		is.NoErr(err)
+		is.NoErr(equalPairingStrings(allBefore, tc.getPlayerPairings(1)))
+
+		// An odd number left unpaired gets a bye among them.
+		is.NoErr(tc.DeletePairings(1))
+		_, err = tc.SetPairing("b", "i", 1, pb.TournamentGameResult_NO_RESULT)
+		is.NoErr(err)
+		_, err = tc.PairRoundKeepingPairings(1)
+		is.NoErr(err)
+		is.NoErr(pairedOnce(tc, 1))
+		opp, err := tc.opponentOf("b", 1)
+		is.NoErr(err)
+		is.Equal(opp, "i")
+		byes := 0
+		for _, players := range tc.getPlayerPairings(1) {
+			if len(players) == 1 {
+				byes++
+				is.True(players[0] != "b" && players[0] != "i")
+			}
+		}
+		is.Equal(byes, 1)
+	}
+}
+
+func TestClassicDivisionKeepPairingsSuspended(t *testing.T) {
+	is := is.New(t)
+
+	tc, err := newGibsonByeDivision(pb.PairingMethod_KING_OF_THE_HILL, 1)
+	is.NoErr(err)
+	err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{30, 20, 10, 5}, "i", pb.TournamentGameResult_BYE, 0)
+	is.NoErr(err)
+	is.NoErr(tc.DeletePairings(1))
+	_, err = tc.SetPairing("b", "i", 1, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	_, err = tc.SetPairing("c", "d", 1, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	// A pairing with a suspended player in it is not kept.
+	tc.Players.Persons[tc.PlayerIndexMap["d"]].Suspended = true
+	_, err = tc.PairRoundKeepingPairings(1)
+	is.NoErr(err)
+	is.NoErr(pairedOnce(tc, 1))
+	opp, err := tc.opponentOf("b", 1)
+	is.NoErr(err)
+	is.Equal(opp, "i")
+	opp, err = tc.opponentOf("c", 1)
+	is.NoErr(err)
+	is.True(opp != "d")
+}
+
+func TestClassicDivisionKeepPairingsRefused(t *testing.T) {
+	is := is.New(t)
+
+	for _, method := range []pb.PairingMethod{pb.PairingMethod_ROUND_ROBIN, pb.PairingMethod_ELIMINATION} {
+		roundControls := defaultRoundControls(2)
+		for i := range roundControls {
+			roundControls[i].PairingMethod = method
+		}
+		tc, err := compactNewClassicDivision(defaultPlayers, roundControls, true)
+		is.NoErr(err)
+		before := slices.Clone(tc.Matrix[1])
+		_, err = tc.PairRoundKeepingPairings(1)
+		is.True(err != nil)
+		is.Equal(before, tc.Matrix[1])
+	}
+}
+
+func TestClassicDivisionGibsonKeptGame(t *testing.T) {
+	is := is.New(t)
+
+	for _, method := range []pb.PairingMethod{pb.PairingMethod_KING_OF_THE_HILL, pb.PairingMethod_AUSTRALIAN_DRAW} {
+		tc, err := newGibsonByeDivision(method, 1)
+		is.NoErr(err)
+		err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{300, 150, 120, 100}, "i", pb.TournamentGameResult_BYE, 0)
+		is.NoErr(err)
+		err = pairAndPlayWithBye(tc, []string{"a", "c", "b", "e", "d", "g", "f", "i"}, []int{300, 50, 20, 10}, "h", pb.TournamentGameResult_BYE, 1)
+		is.NoErr(err)
+		// a is 2-0 and 520 ahead of g with a round to go. Everyone else
+		// is 1-1: g, e, i, h, f, d, c, b.
+		is.True(tc.isGibsonized("a", 1))
+
+		// The director keeps a game between g and e and a bye for i, and
+		// the rest are paired as if those three were not there: a, the
+		// gibsonized player, is paired with the last of them, since
+		// everyone can still reach second place.
+		is.NoErr(tc.DeletePairings(2))
+		_, err = tc.SetPairing("g", "e", 2, pb.TournamentGameResult_NO_RESULT)
+		is.NoErr(err)
+		_, err = tc.SetPairing("i", "i", 2, pb.TournamentGameResult_BYE)
+		is.NoErr(err)
+		_, err = tc.PairRoundKeepingPairings(2)
+		is.NoErr(err)
+		is.NoErr(pairedOnce(tc, 2))
+		is.NoErr(equalPairingStrings(tc.getPlayerPairings(2), [][]string{{"a", "b"}, {"c", "d"}, {"e", "g"}, {"f", "h"}, {"i"}}))
+	}
+
+	// A kept game keeps its players' places in the standings when a
+	// gibsonized player is paired with someone who cannot cash.
+	tc, err := newGibsonByeDivision(pb.PairingMethod_KING_OF_THE_HILL, 6)
+	is.NoErr(err)
+	err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{300, 100, 100, 300}, "i", pb.TournamentGameResult_FORFEIT_LOSS, 0)
+	is.NoErr(err)
+	err = pairAndPlayWithBye(tc, []string{"a", "c", "b", "e", "d", "g", "f", "i"}, []int{300, 100, 50, 300}, "h", pb.TournamentGameResult_FORFEIT_LOSS, 1)
+	is.NoErr(err)
+	is.True(tc.isGibsonized("a", 1))
+	is.NoErr(tc.DeletePairings(2))
+	_, err = tc.SetPairing("g", "f", 2, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	_, err = tc.PairRoundKeepingPairings(2)
+	is.NoErr(err)
+	is.NoErr(pairedOnce(tc, 2))
+	// The prizes go down to seventh place, which is c. With g and f in
+	// a kept game and c on the bye, h is the first player who cannot
+	// reach it.
+	is.NoErr(equalPairingStrings(tc.getPlayerPairings(2), [][]string{{"a", "h"}, {"b", "i"}, {"c"}, {"d", "e"}, {"f", "g"}}))
+}
+
+func TestClassicDivisionKeepPairingsCOP(t *testing.T) {
+	is := is.New(t)
+
+	tc, err := newGibsonByeDivision(pb.PairingMethod_KING_OF_THE_HILL, 1)
+	is.NoErr(err)
+	rc := tc.RoundControls[2]
+	rc.PairingMethod = pb.PairingMethod_PAIRING_METHOD_COP
+	rc.DivisionSims = 1000
+	rc.ControlLossSims = 1000
+	rc.PlacePrizes = 1
+	rc.ControlLossThreshold = 0.25
+	rc.GibsonSpreads = []int32{250}
+	rc.HopefulnessThresholds = []float64{0.1}
+	err = pairAndPlayWithBye(tc, []string{"a", "b", "c", "d", "e", "f", "g", "h"}, []int{30, 20, 10, 5}, "i", pb.TournamentGameResult_BYE, 0)
+	is.NoErr(err)
+	err = pairAndPlayWithBye(tc, []string{"a", "c", "b", "e", "d", "g", "f", "i"}, []int{30, 20, 10, 5}, "h", pb.TournamentGameResult_BYE, 1)
+	is.NoErr(err)
+
+	// COP gets the kept pairings as the round's prepaired pairings, keeps the
+	// players in them in its standings, and pairs the rest: here the leader,
+	// a, still meets i, second, as king of the hill wants in the last round.
+	is.NoErr(tc.DeletePairings(2))
+	_, err = tc.SetPairing("d", "b", 2, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	_, err = tc.SetPairing("c", "c", 2, pb.TournamentGameResult_BYE)
+	is.NoErr(err)
+	before, err := keptPairingKeys(tc, 2, "d", "b", "c")
+	is.NoErr(err)
+	_, err = tc.PairRoundKeepingPairings(2)
+	is.NoErr(err)
+	after, err := keptPairingKeys(tc, 2, "d", "b", "c")
+	is.NoErr(err)
+	is.Equal(before, after)
+	is.NoErr(pairedOnce(tc, 2))
+	for _, p := range []string{"a", "e", "f", "g", "h", "i"} {
+		opp, err := tc.opponentOf(p, 2)
+		is.NoErr(err)
+		is.True(opp != p && opp != "d" && opp != "b" && opp != "c")
+	}
+	opp, err := tc.opponentOf("a", 2)
+	is.NoErr(err)
+	is.Equal(opp, "i")
+
+	// Kept pairings that keep the leader from second in the last round are
+	// refused, with COP's reason, and the round's pairings stay as they were.
+	is.NoErr(tc.DeletePairings(2))
+	_, err = tc.SetPairing("a", "b", 2, pb.TournamentGameResult_NO_RESULT)
+	is.NoErr(err)
+	before, err = keptPairingKeys(tc, 2, "a", "b")
+	is.NoErr(err)
+	_, err = tc.PairRoundKeepingPairings(2)
+	is.True(err != nil && strings.Contains(err.Error(), "the kept pairings conflict with a rule COP will not break"))
+	after, err = keptPairingKeys(tc, 2, "a", "b")
+	is.NoErr(err)
+	is.Equal(before, after)
 }

@@ -1,0 +1,16 @@
+{
+	"tourney": {
+		"tourneyid": "13377",
+		"displayname": "Lake George NY",
+		"name": "Lake George NY",
+		"date": "Oct 16, 2026",
+		"isearlybird": "0",
+		"birdcount": "0",
+		"lexicon": "0",
+		"dayknown": "1",
+		"numplayers": "81",
+		"numdivisions": "3",
+		"numgames": "15",
+		"org": "1"
+	}
+}

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Modal } from "antd";
+import { OMGNUMS_LEXICON } from "../shared/lexica";
 import { VariantIcon } from "../shared/variant_icons";
 
 // Variant descriptions for modals and info displays
@@ -40,6 +41,62 @@ export const variantDescriptions: {
       </>
     ),
   },
+  omgnums: {
+    title: "OMGNums",
+    description: (
+      <>
+        <p style={{ margin: "0 0 8px 0" }}>
+          <strong>OMGNums</strong> is a crossword game of equations. The tiles
+          are numbers and operators, and every line you make must be a true
+          equation, such as 3+4=7 or 2×6=12=15−3. Multiplication and division
+          come before addition and subtraction.
+        </p>
+        <p style={{ margin: "0 0 8px 0" }}>
+          Racks hold 8 tiles, and playing all 8 earns 40 points. The ± tile is
+          played as + or −, and the ×÷ tile as × or ÷. You can exchange while
+          the bag has at least 5 tiles.
+        </p>
+        <p style={{ margin: 0 }}>
+          Type digits and <code>+ - * / =</code> to place tiles. For a tile from
+          10 to 20, type <code>[</code> and its two digits.
+        </p>
+      </>
+    ),
+  },
+};
+
+// The lexicon that goes with a variant chosen in a form: OMGNums has its own,
+// which no other variant can use. wordLexicon is the one to go back to.
+export const lexiconForVariant = (
+  variant: string,
+  lexicon: string,
+  wordLexicon: string,
+): string => {
+  if (variant === "omgnums") {
+    return OMGNUMS_LEXICON;
+  }
+  return lexicon === OMGNUMS_LEXICON ? wordLexicon : lexicon;
+};
+
+// A variant and lexicon that go together, from ones that may not: a form's
+// saved choices, one of them replaced by a club's fixed setting. A fixed
+// lexicon is kept, and decides whether the variant can be OMGNums.
+export const matchVariantAndLexicon = (
+  variant: string,
+  lexicon: string,
+  lexiconFixed: boolean,
+  wordLexicon: string,
+): { variant: string; lexicon: string } => {
+  if (!lexiconFixed) {
+    return {
+      variant,
+      lexicon: lexiconForVariant(variant, lexicon, wordLexicon),
+    };
+  }
+  if (lexicon === OMGNUMS_LEXICON) {
+    return { variant: "omgnums", lexicon };
+  }
+  return { variant: variant === "omgnums" ? "classic" : variant, lexicon };
 };
 
 // Get display name for a variant
@@ -52,6 +109,8 @@ export const getVariantDisplayName = (variant: string): string => {
       return "WordSmog";
     case "classic_super":
       return "ZOMGWords";
+    case "omgnums":
+      return "OMGNums";
     default:
       return variant;
   }

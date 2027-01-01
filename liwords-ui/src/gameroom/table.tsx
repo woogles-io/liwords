@@ -10,6 +10,7 @@ import { HomeOutlined, RightOutlined } from "@ant-design/icons";
 
 import { Link, useSearchParams, useParams } from "react-router";
 import { useFirefoxPatch } from "../utils/hooks/firefox";
+import { useOwnsAnnotatedGame } from "../utils/hooks/annotated_game_owner";
 import { useDefinitionAndPhonyChecker } from "../utils/hooks/definitions";
 import { BoardPanel } from "./board_panel";
 import { TopBar } from "../navigation/topbar";
@@ -29,10 +30,11 @@ import {
 } from "../store/store";
 import { hasPermission, Perm } from "../mod/perms";
 import { PlayerCards } from "./player_cards";
+import { RatingChange } from "./rating_change";
 import Pool from "./pool";
 import { encodeToSocketFmt } from "../utils/protobuf";
 import "./scss/gameroom.scss";
-import { ScoreCard } from "./scorecard";
+import { examineAndSeek, ScoreCard } from "./scorecard";
 import { CommentsDrawer } from "./CommentsDrawer";
 import { defaultGameInfo, GameInfo } from "./game_info";
 import { useComments } from "../utils/hooks/comments";
@@ -62,6 +64,7 @@ import { CompetitorStatus } from "../tournament/competitor_status";
 import { MonitoringWidget } from "../tournament/monitoring/monitoring_widget";
 import { MonitoringModal } from "../tournament/monitoring/monitoring_modal";
 import { MetaEventControl } from "./meta_event_control";
+import { moveTimes } from "./move_times";
 import { useTourneyMetadata } from "../tournament/utils";
 import { Disclaimer } from "./disclaimer";
 import { alphabetFromName } from "../constants/alphabets";
@@ -100,6 +103,11 @@ import { MachineLetter, MachineWord } from "../utils/cwgame/common";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { useTournamentCompetitorState } from "../hooks/use_tournament_competitor_state";
 import { showTurnNotification } from "../utils/notifications";
+import {
+  closeGameNotifications,
+  currentSubscription,
+  webPushSupported,
+} from "../utils/web_push";
 import {
   nextPin,
   onTurnCountdowns,
@@ -160,6 +168,16 @@ const ManageWindowTitleAndTurnSound = (props: {
   // A real new move pushes a new event, making turns.length > lastTurnCount.current.
   const lastTurnCount = useRef(-1);
 
+  // The game is open, so its pushed turn notifications have done their job.
+  useEffect(() => {
+    if (!gameContext.gameID) {
+      return;
+    }
+    closeGameNotifications(gameContext.gameID).catch((e) =>
+      console.log("Closing this game's notifications failed:", e),
+    );
+  }, [gameContext.gameID]);
+
   useEffect(() => {
     const turnCount = gameContext.turns.length;
     if (canPlaySound) {
@@ -211,11 +229,21 @@ const ManageWindowTitleAndTurnSound = (props: {
             timeCtrl = tc;
           }
 
-          showTurnNotification({
-            opponentName,
-            timeControl: timeCtrl,
-            gameId: gameContext.gameID,
-          });
+          const show = () =>
+            showTurnNotification({
+              opponentName,
+              timeControl: timeCtrl,
+              gameId: gameContext.gameID,
+            });
+          // A browser with web push gets this turn pushed, saying when to
+          // move by; this notification would replace that one.
+          if (isCorrespondence && webPushSupported()) {
+            currentSubscription().then((sub) => {
+              if (!sub) show();
+            }, show);
+          } else {
+            show();
+          }
           notificationShown.current = true;
         }
       } else {
@@ -319,18 +347,20 @@ const ChatAreaDiv: React.FC<{
   );
 };
 
-const ChatIfVisible: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const { showComputerAnalysis } = useAnalyzerContext();
-  const { isExamining } = useExamineStoreContext();
-  if (isExamining && showComputerAnalysis) return null;
-  return <>{children}</>;
-};
+// Whether a player opening the game room tells the server they are ready:
+// only while the game goes on. A game that ended while the page was open
+// still has no end reason in its gameInfo, which is replaced on entering
+// analysis; the game context says it is over.
+export const readyToSend = (
+  gameEndReason: GameEndReason,
+  gameDone: boolean,
+  observer: boolean,
+) => gameEndReason === GameEndReason.NONE && !gameDone && !observer;
 
 export const Table = React.memo((props: Props) => {
   const { gameID } = useParams();
-  const { addChat } = useChatStoreContext();
+  const ownsAnnotatedGame = useOwnsAnnotatedGame(gameID, props.annotated);
+  const { addChat, chatGeneration, currentChatChannel } = useChatStoreContext();
 
   const { gameContext: examinableGameContext } =
     useExaminableGameContextStoreContext();
@@ -528,6 +558,74 @@ export const Table = React.memo((props: Props) => {
   const gameDone =
     gameContext.playState === PlayState.GAME_OVER && !!gameContext.gameID;
 
+  // When each move was made, replayed from its clocks: shown while examining,
+  // a game still in play too (an observer's, or a player's own
+  // correspondence game).
+  const eventTimes = useMemo(() => {
+    const req = gameInfo.gameRequest;
+    if (
+      props.annotated ||
+      gameInfo.type === GameType.ANNOTATED ||
+      !req ||
+      !gameInfo.timeStarted
+    ) {
+      return undefined;
+    }
+    return moveTimes(gameContext.turns, {
+      timeStarted: Number(gameInfo.timeStarted),
+      initialMs: req.initialTimeSeconds * 1000,
+      incrementMs: req.incrementSeconds * 1000,
+      resetToIncrement: req.gameMode === GameMode.CORRESPONDENCE,
+      maxOvertimeMs: req.maxOvertimeMinutes * 60000,
+    });
+  }, [
+    props.annotated,
+    gameInfo.type,
+    gameInfo.gameRequest,
+    gameInfo.timeStarted,
+    gameContext.turns,
+  ]);
+
+  // A player's page has the game's metadata from before the game started: it
+  // says ready only once the metadata is in, and the clocks start when both
+  // players are ready. So time_started is still 0 there, and the move times
+  // fetch it again, once, when they are first wanted.
+  const refetchedStartRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (
+      !isExamining ||
+      props.annotated ||
+      gameInfo.type === GameType.ANNOTATED ||
+      gameInfo.gameId !== gameID ||
+      gameInfo.timeStarted ||
+      refetchedStartRef.current === gameID
+    ) {
+      return;
+    }
+    refetchedStartRef.current = gameID;
+    gmClient.getMetadata({ gameId: gameID }).then(
+      (resp) => {
+        if (resp.timeStarted) {
+          setGameInfo((gi) =>
+            gi.gameId === resp.gameId
+              ? { ...gi, timeStarted: resp.timeStarted }
+              : gi,
+          );
+        }
+      },
+      // The times stay hidden.
+      () => {},
+    );
+  }, [
+    isExamining,
+    props.annotated,
+    gameInfo.type,
+    gameInfo.gameId,
+    gameInfo.timeStarted,
+    gameID,
+    gmClient,
+  ]);
+
   // Can add time if: unrated casual real-time game only (not tournament, league, correspondence, rated, or vs bot)
   const canAddTime = useMemo(() => {
     return (
@@ -603,9 +701,17 @@ export const Table = React.memo((props: Props) => {
         }
 
         if (resp.type === GameType.ANNOTATED) {
-          // If this is an annotated game, leave early. We will use
-          // a synthetic GameInfo constructed from the annotated game's
-          // GameDocument.
+          if (!props.annotated) {
+            // A /game/<id> link to an annotated game; only /anno/ can load it.
+            window.location.replace(
+              `/anno/${encodeURIComponent(gameID ?? "")}` +
+                window.location.search +
+                window.location.hash,
+            );
+            return;
+          }
+          // We will use a synthetic GameInfo constructed from the annotated
+          // game's GameDocument.
           return;
         }
         setGameInfo(resp);
@@ -635,19 +741,6 @@ export const Table = React.memo((props: Props) => {
           }
         }
       } catch (e) {
-        // Annotated games are stored as GameDocuments; the metadata Get endpoint
-        // rejects them ("annotated game ... should be accessed via GetDocument,
-        // not Get"). A faulty /game/<id> link to an annotated game -- e.g. from
-        // the analysis-ready notification or a profile link -- lands here.
-        // Redirect to the /anno/ view that can actually load it (replace, so the
-        // dead /game/ URL is not left in history) instead of showing an error.
-        if (
-          gameID &&
-          String(e).includes("should be accessed via GetDocument")
-        ) {
-          window.location.replace(`/anno/${encodeURIComponent(gameID)}`);
-          return;
-        }
         message.error({
           content: `Failed to fetch game information; please refresh. (Error: ${e})`,
           duration: 10,
@@ -661,7 +754,7 @@ export const Table = React.memo((props: Props) => {
       // Cleanup messages
       message.destroy("board-messages");
     };
-  }, [gameID, gmClient, setGameEndMessage, setPoolFormat]);
+  }, [gameID, gmClient, setGameEndMessage, setPoolFormat, props.annotated]);
 
   useEffect(() => {
     // If we are in annotated mode, we must explicitly fetch the GameDocument
@@ -846,7 +939,7 @@ export const Table = React.memo((props: Props) => {
     setIsObserver(observer);
     setPlayerNames(gameInfo.players.map((p) => p.nickname));
     // If we are not the observer, tell the server we're ready for the game to start.
-    if (gameInfo.gameEndReason === GameEndReason.NONE && !observer) {
+    if (readyToSend(gameInfo.gameEndReason, gameDone, observer)) {
       const evt = create(ReadyForGameSchema);
       evt.gameId = gameID;
       sendSocketMsg(
@@ -856,13 +949,21 @@ export const Table = React.memo((props: Props) => {
         ),
       );
     }
-  }, [userID, gameInfo, gameID, sendSocketMsg]);
+  }, [userID, gameInfo, gameID, gameDone, sendSocketMsg]);
 
   const enableHoverDefine = gameDone || isObserver;
+  const gameChatChannel = `chat.${isObserver ? "gametv" : "game"}${
+    props.annotated ? ".anno" : ""
+  }.${gameID}`;
   const { handleSetHover, hideDefinitionHover, definitionPopover } =
     useDefinitionAndPhonyChecker({
       addChat,
+      challengeRule: gameInfo.gameRequest?.challengeRule,
+      chatGeneration,
       enableHoverDefine,
+      // The report belongs in this game's chat only, not in a direct-message
+      // channel opened from the same page.
+      inGameChat: currentChatChannel === gameChatChannel,
       gameContext,
       gameDone,
       gameID,
@@ -945,6 +1046,18 @@ export const Table = React.memo((props: Props) => {
       examinableGameContext.players.find((p) => p.onturn)?.currentRack ??
       new Array<MachineLetter>();
   }
+  // A player may examine their own correspondence game while it is in play,
+  // to look back or save an earlier position, but sees no analysis there.
+  // Until the game's metadata names its players, a game in play counts as
+  // the viewer's own: a ?turn= link can start examining before it arrives.
+  const correspondenceGame =
+    gameInfo.gameRequest?.gameMode === GameMode.CORRESPONDENCE;
+  const examiningOwnGameInPlay =
+    isExamining &&
+    (!!us || gameInfo.gameId !== gameID) &&
+    !gameDone &&
+    !props.annotated &&
+    gameInfo.type !== GameType.ANNOTATED;
   const sortedRack = useMemo(
     () => sortTiles(rack, gameContext.alphabet),
     [rack, gameContext.alphabet],
@@ -982,7 +1095,15 @@ export const Table = React.memo((props: Props) => {
   ]);
 
   const searchedTurn = useMemo(() => searchParams.get("turn"), [searchParams]);
-  const turnAsStr = us && !gameDone ? "" : (searchedTurn ?? ""); // Do not examine our current games.
+  // Do not examine our current games, but for correspondence ones.
+  const turnAsStr =
+    us && !gameDone && !correspondenceGame ? "" : (searchedTurn ?? "");
+  // ?analysis=computer, from the "Computer analysis ready" toast, opens a
+  // finished game with its computer analysis showing. It is read once, here.
+  const openComputerAnalysis =
+    gameDone && searchParams.get("analysis") === "computer";
+  const [openComputerAnalysisSignal, setOpenComputerAnalysisSignal] =
+    useState(0);
   const hasActivatedExamineRef = useRef(false);
   const [autocorrectURL, setAutocorrectURL] = useState(false);
   useEffect(() => {
@@ -996,6 +1117,12 @@ export const Table = React.memo((props: Props) => {
 
           // Autoscroll removed - comments now use drawer
         }
+        if (openComputerAnalysis) {
+          // Like the Examine button: start from the first turn, unless ?turn=
+          // has just picked one.
+          handleExamineStart(true);
+          setOpenComputerAnalysisSignal((n) => (n + 1) | 0);
+        }
         setAutocorrectURL(true); // Trigger rerender.
       }
     }
@@ -1005,26 +1132,33 @@ export const Table = React.memo((props: Props) => {
     handleExamineStart,
     handleExamineGoTo,
     props.annotated,
+    openComputerAnalysis,
   ]);
 
   // Autocorrect the turn on the URL.
   // Do not autocorrect when NEW_GAME_EVENT redirects to a rematch.
+  // This also drops ?analysis=, which is read once, above. It is dropped here
+  // because react-router applies a URL change in a transition: dropped
+  // anywhere else, this effect would first rebuild the URL from the old
+  // parameters and put it back.
   const canAutocorrectURL = autocorrectURL && gameID === gameContext.gameID;
   useEffect(() => {
     if (!canAutocorrectURL) return; // Too early if examining has not started.
     const turnParamShouldBe = isExamining
       ? String(examinableGameContext.turns.length + 1)
       : null;
-    if (turnParamShouldBe !== searchedTurn) {
+    if (turnParamShouldBe !== searchedTurn || searchParams.has("analysis")) {
       if (turnParamShouldBe == null) {
         // Remove turn parameter while preserving other parameters
         const newParams = new URLSearchParams(searchParams);
         newParams.delete("turn");
+        newParams.delete("analysis");
         setSearchParams(newParams, { replace: true });
       } else {
         // Update turn parameter while preserving other parameters
         const newParams = new URLSearchParams(searchParams);
         newParams.set("turn", turnParamShouldBe);
+        newParams.delete("analysis");
         setSearchParams(newParams, { replace: true });
       }
     }
@@ -1036,6 +1170,13 @@ export const Table = React.memo((props: Props) => {
     searchedTurn,
     setSearchParams,
   ]);
+  const scorecardSeek = useMemo(
+    () =>
+      props.annotated || gameDone
+        ? examineAndSeek(handleExamineStart, handleExamineGoTo, gameDone)
+        : undefined,
+    [props.annotated, gameDone, handleExamineStart, handleExamineGoTo],
+  );
   const boardTheme = "board--" + tournamentContext.metadata.boardStyle || "";
   const tileTheme = "tile--" + tournamentContext.metadata.tileStyle || "";
   const alphabet = useMemo(
@@ -1216,6 +1357,11 @@ export const Table = React.memo((props: Props) => {
               <HomeOutlined />
               Back to Broadcast
             </Link>
+          ) : ownsAnnotatedGame ? (
+            <Link to="/editor">
+              <HomeOutlined />
+              Back to editor
+            </Link>
           ) : (
             <Link to="/">
               <HomeOutlined />
@@ -1247,6 +1393,7 @@ export const Table = React.memo((props: Props) => {
       gameInfo.leagueId,
       gameInfo.leagueSlug,
       gameInfo.tournamentId,
+      ownsAnnotatedGame,
       tournamentContext.metadata,
       broadcastCtx,
       nextCorresGame,
@@ -1286,26 +1433,24 @@ export const Table = React.memo((props: Props) => {
         >
           {/* Navigation card (Back/NEXT) - only in chat-area for desktop */}
           {!isInMobileView && navigationCard}
-          <ChatIfVisible>
-            {playerNames.length > 1 ? (
-              <Chat
-                sendChat={props.sendChat}
-                highlight={tournamentContext.directors}
-                highlightText="Director"
-                defaultChannel={`chat.${
-                  isObserver ? "gametv" : "game"
-                }${props.annotated ? ".anno" : ""}.${gameID}`}
-                defaultDescription={getChatTitle(
-                  playerNames,
-                  username,
-                  isObserver,
-                )}
-                tournamentID={gameInfo.tournamentId}
-              />
-            ) : null}
-          </ChatIfVisible>
-          {isExamining ? (
-            <Analyzer includeCard />
+          {playerNames.length > 1 ? (
+            <Chat
+              sendChat={props.sendChat}
+              highlight={tournamentContext.directors}
+              highlightText="Director"
+              defaultChannel={gameChatChannel}
+              defaultDescription={getChatTitle(
+                playerNames,
+                username,
+                isObserver,
+              )}
+              tournamentID={gameInfo.tournamentId}
+              firstPlayerID={gameInfo.players.find((p) => p.first)?.userId}
+              collapsible={isExamining && !examiningOwnGameInPlay}
+            />
+          ) : null}
+          {isExamining && !examiningOwnGameInPlay ? (
+            <Analyzer includeCard annotated={props.annotated} />
           ) : (
             <React.Fragment key="not-examining">
               <Notepad includeCard />
@@ -1359,6 +1504,7 @@ export const Table = React.memo((props: Props) => {
               )
             }
             gameDone={gameDone}
+            examiningOwnGameInPlay={examiningOwnGameInPlay}
             playerMeta={gameInfo.players}
             tournamentID={gameInfo.tournamentId}
             leagueID={gameInfo.leagueId}
@@ -1421,6 +1567,12 @@ export const Table = React.memo((props: Props) => {
             currentUserId={userID}
             canAddTime={canAddTime}
           />
+          {loggedIn &&
+            (gameDone || gameInfo.gameEndReason !== GameEndReason.NONE) &&
+            gameInfo.type === GameType.NATIVE &&
+            gameInfo.gameRequest?.ratingMode === RatingMode.RATED && (
+              <RatingChange key={gameID} gameID={gameID ?? ""} />
+            )}
           <GameInfo
             meta={gameInfo}
             tournamentName={tournamentContext.metadata?.name}
@@ -1434,6 +1586,10 @@ export const Table = React.memo((props: Props) => {
             pool={examinableGameContext?.pool}
             currentRack={sortedRack}
             tilesHidden={!us && !gameDone && sortedRack.length === 0}
+            hiddenRackTotal={examinableGameContext?.hiddenRackSizes?.reduce(
+              (a, b) => a + b,
+              0,
+            )}
             poolFormat={poolFormat}
             setPoolFormat={setPoolFormat}
             alphabet={alphabet}
@@ -1452,9 +1608,12 @@ export const Table = React.memo((props: Props) => {
           />
           <ScoreCard
             isExamining={isExamining}
+            hideAnalyzer={examiningOwnGameInPlay}
+            onSeek={scorecardSeek}
             isInMobileView={isInMobileView}
             events={examinableGameContext.turns}
             allEvents={gameContext.turns}
+            eventTimes={eventTimes}
             allBoard={gameContext.board}
             board={examinableGameContext.board}
             playerMeta={gameInfo.players}
@@ -1529,6 +1688,8 @@ export const Table = React.memo((props: Props) => {
       children={ret}
       lexicon={gameInfo.gameRequest?.lexicon ?? ""}
       variant={gameInfo.gameRequest?.rules?.variantName}
+      challengeRule={gameInfo.gameRequest?.challengeRule}
+      openComputerAnalysisSignal={openComputerAnalysisSignal}
     />
   );
   return ret;

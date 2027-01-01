@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"fmt"
+	"github.com/woogles-io/liwords/pkg/stores/chat"
 	"os"
 	"testing"
 	"time"
@@ -81,7 +82,7 @@ func gameStore(userStore pkguser.Store) (*config.Config, gameplay.GameStore) {
 	if err != nil {
 		log.Fatal().Err(err).Msg("error")
 	}
-	gameStore := game.NewCache(tmp)
+	gameStore := tmp
 	return cfg, gameStore
 }
 
@@ -139,6 +140,10 @@ func makeTournament(ctx context.Context, ts tournament.TournamentStore, cfg *con
 		entity.TypeStandard,
 		"",
 		"/tournament/slug-tourney",
+		nil,
+		nil,
+		0,
+		false,
 	)
 }
 
@@ -212,8 +217,12 @@ func createBus() (context.Context, *bus.Bus, context.CancelFunc, bus.Stores, *co
 	stores.SoughtGameStore, err = soughtgame.NewDBStore(cfg)
 
 	stores.PresenceStore = pkgredis.NewRedisPresenceStore(redisPool)
-	stores.ChatStore = pkgredis.NewRedisChatStore(redisPool, stores.PresenceStore, stores.TournamentStore, nil)
-	stores.ConfigStore = cfgstore.NewRedisConfigStore(redisPool)
+	chatPool, err := common.OpenTestingDB(pkg)
+	if err != nil {
+		panic(err)
+	}
+	stores.ChatStore = chat.NewDBStore(chatPool)
+	stores.ConfigStore = cfgstore.NewDBStore(chatPool)
 
 	if err != nil {
 		panic(err)

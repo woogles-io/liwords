@@ -2,6 +2,91 @@
 <html lang="en" translate="no">
   <head>
     <meta charset="utf-8" />
+    <!--
+      Cascade layer order, declared before any stylesheet loads.
+
+      Layered CSS always loses to unlayered CSS, so app SCSS beats both
+      libraries. This statement fixes the order *between* them: Mantine above
+      Ant Design. See src/theme/layers.css.
+
+      It lives here rather than in a stylesheet because the bundler splits CSS
+      into chunks, and a declaration inside one chunk is not guaranteed to load
+      before the @layer blocks in another. Without it the order falls back to
+      whichever layer the bundler happens to emit first.
+    -->
+    <style>
+      @layer antd, mantine;
+    </style>
+    <!--
+      Paint the right background before anything else loads.
+
+      Until the bundle runs, nothing sets a background, so a page waiting on a
+      slow request shows white even in dark mode. The installed iOS app hit this
+      when relaunched after a while in the background: a request stalled on a
+      connection that went dead while the phone slept, and the page stayed
+      white until the app was quit. This applies the class ui-store.ts would
+      apply (it reads the same legacy "darkMode" key, and replaces the class
+      when it starts), so dark mode is dark from the first frame.
+    -->
+    <script>
+      try {
+        document.documentElement.classList.add(
+          localStorage.getItem("darkMode") === "true"
+            ? "mode--dark"
+            : "mode--default",
+        );
+      } catch (e) {}
+    </script>
+    <style>
+      /* Same color as body.mode--dark in src/theme/tokens.scss. */
+      html.mode--dark {
+        background: #2e2e2e;
+        color-scheme: dark;
+      }
+      /* The splash inside #root, shown until React renders over it. */
+      .boot-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .boot-splash img {
+        width: 96px;
+        height: 96px;
+        animation: boot-splash-pulse 1.6s ease-in-out infinite;
+      }
+      @keyframes boot-splash-pulse {
+        50% {
+          opacity: 0.5;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-splash img {
+          animation: none;
+        }
+      }
+      /* A press on the dog pets it: it squishes down onto its feet while held
+         (the dog's pointer handlers mark it .petted, a touch or a mouse
+         alike), and springs back when let go. A long press is a pet too, not
+         a call for the image's menu. */
+      .boot-splash img {
+        cursor: pointer;
+        touch-action: none;
+        transform-origin: bottom center;
+        transition: transform 0.12s ease-out;
+        -webkit-tap-highlight-color: transparent;
+        -webkit-touch-callout: none;
+      }
+      .boot-splash img.petted {
+        transform: scale(1.12, 0.85);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-splash img {
+          transition: none;
+        }
+      }
+    </style>
     <link rel="icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#000000" />
@@ -23,35 +108,173 @@
       user's mobile device or desktop. See https://developers.google.com/web/fundamentals/web-app-manifest/
     -->
     <link rel="manifest" href="/manifest.json" />
+    <!--
+      Stylesheets from other sites load without holding up the first paint
+      (media="print" applies to nothing until onload switches it to "all"). As
+      render-blocking links, one stalled request to any of these hosts kept the
+      page blank. Every font already uses font-display swap, so text shows in a
+      fallback font until they arrive. The order of these links still decides
+      the order of their @font-face rules, which the Woogles IL faces below
+      depend on.
+    -->
     <link
       href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500;600&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
     <link
       href="https://fonts.googleapis.com/css2?family=Courier+Prime&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
     <link
       href="https://fonts.googleapis.com/css2?family=Roboto+Mono&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
     <link
       href="https://fonts.googleapis.com/css2?family=Mulish:wght@400;500;700;800;900&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
+    <!--
+      Mulish draws capital I and lowercase l as the same plain stem, so names
+      that differ only there cannot be told apart. These faces put IBM Plex
+      Sans's capital I (serifed) and lowercase l (tailed) into the Mulish
+      family; every other character still comes from Mulish.
+
+      They must come after the Mulish stylesheet: faces with the same
+      descriptors are tried in reverse order of definition, so these win for
+      their unicode-range. One rule per weight loaded above, because only
+      faces with matching descriptors combine that way. Each points at the
+      Plex weight whose stems match that Mulish weight, since Plex runs
+      heavier (Mulish 700 gets Plex 600). The overrides are Mulish's vertical
+      metrics, so a line with an I or an l is no taller where browsers honor
+      them.
+
+      The files in /fonts/ are Plex Sans cut down to just I and l, with the
+      hinting removed, and renamed "Woogles IL" because the Plex license
+      reserves its name for unmodified copies (license in /fonts/OFL.txt).
+      Served from Google, Chrome on Linux drew the I a pixel taller than the
+      capitals around it at common sizes, and still did when cut down with the
+      hinting kept; without the hinting it does not. A changed file gets a new version in
+      its name, since /fonts/ is cached for weeks.
+    -->
+    <style>
+      @font-face {
+        font-family: "Mulish";
+        font-style: normal;
+        font-weight: 400;
+        font-display: swap;
+        src: url(/fonts/woogles-il-v1-400.woff2) format("woff2");
+        unicode-range: U+0049, U+006C;
+        ascent-override: 100.5%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      @font-face {
+        font-family: "Mulish";
+        font-style: normal;
+        font-weight: 500;
+        font-display: swap;
+        src: url(/fonts/woogles-il-v1-400.woff2) format("woff2");
+        unicode-range: U+0049, U+006C;
+        ascent-override: 100.5%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      @font-face {
+        font-family: "Mulish";
+        font-style: normal;
+        font-weight: 700;
+        font-display: swap;
+        src: url(/fonts/woogles-il-v1-600.woff2) format("woff2");
+        unicode-range: U+0049, U+006C;
+        ascent-override: 100.5%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      @font-face {
+        font-family: "Mulish";
+        font-style: normal;
+        font-weight: 800;
+        font-display: swap;
+        src: url(/fonts/woogles-il-v1-700.woff2) format("woff2");
+        unicode-range: U+0049, U+006C;
+        ascent-override: 100.5%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      @font-face {
+        font-family: "Mulish";
+        font-style: normal;
+        font-weight: 900;
+        font-display: swap;
+        src: url(/fonts/woogles-il-v1-700.woff2) format("woff2");
+        unicode-range: U+0049, U+006C;
+        ascent-override: 100.5%;
+        descent-override: 25%;
+        line-gap-override: 0%;
+      }
+      /* The logo text stays plain Mulish, so it keeps matching the header
+         drawn into board images (pkg/memento/header.png). Same file as the
+         Mulish stylesheet's 900 weight. */
+      @font-face {
+        font-family: "Woogles Logo";
+        font-style: normal;
+        font-weight: 900;
+        font-display: swap;
+        src: url(https://fonts.gstatic.com/s/mulish/v18/1Ptyg83HX_SGhgqO0yLcmjzUAuWexTpW8aevG547LTdNwA.woff2)
+          format("woff2");
+      }
+    </style>
     <link
       href="https://fonts.googleapis.com/css2?family=Fjalla+One&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
-    <script src="/config.js" type="text/javascript"></script>
     <link
-      rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/css/all.min.css"
+      rel="stylesheet"
+      media="print"
+      onload="this.media = 'all'"
     />
     <title>Woogles.io</title>
   </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root"></div>
+    <!--
+      The dog shows until the app renders: React's first render replaces
+      everything inside #root. If it stays up, the page itself arrived and the
+      app's own code is what never ran.
+      While it is petted, the app holds that render off (src/utils/boot_dog.ts)
+      by what the dog's handlers mark on it: "petted" while held, and the time
+      of each press and release in data-pet-at.
+    -->
+    <div id="root">
+      <div class="boot-splash">
+        <img
+          src="/logo192.png"
+          alt="Loading Woogles.io"
+          draggable="false"
+          onpointerdown="this.classList.add('petted'); this.dataset.petAt = performance.now();"
+          onpointerup="if (this.classList.contains('petted')) this.dataset.petAt = performance.now(); this.classList.remove('petted');"
+          onpointercancel="if (this.classList.contains('petted')) this.dataset.petAt = performance.now(); this.classList.remove('petted');"
+          onpointerleave="if (this.classList.contains('petted')) this.dataset.petAt = performance.now(); this.classList.remove('petted');"
+          oncontextmenu="return false;"
+        />
+      </div>
+    </div>
+    <!--
+      At the end of body rather than in head, so the background above can paint
+      while it loads. It still runs before the bundle: the bundle's scripts are
+      deferred, and deferred scripts run only once parsing is done.
+    -->
+    <script src="/config.js" type="text/javascript"></script>
   </body>
 </html>

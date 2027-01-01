@@ -1,8 +1,11 @@
+// Definitions only -- this file must emit no CSS of its own. Every feature
+// stylesheet @uses it, and each one is a separate Sass compilation, so anything
+// emitted here ships once per entry point. The dark body background that used
+// to live at the top of this file now lives in src/theme/tokens.scss.
+@use "sass:color";
+@use "sass:list";
 @use "sass:map";
-// The body itself is an outlier
-body.mode--dark {
-  background: #2e2e2e;
-}
+@use "sass:meta";
 
 // Theming system by Katie McTigue https://medium.com/@katiemctigue/how-to-create-a-dark-mode-in-sass-609f131a3995
 
@@ -75,21 +78,23 @@ $timer-low-light: "color-timer-low-light";
 $timer-low-dark: "color-timer-low-dark";
 $timer-out-light: "color-timer-out-light";
 $timer-out-dark: "color-timer-out-dark";
+// the analyzer lab's threats on the board: a hue no bonus square or tile has
+$lab-heat: "color-lab-heat";
 
 $profile-game-win: "color-profile-game-win";
 $profile-game-tie: "color-profile-game-tie";
 $profile-game-loss: "color-profile-game-loss";
 
 $shadow: "shadow";
-$shadow-lower: "shadow-lower";
 $board-shadow: "board-shadow";
 
 $column-sorter: "color-column-sorter";
+// a rating under 100's tag, the same pale blue on both themes
+$rating-tag-geekblue: "color-rating-tag-geekblue";
 
 $modes: (
   default: (
     shadow: 0px 0px 12px rgba(0, 0, 0, 0.1),
-    shadow-lower: 0px 0px 6px rgba(0, 0, 0, 0.1),
     board-shadow: 0 0 6px #777777,
 
     color-white: #ffffff,
@@ -152,16 +157,17 @@ $modes: (
     color-timer-low-dark: #f4b000,
     color-timer-out-light: #ffeaea,
     color-timer-out-dark: #a92e2e,
+    color-lab-heat: #1e8a4c,
 
     color-profile-game-win: #e5ffdf,
     color-profile-game-tie: #fbe5ae,
     color-profile-game-loss: #ffeaea,
 
     color-column-sorter: #414141,
+    color-rating-tag-geekblue: #adc6ff,
   ),
   dark: (
     shadow: 0px 0px 12px rgba(0, 0, 0, 0.2),
-    shadow-lower: 0px 0px 6px rgba(0, 0, 0, 0.2),
     board-shadow: 0 0 6px #1a1a1a,
 
     color-white: #ffffff,
@@ -224,34 +230,134 @@ $modes: (
     color-timer-low-dark: #f4b000,
     color-timer-out-light: #561f22,
     color-timer-out-dark: #ce5f66,
+    color-lab-heat: #3fbf74,
 
     color-profile-game-win: #24542d,
     color-profile-game-tie: #f4b000,
     color-profile-game-loss: #561f22,
 
     color-column-sorter: #bfbfbf,
+    color-rating-tag-geekblue: #adc6ff,
   ),
 );
 
-@mixin colorModed() {
-  @each $mode, $map in $modes {
-    .mode--#{$mode} & {
-      $mode-map: () !global;
-      @each $key, $submap in $map {
-        $value: map.get(map.get($modes, $mode), "#{$key}");
-        $mode-map: map.merge(
-          $mode-map,
-          (
-            $key: $value,
-          )
-        ) !global;
-      }
-      @content;
-      $mode-map: null !global;
-    }
+// ---------------------------------------------------------------------------
+// Derived tokens.
+//
+// A number of declarations need a colour that is computed from other tokens --
+// a bonus square mixed with the board background, a hover state a few percent
+// lighter. Those used to be written inline as color.mix(m($a), m($b), ...).
+//
+// That works only while m() returns a real Sass colour. The Mantine migration
+// makes m() return a var(), which a Sass colour function cannot consume, so the
+// arithmetic is hoisted here instead: computed once per mode, at build time,
+// named, and reachable through d().
+//
+// CSS color-mix() is deliberately not used. There is no .browserslistrc, so the
+// build inherits rsbuild's default targets, and color.scale($lightness: -10%)
+// is HSL-space scaling (L -> L * 0.9) which color-mix() cannot express at all.
+//
+// Each entry is (operation, token-a, token-b-or-null, amount). The amount may
+// be a map by mode, for a step that goes one way in one mode and the other way
+// in the other.
+// ---------------------------------------------------------------------------
+
+// The league zones' row hover keeps the zone's color: darker on the light
+// theme's pale zones, lighter on the dark theme's deep ones (lighter on a pale
+// zone was white, the color of a row in neither zone).
+$zone-hover-step: (
+  default: -5%,
+  dark: 5%,
+);
+
+$derived: (
+  // gameroom: bonus-square labels and selected states
+  qws-label: (mix, "color-board-qws", "color-gray-extreme", 30%),
+  qws-selected: (mix, "color-board-qws", "color-timer-light", 60%),
+  tws-label: (mix, "color-board-tws", "color-gray-extreme", 30%),
+  tws-selected: (mix, "color-board-tws", "color-white", 70%),
+  dws-selected: (mix, "color-board-dws", "color-timer-light", 60%),
+  qls-label: (mix, "color-board-qls", "color-gray-extreme", 20%),
+  qls-selected: (mix, "color-board-qls", "color-timer-light", 30%),
+  tls-label: (mix, "color-board-tls", "color-gray-extreme", 20%),
+  tls-selected: (mix, "color-board-tls", "color-white", 70%),
+  dls-selected: (mix, "color-board-dls", "color-timer-light", 30%),
+  timer-light-shade: (scale, "color-timer-light", null, -10%),
+  // game lists: sort-column and hover backgrounds
+  timer-low-light-hover: (scale, "color-timer-low-light", null, 10%),
+  off-background-hover: (scale, "color-off-background", null, 10%),
+  card-on-timer-low: (
+    mix,
+    "color-card-background",
+    "color-timer-low-light",
+    90%
+  ),
+  off-on-card: (mix, "color-off-background", "color-card-background", 30%),
+  // leagues: promotion/relegation row hover and border
+  win-hover: (adjust, "color-profile-game-win", null, $zone-hover-step),
+  loss-hover: (adjust, "color-profile-game-loss", null, $zone-hover-step),
+  win-border: (adjust, "color-profile-game-win", null, -20%),
+  loss-border: (adjust, "color-profile-game-loss", null, -20%),
+  // lobby: announcement hover
+  primary-middle-on-bg: (mix, "color-primary-middle", "color-background", 50%)
+);
+
+@function -raw($mode, $key) {
+  @return map.get(map.get($modes, $mode), $key);
+}
+
+@function -derive($mode, $spec) {
+  $op: list.nth($spec, 1);
+  $a: -raw($mode, list.nth($spec, 2));
+  $b: list.nth($spec, 3);
+  $amount: list.nth($spec, 4);
+  @if meta.type-of($amount) == map {
+    $amount: map.get($amount, $mode);
+  }
+
+  @if $op == scale {
+    @return color.scale($a, $lightness: $amount);
+  }
+  @if $op == adjust {
+    @return color.adjust($a, $lightness: $amount);
+  }
+  @return color.mix($a, -raw($mode, $b), $weight: $amount);
+}
+
+// Emits every --woogles-* custom property for one mode. Intended to be called
+// exactly twice, from src/theme/tokens.scss. Do NOT call it from a feature
+// stylesheet: each .scss entry point is its own Sass compilation, so it would
+// emit one copy per entry point.
+@mixin emitTokens($mode) {
+  @each $key, $value in map.get($modes, $mode) {
+    --woogles-#{$key}: #{$value};
+  }
+  @each $name, $spec in $derived {
+    --woogles-d-#{$name}: #{-derive($mode, $spec)};
   }
 }
 
+// ---------------------------------------------------------------------------
+// Token accessors.
+//
+// There used to be a colorModed() mixin here that emitted its @content twice --
+// once under `.mode--default &`, once under `.mode--dark &` -- with values baked
+// in as literals. Values are now CSS custom properties (see
+// src/theme/tokens.scss), so there is nothing left to duplicate and the mixin is
+// gone; write declarations directly.
+//
+// m() and d() are kept rather than inlined to var(--woogles-*) at the call site
+// because they validate at build time: m($typoed-name) is a Sass error, whereas
+// var(--woogles-typoed-name) is silently invalid at runtime. With ~765 uses that
+// is worth the one layer of indirection.
+// ---------------------------------------------------------------------------
+
+// A base token: m($gray-extreme) -> var(--woogles-color-gray-extreme)
 @function m($key) {
-  @return map.get($mode-map, $key);
+  @return var(--woogles-#{$key});
+}
+
+// A computed token from the $derived table: d(qws-selected)
+@function d($name) {
+  @return var(--woogles-d-#{$name});
 }

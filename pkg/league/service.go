@@ -14,14 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/auth/rbac"
 	"github.com/woogles-io/liwords/pkg/config"
+	"github.com/woogles-io/liwords/pkg/finishedgames"
 	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
-	gamestore "github.com/woogles-io/liwords/pkg/stores/game"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
@@ -66,15 +67,30 @@ func NewLeagueService(store league.Store, userStore user.Store, cfg *config.Conf
 	}
 }
 
+// gameStats looks up finished games' stats: in the stats database, or for
+// games not in it, from their turns or S3 copies.
+func (ls *LeagueService) gameStats() GameStatsSource {
+	var histories finishedgames.HistoryFetcher
+	if ls.stores.GameHistoryArchiver != nil {
+		histories = ls.stores.GameHistoryArchiver
+	}
+	return finishedgames.NewLookup(ls.queries, ls.stores.ClickHouseReader, histories, ls.cfg.WGLConfig())
+}
+
 // BootstrapSeason creates the first season for a league with explicit dates and status.
 // This can only be used when the league has zero seasons.
 func (ls *LeagueService) BootstrapSeason(
 	ctx context.Context,
 	req *connect.Request[pb.BootstrapSeasonRequest],
 ) (*connect.Response[pb.SeasonResponse], error) {
+	// Authenticate - requires can_manage_leagues permission
+	_, err := apiserver.AuthenticateWithPermission(ctx, ls.userStore, ls.queries, rbac.CanManageLeagues)
+	if err != nil {
+		return nil, err
+	}
+
 	// Parse league ID (could be UUID or slug)
 	var leagueID uuid.UUID
-	var err error
 
 	// Try parsing as UUID first
 	leagueID, err = uuid.Parse(req.Msg.LeagueId)
@@ -324,8 +340,7 @@ func (ls *LeagueService) UpdateSeasonPromotionFormula(
 }
 
 // RecalculateSeasonExtendedStats recalculates extended stats (avg scores, bingos, etc.)
-// for all divisions in a season by re-processing all finished games.
-// This is useful for migrating existing seasons created before the extended stats feature.
+// for all divisions in a season from all finished games, to repair them.
 func (ls *LeagueService) RecalculateSeasonExtendedStats(
 	ctx context.Context,
 	req *connect.Request[pb.SeasonRequest],
@@ -356,11 +371,11 @@ func (ls *LeagueService) RecalculateSeasonExtendedStats(
 
 	// Perform the recalculation
 	standingsManager := NewStandingsManager(ls.store)
-	if err := standingsManager.RecalculateSeasonExtendedStats(ctx, seasonID); err != nil {
+	if err := standingsManager.RecalculateSeasonExtendedStats(ctx, seasonID, ls.gameStats()); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate extended stats: %w", err))
 	}
 
-	// Also recalculate mistake index from analysis data (repairs NULL MI)
+	// Also rebuild mistake index from the stored analysis results
 	if err := standingsManager.RecalculateSeasonMistakeIndex(ctx, seasonID); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate mistake index: %w", err))
 	}
@@ -876,6 +891,9 @@ func (ls *LeagueService) GetAllSeasons(
 	return connect.NewResponse(&pb.AllSeasonsResponse{Seasons: protoSeasons}), nil
 }
 
+// maxRecentSeasons is the most seasons GetRecentSeasons returns.
+const maxRecentSeasons int32 = 50
+
 func (ls *LeagueService) GetRecentSeasons(
 	ctx context.Context,
 	req *connect.Request[pb.GetRecentSeasonsRequest],
@@ -898,6 +916,9 @@ func (ls *LeagueService) GetRecentSeasons(
 	limit := req.Msg.Limit
 	if limit <= 0 {
 		limit = 2
+	}
+	if limit > maxRecentSeasons {
+		limit = maxRecentSeasons
 	}
 
 	// Get recent seasons
@@ -1123,36 +1144,70 @@ func (ls *LeagueService) GetAllDivisionStandings(
 		return nil, apiserver.InvalidArg("invalid season_id")
 	}
 
-	// Get all divisions for season
-	divisions, err := ls.store.GetDivisionsBySeason(ctx, seasonID)
+	// Fetch the whole season's divisions, standings, registrations, and
+	// unfinished games in one repeatable-read transaction. A consistent snapshot
+	// is required for correct rank bounds: CalculatePossibleRanks correlates each
+	// player's games remaining (from standings) with the unfinished pairing list,
+	// so a game finishing between two reads would desync them into impossible
+	// bounds. It also collapses the old per-division N*3 query fan-out into three
+	// batched queries.
+	snapshot, err := ls.store.GetSeasonStandingsSnapshot(ctx, seasonID)
 	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to get divisions: %w", err))
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to get season standings: %w", err))
 	}
 
-	// Get standings for each division. Divisions are independent, so run the
-	// per-division work concurrently; the CPU-bound CalculatePossibleRanks
-	// call dominates on large divisions near mid-season and bounds wall-clock
-	// at max-per-division instead of sum.
-	protoDivisions := make([]*ipc.Division, len(divisions))
-	eg, egCtx := errgroup.WithContext(ctx)
+	// Average opponent mistake index per player (users.id), over the same
+	// analyzed games as the player's own average.
+	oppMIRows, err := ls.store.GetSeasonOpponentMistakeIndex(ctx, seasonID)
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to get opponent mistake index: %w", err))
+	}
+	avgOpponentMistakeIndex := make(map[int32]float64, len(oppMIRows))
+	for _, r := range oppMIRows {
+		if r.N > 0 {
+			avgOpponentMistakeIndex[r.UserID] = r.Total / float64(r.N)
+		}
+	}
+	divisions := snapshot.Divisions
+
+	// Split the batched, division_number-ordered rows into per-division buckets
+	// aligned to divisions. The standings and registration row shapes match the
+	// single-division queries, so convert them and reuse the assembly below.
+	divIDs := make([]uuid.UUID, len(divisions))
 	for i, division := range divisions {
+		divisionUUID, err := uuid.FromBytes(division.Uuid[:])
+		if err != nil {
+			return nil, apiserver.InternalErr(fmt.Errorf("failed to parse division UUID: %w", err))
+		}
+		divIDs[i] = divisionUUID
+	}
+	allStandings := make([]models.GetStandingsRow, len(snapshot.Standings))
+	for i, r := range snapshot.Standings {
+		allStandings[i] = models.GetStandingsRow(r)
+	}
+	allRegistrations := make([]models.GetDivisionRegistrationsRow, len(snapshot.Registrations))
+	for i, r := range snapshot.Registrations {
+		allRegistrations[i] = models.GetDivisionRegistrationsRow(r)
+	}
+	standingsByDivision := groupByDivision(divIDs, allStandings,
+		func(r models.GetStandingsRow) uuid.UUID { return r.DivisionID })
+	registrationsByDivision := groupByDivision(divIDs, allRegistrations,
+		func(r models.GetDivisionRegistrationsRow) uuid.UUID { return uuid.UUID(r.DivisionID.Bytes) })
+	unfinishedByDivision := groupByDivision(divIDs, snapshot.Unfinished,
+		func(r models.GetUnfinishedGamesForDivisionsRow) uuid.UUID { return uuid.UUID(r.DivisionID.Bytes) })
+
+	// Divisions are independent, so run the per-division assembly concurrently;
+	// the CPU-bound CalculatePossibleRanks call dominates on large divisions near
+	// mid-season and bounds wall-clock at max-per-division instead of sum. All DB
+	// I/O is already done above, so these goroutines are pure CPU.
+	protoDivisions := make([]*ipc.Division, len(divisions))
+	var eg errgroup.Group
+	for i, division := range divisions {
+		divisionUUID := divIDs[i]
+		standings := standingsByDivision[i]
+		registrations := registrationsByDivision[i]
+		unfinished := unfinishedByDivision[i]
 		eg.Go(func() error {
-			divisionUUID, err := uuid.FromBytes(division.Uuid[:])
-			if err != nil {
-				return apiserver.InternalErr(fmt.Errorf("failed to parse division UUID: %w", err))
-			}
-
-			standings, err := ls.store.GetStandings(egCtx, divisionUUID)
-			if err != nil {
-				return apiserver.InternalErr(fmt.Errorf("failed to get standings: %w", err))
-			}
-
-			// Get registrations for the division to ensure all players are shown
-			registrations, err := ls.store.GetDivisionRegistrations(egCtx, divisionUUID)
-			if err != nil {
-				return apiserver.InternalErr(fmt.Errorf("failed to get registrations: %w", err))
-			}
-
 			// Build a map of existing standings by user ID
 			standingsMap := make(map[int32]models.GetStandingsRow)
 			for _, standing := range standings {
@@ -1221,6 +1276,13 @@ func (ls *LeagueService) GetAllDivisionStandings(
 					avgMistakeIndex = standing.TotalMistakeIndex.Float64 / float64(standing.GamesAnalyzed.Int32)
 				}
 
+				// Set only for players with analyzed games, so a client can
+				// tell "none" from 0.
+				var avgOpponentMI *float64
+				if v, ok := avgOpponentMistakeIndex[standing.UserID]; ok {
+					avgOpponentMI = &v
+				}
+
 				protoStandings[j] = &ipc.LeaguePlayerStanding{
 					UserId:                   userUUID,
 					Username:                 username,
@@ -1245,15 +1307,12 @@ func (ls *LeagueService) GetAllDivisionStandings(
 					TotalOpponentTilesPlayed: standing.TotalOpponentTilesPlayed.Int32,
 					PlacementStatus:          placementStatus,
 					AvgMistakeIndex:          avgMistakeIndex,
+					AvgOpponentMistakeIndex:  avgOpponentMI,
 					GamesAnalyzed:            standing.GamesAnalyzed.Int32,
 				}
 			}
 
 			// Compute possible rank bounds using actual remaining pairings
-			unfinished, err := ls.store.GetUnfinishedDivisionGames(egCtx, divisionUUID)
-			if err != nil {
-				return apiserver.InternalErr(fmt.Errorf("failed to get unfinished games: %w", err))
-			}
 			standingInfos := make([]standingInfo, len(standings))
 			for j, s := range standings {
 				standingInfos[j] = StandingInfoFromRow(
@@ -1385,6 +1444,9 @@ func (ls *LeagueService) RegisterForSeason(
 	// Register the player
 	regMgr := NewRegistrationManager(ls.store, RealClock{}, ls.stores)
 	err = regMgr.RegisterPlayer(ctx, int32(user.ID), season.Uuid)
+	if errors.Is(err, ErrBotsCantPlayLeagues) {
+		return nil, apiserver.PermissionDenied(err.Error())
+	}
 	if err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to register player: %w", err))
 	}
@@ -1813,7 +1875,7 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			}
 		}
 
-		allGames = append(allGames, &pb.PlayerSeasonGame{
+		game := &pb.PlayerSeasonGame{
 			GameId:           row.GameUuid,
 			OpponentUserId:   row.OpponentUuid,
 			OpponentUsername: row.OpponentUsername,
@@ -1823,7 +1885,19 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			GameDate:         timestamppb.New(row.UpdatedAt.Time),
 			Round:            0,
 			GameEndReason:    ipc.GameEndReason(row.GameEndReason),
-		})
+		}
+		// Populated only for games with completed BestBot analysis; left unset
+		// (not 0) otherwise, so the client can distinguish "not yet analyzed"
+		// from a genuine perfect game.
+		if row.HasMistakeIndex {
+			mi := row.PlayerMistakeIndex
+			game.MistakeIndex = &mi
+		}
+		if row.HasOpponentMistakeIndex {
+			omi := row.OpponentMistakeIndex
+			game.OpponentMistakeIndex = &omi
+		}
+		allGames = append(allGames, game)
 	}
 
 	// Convert in-progress games to proto
@@ -1838,18 +1912,20 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 			userIsPlayer0 = false
 		}
 
-		// Extract current scores from game history
-		scores := gamestore.ScoresFromHistory(row.History)
+		// The running scores and tiles, from the ongoing row.
+		scores := [2]int32{row.Score0, row.Score1}
+		tilesPlayed := [2]int32{int32(row.TilesPlayed0), int32(row.TilesPlayed1)}
+		tilesUnplayed := int32(row.TilesUnplayed)
 		var playerScore, opponentScore int32
 		userIsOnTurn := false
 		if userIsPlayer0 {
 			playerScore = scores[0]
 			opponentScore = scores[1]
-			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int32 == 0
+			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int16 == 0
 		} else {
 			playerScore = scores[1]
 			opponentScore = scores[0]
-			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int32 == 1
+			userIsOnTurn = row.PlayerOnTurn.Valid && row.PlayerOnTurn.Int16 == 1
 		}
 
 		result := "in_progress"
@@ -1870,21 +1946,22 @@ func (ls *LeagueService) GetPlayerSeasonGames(
 		}
 
 		// Populate the live clock anchor so clients can tick the on-turn
-		// player's deadline. The per-turn allowance and time bank live on the
-		// game entity (not the in-progress row), so load it; this only runs for
-		// a player's handful of in-progress league games on modal open, so the
-		// per-game load is fine. On a load error the clock is simply left empty.
-		if game, gerr := ls.stores.GameStore.Get(ctx, row.GameUuid.String); gerr == nil && game != nil {
-			psg.LastUpdate = timestamppb.New(time.UnixMilli(game.Timers.TimeOfLastUpdate))
-			if game.GameReq != nil {
-				psg.IncrementSecs = game.GameReq.IncrementSeconds
+		// player's deadline.
+		psg.LastUpdate = timestamppb.New(time.UnixMilli(row.Timers.TimeOfLastUpdate))
+		if row.GameRequest.GameRequest != nil {
+			psg.IncrementSecs = row.GameRequest.GameRequest.IncrementSeconds
+		}
+		if row.PlayerOnTurn.Valid {
+			onTurn := int(row.PlayerOnTurn.Int16)
+			if onTurn >= 0 && onTurn < len(row.Timers.TimeBank) {
+				psg.OnTurnTimeBankMs = row.Timers.TimeBank[onTurn]
 			}
-			if row.PlayerOnTurn.Valid {
-				onTurn := int(row.PlayerOnTurn.Int32)
-				if onTurn >= 0 && onTurn < len(game.Timers.TimeBank) {
-					psg.OnTurnTimeBankMs = game.Timers.TimeBank[onTurn]
-				}
+			if userIsPlayer0 {
+				psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = tilesPlayed[0], tilesPlayed[1]
+			} else {
+				psg.PlayerTilesPlayed, psg.OpponentTilesPlayed = tilesPlayed[1], tilesPlayed[0]
 			}
+			psg.TilesUnplayed = tilesUnplayed
 		}
 
 		allGames = append(allGames, psg)
@@ -1996,6 +2073,7 @@ func (ls *LeagueService) GetLeagueRoster(
 				Draws:          row.Draws,
 				Spread:         row.Spread,
 				Result:         ipc.StandingResult(row.Result),
+				Timeouts:       proto.Int32(row.Timeouts),
 			})
 		}
 		players[i] = &pb.LeagueRosterPlayer{
@@ -2153,6 +2231,61 @@ func (ls *LeagueService) MovePlayerToDivision(
 	return connect.NewResponse(&pb.MovePlayerToDivisionResponse{
 		Success: true,
 		Message: fmt.Sprintf("Player successfully moved to new division"),
+	}), nil
+}
+
+func (ls *LeagueService) CreateDivision(
+	ctx context.Context,
+	req *connect.Request[pb.CreateDivisionRequest],
+) (*connect.Response[pb.CreateDivisionResponse], error) {
+	// Authenticate - requires can_manage_leagues permission (admin only)
+	_, err := apiserver.AuthenticateWithPermission(ctx, ls.userStore, ls.queries, rbac.CanManageLeagues)
+	if err != nil {
+		return nil, err
+	}
+
+	// Validate input
+	if req.Msg.SeasonId == "" {
+		return nil, apiserver.InvalidArg("season_id is required")
+	}
+	if req.Msg.DivisionNumber < 1 {
+		return nil, apiserver.InvalidArg("division_number must be >= 1")
+	}
+
+	// Parse UUIDs
+	seasonID, err := uuid.Parse(req.Msg.SeasonId)
+	if err != nil {
+		return nil, apiserver.InvalidArg("invalid season_id")
+	}
+
+	// Get the season to check status
+	season, err := ls.store.GetSeason(ctx, seasonID)
+	if err != nil {
+		return nil, apiserver.InvalidArg(fmt.Sprintf("season not found: %s", req.Msg.SeasonId))
+	}
+
+	// Only allow creating divisions when season is SCHEDULED, same guard as MovePlayerToDivision/DeleteDivision.
+	if season.Status != int32(ipc.SeasonStatus_SEASON_SCHEDULED) {
+		return nil, apiserver.InvalidArg(fmt.Sprintf("can only create divisions when season is SCHEDULED (current status: %s)", ipc.SeasonStatus(season.Status).String()))
+	}
+
+	// Use the ManualDivisionManager to create the division
+	mdm := NewManualDivisionManager(ls.stores)
+	div, err := mdm.CreateDivision(ctx, seasonID, req.Msg.DivisionNumber, req.Msg.DivisionName)
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to create division: %w", err))
+	}
+
+	log.Info().
+		Str("seasonID", seasonID.String()).
+		Str("divisionID", div.Uuid.String()).
+		Int32("divisionNumber", div.DivisionNumber).
+		Msg("division-created")
+
+	return connect.NewResponse(&pb.CreateDivisionResponse{
+		Success:    true,
+		Message:    "Division created",
+		DivisionId: div.Uuid.String(),
 	}), nil
 }
 
@@ -2327,82 +2460,112 @@ func (ls *LeagueService) AddSeasonTimeBank(
 	// Convert minutes to milliseconds
 	additionalMs := int64(req.Msg.AdditionalMinutes) * 60 * 1000
 
-	var gamesUpdated int64
+	// Whose games, and whose clocks in them; 0 is everyone's.
+	var gamesOf, onlyPlayer int32
 	scope := req.Msg.Scope
-
 	switch scope {
 	case pb.TimeBankScope_TIMEBANK_SCOPE_ALL_PLAYERS:
-		// Update all in-progress games in the season
-		gamesUpdated, err = ls.store.AddTimeBankAllPlayers(ctx, models.AddTimeBankAllPlayersParams{
-			SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-			AdditionalMs: additionalMs,
-		})
-		if err != nil {
-			return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to all players: %w", err))
-		}
-
-		log.Info().
-			Str("seasonID", seasonID.String()).
-			Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-			Int64("gamesUpdated", gamesUpdated).
-			Msg("time-bank-added-all-players")
-
 	case pb.TimeBankScope_TIMEBANK_SCOPE_SINGLE_PLAYER, pb.TimeBankScope_TIMEBANK_SCOPE_PLAYER_AND_OPPONENT:
-		// User ID is required for single player or player+opponent scope
 		if req.Msg.UserId == "" {
 			return nil, apiserver.InvalidArg("user_id is required for SINGLE_PLAYER or PLAYER_AND_OPPONENT scope")
 		}
-
-		// Get user's internal ID from UUID
 		targetUser, err := ls.userStore.GetByUUID(ctx, req.Msg.UserId)
 		if err != nil {
 			return nil, apiserver.InvalidArg(fmt.Sprintf("user not found: %s", req.Msg.UserId))
 		}
-		playerID := pgtype.Int4{Int32: int32(targetUser.ID), Valid: true}
-
+		gamesOf = int32(targetUser.ID)
 		if scope == pb.TimeBankScope_TIMEBANK_SCOPE_SINGLE_PLAYER {
-			gamesUpdated, err = ls.store.AddTimeBankSinglePlayer(ctx, models.AddTimeBankSinglePlayerParams{
-				SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-				PlayerID:     playerID,
-				AdditionalMs: additionalMs,
-			})
-			if err != nil {
-				return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to single player: %w", err))
-			}
-
-			log.Info().
-				Str("seasonID", seasonID.String()).
-				Str("userID", req.Msg.UserId).
-				Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-				Int64("gamesUpdated", gamesUpdated).
-				Msg("time-bank-added-single-player")
-		} else {
-			gamesUpdated, err = ls.store.AddTimeBankPlayerAndOpponent(ctx, models.AddTimeBankPlayerAndOpponentParams{
-				SeasonID:     pgtype.UUID{Bytes: seasonID, Valid: true},
-				PlayerID:     playerID,
-				AdditionalMs: additionalMs,
-			})
-			if err != nil {
-				return nil, apiserver.InternalErr(fmt.Errorf("failed to add time bank to player and opponent: %w", err))
-			}
-
-			log.Info().
-				Str("seasonID", seasonID.String()).
-				Str("userID", req.Msg.UserId).
-				Int32("additionalMinutes", req.Msg.AdditionalMinutes).
-				Int64("gamesUpdated", gamesUpdated).
-				Msg("time-bank-added-player-and-opponent")
+			onlyPlayer = gamesOf
 		}
-
 	default:
 		return nil, apiserver.InvalidArg(fmt.Sprintf("unknown scope: %v", scope))
 	}
 
+	gameIDs, err := ls.queries.ListTimeBankGames(ctx, models.ListTimeBankGamesParams{
+		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true},
+		PlayerID: gamesOf,
+	})
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to list games to add time bank to: %w", err))
+	}
+
+	// Asking again would add the time twice, so don't stop halfway because the
+	// caller went away.
+	addCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), addTimeBankTimeout)
+	defer cancel()
+	gamesUpdated, failed := ls.addTimeBank(addCtx, gameIDs, onlyPlayer, additionalMs)
+
+	log.Info().
+		Str("seasonID", seasonID.String()).
+		Str("scope", scope.String()).
+		Str("userID", req.Msg.UserId).
+		Int32("additionalMinutes", req.Msg.AdditionalMinutes).
+		Int("gamesUpdated", gamesUpdated).
+		Strs("failed", failed).
+		Msg("time-bank-added")
+
+	message := fmt.Sprintf("Added %d minutes to time bank for %d games", req.Msg.AdditionalMinutes, gamesUpdated)
+	if len(failed) > 0 {
+		message += fmt.Sprintf("; %d games failed and got no time (asking again would add it twice to the others): %s",
+			len(failed), strings.Join(failed, ", "))
+	}
 	return connect.NewResponse(&pb.AddSeasonTimeBankResponse{
-		Success:      true,
+		Success:      len(failed) == 0,
 		GamesUpdated: int32(gamesUpdated),
-		Message:      fmt.Sprintf("Added %d minutes to time bank for %d games", req.Msg.AdditionalMinutes, gamesUpdated),
+		Message:      message,
 	}), nil
+}
+
+const (
+	// addTimeBankTimeout leaves time to answer before CloudFront gives up on
+	// the request (OriginReadTimeout, 30 seconds): a manager who saw no answer
+	// might ask again, and add the time twice.
+	addTimeBankTimeout = 25 * time.Second
+	// A game in use is passed over after the first wait, and tried once more
+	// after the others, for the second.
+	addTimeBankFirstWait  = 500 * time.Millisecond
+	addTimeBankSecondWait = 3 * time.Second
+)
+
+// addTimeBank adds time to both players' time banks in each game, or only to
+// onlyPlayer's if that isn't 0. Each game is locked for it, as for a move: a
+// move saves the clocks it loaded, and would undo time added in between. It
+// returns how many games got the time, and which failed; a game that ended
+// meanwhile is neither.
+func (ls *LeagueService) addTimeBank(ctx context.Context, gameIDs []string, onlyPlayer int32,
+	additionalMs int64) (int, []string) {
+
+	updated := 0
+	var failed []string
+	// add adds the time to each game, and returns those that were in use. An
+	// update that fails isn't tried again: it may have been saved.
+	add := func(ids []string, wait time.Duration) (busy []string) {
+		for _, id := range ids {
+			lockCtx, cancel := context.WithTimeout(ctx, wait)
+			lock, err := ls.stores.GameStore.LockGame(lockCtx, id)
+			cancel()
+			if err != nil {
+				log.Warn().Err(err).Str("gameID", id).Msg("add-time-bank-lock-failed")
+				busy = append(busy, id)
+				continue
+			}
+			n, err := ls.queries.AddTimeBank(ctx, models.AddTimeBankParams{
+				GameUuid:     id,
+				OnlyPlayerID: onlyPlayer,
+				AdditionalMs: additionalMs,
+			})
+			lock.Unlock(ctx)
+			if err != nil {
+				log.Err(err).Str("gameID", id).Msg("add-time-bank-failed")
+				failed = append(failed, id)
+				continue
+			}
+			updated += int(n)
+		}
+		return busy
+	}
+	busy := add(add(gameIDs, addTimeBankFirstWait), addTimeBankSecondWait)
+	return updated, append(failed, busy...)
 }
 
 // CancelPlayerResults penalizes a cheater's games in a season:
@@ -2444,7 +2607,7 @@ func (ls *LeagueService) CancelPlayerResults(
 	// Step 1: Force-forfeit any ongoing games where the cheater is a player
 	ongoingGames, err := ls.queries.GetPlayerUnfinishedSeasonGames(ctx, models.GetPlayerUnfinishedSeasonGamesParams{
 		SeasonID: pgtype.UUID{Bytes: seasonID, Valid: true},
-		PlayerID: pgtype.Int4{Int32: cheaterDBID, Valid: true},
+		PlayerID: cheaterDBID,
 	})
 	if err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to get unfinished games: %w", err))
@@ -2452,19 +2615,14 @@ func (ls *LeagueService) CancelPlayerResults(
 
 	gamesForfeited := int32(0)
 	for _, gameRow := range ongoingGames {
-		gameEntity, err := ls.stores.GameStore.Get(ctx, gameRow.GameID.String)
-		if err != nil {
-			return nil, apiserver.InternalErr(fmt.Errorf("failed to load game %s: %w", gameRow.GameID.String, err))
-		}
-
 		// Determine which player index is the cheater
 		loserIdx := 0
-		if gameRow.Player1ID.Int32 == cheaterDBID {
+		if gameRow.Player1ID == cheaterDBID {
 			loserIdx = 1
 		}
 
-		if err := gameplay.ForfeitGame(ctx, gameEntity, loserIdx, ls.stores); err != nil {
-			return nil, apiserver.InternalErr(fmt.Errorf("failed to forfeit game %s: %w", gameRow.GameID.String, err))
+		if err := gameplay.ForfeitGame(ctx, gameRow.GameID, loserIdx, ls.stores); err != nil {
+			return nil, apiserver.InternalErr(fmt.Errorf("failed to forfeit game %s: %w", gameRow.GameID, err))
 		}
 		gamesForfeited++
 	}
@@ -2479,20 +2637,15 @@ func (ls *LeagueService) CancelPlayerResults(
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to penalize player games: %w", err))
 	}
 
-	// Step 3: Recalculate basic standings from updated game_players data
+	// Step 3: Recalculate standings from updated game_players data. The stats
+	// from the games' moves stay as they are.
 	standingsMgr := NewStandingsManager(ls.stores.LeagueStore)
 	if err := standingsMgr.RecalculateAndSaveStandings(ctx, seasonID); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate standings: %w", err))
 	}
 
-	// Step 4: Restore extended stats from game stats blobs (RecalculateAndSaveStandings zeros them out)
-	if err := standingsMgr.RecalculateSeasonExtendedStats(ctx, seasonID); err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate extended stats: %w", err))
-	}
-
-	// Step 5: Recalculate mistake index from analysis data.
-	// RecalculateAndSaveStandings may NULL out MI for players without existing
-	// standings. This replays MI from analysis_jobs source data to fix it.
+	// Step 4: Rebuild mistake index from the stored analysis results, so the
+	// cancelled games' analyses stop counting.
 	if err := standingsMgr.RecalculateSeasonMistakeIndex(ctx, seasonID); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to recalculate mistake index: %w", err))
 	}

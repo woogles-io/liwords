@@ -2,20 +2,19 @@ package league
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/woogles-io/liwords/pkg/entity"
+	"github.com/woogles-io/liwords/pkg/gameplay"
 	"github.com/woogles-io/liwords/pkg/stores"
 	"github.com/woogles-io/liwords/pkg/stores/league"
 	"github.com/woogles-io/liwords/pkg/stores/models"
-)
-
-const (
-	// StableRatingDeviation is the threshold for considering a rating "stable"
-	// Ratings with RD below this value will be included in the average
-	StableRatingDeviation = entity.RatingDeviationConfidence // 90
 )
 
 // RegistrationManager handles player registration for league seasons
@@ -34,6 +33,12 @@ func NewRegistrationManager(store league.Store, clock Clock, allStores *stores.S
 	}
 }
 
+// ErrBotsCantPlayLeagues is RegisterPlayer's error for a bot account.
+//
+// Bots don't join leagues, and season start relies on it: a league game's
+// start sends no move request to a bot (gameplay.StartGameWithUsers).
+var ErrBotsCantPlayLeagues = errors.New("bots can't play in leagues")
+
 // RegisterPlayer registers a player for a season
 // Returns error if already registered or if validation fails
 func (rm *RegistrationManager) RegisterPlayer(
@@ -41,7 +46,14 @@ func (rm *RegistrationManager) RegisterPlayer(
 	userID int32,
 	seasonID uuid.UUID,
 ) error {
-	_, err := rm.store.RegisterPlayer(ctx, models.RegisterPlayerParams{
+	isBot, err := rm.allStores.Queries.GetUserIsBotByID(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("checking user %d: %w", userID, err)
+	}
+	if isBot {
+		return ErrBotsCantPlayLeagues
+	}
+	_, err = rm.store.RegisterPlayer(ctx, models.RegisterPlayerParams{
 		UserID:           userID,
 		SeasonID:         seasonID,
 		DivisionID:       pgtype.UUID{Valid: false}, // No division assigned yet
@@ -79,9 +91,10 @@ type CategorizedPlayer struct {
 
 // calculateAverageRating calculates the average Woogles rating for a user
 // following these rules:
-// 1. Use average of all ratings where RD < 90 (stable ratings)
-// 2. If no stable ratings but has unstable ratings, use average of unstable ratings
-// 3. If no rated games at all, return 0 (not 1500)
+//  1. Use average of all game ratings (not puzzle ratings) with an RD below the
+//     live rating system's established cutoff (stable ratings)
+//  2. If no stable ratings but has unstable ratings, use average of unstable ratings
+//  3. If no rated games at all, return 0 (not 1500)
 func (rm *RegistrationManager) calculateAverageRating(ctx context.Context, userUUID string) (int32, error) {
 	// Get user with ratings
 	user, err := rm.allStores.UserStore.GetByUUID(ctx, userUUID)
@@ -98,8 +111,17 @@ func (rm *RegistrationManager) calculateAverageRating(ctx context.Context, userU
 	var stableRatings []float64
 	var unstableRatings []float64
 
-	for _, rating := range user.Profile.Ratings.Data {
-		if rating.RatingDeviation < StableRatingDeviation {
+	// Ratings with an RD below the live rating system's established cutoff,
+	// as of now, are stable and go into the average.
+	sys := gameplay.LiveRatingSystem(ctx)
+	stableRD := sys.Glicko.EstablishedRatingDeviation
+	now := time.Now().Unix()
+	for key, rating := range user.Profile.Ratings.Data {
+		// Puzzle ratings are a separate system on a different scale.
+		if parts := strings.Split(string(key), "."); len(parts) == 3 && parts[1] == entity.PuzzleVariant {
+			continue
+		}
+		if sys.Aged(rating, now).RatingDeviation < stableRD {
 			stableRatings = append(stableRatings, rating.Rating)
 		} else {
 			unstableRatings = append(unstableRatings, rating.Rating)

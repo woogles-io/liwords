@@ -37,7 +37,7 @@ func TestNewAndGet(t *testing.T) {
 	gdoc := &ipc.GameDocument{}
 	err = proto.Unmarshal(content, gdoc)
 	is.NoErr(err)
-	err = store.SetDocument(ctx, gdoc)
+	err = store.UpdateDocument(ctx, gdoc)
 	is.NoErr(err)
 
 	otherdoc, err := store.GetDocument(ctx, gdoc.Uid)

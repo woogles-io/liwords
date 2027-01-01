@@ -16,6 +16,7 @@ import (
 	macondoconfig "github.com/domino14/macondo/config"
 	"github.com/domino14/macondo/gcgio"
 	"github.com/domino14/macondo/gen/api/proto/macondo"
+	wglconfig "github.com/domino14/word-golib/config"
 	"github.com/domino14/word-golib/tilemapping"
 
 	"github.com/woogles-io/liwords/pkg/apiserver"
@@ -24,6 +25,7 @@ import (
 	"github.com/woogles-io/liwords/pkg/entity"
 	"github.com/woogles-io/liwords/pkg/entity/utilities"
 	"github.com/woogles-io/liwords/pkg/omgwords/stores"
+	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	"github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/omgwords_service"
@@ -134,6 +136,9 @@ func (gs *OMGWordsService) createGDoc(ctx context.Context, u *entity.User, req *
 	if req.Lexicon == "" {
 		return nil, apiserver.InvalidArg("lexicon is empty")
 	}
+	if err := setAnnotatedGameBoard(req.Lexicon, req.Rules); err != nil {
+		return nil, err
+	}
 	unfinished, err := gs.metadataStore.OutstandingGames(ctx, u.UUID)
 	if err != nil {
 		return nil, err
@@ -146,12 +151,13 @@ func (gs *OMGWordsService) createGDoc(ctx context.Context, u *entity.User, req *
 	return createAnnotatedGameDoc(ctx, u.UUID, req.PlayersInfo, req.Lexicon,
 		req.Rules.BoardLayoutName, req.Rules.LetterDistributionName,
 		ipc.ChallengeRule(req.ChallengeRule), cwgame.Variant(req.Rules.VariantName),
-		gs.cfg, gs.gameStore, gs.metadataStore, gs.gameEventChan)
+		gs.cfg, gs.metadataStore, gs.gameEventChan, nil)
 }
 
 // CreateAnnotatedGameDocForBroadcast creates an annotated game document for a live
 // broadcast, bypassing the outstanding-games check. Used by the broadcasts service
-// so annotators can claim games freely.
+// so annotators can claim games freely. alongside saves the claim in the same
+// transaction: if it fails, no game is made.
 func CreateAnnotatedGameDocForBroadcast(
 	ctx context.Context,
 	creatorUUID string,
@@ -159,13 +165,13 @@ func CreateAnnotatedGameDocForBroadcast(
 	lexicon, boardLayoutName, letterDistributionName string,
 	challengeRule ipc.ChallengeRule,
 	cfg *config.Config,
-	gameStore *stores.GameDocumentStore,
 	metadataStore *stores.DBStore,
 	gameEventChan chan *entity.EventWrapper,
+	alongside func(q *models.Queries, gameUUID string) error,
 ) (string, error) {
 	g, err := createAnnotatedGameDoc(ctx, creatorUUID, playersInfo, lexicon,
 		boardLayoutName, letterDistributionName, challengeRule, "",
-		cfg, gameStore, metadataStore, gameEventChan)
+		cfg, metadataStore, gameEventChan, alongside)
 	if err != nil {
 		return "", err
 	}
@@ -181,10 +187,17 @@ func createAnnotatedGameDoc(
 	challengeRule ipc.ChallengeRule,
 	variant cwgame.Variant,
 	cfg *config.Config,
-	gameStore *stores.GameDocumentStore,
 	metadataStore *stores.DBStore,
 	gameEventChan chan *entity.EventWrapper,
+	alongside func(q *models.Queries, gameUUID string) error,
 ) (*ipc.GameDocument, error) {
+	// A distribution whose alphabet doesn't match the lexicon's crashes
+	// anything that later walks the lexicon for this game (the bot, the
+	// analyzer), so don't take the client's word for it.
+	if err := entity.ValidateLetterDistribution(lexicon, letterDistributionName); err != nil {
+		return nil, apiserver.InvalidArg(err.Error())
+	}
+
 	// We can just make the user ID the same as the nickname, as it
 	// doesn't matter in this case
 	mcplayers := []*ipc.GameDocument_MinimalPlayerInfo{
@@ -211,7 +224,6 @@ func createAnnotatedGameDoc(
 		return nil, err
 	}
 
-	qd := &entity.Quickdata{PlayerInfo: playersInfo}
 	g.CreatedAt = timestamppb.Now()
 
 	// Create a legacy game request. Sadly, we need this for now in order to
@@ -222,6 +234,8 @@ func createAnnotatedGameDoc(
 		Rules: &ipc.GameRules{
 			BoardLayoutName:        boardLayoutName,
 			LetterDistributionName: letterDistributionName,
+			// kept so the game's listing can say which variant it is
+			VariantName: string(variant),
 		},
 		InitialTimeSeconds: 0,
 		IncrementSeconds:   0,
@@ -233,16 +247,11 @@ func createAnnotatedGameDoc(
 		OriginalRequestId:  "dummy",
 	}
 
-	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g.Uid, true, qd, greq); err != nil {
-		return nil, err
+	var with func(q *models.Queries) error
+	if alongside != nil {
+		with = func(q *models.Queries) error { return alongside(q, g.Uid) }
 	}
-	if err = gameStore.SetDocument(ctx, g); err != nil {
-		// If we can't add the document to the game store, delete
-		// the annotated game we just created. Not the best pattern, but
-		// we have different data stores.
-		if derr := metadataStore.DeleteAnnotatedGame(ctx, g.Uid); derr != nil {
-			log.Err(derr).Str("gid", g.Uid).Msg("deleting-annotated-game")
-		}
+	if err = metadataStore.CreateAnnotatedGame(ctx, creatorUUID, g, true, greq, with); err != nil {
 		return nil, err
 	}
 
@@ -302,8 +311,9 @@ func (gs *OMGWordsService) SendGameEvent(ctx context.Context, req *connect.Reque
 	if err != nil {
 		return nil, err
 	}
-	// justEnded indicates if the handled event resulted in the game ending.
-	// Since this is an annotated game, we must mark it as done.
+	// justEnded indicates the game is over after the handled event (it just
+	// ended, or a time penalty changed its result). Since this is an annotated
+	// game, we must mark it as done and refresh anything derived from it.
 	if justEnded {
 		if err = gs.metadataStore.MarkAnnotatedGameDone(ctx, req.Msg.Event.GameId); err != nil {
 			return nil, err
@@ -332,6 +342,13 @@ func (gs *OMGWordsService) ReplaceGameDocument(ctx context.Context, req *connect
 		return nil, err
 	}
 	if err = gs.failIfSessionDoesntOwn(ctx, gid); err != nil {
+		return nil, err
+	}
+	racks := append([][]byte{}, req.Msg.Document.Racks...)
+	for _, evt := range req.Msg.Document.Events {
+		racks = append(racks, evt.Rack)
+	}
+	if err = checkRackSizes(racks...); err != nil {
 		return nil, err
 	}
 
@@ -388,17 +405,7 @@ func (gs *OMGWordsService) PatchGameDocument(ctx context.Context, req *connect.R
 		return nil, err
 	}
 
-	err = gs.metadataStore.UpdateAnnotatedGameQuickdata(
-		ctx, gid, &entity.Quickdata{
-			PlayerInfo: lo.Map(req.Msg.Document.Players,
-				func(p *ipc.GameDocument_MinimalPlayerInfo, idx int) *ipc.PlayerInfo {
-					return &ipc.PlayerInfo{
-						UserId:   p.UserId,
-						Nickname: p.Nickname,
-						FullName: p.RealName,
-					}
-				}),
-		})
+	err = gs.metadataStore.TouchAnnotatedGame(ctx, gid)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +447,7 @@ func (gs *OMGWordsService) GetGamesForEditor(ctx context.Context, req *connect.R
 				PlayersInfo: bg.Players,
 				Lexicon:     bg.Lexicon,
 				CreatedAt:   timestamppb.New(bg.Created),
+				Variant:     bg.Variant,
 			}
 		}),
 	}), nil
@@ -467,6 +475,7 @@ func (gs *OMGWordsService) GetRecentAnnotatedGames(ctx context.Context, req *con
 				Lexicon:         bg.Lexicon,
 				CreatedAt:       timestamppb.New(bg.Created),
 				CreatorUsername: bg.CreatorUsername,
+				Variant:         bg.Variant,
 			}
 		}),
 	}), nil
@@ -519,6 +528,19 @@ func (gs *OMGWordsService) GetGameDocument(ctx context.Context, req *connect.Req
 	return nil, errors.New("not implemented for non-annotated games")
 }
 
+// checkRackSizes refuses a rack with more tiles than a rack can hold. Racks
+// are machine letters, one byte per tile, so a tile written with several
+// characters (the Spanish CH, say) still counts once.
+func checkRackSizes(racks ...[]byte) error {
+	for _, rack := range racks {
+		if len(rack) > cwgame.RackTileLimit {
+			return apiserver.InvalidArg(fmt.Sprintf("a rack holds at most %d tiles, not %d",
+				cwgame.RackTileLimit, len(rack)))
+		}
+	}
+	return nil
+}
+
 // SetRacks sets the player racks per user. It checks to make sure that the
 // rack can be set before actually setting it.
 func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb.SetRacksEvent],
@@ -546,6 +568,9 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 	// }
 	if len(req.Msg.Racks) != len(g.Players) {
 		return nil, apiserver.InvalidArg("number of racks must match number of players")
+	}
+	if err := checkRackSizes(req.Msg.Racks...); err != nil {
+		return nil, err
 	}
 	if req.Msg.Amendment && len(g.Events)-1 < int(req.Msg.EventNumber) {
 		return nil, apiserver.InvalidArg("tried to amend a rack for a non-existing event")
@@ -581,6 +606,10 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 
 		// Clone the document to work on - we'll only update the real document if everything succeeds
 		gdocClone := proto.Clone(g).(*ipc.GameDocument)
+		if g.Type == ipc.GameType_ANNOTATED {
+			// The annotator typed this rack, so amending the move later keeps it.
+			gdocClone.Events[evtIndex].RackKnownBeforeMove = newRack
+		}
 		cwgame.LogTileState(gdocClone, "setracks-after-clone")
 
 		// Restore the original rack in g (in case we need to rollback)
@@ -618,6 +647,11 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 			Int("bag_count", len(gdocClone.Bag.Tiles)).
 			Msg("setracks-after-replay-bag")
 		cwgame.LogTileState(gdocClone, "setracks-after-replay")
+		typed := make([][]byte, len(g.Players))
+		typed[evt.PlayerIndex] = newRack
+		if err := cwgame.CheckTypedRacks(gdocClone, typed); err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
 
 		// Try to re-apply the edited event with the new rack
 		// ApplyEventInEditorMode will assign the rack from the event, then try to play the move
@@ -689,6 +723,9 @@ func (gs *OMGWordsService) SetRacks(ctx context.Context, req *connect.Request[pb
 			Int("final_num_events", len(g.Events)).
 			Msg("setracks-amendment-complete")
 	} else {
+		if err := cwgame.CheckTypedRacks(g, req.Msg.Racks); err != nil {
+			return nil, apiserver.InvalidArg(err.Error())
+		}
 		err = cwgame.AssignRacks(gs.cfg.WGLConfig(), g, req.Msg.Racks, cwgame.AssignEmptyIfUnambiguous)
 		if err != nil {
 			return nil, apiserver.InvalidArg(err.Error())
@@ -780,6 +817,13 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 	if err != nil {
 		return nil, err
 	}
+	if req.Msg.Rules == nil {
+		return nil, apiserver.InvalidArg("no rules")
+	}
+	// The board and tiles parse the file too, so they are set first.
+	if err := setAnnotatedGameBoard(req.Msg.Lexicon, req.Msg.Rules); err != nil {
+		return nil, err
+	}
 
 	// XXX: eventually we need our own GCG parsing library here (in liwords) that
 	// just deals with GameDocuments or whatever their successor might be, to
@@ -794,10 +838,26 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
 	}
+	// A GCG that names its game type ("#game-type", as Woogles writes one)
+	// is that type, whichever was picked; the pick is for those that do not.
+	// The board and tiles follow it. The tiles' alphabet is the same either
+	// way, so the file needs no parsing again.
+	if gh.Variant != "" && gh.Variant != req.Msg.Rules.VariantName {
+		req.Msg.Rules.VariantName = gh.Variant
+		if err := setAnnotatedGameBoard(req.Msg.Lexicon, req.Msg.Rules); err != nil {
+			return nil, err
+		}
+	}
 
 	letterdist, err := tilemapping.GetDistribution(gs.cfg.WGLConfig(), req.Msg.Rules.LetterDistributionName)
 	if err != nil {
 		return nil, err
+	}
+	// Checked before the game exists, so a refused file leaves nothing behind.
+	for i, evt := range gh.Events {
+		if err := checkRackSizes(utilities.MacondoEvtToOMGEvt(evt, i, letterdist).Rack); err != nil {
+			return nil, err
+		}
 	}
 
 	cbr := &pb.CreateAnnotatedGameRequest{
@@ -820,6 +880,33 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 		return nil, err
 	}
 
+	err = replayImportedHistory(ctx, cfgCopy.WGLConfig(), gdoc, gh, letterdist)
+	if err != nil {
+		return nil, err
+	}
+
+	// Saved first, as what follows from the game being done reads it.
+	err = gs.gameStore.UpdateDocument(ctx, gdoc)
+	if err != nil {
+		return nil, err
+	}
+
+	if gdoc.PlayState == ipc.PlayState_GAME_OVER {
+		if err = gs.metadataStore.MarkAnnotatedGameDone(ctx, gdoc.Uid); err != nil {
+			return nil, err
+		}
+		if gs.onGameDone != nil {
+			gs.onGameDone(ctx, gdoc.Uid)
+		}
+	}
+
+	return connect.NewResponse(&pb.ImportGCGResponse{GameId: gdoc.Uid}), nil
+}
+
+// replayImportedHistory replays a parsed GCG's events onto a fresh annotated
+// game document.
+func replayImportedHistory(ctx context.Context, cfg *wglconfig.Config, gdoc *ipc.GameDocument,
+	gh *macondo.GameHistory, letterdist *tilemapping.LetterDistribution) error {
 	// Add a dummy pass event at the end. GameHistory does not have this.
 	foundEndRack := -1
 	eventOwner := -1
@@ -846,28 +933,13 @@ func (gs *OMGWordsService) ImportGCG(ctx context.Context, req *connect.Request[p
 	}
 
 	// Then replay events.
-	err = cwgame.ReplayEvents(ctx, cfgCopy.WGLConfig(), gdoc, lo.Map(gh.Events, func(evt *macondo.GameEvent, index int) *ipc.GameEvent {
-		return utilities.MacondoEvtToOMGEvt(evt, index, letterdist)
+	return cwgame.ReplayEvents(ctx, cfg, gdoc, lo.Map(gh.Events, func(evt *macondo.GameEvent, index int) *ipc.GameEvent {
+		e := utilities.MacondoEvtToOMGEvt(evt, index, letterdist)
+		if gdoc.Type == ipc.GameType_ANNOTATED {
+			cwgame.NoteWrittenRack(e)
+		}
+		return e
 	}), false)
-	if err != nil {
-		return nil, err
-	}
-
-	if gdoc.PlayState == ipc.PlayState_GAME_OVER {
-		if err = gs.metadataStore.MarkAnnotatedGameDone(ctx, gdoc.Uid); err != nil {
-			return nil, err
-		}
-		if gs.onGameDone != nil {
-			gs.onGameDone(ctx, gdoc.Uid)
-		}
-	}
-
-	err = gs.gameStore.UpdateDocument(ctx, gdoc)
-	if err != nil {
-		return nil, err
-	}
-
-	return connect.NewResponse(&pb.ImportGCGResponse{GameId: gdoc.Uid}), nil
 }
 
 func (gs *OMGWordsService) GetGameOwner(ctx context.Context, req *connect.Request[pb.GetGameOwnerRequest]) (

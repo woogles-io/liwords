@@ -3,9 +3,11 @@ package analysis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
-	"time"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -18,11 +20,11 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	macondo "github.com/domino14/macondo/gen/api/proto/macondo"
 	"github.com/woogles-io/liwords/pkg/apiserver"
 	"github.com/woogles-io/liwords/pkg/entity"
+	owstores "github.com/woogles-io/liwords/pkg/omgwords/stores"
 	"github.com/woogles-io/liwords/pkg/stores/models"
 	"github.com/woogles-io/liwords/pkg/user"
 	pb "github.com/woogles-io/liwords/rpc/api/proto/analysis_service"
@@ -31,9 +33,19 @@ import (
 
 // MinMacondoVersion is the minimum macondo worker version accepted.
 // Workers older than this are rejected at ClaimJob.
-const MinMacondoVersion = "v0.12.4"
+const MinMacondoVersion = "v1.0.2"
 
 const (
+	// maxActiveClaimsPerWorker caps how many jobs one worker holds at once.
+	// The macondo worker runs one job at a time; the slack covers a restart
+	// while its previous claim is still waiting to be reclaimed.
+	maxActiveClaimsPerWorker = 2
+	// MaxSubmitResultBytes caps a SubmitResult request. The largest real
+	// result is ~1.2 MB of JSON; the cap is applied to the queue service in
+	// cmd/liwords-api.
+	MaxSubmitResultBytes = 4 << 20
+	// maxResultTurns bounds a submitted result; real games top out near 320.
+	maxResultTurns              = 500
 	dailyAnalysisLimitRegular   = int64(15)
 	dailyAnalysisLimitVolunteer = int64(30)
 )
@@ -84,9 +96,18 @@ func checkMacondoVersion(reported string) error {
 
 var tracer = otel.Tracer("analysis")
 
+// userRequestPriority is the queue priority of a job a user asked for: ahead
+// of automatic league analysis, at 0.
+const userRequestPriority = 5
+
 type GameStore interface {
 	Get(ctx context.Context, id string) (*entity.Game, error)
 	GetMetadata(ctx context.Context, id string) (*ipc.GameInfoResponse, error)
+}
+
+// GameDocumentStore reads annotated games, which live as game documents.
+type GameDocumentStore interface {
+	GetDocument(ctx context.Context, id string) (*ipc.GameDocument, error)
 }
 
 type AnalysisService struct {
@@ -95,6 +116,12 @@ type AnalysisService struct {
 	queries   *models.Queries
 	natsconn  *nats.Conn
 	dbPool    *pgxpool.Pool
+	// resultStore holds analysis results; without one, results can be neither
+	// stored nor served.
+	resultStore ResultStore
+	// docStore reads annotated games, to tell whether one was edited after it
+	// was analyzed. Without one, no analysis is ever reported out of date.
+	docStore GameDocumentStore
 }
 
 func NewAnalysisService(userStore user.Store, gameStore GameStore, queries *models.Queries, dbPool *pgxpool.Pool) *AnalysisService {
@@ -104,6 +131,74 @@ func NewAnalysisService(userStore user.Store, gameStore GameStore, queries *mode
 		queries:   queries,
 		dbPool:    dbPool,
 	}
+}
+
+// SetResultStore sets where analysis results are stored and read from.
+func (s *AnalysisService) SetResultStore(rs ResultStore) {
+	s.resultStore = rs
+}
+
+// SetGameDocumentStore sets where annotated games are read from.
+func (s *AnalysisService) SetGameDocumentStore(ds GameDocumentStore) {
+	s.docStore = ds
+}
+
+// annotatedGame returns the game document of an annotated game, or nil for a
+// native game (which has none) or when no document store is configured.
+func (s *AnalysisService) annotatedGame(ctx context.Context, gameID string) (*ipc.GameDocument, error) {
+	if s.docStore == nil {
+		return nil, nil
+	}
+	doc, err := s.docStore.GetDocument(ctx, gameID)
+	if errors.Is(err, owstores.ErrDoesNotExist) {
+		return nil, nil
+	}
+	return doc, err
+}
+
+// currentAnnotatedGame is annotatedGame for serving an analysis, where the
+// game is only used to say more about the result: a game that can't be read
+// is logged and treated as native, rather than failing the request.
+func (s *AnalysisService) currentAnnotatedGame(ctx context.Context, gameID string) *ipc.GameDocument {
+	doc, err := s.annotatedGame(ctx, gameID)
+	if err != nil {
+		log.Warn().Err(err).Str("game_id", gameID).Msg("could not read annotated game for its analysis")
+		return nil
+	}
+	return doc
+}
+
+// recordGameFingerprint stores the fingerprint of the game a worker just
+// claimed, which it is about to download and analyze. Taking it now rather
+// than on submission can only err one way: an edit landing between the claim
+// and the download makes a current analysis look out of date, which costs a
+// reanalysis; it never makes an out-of-date one look current.
+func (s *AnalysisService) recordGameFingerprint(ctx context.Context, jobID uuid.UUID, gameID string, worker pgtype.Text) {
+	var fp pgtype.Text
+	doc, err := s.annotatedGame(ctx, gameID)
+	if err != nil {
+		// Leave it NULL; the result is then checked by lining up its turns.
+		log.Warn().Err(err).Str("job_id", jobID.String()).Msg("could not read game to fingerprint it")
+	} else if doc != nil {
+		fp = pgtype.Text{String: GameFingerprint(doc), Valid: true}
+	}
+	if err := s.queries.SetJobGameFingerprint(ctx, models.SetJobGameFingerprintParams{
+		GameFingerprint:   fp,
+		ID:                jobID,
+		ClaimedByUserUuid: worker,
+	}); err != nil {
+		log.Warn().Err(err).Str("job_id", jobID.String()).Msg("could not store game fingerprint")
+	}
+}
+
+// deleteResult removes an object no job points to, in the background and
+// best-effort: a leftover object costs storage, nothing else.
+func (s *AnalysisService) deleteResult(ctx context.Context, key string) {
+	go func() {
+		if err := s.resultStore.Delete(context.WithoutCancel(ctx), key); err != nil {
+			log.Warn().Err(err).Str("s3_key", key).Msg("failed to delete unreferenced analysis result")
+		}
+	}()
 }
 
 func (s *AnalysisService) SetNatsConn(nc *nats.Conn) {
@@ -134,9 +229,13 @@ func (s *AnalysisService) ClaimJob(
 
 	// Claim next job
 	userUUID := pgtype.Text{String: user.UUID, Valid: true}
-	job, err := s.queries.ClaimNextJob(ctx, userUUID)
+	job, err := s.queries.ClaimNextJob(ctx, models.ClaimNextJobParams{
+		Worker:    userUUID,
+		MaxActive: maxActiveClaimsPerWorker,
+	})
 	if err != nil {
-		// No jobs available (or other error - treat as no jobs)
+		// No jobs available, this worker already holds its limit, or another
+		// error - treat as no jobs
 		return connect.NewResponse(&pb.ClaimJobResponse{
 			NoJobs: true,
 		}), nil
@@ -147,6 +246,8 @@ func (s *AnalysisService) ClaimJob(
 	if err := json.Unmarshal(job.ConfigJson, &config); err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("invalid config: %w", err))
 	}
+
+	s.recordGameFingerprint(ctx, job.ID, job.GameID, userUUID)
 
 	log.Info().
 		Str("job_id", job.ID.String()).
@@ -229,28 +330,23 @@ func (s *AnalysisService) SubmitResult(
 		}), nil
 	}
 
-	// Re-serialize to protojson for JSONB storage (DB schema unchanged).
-	resultProto, err := protojson.Marshal(result)
-	if err != nil {
+	// Reject a submission this worker no longer holds (e.g. the job was
+	// reclaimed and finished by another worker) before uploading anything.
+	// CompleteJob re-checks this atomically; this check only saves uploads.
+	claim, err := s.queries.GetJobClaim(ctx, jobID)
+	if err != nil || claim.ClaimedByUserUuid.String != user.UUID ||
+		(claim.Status != "claimed" && claim.Status != "processing") {
 		return connect.NewResponse(&pb.SubmitResultResponse{
 			Accepted: false,
-			Error:    fmt.Sprintf("failed to re-serialize result: %v", err),
+			Error:    "job not found or already completed",
 		}), nil
 	}
 
 	// Basic validation
 	if len(result.Turns) == 0 {
 		// Accept if the game itself has no turns (e.g. aborted before any move).
-		job, err := s.queries.GetAnalysisJobWithDetails(ctx, jobID)
-		if err != nil {
-			return connect.NewResponse(&pb.SubmitResultResponse{
-				Accepted: false,
-				Error:    "result has no turns",
-			}), nil
-		}
-
 		// Check if this is an annotated game - there are no zero-turn annotated games
-		metadata, err := s.gameStore.GetMetadata(ctx, job.GameID)
+		metadata, err := s.gameStore.GetMetadata(ctx, claim.GameID)
 		if err == nil && metadata.Type == ipc.GameType_ANNOTATED {
 			return connect.NewResponse(&pb.SubmitResultResponse{
 				Accepted: false,
@@ -259,7 +355,7 @@ func (s *AnalysisService) SubmitResult(
 		}
 
 		// For regular games, verify it actually has no events
-		game, err := s.gameStore.Get(ctx, job.GameID)
+		game, err := s.gameStore.Get(ctx, claim.GameID)
 		if err != nil || len(game.History().Events) != 0 {
 			return connect.NewResponse(&pb.SubmitResultResponse{
 				Accepted: false,
@@ -267,7 +363,7 @@ func (s *AnalysisService) SubmitResult(
 			}), nil
 		}
 		// Zero-turn game: fall through to CompleteJob with the empty result.
-		log.Info().Str("job_id", jobID.String()).Str("game_id", job.GameID).Msg("accepting empty analysis for zero-turn game")
+		log.Info().Str("job_id", jobID.String()).Str("game_id", claim.GameID).Msg("accepting empty analysis for zero-turn game")
 	}
 
 	if len(result.Turns) != 0 && len(result.PlayerSummaries) != 2 {
@@ -277,29 +373,60 @@ func (s *AnalysisService) SubmitResult(
 		}), nil
 	}
 
-	// JIT MI subtraction: if this job has an existing result (reanalysis),
-	// subtract the old MI before storing the new result.
-	existingJob, err := s.queries.GetJobByID(ctx, jobID)
-	if err == nil && len(existingJob.Result) > 0 {
-		var oldResult macondo.GameAnalysisResult
-		if err := protojson.Unmarshal(existingJob.Result, &oldResult); err == nil {
-			applyLeagueMistakeIndex(ctx, s.queries, existingJob.GameID, &oldResult, true) // decrement
-		}
+	if err := checkResultBounds(result); err != nil {
+		return connect.NewResponse(&pb.SubmitResultResponse{
+			Accepted: false,
+			Error:    err.Error(),
+		}), nil
 	}
 
-	// Store result
+	// Store the result. A zero-turn result has nothing worth an object.
+	if s.resultStore == nil {
+		log.Error().Str("job_id", jobID.String()).Msg("no analysis result store configured (ANALYSIS_UPLOAD_BUCKET)")
+		return connect.NewResponse(&pb.SubmitResultResponse{
+			Accepted: false,
+			Error:    "server cannot store results right now; please retry later",
+		}), nil
+	}
+	var resultKey pgtype.Text
+	if len(result.Turns) > 0 {
+		key := ResultKey(claim.GameID, jobID)
+		if err := s.resultStore.Put(ctx, key, result); err != nil {
+			log.Error().Err(err).Str("job_id", jobID.String()).Msg("failed to store analysis result")
+			return connect.NewResponse(&pb.SubmitResultResponse{
+				Accepted: false,
+				Error:    "failed to store result; please retry",
+			}), nil
+		}
+		resultKey = pgtype.Text{String: key, Valid: true}
+	}
+
 	userUUID := pgtype.Text{String: user.UUID, Valid: true}
+	mi0, mi1, version := SummaryColumns(result)
 	completedJob, err := s.queries.CompleteJob(ctx, models.CompleteJobParams{
-		Result:            resultProto,
-		ID:                jobID,
-		ClaimedByUserUuid: userUUID,
+		ResultS3Key:         resultKey,
+		Player0MistakeIndex: mi0,
+		Player1MistakeIndex: mi1,
+		AnalysisVersion:     version,
+		ID:                  jobID,
+		ClaimedByUserUuid:   userUUID,
 	})
 
 	if err != nil {
+		// Lost the job between the claim check and here; the object we just
+		// stored is referenced by nothing.
+		if resultKey.Valid {
+			s.deleteResult(ctx, resultKey.String)
+		}
 		return connect.NewResponse(&pb.SubmitResultResponse{
 			Accepted: false,
 			Error:    "job not found or already completed",
 		}), nil
+	}
+
+	// A reanalysis replaces the job's previous object.
+	if prev := completedJob.PreviousS3Key; prev.Valid && prev.String != resultKey.String {
+		s.deleteResult(ctx, prev.String)
 	}
 
 	log.Info().
@@ -309,10 +436,12 @@ func (s *AnalysisService) SubmitResult(
 		Int32("duration_ms", completedJob.DurationMs).
 		Msg("result accepted")
 
-	// Update league standings with mistake index if this is a league game.
+	// Refresh league standings' mistake index if this is a league game. This runs
+	// only after CompleteJob has stored the result, and rebuilds the totals from
+	// stored results, so a rejected, duplicate or late submission can't skew them.
 	// context.WithoutCancel preserves the otel trace context while detaching from
 	// the request cancellation (which fires as soon as we return a response).
-	go s.updateLeagueMistakeIndex(context.WithoutCancel(ctx), completedJob.GameID, result)
+	go s.updateLeagueMistakeIndex(context.WithoutCancel(ctx), completedJob.GameID)
 
 	// Notify the requesting user via WebSocket if this was a user-requested analysis.
 	if s.natsconn != nil && completedJob.RequestedByUserUuid.Valid {
@@ -329,19 +458,20 @@ func (s *AnalysisService) SubmitResult(
 	}), nil
 }
 
-// updateLeagueMistakeIndex updates league standings with mistake index for a completed analysis.
-// Runs asynchronously (best-effort) so failures don't affect the SubmitResult response.
-func (s *AnalysisService) updateLeagueMistakeIndex(ctx context.Context, gameID string, result *macondo.GameAnalysisResult) {
+// updateLeagueMistakeIndex refreshes league standings' mistake index after an analysis completes.
+// Runs asynchronously (best-effort) so failures don't affect the SubmitResult response;
+// the next refresh of the division repairs anything a failure leaves behind.
+func (s *AnalysisService) updateLeagueMistakeIndex(ctx context.Context, gameID string) {
 	ctx, span := tracer.Start(ctx, "analysis.updateLeagueMistakeIndex",
 		trace.WithAttributes(attribute.String("game.id", gameID)),
 	)
 	defer span.End()
-	applyLeagueMistakeIndex(ctx, s.queries, gameID, result, false)
+	refreshLeagueMistakeIndex(ctx, s.queries, gameID)
 }
 
-// applyLeagueMistakeIndex adds (decrement=false) or subtracts (decrement=true) a game's
-// mistake index contribution from league standings.
-func applyLeagueMistakeIndex(ctx context.Context, queries *models.Queries, gameID string, result *macondo.GameAnalysisResult, decrement bool) {
+// refreshLeagueMistakeIndex rebuilds the mistake index totals of the division a game
+// belongs to from the stored analysis results. It is idempotent.
+func refreshLeagueMistakeIndex(ctx context.Context, queries *models.Queries, gameID string) {
 	gameInfo, err := queries.GetGameLeagueInfo(ctx, pgtype.Text{String: gameID, Valid: true})
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -361,56 +491,78 @@ func applyLeagueMistakeIndex(ctx context.Context, queries *models.Queries, gameI
 		return
 	}
 
-	players := []struct {
-		playerID     pgtype.Int4
-		mistakeIndex float64
-	}{
-		{gameInfo.Player0ID, result.PlayerSummaries[0].GetMistakeIndex()},
-		{gameInfo.Player1ID, result.PlayerSummaries[1].GetMistakeIndex()},
+	if err := queries.RefreshDivisionMistakeIndex(ctx, divisionID); err != nil {
+		log.Error().Err(err).
+			Str("game_id", gameID).
+			Str("division_id", divisionID.String()).
+			Msg("failed to refresh league mistake index")
+		return
 	}
 
-	for _, p := range players {
-		if !p.playerID.Valid {
-			continue
-		}
-		mistakeIndex := pgtype.Float8{Float64: p.mistakeIndex, Valid: true}
-		if decrement {
-			err = queries.DecrementStandingMistakeIndex(ctx, models.DecrementStandingMistakeIndexParams{
-				DivisionID:        divisionID,
-				UserID:            p.playerID.Int32,
-				TotalMistakeIndex: mistakeIndex,
-			})
-		} else {
-			err = queries.IncrementStandingMistakeIndex(ctx, models.IncrementStandingMistakeIndexParams{
-				DivisionID:        divisionID,
-				UserID:            p.playerID.Int32,
-				TotalMistakeIndex: mistakeIndex,
-			})
-		}
-		if err != nil {
-			log.Error().Err(err).
-				Str("game_id", gameID).
-				Int32("user_id", p.playerID.Int32).
-				Bool("decrement", decrement).
-				Msg("failed to update league mistake index")
-		}
-	}
-
-	action := "incremented"
-	if decrement {
-		action = "decremented"
-	}
 	log.Info().
 		Str("game_id", gameID).
 		Str("division_id", divisionID.String()).
-		Msg(action + " league standings mistake index")
+		Msg("refreshed league standings mistake index")
+}
+
+// checkResultBounds rejects results no real analysis could produce. macondo
+// analyzes at most one turn per game event, and each turn adds at most 1.0 to
+// its player's mistake index (Small 0.2, Medium 0.5, Large 1.0), so a mistake
+// index lies between 0 and the number of turns.
+func checkResultBounds(result *macondo.GameAnalysisResult) error {
+	turns := result.GetTurns()
+	if len(turns) > maxResultTurns {
+		return fmt.Errorf("result has %d turns; at most %d allowed", len(turns), maxResultTurns)
+	}
+	for _, t := range turns {
+		if t.GetPlayerIndex() != 0 && t.GetPlayerIndex() != 1 {
+			return fmt.Errorf("turn %d has invalid player index %d", t.GetTurnNumber(), t.GetPlayerIndex())
+		}
+	}
+	for i, ps := range result.GetPlayerSummaries() {
+		mi := ps.GetMistakeIndex()
+		if math.IsNaN(mi) || mi < 0 || mi > float64(len(turns)) {
+			return fmt.Errorf("player %d mistake index %v is out of range", i, mi)
+		}
+	}
+	return nil
+}
+
+// SummaryColumns returns the analysis_jobs summary columns for result: each
+// player's mistake index (NULL when that player has no summary, as in a
+// zero-turn game) and the analysis version.
+func SummaryColumns(result *macondo.GameAnalysisResult) (mi0, mi1 pgtype.Float8, version pgtype.Int4) {
+	summaries := result.GetPlayerSummaries()
+	if len(summaries) > 0 && summaries[0] != nil {
+		mi0 = pgtype.Float8{Float64: summaries[0].GetMistakeIndex(), Valid: true}
+	}
+	if len(summaries) > 1 && summaries[1] != nil {
+		mi1 = pgtype.Float8{Float64: summaries[1].GetMistakeIndex(), Valid: true}
+	}
+	return mi0, mi1, pgtype.Int4{Int32: result.GetAnalysisVersion(), Valid: true}
 }
 
 const maxFailJobErrorLen = 1024
 
+// failJobReason is a worker's reason for a failed job as it is kept (and
+// shown to the players): valid UTF-8 (Postgres refuses other text), at most
+// maxFailJobErrorLen bytes, cut between characters.
+func failJobReason(msg string) string {
+	msg = strings.ToValidUTF8(msg, "\uFFFD")
+	if len(msg) <= maxFailJobErrorLen {
+		return msg
+	}
+	cut := maxFailJobErrorLen
+	for cut > 0 && !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut]
+}
+
 // FailJob marks a job as permanently failed. Workers call this when they
-// recover from a panic on a deterministically corrupt game, so the job
-// doesn't waste its remaining retry budget on other volunteers.
+// recover from a panic on a deterministically corrupt game, or when a turn
+// fails again on a fresh engine, so the job doesn't waste its remaining
+// retry budget on other volunteers. The reason is shown to the players.
 func (s *AnalysisService) FailJob(
 	ctx context.Context,
 	req *connect.Request[pb.FailJobRequest],
@@ -431,10 +583,7 @@ func (s *AnalysisService) FailJob(
 		return nil, apiserver.InvalidArg("invalid job_id")
 	}
 
-	errMsg := req.Msg.ErrorMessage
-	if len(errMsg) > maxFailJobErrorLen {
-		errMsg = errMsg[:maxFailJobErrorLen]
-	}
+	errMsg := failJobReason(req.Msg.ErrorMessage)
 
 	userUUID := pgtype.Text{String: user.UUID, Valid: true}
 	if err := s.queries.FailJob(ctx, models.FailJobParams{
@@ -450,21 +599,11 @@ func (s *AnalysisService) FailJob(
 	return connect.NewResponse(&pb.FailJobResponse{Accepted: true}), nil
 }
 
-// StartReclaimWorker reclaims stale jobs in background
-func (s *AnalysisService) StartReclaimWorker(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if err := s.queries.ReclaimStaleJobs(ctx); err != nil {
-				log.Error().Err(err).Msg("failed to reclaim stale jobs")
-			}
-		}
-	}
+// ReclaimStaleJobs gives back analysis jobs whose workers stopped reporting,
+// so another worker can take them. A job; its schedule is in
+// cmd/liwords-api/jobs.go.
+func (s *AnalysisService) ReclaimStaleJobs(ctx context.Context) error {
+	return s.queries.ReclaimStaleJobs(ctx)
 }
 
 // RequestAnalysis handles user request to analyze their game
@@ -545,22 +684,20 @@ func (s *AnalysisService) RequestAnalysis(
 				Str("previous_job_id", existingJob.ID.String()).
 				Msg("re-requesting analysis for previously failed job")
 		} else if req.Msg.Force && existingJob.Status == "completed" {
-			// Force re-analysis only allowed for legacy (v0) results
-			var partial struct {
-				AnalysisVersion int32 `json:"analysisVersion"`
-			}
-			if len(existingJob.Result) > 0 {
-				_ = json.Unmarshal(existingJob.Result, &partial)
-			}
-			if partial.AnalysisVersion >= 2 {
-				return connect.NewResponse(&pb.RequestAnalysisResponse{
-					Status:  pb.RequestAnalysisResponse_ALREADY_REQUESTED,
-					Message: "Analysis is already up to date",
-					JobId:   existingJob.ID.String(),
-				}), nil
+			// Force re-analysis is allowed for legacy (v0) results, and for
+			// games edited since they were analyzed.
+			if existingJob.AnalysisVersion.Int32 >= 2 {
+				if !s.completedJobGameChanged(ctx, existingJob) {
+					return connect.NewResponse(&pb.RequestAnalysisResponse{
+						Status:  pb.RequestAnalysisResponse_ALREADY_REQUESTED,
+						Message: "Analysis is already up to date",
+						JobId:   existingJob.ID.String(),
+					}), nil
+				}
+				return s.requeueChangedGame(ctx, user, existingJob)
 			}
 			// Legacy result — reset the existing job back to pending (same as admin RequeueAnalysis)
-			// Don't subtract MI here - JIT subtraction happens in SubmitResult
+			// Keep the old result: standings keep counting it until the new analysis lands
 			if err := s.queries.ResetAnalysisJobKeepResult(ctx, existingJob.ID); err != nil {
 				log.Error().Err(err).Str("job_id", existingJob.ID.String()).Msg("failed to reset legacy job for re-analysis")
 				return nil, apiserver.InternalErr(fmt.Errorf("failed to reset legacy job: %w", err))
@@ -598,56 +735,19 @@ func (s *AnalysisService) RequestAnalysis(
 		}
 	}
 
-	// Check rate limit
-	// Volunteers (users who have completed analysis jobs) get 30 per day
-	// Regular users get 15 per day
-	requestCount, err := s.queries.GetUserRequestCountToday(ctx, user.UUID)
-	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to check rate limit: %w", err))
-	}
-
-	// Check if user has contributed to analysis (completed any jobs)
-	jobCount, err := s.queries.GetUserJobCount(ctx, pgtype.Text{String: user.UUID, Valid: true})
-	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to check contributor status: %w", err))
-	}
-
-	isContributor := jobCount > 0
-	dailyLimit := dailyAnalysisLimitRegular
-	if isContributor {
-		dailyLimit = dailyAnalysisLimitVolunteer
-	}
-
-	if requestCount >= dailyLimit {
-		message := fmt.Sprintf("You have reached the daily limit of %d analysis requests. Please try again tomorrow.", dailyLimit)
-		if !isContributor {
-			message += fmt.Sprintf(" Volunteers who run the analysis worker get %d requests per day!", dailyAnalysisLimitVolunteer)
-		}
-		return connect.NewResponse(&pb.RequestAnalysisResponse{
-			Status:  pb.RequestAnalysisResponse_RATE_LIMITED,
-			Message: message,
-		}), nil
+	if limited, err := s.rateLimited(ctx, user); err != nil || limited != nil {
+		return limited, err
 	}
 
 	// Create analysis job with higher priority for user requests
-	config := map[string]interface{}{
-		"sim_plays_early_mid":        40,
-		"sim_plies_early_mid":        5,
-		"sim_stop_early_mid":         99,
-		"sim_plays_early_preendgame": 80,
-		"sim_plies_early_preendgame": 10,
-		"sim_stop_early_preendgame":  99,
-		"peg_early_cutoff":           true,
-		"threads":                    0,
-	}
+	config := analysisJobConfig()
 
 	configJSON, err := json.Marshal(config)
 	if err != nil {
 		return nil, apiserver.InternalErr(fmt.Errorf("failed to marshal config: %w", err))
 	}
 
-	// User requests get priority 5 (higher than automatic league analysis at 0)
-	priority := pgtype.Int4{Int32: 5, Valid: true}
+	priority := pgtype.Int4{Int32: userRequestPriority, Valid: true}
 	requestedBy := pgtype.Text{String: user.UUID, Valid: true}
 
 	jobID, err := s.queries.CreateUserRequestedJob(ctx, models.CreateUserRequestedJobParams{
@@ -689,6 +789,101 @@ func (s *AnalysisService) RequestAnalysis(
 		Status:        pb.RequestAnalysisResponse_SUCCESS,
 		Message:       fmt.Sprintf("Analysis queued successfully! You are #%d in the queue.", queuePos),
 		JobId:         jobID.String(),
+		QueuePosition: queuePos,
+	}), nil
+}
+
+// rateLimited returns a RATE_LIMITED response if the user has used up today's
+// analysis requests, and nil if they may make another.
+// Volunteers (users who have completed analysis jobs) get 30 per day.
+// Regular users get 15 per day.
+func (s *AnalysisService) rateLimited(ctx context.Context, user *entity.User) (*connect.Response[pb.RequestAnalysisResponse], error) {
+	requestCount, err := s.queries.GetUserRequestCountToday(ctx, user.UUID)
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to check rate limit: %w", err))
+	}
+
+	// Check if user has contributed to analysis (completed any jobs)
+	jobCount, err := s.queries.GetUserJobCount(ctx, pgtype.Text{String: user.UUID, Valid: true})
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to check contributor status: %w", err))
+	}
+
+	isContributor := jobCount > 0
+	dailyLimit := dailyAnalysisLimitRegular
+	if isContributor {
+		dailyLimit = dailyAnalysisLimitVolunteer
+	}
+
+	if requestCount < dailyLimit {
+		return nil, nil
+	}
+	message := fmt.Sprintf("You have reached the daily limit of %d analysis requests. Please try again tomorrow.", dailyLimit)
+	if !isContributor {
+		message += fmt.Sprintf(" Volunteers who run the analysis worker get %d requests per day!", dailyAnalysisLimitVolunteer)
+	}
+	return connect.NewResponse(&pb.RequestAnalysisResponse{
+		Status:  pb.RequestAnalysisResponse_RATE_LIMITED,
+		Message: message,
+	}), nil
+}
+
+// completedJobGameChanged reports whether an annotated game was edited since
+// its completed analysis in a way that changes the analysis. The result is only
+// read when the job has no fingerprint to compare, so a fingerprinted job costs
+// no result-store read.
+func (s *AnalysisService) completedJobGameChanged(ctx context.Context, job models.GetJobByGameIDRow) bool {
+	doc := s.currentAnnotatedGame(ctx, job.GameID)
+	if doc == nil {
+		return false
+	}
+	var result *macondo.GameAnalysisResult
+	if !job.GameFingerprint.Valid {
+		r, err := s.loadResult(ctx, job)
+		if err != nil {
+			log.Warn().Err(err).Str("game_id", job.GameID).Msg("could not load analysis result to check it is current")
+			return false
+		}
+		result = r
+	}
+	return gameChanged(job.GameFingerprint.String, doc, result)
+}
+
+// requeueChangedGame reanalyzes a game edited since its analysis. It is a new
+// request as far as the user's daily limit goes, since it runs a whole new
+// analysis. The old result stays in place until the new one replaces it.
+func (s *AnalysisService) requeueChangedGame(ctx context.Context, user *entity.User, job models.GetJobByGameIDRow) (*connect.Response[pb.RequestAnalysisResponse], error) {
+	if limited, err := s.rateLimited(ctx, user); err != nil || limited != nil {
+		return limited, err
+	}
+	if err := s.queries.RequeueChangedGameJob(ctx, models.RequeueChangedGameJobParams{
+		Priority:            userRequestPriority,
+		RequestedByUserUuid: pgtype.Text{String: user.UUID, Valid: true},
+		ID:                  job.ID,
+	}); err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to requeue analysis: %w", err))
+	}
+	if err := s.queries.RecordUserAnalysisRequest(ctx, models.RecordUserAnalysisRequestParams{
+		UserUuid: user.UUID,
+		GameID:   job.GameID,
+		JobID:    pgtype.UUID{Bytes: job.ID, Valid: true},
+	}); err != nil {
+		log.Error().Err(err).Msg("failed to record user analysis request")
+	}
+	queuePos, err := s.queries.GetQueuePosition(ctx, job.ID)
+	if err != nil {
+		queuePos = 1
+	}
+	log.Info().
+		Str("job_id", job.ID.String()).
+		Str("game_id", job.GameID).
+		Str("user", user.Username).
+		Int32("queue_position", queuePos).
+		Msg("requeued analysis of a game edited since its analysis")
+	return connect.NewResponse(&pb.RequestAnalysisResponse{
+		Status:        pb.RequestAnalysisResponse_SUCCESS,
+		Message:       fmt.Sprintf("Re-analysis queued! You are #%d in the queue.", queuePos),
+		JobId:         job.ID.String(),
 		QueuePosition: queuePos,
 	}), nil
 }
@@ -738,16 +933,9 @@ func (s *AnalysisService) GetAnalysisStatus(
 		errorMsg = job.ErrorMessage.String
 	}
 
-	// Extract analysis_version from the stored result JSONB for completed jobs.
-	// We only need one field so parse minimally to avoid full unmarshal overhead.
 	var analysisVersion int32
-	if job.Status == "completed" && len(job.Result) > 0 {
-		var partial struct {
-			AnalysisVersion int32 `json:"analysisVersion"`
-		}
-		if err := json.Unmarshal(job.Result, &partial); err == nil {
-			analysisVersion = partial.AnalysisVersion
-		}
+	if job.Status == "completed" {
+		analysisVersion = job.AnalysisVersion.Int32
 	}
 
 	return connect.NewResponse(&pb.GetAnalysisStatusResponse{
@@ -777,26 +965,62 @@ func (s *AnalysisService) GetAnalysisResult(
 		}), nil
 	}
 
-	if len(job.Result) == 0 {
-		return connect.NewResponse(&pb.GetAnalysisResultResponse{
-			Found: false,
-		}), nil
+	result, err := s.loadResult(ctx, job)
+	if err != nil {
+		log.Error().Err(err).Str("game_id", gameID).Msg("failed to load analysis result")
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to load analysis result: %w", err))
 	}
 
-	var result macondo.GameAnalysisResult
-	// Use DiscardUnknown to handle legacy analysis data that may contain fields
-	// removed in newer macondo versions (e.g., avgSpreadLoss in PlayerSummary)
-	unmarshalOpts := protojson.UnmarshalOptions{DiscardUnknown: true}
-	if err := unmarshalOpts.Unmarshal(job.Result, &result); err != nil {
-		log.Error().Err(err).Str("game_id", gameID).Msg("failed to unmarshal stored analysis result")
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to deserialize analysis result: %w", err))
+	// Only annotated games can change once over.
+	changed := false
+	if doc := s.currentAnnotatedGame(ctx, gameID); doc != nil {
+		changed = gameChanged(job.GameFingerprint.String, doc, result)
+		relabelPlayers(result, doc)
 	}
 
 	return connect.NewResponse(&pb.GetAnalysisResultResponse{
-		Found:  true,
-		Result: &result,
+		Found:       true,
+		Result:      result,
+		RunInfo:     runInfoForJob(job),
+		GameChanged: changed,
 	}), nil
 }
+
+// loadResult reads a completed job's result from the result store. A
+// completed job without an object is a zero-turn game, whose result is empty.
+func (s *AnalysisService) loadResult(ctx context.Context, job models.GetJobByGameIDRow) (*macondo.GameAnalysisResult, error) {
+	if !job.ResultS3Key.Valid {
+		return &macondo.GameAnalysisResult{}, nil
+	}
+	if s.resultStore == nil {
+		return nil, errors.New("no analysis result store configured (ANALYSIS_UPLOAD_BUCKET)")
+	}
+	return s.resultStore.Get(ctx, job.ResultS3Key.String)
+}
+
+// runInfoForJob summarizes how a completed job was produced. Every timestamp is
+// nullable in the schema -- jobs predating worker tracking have no claimed_at --
+// so each derived value is reported as 0 rather than a bogus duration when the
+// inputs are missing.
+func runInfoForJob(job models.GetJobByGameIDRow) *pb.AnalysisRunInfo {
+	info := &pb.AnalysisRunInfo{
+		AnalyzedByUsername: job.AnalyzedByUsername,
+	}
+	if job.CompletedAt.Valid {
+		info.CompletedAtMs = job.CompletedAt.Time.UnixMilli()
+		if job.ClaimedAt.Valid {
+			info.DurationMs = job.CompletedAt.Time.Sub(job.ClaimedAt.Time).Milliseconds()
+		}
+	}
+	if job.ClaimedAt.Valid && job.CreatedAt.Valid {
+		info.QueueWaitMs = job.ClaimedAt.Time.Sub(job.CreatedAt.Time).Milliseconds()
+	}
+	return info
+}
+
+// maxAnalysisStatusGames is the most games GetGamesAnalysisStatus checks at
+// once. The profile page sends the games it has loaded, a few pages' worth.
+const maxAnalysisStatusGames = 500
 
 func (s *AnalysisService) GetGamesAnalysisStatus(
 	ctx context.Context,
@@ -806,30 +1030,54 @@ func (s *AnalysisService) GetGamesAnalysisStatus(
 	if len(req.Msg.GameIds) == 0 {
 		return connect.NewResponse(&pb.GetGamesAnalysisStatusResponse{}), nil
 	}
-
-	gameIDs, err := s.queries.GetAnalyzedGameIds(ctx, req.Msg.GameIds)
-	if err != nil {
-		return nil, apiserver.InternalErr(fmt.Errorf("failed to get analyzed game ids: %w", err))
+	if len(req.Msg.GameIds) > maxAnalysisStatusGames {
+		return nil, apiserver.InvalidArg(fmt.Sprintf("at most %d games per request", maxAnalysisStatusGames))
 	}
 
-	return connect.NewResponse(&pb.GetGamesAnalysisStatusResponse{
-		AnalyzedGameIds: gameIDs,
-	}), nil
+	rows, err := s.queries.GetAnalyzedGames(ctx, req.Msg.GameIds)
+	if err != nil {
+		return nil, apiserver.InternalErr(fmt.Errorf("failed to get analyzed games: %w", err))
+	}
+
+	resp := &pb.GetGamesAnalysisStatusResponse{}
+	for _, r := range rows {
+		resp.AnalyzedGameIds = append(resp.AnalyzedGameIds, r.GameID)
+		resp.Games = append(resp.Games, &pb.GameMistakeIndexes{
+			GameId:              r.GameID,
+			Player0MistakeIndex: optFloat(r.Player0MistakeIndex),
+			Player1MistakeIndex: optFloat(r.Player1MistakeIndex),
+		})
+	}
+	return connect.NewResponse(resp), nil
 }
 
-// EnqueueGameForAnalysis creates an analysis job for a completed game
-func EnqueueGameForAnalysis(ctx context.Context, queries *models.Queries, gameID string, priority int) error {
-	// Default analysis configuration
-	config := map[string]interface{}{
-		"sim_plays_early_mid":        40,
+// optFloat is a nullable column as an optional proto field.
+func optFloat(f pgtype.Float8) *float64 {
+	if !f.Valid {
+		return nil
+	}
+	return &f.Float64
+}
+
+// analysisJobConfig is how an analysis job's game is analyzed: the sims
+// (more than seven tiles in the bag, and down to two), each of 100 plays;
+// the pre-endgame's early cutoff; the threads the worker's to choose.
+func analysisJobConfig() map[string]interface{} {
+	return map[string]interface{}{
+		"sim_plays_early_mid":        100,
 		"sim_plies_early_mid":        5,
 		"sim_stop_early_mid":         99,
-		"sim_plays_early_preendgame": 80,
+		"sim_plays_early_preendgame": 100,
 		"sim_plies_early_preendgame": 10,
 		"sim_stop_early_preendgame":  99,
 		"peg_early_cutoff":           true,
 		"threads":                    0, // worker chooses
 	}
+}
+
+// EnqueueGameForAnalysis creates an analysis job for a completed game
+func EnqueueGameForAnalysis(ctx context.Context, queries *models.Queries, gameID string, priority int) error {
+	config := analysisJobConfig()
 
 	configJSON, err := json.Marshal(config)
 	if err != nil {

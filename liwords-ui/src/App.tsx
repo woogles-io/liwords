@@ -1,3 +1,4 @@
+import { AnalysisBoardRedirect } from "./analysis_board/analysis_board";
 import React, {
   useCallback,
   useEffect,
@@ -28,13 +29,18 @@ import {
 } from "./store/store";
 
 import { LiwordsSocket } from "./socket/socket";
+import { DocsIndex } from "./docs/DocsIndex";
+import { DocPage } from "./docs/DocPage";
 import { Team } from "./about/team";
 import { Register } from "./lobby/register";
 import { PlayerProfile } from "./profile/profile";
 import { Settings } from "./settings/settings";
+import { useWebPushSync } from "./settings/web_push_setting";
 import { PasswordReset } from "./lobby/password_reset";
 import { NewPassword } from "./lobby/new_password";
 import { VerifyEmail } from "./lobby/verify_email";
+import { ConfirmEmailChange } from "./lobby/confirm_email_change";
+import { applyHandoverStorage } from "./utils/handover";
 import { encodeToSocketFmt } from "./utils/protobuf";
 import { Clubs } from "./clubs";
 import { TournamentRoom } from "./tournament/room";
@@ -50,9 +56,16 @@ import { ChatMessageSchema } from "./gen/api/proto/ipc/chat_pb";
 import { MessageType } from "./gen/api/proto/ipc/ipc_pb";
 import Footer from "./navigation/footer";
 import { Embed } from "./embed/embed";
+import { ComponentGallery } from "./dev/component_gallery";
 
 import { App as AntDApp } from "antd";
 import { ConfigProvider } from "antd";
+import { StyleProvider } from "@ant-design/cssinjs";
+import { MantineProvider } from "@mantine/core";
+import {
+  wooglesTheme,
+  wooglesCssVariablesResolver,
+} from "./theme/woogles-theme";
 import { liwordsDefaultTheme, liwordsDarkTheme } from "./themes";
 import { useUIStore, selectThemeMode } from "./stores/ui-store";
 
@@ -70,7 +83,8 @@ import { CallbackHandler as ScrabblecamCallbackHandler } from "./boardwizard/cal
 import { CollectionViewer } from "./collections/CollectionViewer";
 import { BroadcastRoom } from "./broadcasts/BroadcastRoom";
 import { BroadcastsList } from "./broadcasts/BroadcastsList";
-import { CreateBroadcast } from "./broadcasts/CreateBroadcast";
+import { EventsList } from "./events/EventsList";
+import { EventPage } from "./events/EventPage";
 import { EditBroadcast } from "./broadcasts/EditBroadcast";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { useQuery } from "@connectrpc/connect-query";
@@ -78,7 +92,6 @@ import {
   getModList,
   getSelfPermissions,
 } from "./gen/api/proto/user_service/user_service-AuthorizationService_connectquery";
-import { getBadgesMetadata } from "./gen/api/proto/user_service/user_service-ProfileService_connectquery";
 import { ActionType } from "./actions/actions";
 
 // Theme, board, and tile classes are now managed by Zustand store (see stores/ui-store.ts)
@@ -116,10 +129,7 @@ const HandoverSignedCookie = () => {
 
   const successFn = useCallback(() => {
     if (ls) {
-      const lsobj = JSON.parse(ls);
-      for (const k in lsobj) {
-        localStorage.setItem(k, lsobj[k]);
-      }
+      applyHandoverStorage(JSON.parse(ls));
     }
     if (path) {
       window.location.replace(path);
@@ -152,6 +162,7 @@ const HandoverSignedCookie = () => {
 const App = React.memo(() => {
   const {
     setExcludedPlayers,
+    setBlockedPlayers,
     setExcludedPlayersFetched,
     pendingBlockRefresh,
     setPendingBlockRefresh,
@@ -159,6 +170,7 @@ const App = React.memo(() => {
 
   const { loginState, dispatchLoginState } = useLoginStateStoreContext();
   const { loggedIn, userID } = loginState;
+  useWebPushSync(loggedIn ? userID : undefined);
 
   const { setAdmins, setModerators } = useModeratorStoreContext();
 
@@ -178,9 +190,6 @@ const App = React.memo(() => {
     {},
     { enabled: !isEmbeddedPath },
   );
-  // get badge metadata into internal cache.
-  useQuery(getBadgesMetadata, {}, { enabled: !isEmbeddedPath });
-
   // Fetch the current user's effective permission codes whenever they log in/out.
   // These drive all UI gating via hasPermission() in perms.ts.
   const { data: selfPerms } = useQuery(
@@ -195,15 +204,13 @@ const App = React.memo(() => {
     });
   }, [selfPerms, loggedIn, dispatchLoginState]);
 
-  // Get theme from Zustand store
+  // Get theme from Zustand store. The mode--* classes and the darkMode
+  // localStorage key are written by src/stores/ui-store.ts, which owns them --
+  // at module-evaluation time for the initial value, and in setThemeMode
+  // thereafter. An effect here used to duplicate both writes, but it only ever
+  // touched body, not documentElement, which is where the --woogles-* tokens are
+  // declared. Two writers with different targets is a bug waiting to happen.
   const themeMode = useUIStore(selectThemeMode);
-  useEffect(() => {
-    const isDark = themeMode === "dark";
-    console.log("Detected themeMode = ", themeMode);
-    localStorage.setItem("darkMode", isDark ? "true" : "false");
-    document?.body?.classList?.add(`mode--${isDark ? "dark" : "default"}`);
-    document?.body?.classList?.remove(`mode--${isDark ? "default" : "dark"}`);
-  }, [themeMode]);
 
   const antdTheme = useMemo(() => {
     if (themeMode === "dark") {
@@ -246,15 +253,18 @@ const App = React.memo(() => {
     void userID; // used only as effect dependency
     (async () => {
       let toExclude = new Set<string>();
+      let blocked = new Set<string>();
       try {
         if (loggedIn) {
           const resp = await socializeClient.getFullBlocks({});
           toExclude = new Set<string>(resp.userIds);
+          blocked = new Set<string>(resp.blockedUserIds);
         }
       } catch (e) {
         console.log(e);
       } finally {
         setExcludedPlayers(toExclude);
+        setBlockedPlayers(blocked);
         setExcludedPlayersFetched(true);
         setPendingBlockRefresh(false);
       }
@@ -263,6 +273,7 @@ const App = React.memo(() => {
     loggedIn,
     userID,
     setExcludedPlayers,
+    setBlockedPlayers,
     setExcludedPlayersFetched,
     setPendingBlockRefresh,
     socializeClient,
@@ -367,129 +378,182 @@ const App = React.memo(() => {
   if (!isCurrentLocation) return null;
 
   return (
-    <ConfigProvider theme={antdTheme}>
-      <AntDApp>
-        <div className="App">
-          {!isEmbeddedPath && (
-            <LiwordsSocket
-              key={socketId}
-              resetSocket={resetSocket}
-              setValues={setLiwordsSocketValues}
-            />
-          )}
-          <Routes>
-            <Route
-              path="/"
-              element={
-                <Lobby
-                  sendSocketMsg={sendMessage}
-                  sendChat={sendChat}
-                  DISCONNECT={resetSocket}
+    // `layer` wraps antd's runtime CSS-in-JS in @layer antd, whose order is
+    // declared in src/theme/layers.css. Layered CSS loses to unlayered CSS
+    // regardless of specificity, so our SCSS reliably beats antd's generated
+    // rules instead of having to out-specify them.
+    // forceColorScheme rather than Mantine's own colour-scheme manager: the
+    // Zustand store already owns the mode (and the legacy `darkMode` localStorage
+    // key), and letting Mantine keep a second `mantine-color-scheme` key would
+    // give us two sources of truth that can disagree.
+    <MantineProvider
+      theme={wooglesTheme}
+      cssVariablesResolver={wooglesCssVariablesResolver}
+      forceColorScheme={themeMode === "dark" ? "dark" : "light"}
+    >
+      <StyleProvider layer>
+        <ConfigProvider theme={antdTheme}>
+          <AntDApp>
+            <div className="App">
+              {!isEmbeddedPath && (
+                <LiwordsSocket
+                  key={socketId}
+                  resetSocket={resetSocket}
+                  setValues={setLiwordsSocketValues}
                 />
-              }
-            />
-            <Route
-              path="tournament/:partialSlug/*"
-              element={
-                <TournamentRoom
-                  sendSocketMsg={sendMessage}
-                  sendChat={sendChat}
+              )}
+              <Routes>
+                <Route
+                  path="/"
+                  element={
+                    <Lobby
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                      DISCONNECT={resetSocket}
+                    />
+                  }
                 />
-              }
-            />
-            <Route
-              path="club/:partialSlug/*"
-              element={
-                <TournamentRoom
-                  sendSocketMsg={sendMessage}
-                  sendChat={sendChat}
+                <Route
+                  path="tournament/:partialSlug/*"
+                  element={
+                    <TournamentRoom
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                    />
+                  }
                 />
-              }
-            />
-            <Route path="clubs" element={<Clubs />} />
-            <Route path="tournaments" element={<TournamentsPage />} />
-            <Route path="new-tournament" element={<TournamentWizard />} />
-            <Route path="leagues" element={<LeaguesList />} />
-            <Route path="leagues/admin" element={<LeagueAdmin />} />
-            <Route
-              path="leagues/:slug"
-              element={
-                <LeaguePage sendSocketMsg={sendMessage} sendChat={sendChat} />
-              }
-            />
-            <Route
-              path="game/:gameID"
-              element={
-                <GameTable sendSocketMsg={sendMessage} sendChat={sendChat} />
-              }
-            />
-            <Route path="puzzle" element={<SinglePuzzle sendChat={sendChat} />}>
-              <Route
-                path=":puzzleID"
-                element={<SinglePuzzle sendChat={sendChat} />}
-              />
-            </Route>
-            <Route
-              path="anno/:gameID"
-              element={
-                <GameTable
-                  sendSocketMsg={sendMessage}
-                  sendChat={sendChat}
-                  annotated
+                <Route
+                  path="club/:partialSlug/*"
+                  element={
+                    <TournamentRoom
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                    />
+                  }
                 />
-              }
-            />
+                <Route path="clubs" element={<Clubs />} />
+                <Route path="tournaments" element={<TournamentsPage />} />
+                <Route path="new-tournament" element={<TournamentWizard />} />
+                <Route path="leagues" element={<LeaguesList />} />
+                <Route path="leagues/admin" element={<LeagueAdmin />} />
+                <Route
+                  path="leagues/:slug"
+                  element={
+                    <LeaguePage
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                    />
+                  }
+                />
+                <Route
+                  path="game/:gameID"
+                  element={
+                    <GameTable
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                    />
+                  }
+                />
+                <Route
+                  path="puzzle"
+                  element={<SinglePuzzle sendChat={sendChat} />}
+                >
+                  <Route
+                    path=":puzzleID"
+                    element={<SinglePuzzle sendChat={sendChat} />}
+                  />
+                </Route>
+                <Route
+                  path="anno/:gameID"
+                  element={
+                    <GameTable
+                      sendSocketMsg={sendMessage}
+                      sendChat={sendChat}
+                      annotated
+                    />
+                  }
+                />
 
-            <Route path="embed/game/:gameID" element={<Embed />} />
-            <Route path="editor" element={<BoardEditor />}>
-              <Route path=":gameID" element={<BoardEditor />} />
-            </Route>
-            <Route path="broadcasts" element={<BroadcastsList />} />
-            <Route path="broadcasts/new" element={<CreateBroadcast />} />
-            <Route path="broadcasts/:slug/edit" element={<EditBroadcast />} />
-            <Route path="broadcasts/:slug" element={<BroadcastRoom />} />
-            <Route path="collections/:uuid" element={<CollectionViewer />}>
-              <Route
-                path="chapter/:chapterNumber"
-                element={<CollectionViewer />}
-              />
-            </Route>
-            <Route
-              path="scrabblecam/callback"
-              element={<ScrabblecamCallbackHandler />}
-            />
-            <Route path="about" element={<Team />} />
-            <Route path="team" element={<Team />} />
-            <Route path="terms" element={<TermsOfService />} />
-            <Route path="register" element={<Register />} />
-            <Route path="verify-email" element={<VerifyEmail />} />
-            <Route path="password">
-              <Route path="reset" element={<PasswordReset />} />
-              <Route path="new" element={<NewPassword />} />
-            </Route>
-            <Route path="profile/:username" element={<PlayerProfile />} />
-            <Route path="profile/" element={<PlayerProfile />} />
-            <Route path="settings" element={<Settings />}>
-              <Route path=":section" element={<Settings />} />
-            </Route>
-            <Route path="tile_images" element={<TileImages />}>
-              <Route path=":letterDistribution" element={<TileImages />} />
-            </Route>
-            <Route path="admin" element={<Admin />} />
-            <Route
-              path="donate"
-              element={<Navigate replace to="/settings/donate" />}
-            />
-            <Route path="donate_success" element={<DonateSuccess />} />
-            <Route
-              path="handover-signed-cookie"
-              element={<HandoverSignedCookie />}
-            />
-          </Routes>
-          {!isEmbeddedPath && <Footer />}
-        </div>
-      </AntDApp>
-    </ConfigProvider>
+                <Route
+                  path="analysis/:gameID"
+                  element={<AnalysisBoardRedirect />}
+                />
+                <Route path="embed/game/:gameID" element={<Embed />} />
+                <Route path="editor" element={<BoardEditor />}>
+                  <Route path=":gameID" element={<BoardEditor />} />
+                </Route>
+                <Route path="events" element={<EventsList />} />
+                <Route path="events/:slug" element={<EventPage />} />
+                <Route path="broadcasts" element={<BroadcastsList />} />
+                <Route
+                  path="broadcasts/new"
+                  element={<Navigate to="/events" replace />}
+                />
+                <Route
+                  path="broadcasts/:slug/edit"
+                  element={<EditBroadcast />}
+                />
+                <Route path="broadcasts/:slug" element={<BroadcastRoom />} />
+                <Route path="collections/:uuid" element={<CollectionViewer />}>
+                  <Route
+                    path="chapter/:chapterNumber"
+                    element={<CollectionViewer />}
+                  />
+                </Route>
+                <Route
+                  path="scrabblecam/callback"
+                  element={<ScrabblecamCallbackHandler />}
+                />
+                <Route path="docs" element={<DocsIndex />} />
+                <Route path="docs/:manualId" element={<DocPage />} />
+                <Route path="docs/:manualId/:sectionId" element={<DocPage />} />
+                <Route path="about" element={<Team />} />
+                <Route path="team" element={<Team />} />
+                {/* Side-by-side antd/Mantine reference for the migration.
+                    import.meta.env.DEV is statically false in production, so
+                    the whole component tree-shakes out. It deliberately imports
+                    no stylesheet -- a stylesheet import is a side effect that
+                    survives tree-shaking even when the component does not.
+                    Removed in Phase 9 with antd. */}
+                {import.meta.env.DEV && (
+                  <Route path="dev/components" element={<ComponentGallery />} />
+                )}
+                <Route path="terms" element={<TermsOfService />} />
+                <Route path="register" element={<Register />} />
+                <Route path="verify-email" element={<VerifyEmail />} />
+                <Route
+                  path="confirm-email-change"
+                  element={<ConfirmEmailChange />}
+                />
+                <Route path="password">
+                  <Route path="reset" element={<PasswordReset />} />
+                  <Route path="new" element={<NewPassword />} />
+                </Route>
+                <Route path="profile/:username" element={<PlayerProfile />} />
+                <Route path="profile/" element={<PlayerProfile />} />
+                <Route path="settings" element={<Settings />}>
+                  <Route path=":section" element={<Settings />} />
+                </Route>
+                <Route path="tile_images" element={<TileImages />}>
+                  <Route path=":letterDistribution" element={<TileImages />} />
+                </Route>
+                <Route path="admin" element={<Admin />} />
+                <Route
+                  path="donate"
+                  element={<Navigate replace to="/settings/donate" />}
+                />
+                <Route path="donate_success" element={<DonateSuccess />} />
+                <Route
+                  path="handover-signed-cookie"
+                  element={<HandoverSignedCookie />}
+                />
+              </Routes>
+              {!isEmbeddedPath && <Footer />}
+            </div>
+          </AntDApp>
+        </ConfigProvider>
+      </StyleProvider>
+    </MantineProvider>
   );
 });
 

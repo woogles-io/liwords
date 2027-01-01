@@ -8,7 +8,6 @@ import (
 	connect "connectrpc.com/connect"
 	context "context"
 	errors "errors"
-	ipc "github.com/woogles-io/liwords/rpc/api/proto/ipc"
 	user_service "github.com/woogles-io/liwords/rpc/api/proto/user_service"
 	http "net/http"
 	strings "strings"
@@ -87,11 +86,12 @@ const (
 	// RegistrationServiceResendVerificationEmailProcedure is the fully-qualified name of the
 	// RegistrationService's ResendVerificationEmail RPC.
 	RegistrationServiceResendVerificationEmailProcedure = "/user_service.RegistrationService/ResendVerificationEmail"
+	// RegistrationServiceConfirmEmailChangeProcedure is the fully-qualified name of the
+	// RegistrationService's ConfirmEmailChange RPC.
+	RegistrationServiceConfirmEmailChangeProcedure = "/user_service.RegistrationService/ConfirmEmailChange"
 	// ProfileServiceGetRatingsProcedure is the fully-qualified name of the ProfileService's GetRatings
 	// RPC.
 	ProfileServiceGetRatingsProcedure = "/user_service.ProfileService/GetRatings"
-	// ProfileServiceGetStatsProcedure is the fully-qualified name of the ProfileService's GetStats RPC.
-	ProfileServiceGetStatsProcedure = "/user_service.ProfileService/GetStats"
 	// ProfileServiceGetProfileProcedure is the fully-qualified name of the ProfileService's GetProfile
 	// RPC.
 	ProfileServiceGetProfileProcedure = "/user_service.ProfileService/GetProfile"
@@ -143,6 +143,9 @@ const (
 	// SocializeServiceGetChatsForChannelProcedure is the fully-qualified name of the SocializeService's
 	// GetChatsForChannel RPC.
 	SocializeServiceGetChatsForChannelProcedure = "/user_service.SocializeService/GetChatsForChannel"
+	// SocializeServiceMarkChannelReadProcedure is the fully-qualified name of the SocializeService's
+	// MarkChannelRead RPC.
+	SocializeServiceMarkChannelReadProcedure = "/user_service.SocializeService/MarkChannelRead"
 	// IntegrationServiceGetIntegrationsProcedure is the fully-qualified name of the
 	// IntegrationService's GetIntegrations RPC.
 	IntegrationServiceGetIntegrationsProcedure = "/user_service.IntegrationService/GetIntegrations"
@@ -538,6 +541,7 @@ type RegistrationServiceClient interface {
 	Register(context.Context, *connect.Request[user_service.UserRegistrationRequest]) (*connect.Response[user_service.RegistrationResponse], error)
 	VerifyEmail(context.Context, *connect.Request[user_service.VerifyEmailRequest]) (*connect.Response[user_service.VerifyEmailResponse], error)
 	ResendVerificationEmail(context.Context, *connect.Request[user_service.ResendVerificationEmailRequest]) (*connect.Response[user_service.ResendVerificationEmailResponse], error)
+	ConfirmEmailChange(context.Context, *connect.Request[user_service.ConfirmEmailChangeRequest]) (*connect.Response[user_service.ConfirmEmailChangeResponse], error)
 }
 
 // NewRegistrationServiceClient constructs a client for the user_service.RegistrationService
@@ -569,6 +573,12 @@ func NewRegistrationServiceClient(httpClient connect.HTTPClient, baseURL string,
 			connect.WithSchema(registrationServiceMethods.ByName("ResendVerificationEmail")),
 			connect.WithClientOptions(opts...),
 		),
+		confirmEmailChange: connect.NewClient[user_service.ConfirmEmailChangeRequest, user_service.ConfirmEmailChangeResponse](
+			httpClient,
+			baseURL+RegistrationServiceConfirmEmailChangeProcedure,
+			connect.WithSchema(registrationServiceMethods.ByName("ConfirmEmailChange")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -577,6 +587,7 @@ type registrationServiceClient struct {
 	register                *connect.Client[user_service.UserRegistrationRequest, user_service.RegistrationResponse]
 	verifyEmail             *connect.Client[user_service.VerifyEmailRequest, user_service.VerifyEmailResponse]
 	resendVerificationEmail *connect.Client[user_service.ResendVerificationEmailRequest, user_service.ResendVerificationEmailResponse]
+	confirmEmailChange      *connect.Client[user_service.ConfirmEmailChangeRequest, user_service.ConfirmEmailChangeResponse]
 }
 
 // Register calls user_service.RegistrationService.Register.
@@ -594,11 +605,17 @@ func (c *registrationServiceClient) ResendVerificationEmail(ctx context.Context,
 	return c.resendVerificationEmail.CallUnary(ctx, req)
 }
 
+// ConfirmEmailChange calls user_service.RegistrationService.ConfirmEmailChange.
+func (c *registrationServiceClient) ConfirmEmailChange(ctx context.Context, req *connect.Request[user_service.ConfirmEmailChangeRequest]) (*connect.Response[user_service.ConfirmEmailChangeResponse], error) {
+	return c.confirmEmailChange.CallUnary(ctx, req)
+}
+
 // RegistrationServiceHandler is an implementation of the user_service.RegistrationService service.
 type RegistrationServiceHandler interface {
 	Register(context.Context, *connect.Request[user_service.UserRegistrationRequest]) (*connect.Response[user_service.RegistrationResponse], error)
 	VerifyEmail(context.Context, *connect.Request[user_service.VerifyEmailRequest]) (*connect.Response[user_service.VerifyEmailResponse], error)
 	ResendVerificationEmail(context.Context, *connect.Request[user_service.ResendVerificationEmailRequest]) (*connect.Response[user_service.ResendVerificationEmailResponse], error)
+	ConfirmEmailChange(context.Context, *connect.Request[user_service.ConfirmEmailChangeRequest]) (*connect.Response[user_service.ConfirmEmailChangeResponse], error)
 }
 
 // NewRegistrationServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -626,6 +643,12 @@ func NewRegistrationServiceHandler(svc RegistrationServiceHandler, opts ...conne
 		connect.WithSchema(registrationServiceMethods.ByName("ResendVerificationEmail")),
 		connect.WithHandlerOptions(opts...),
 	)
+	registrationServiceConfirmEmailChangeHandler := connect.NewUnaryHandler(
+		RegistrationServiceConfirmEmailChangeProcedure,
+		svc.ConfirmEmailChange,
+		connect.WithSchema(registrationServiceMethods.ByName("ConfirmEmailChange")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/user_service.RegistrationService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case RegistrationServiceRegisterProcedure:
@@ -634,6 +657,8 @@ func NewRegistrationServiceHandler(svc RegistrationServiceHandler, opts ...conne
 			registrationServiceVerifyEmailHandler.ServeHTTP(w, r)
 		case RegistrationServiceResendVerificationEmailProcedure:
 			registrationServiceResendVerificationEmailHandler.ServeHTTP(w, r)
+		case RegistrationServiceConfirmEmailChangeProcedure:
+			registrationServiceConfirmEmailChangeHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -655,10 +680,13 @@ func (UnimplementedRegistrationServiceHandler) ResendVerificationEmail(context.C
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.RegistrationService.ResendVerificationEmail is not implemented"))
 }
 
+func (UnimplementedRegistrationServiceHandler) ConfirmEmailChange(context.Context, *connect.Request[user_service.ConfirmEmailChangeRequest]) (*connect.Response[user_service.ConfirmEmailChangeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.RegistrationService.ConfirmEmailChange is not implemented"))
+}
+
 // ProfileServiceClient is a client for the user_service.ProfileService service.
 type ProfileServiceClient interface {
 	GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error)
-	GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error)
 	GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error)
 	GetPersonalInfo(context.Context, *connect.Request[user_service.PersonalInfoRequest]) (*connect.Response[user_service.PersonalInfoResponse], error)
 	UpdatePersonalInfo(context.Context, *connect.Request[user_service.UpdatePersonalInfoRequest]) (*connect.Response[user_service.UpdatePersonalInfoResponse], error)
@@ -683,12 +711,6 @@ func NewProfileServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			httpClient,
 			baseURL+ProfileServiceGetRatingsProcedure,
 			connect.WithSchema(profileServiceMethods.ByName("GetRatings")),
-			connect.WithClientOptions(opts...),
-		),
-		getStats: connect.NewClient[user_service.StatsRequest, user_service.StatsResponse](
-			httpClient,
-			baseURL+ProfileServiceGetStatsProcedure,
-			connect.WithSchema(profileServiceMethods.ByName("GetStats")),
 			connect.WithClientOptions(opts...),
 		),
 		getProfile: connect.NewClient[user_service.ProfileRequest, user_service.ProfileResponse](
@@ -725,12 +747,14 @@ func NewProfileServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			httpClient,
 			baseURL+ProfileServiceGetBriefProfilesProcedure,
 			connect.WithSchema(profileServiceMethods.ByName("GetBriefProfiles")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
 		getBadgesMetadata: connect.NewClient[user_service.BadgeMetadataRequest, user_service.BadgeMetadataResponse](
 			httpClient,
 			baseURL+ProfileServiceGetBadgesMetadataProcedure,
 			connect.WithSchema(profileServiceMethods.ByName("GetBadgesMetadata")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -739,7 +763,6 @@ func NewProfileServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 // profileServiceClient implements ProfileServiceClient.
 type profileServiceClient struct {
 	getRatings         *connect.Client[user_service.RatingsRequest, user_service.RatingsResponse]
-	getStats           *connect.Client[user_service.StatsRequest, user_service.StatsResponse]
 	getProfile         *connect.Client[user_service.ProfileRequest, user_service.ProfileResponse]
 	getPersonalInfo    *connect.Client[user_service.PersonalInfoRequest, user_service.PersonalInfoResponse]
 	updatePersonalInfo *connect.Client[user_service.UpdatePersonalInfoRequest, user_service.UpdatePersonalInfoResponse]
@@ -752,11 +775,6 @@ type profileServiceClient struct {
 // GetRatings calls user_service.ProfileService.GetRatings.
 func (c *profileServiceClient) GetRatings(ctx context.Context, req *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error) {
 	return c.getRatings.CallUnary(ctx, req)
-}
-
-// GetStats calls user_service.ProfileService.GetStats.
-func (c *profileServiceClient) GetStats(ctx context.Context, req *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error) {
-	return c.getStats.CallUnary(ctx, req)
 }
 
 // GetProfile calls user_service.ProfileService.GetProfile.
@@ -797,7 +815,6 @@ func (c *profileServiceClient) GetBadgesMetadata(ctx context.Context, req *conne
 // ProfileServiceHandler is an implementation of the user_service.ProfileService service.
 type ProfileServiceHandler interface {
 	GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error)
-	GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error)
 	GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error)
 	GetPersonalInfo(context.Context, *connect.Request[user_service.PersonalInfoRequest]) (*connect.Response[user_service.PersonalInfoResponse], error)
 	UpdatePersonalInfo(context.Context, *connect.Request[user_service.UpdatePersonalInfoRequest]) (*connect.Response[user_service.UpdatePersonalInfoResponse], error)
@@ -818,12 +835,6 @@ func NewProfileServiceHandler(svc ProfileServiceHandler, opts ...connect.Handler
 		ProfileServiceGetRatingsProcedure,
 		svc.GetRatings,
 		connect.WithSchema(profileServiceMethods.ByName("GetRatings")),
-		connect.WithHandlerOptions(opts...),
-	)
-	profileServiceGetStatsHandler := connect.NewUnaryHandler(
-		ProfileServiceGetStatsProcedure,
-		svc.GetStats,
-		connect.WithSchema(profileServiceMethods.ByName("GetStats")),
 		connect.WithHandlerOptions(opts...),
 	)
 	profileServiceGetProfileHandler := connect.NewUnaryHandler(
@@ -860,20 +871,20 @@ func NewProfileServiceHandler(svc ProfileServiceHandler, opts ...connect.Handler
 		ProfileServiceGetBriefProfilesProcedure,
 		svc.GetBriefProfiles,
 		connect.WithSchema(profileServiceMethods.ByName("GetBriefProfiles")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
 	profileServiceGetBadgesMetadataHandler := connect.NewUnaryHandler(
 		ProfileServiceGetBadgesMetadataProcedure,
 		svc.GetBadgesMetadata,
 		connect.WithSchema(profileServiceMethods.ByName("GetBadgesMetadata")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
 	return "/user_service.ProfileService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case ProfileServiceGetRatingsProcedure:
 			profileServiceGetRatingsHandler.ServeHTTP(w, r)
-		case ProfileServiceGetStatsProcedure:
-			profileServiceGetStatsHandler.ServeHTTP(w, r)
 		case ProfileServiceGetProfileProcedure:
 			profileServiceGetProfileHandler.ServeHTTP(w, r)
 		case ProfileServiceGetPersonalInfoProcedure:
@@ -899,10 +910,6 @@ type UnimplementedProfileServiceHandler struct{}
 
 func (UnimplementedProfileServiceHandler) GetRatings(context.Context, *connect.Request[user_service.RatingsRequest]) (*connect.Response[user_service.RatingsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.ProfileService.GetRatings is not implemented"))
-}
-
-func (UnimplementedProfileServiceHandler) GetStats(context.Context, *connect.Request[user_service.StatsRequest]) (*connect.Response[user_service.StatsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.ProfileService.GetStats is not implemented"))
 }
 
 func (UnimplementedProfileServiceHandler) GetProfile(context.Context, *connect.Request[user_service.ProfileRequest]) (*connect.Response[user_service.ProfileResponse], error) {
@@ -1015,7 +1022,8 @@ type SocializeServiceClient interface {
 	// together.
 	GetFullBlocks(context.Context, *connect.Request[user_service.GetFullBlocksRequest]) (*connect.Response[user_service.GetFullBlocksResponse], error)
 	GetActiveChatChannels(context.Context, *connect.Request[user_service.GetActiveChatChannelsRequest]) (*connect.Response[user_service.ActiveChatChannels], error)
-	GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[ipc.ChatMessages], error)
+	GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[user_service.ChatHistory], error)
+	MarkChannelRead(context.Context, *connect.Request[user_service.MarkChannelReadRequest]) (*connect.Response[user_service.OKResponse], error)
 }
 
 // NewSocializeServiceClient constructs a client for the user_service.SocializeService service. By
@@ -1077,10 +1085,16 @@ func NewSocializeServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(socializeServiceMethods.ByName("GetActiveChatChannels")),
 			connect.WithClientOptions(opts...),
 		),
-		getChatsForChannel: connect.NewClient[user_service.GetChatsRequest, ipc.ChatMessages](
+		getChatsForChannel: connect.NewClient[user_service.GetChatsRequest, user_service.ChatHistory](
 			httpClient,
 			baseURL+SocializeServiceGetChatsForChannelProcedure,
 			connect.WithSchema(socializeServiceMethods.ByName("GetChatsForChannel")),
+			connect.WithClientOptions(opts...),
+		),
+		markChannelRead: connect.NewClient[user_service.MarkChannelReadRequest, user_service.OKResponse](
+			httpClient,
+			baseURL+SocializeServiceMarkChannelReadProcedure,
+			connect.WithSchema(socializeServiceMethods.ByName("MarkChannelRead")),
 			connect.WithClientOptions(opts...),
 		),
 	}
@@ -1096,7 +1110,8 @@ type socializeServiceClient struct {
 	getBlocks             *connect.Client[user_service.GetBlocksRequest, user_service.GetBlocksResponse]
 	getFullBlocks         *connect.Client[user_service.GetFullBlocksRequest, user_service.GetFullBlocksResponse]
 	getActiveChatChannels *connect.Client[user_service.GetActiveChatChannelsRequest, user_service.ActiveChatChannels]
-	getChatsForChannel    *connect.Client[user_service.GetChatsRequest, ipc.ChatMessages]
+	getChatsForChannel    *connect.Client[user_service.GetChatsRequest, user_service.ChatHistory]
+	markChannelRead       *connect.Client[user_service.MarkChannelReadRequest, user_service.OKResponse]
 }
 
 // AddFollow calls user_service.SocializeService.AddFollow.
@@ -1140,8 +1155,13 @@ func (c *socializeServiceClient) GetActiveChatChannels(ctx context.Context, req 
 }
 
 // GetChatsForChannel calls user_service.SocializeService.GetChatsForChannel.
-func (c *socializeServiceClient) GetChatsForChannel(ctx context.Context, req *connect.Request[user_service.GetChatsRequest]) (*connect.Response[ipc.ChatMessages], error) {
+func (c *socializeServiceClient) GetChatsForChannel(ctx context.Context, req *connect.Request[user_service.GetChatsRequest]) (*connect.Response[user_service.ChatHistory], error) {
 	return c.getChatsForChannel.CallUnary(ctx, req)
+}
+
+// MarkChannelRead calls user_service.SocializeService.MarkChannelRead.
+func (c *socializeServiceClient) MarkChannelRead(ctx context.Context, req *connect.Request[user_service.MarkChannelReadRequest]) (*connect.Response[user_service.OKResponse], error) {
+	return c.markChannelRead.CallUnary(ctx, req)
 }
 
 // SocializeServiceHandler is an implementation of the user_service.SocializeService service.
@@ -1156,7 +1176,8 @@ type SocializeServiceHandler interface {
 	// together.
 	GetFullBlocks(context.Context, *connect.Request[user_service.GetFullBlocksRequest]) (*connect.Response[user_service.GetFullBlocksResponse], error)
 	GetActiveChatChannels(context.Context, *connect.Request[user_service.GetActiveChatChannelsRequest]) (*connect.Response[user_service.ActiveChatChannels], error)
-	GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[ipc.ChatMessages], error)
+	GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[user_service.ChatHistory], error)
+	MarkChannelRead(context.Context, *connect.Request[user_service.MarkChannelReadRequest]) (*connect.Response[user_service.OKResponse], error)
 }
 
 // NewSocializeServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -1220,6 +1241,12 @@ func NewSocializeServiceHandler(svc SocializeServiceHandler, opts ...connect.Han
 		connect.WithSchema(socializeServiceMethods.ByName("GetChatsForChannel")),
 		connect.WithHandlerOptions(opts...),
 	)
+	socializeServiceMarkChannelReadHandler := connect.NewUnaryHandler(
+		SocializeServiceMarkChannelReadProcedure,
+		svc.MarkChannelRead,
+		connect.WithSchema(socializeServiceMethods.ByName("MarkChannelRead")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/user_service.SocializeService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SocializeServiceAddFollowProcedure:
@@ -1240,6 +1267,8 @@ func NewSocializeServiceHandler(svc SocializeServiceHandler, opts ...connect.Han
 			socializeServiceGetActiveChatChannelsHandler.ServeHTTP(w, r)
 		case SocializeServiceGetChatsForChannelProcedure:
 			socializeServiceGetChatsForChannelHandler.ServeHTTP(w, r)
+		case SocializeServiceMarkChannelReadProcedure:
+			socializeServiceMarkChannelReadHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -1281,8 +1310,12 @@ func (UnimplementedSocializeServiceHandler) GetActiveChatChannels(context.Contex
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.SocializeService.GetActiveChatChannels is not implemented"))
 }
 
-func (UnimplementedSocializeServiceHandler) GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[ipc.ChatMessages], error) {
+func (UnimplementedSocializeServiceHandler) GetChatsForChannel(context.Context, *connect.Request[user_service.GetChatsRequest]) (*connect.Response[user_service.ChatHistory], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.SocializeService.GetChatsForChannel is not implemented"))
+}
+
+func (UnimplementedSocializeServiceHandler) MarkChannelRead(context.Context, *connect.Request[user_service.MarkChannelReadRequest]) (*connect.Response[user_service.OKResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("user_service.SocializeService.MarkChannelRead is not implemented"))
 }
 
 // IntegrationServiceClient is a client for the user_service.IntegrationService service.

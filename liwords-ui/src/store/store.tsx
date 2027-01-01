@@ -2,6 +2,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -27,8 +28,16 @@ import {
 } from "./constants";
 import { PoolFormatType } from "../constants/pool_formats";
 import { LoginState, LoginStateReducer } from "./login_state";
-import { EphemeralTile, MachineLetter } from "../utils/cwgame/common";
+import {
+  EphemeralTile,
+  MachineLetter,
+  PlayedTiles,
+  PlayerOfTiles,
+} from "../utils/cwgame/common";
+import { ChatMessage } from "../gen/api/proto/ipc/chat_pb";
 import { ActiveChatChannels } from "../gen/api/proto/user_service/user_service_pb";
+import { mergeChatHistory } from "../chat/chat_history";
+import { isMessageID } from "../chat/use_chat_history";
 import {
   defaultTournamentState,
   TournamentReducer,
@@ -38,6 +47,7 @@ import { MetaEventState, MetaStates } from "./meta_game_events";
 import {
   StandardEnglishAlphabet,
   machineWordToRunes,
+  rackToMachineWord,
   runesToMachineWord,
 } from "../constants/alphabets";
 import {
@@ -46,11 +56,18 @@ import {
 } from "../gen/api/proto/ipc/omgseeks_pb";
 import { ServerChallengeResultEvent } from "../gen/api/proto/ipc/omgwords_pb";
 import { message } from "antd";
-import { GameEvent_Type } from "../gen/api/proto/vendored/macondo/macondo_pb";
+import {
+  GameEvent,
+  GameEvent_Type,
+  PlayState,
+} from "../gen/api/proto/vendored/macondo/macondo_pb";
 import { create } from "@bufbuild/protobuf";
 import { calculateHistoricalTimeBanks } from "../utils/time_bank_calculator";
+import { otherRackAfter } from "../gameroom/what_if";
 
-const MaxChatLength = 150;
+// The most entries the chat keeps: pages of history scrolled through, the
+// live messages and the notices posted in.
+const MaxChatLength = 1000;
 
 const defaultTimerContext = {
   p0: 0,
@@ -72,7 +89,16 @@ type ContextMatchStoreData = {
 type LobbyStoreData = {
   lobbyContext: LobbyState;
   dispatchLobbyContext: (action: Action) => void;
+  // For socket messages: applied with the others queued within
+  // LOBBY_QUEUE_MS, in order.
+  queueLobbyAction: (action: Action) => void;
 };
+
+// Each lobby update redraws the lobby's game lists, so a burst of socket
+// messages (many seeks arriving at once) redrew them once per message and
+// kept the page busy for as long as the burst, with a new game's redirect
+// waiting behind it. Queued updates are applied together instead.
+export const LOBBY_QUEUE_MS = 100;
 
 type LoginStateStoreData = {
   loginState: LoginState;
@@ -87,6 +113,9 @@ type LagStoreData = {
 type ExcludedPlayersStoreData = {
   excludedPlayers: Set<string>;
   setExcludedPlayers: React.Dispatch<React.SetStateAction<Set<string>>>;
+  // the subset of excludedPlayers that we blocked ourselves (the rest blocked us)
+  blockedPlayers: Set<string>;
+  setBlockedPlayers: React.Dispatch<React.SetStateAction<Set<string>>>;
   excludedPlayersFetched: boolean;
   setExcludedPlayersFetched: React.Dispatch<React.SetStateAction<boolean>>;
   pendingBlockRefresh: boolean;
@@ -134,9 +163,27 @@ type ChatStoreData = {
   addChats: (chats: Array<ChatEntityObj>) => void;
   clearChat: () => void;
   deleteChat: (id: string, channel: string) => void;
+  mergeChats: (history: Array<ChatEntityObj>, channel: string) => void;
+  // Puts a page of a channel's history, loaded while scrolling, where its
+  // messages go.
+  insertChats: (page: Array<ChatEntityObj>, channel: string) => void;
+  // Drops a channel's messages older than before, or newer than after (IDs),
+  // as the history the chat shows moves on.
+  trimChats: (
+    channel: string,
+    bounds: { before?: string; after?: string },
+  ) => void;
   chat: Array<ChatEntityObj>;
   chatChannels: ActiveChatChannels | undefined;
-  setChatChannels: (chatChannels: ActiveChatChannels) => void;
+  chatGeneration: number;
+  currentChatChannel: string;
+  setCurrentChatChannel: (channel: string) => void;
+  setChatChannels: React.Dispatch<
+    React.SetStateAction<ActiveChatChannels | undefined>
+  >;
+  // a chat message the server refused, back for its sender's box
+  refusedChat: ChatMessage | undefined;
+  setRefusedChat: (chat: ChatMessage | undefined) => void;
 };
 
 type PresenceStoreData = {
@@ -173,15 +220,28 @@ type TimerStoreData = {
   setPTimedOut: (p: PlayerOrder | undefined) => void;
 };
 
+// PlacedTilesBoard is the board placedTiles goes on when that is not the
+// game's own: the game's, with the moves that come before the placed move in
+// an analysis line played on it, shown the way the game shows a played move.
+// It holds only while placedTiles is still the set it was made with.
+export type PlacedTilesBoard = {
+  placedTiles: Set<EphemeralTile>;
+  letters: Array<MachineLetter>;
+  lastPlayedTiles: PlayedTiles;
+  playerOfTileAt: PlayerOfTiles;
+};
+
 type TentativePlayData = {
   placedTilesTempScore: number | undefined;
   placedTiles: Set<EphemeralTile>;
+  placedTilesBoard: PlacedTilesBoard | undefined;
   displayedRack: Array<MachineLetter>;
   blindfoldCommand: string;
   blindfoldUseNPA: boolean;
   pendingExchangeTiles: Array<MachineLetter> | null;
   setPlacedTilesTempScore: (s: number | undefined) => void;
   setPlacedTiles: (t: Set<EphemeralTile>) => void;
+  setPlacedTilesBoard: (b: PlacedTilesBoard | undefined) => void;
   setDisplayedRack: (l: Array<MachineLetter>) => void;
   setBlindfoldCommand: (l: string) => void;
   setBlindfoldUseNPA: (l: boolean) => void;
@@ -208,6 +268,21 @@ type ExamineStoreData = {
   addHandleExaminer: (x: () => void) => void;
   removeHandleExaminer: (x: () => void) => void;
   doneButtonRef: React.MutableRefObject<HTMLButtonElement | null>;
+  // a player examining their own game in play: its running clock, and the
+  // card on turn, stay the game's
+  runningClockKept: boolean;
+  // moves made up on top of the turn examined, as events, replayed after it
+  // into the position examined; a move of the game, or another turn
+  // examined, lets them go
+  whatIf: Array<GameEvent>;
+  // a move's events, and the tiles the mover draws after it, if any
+  playWhatIf: (events: Array<GameEvent>, drew?: Array<MachineLetter>) => void;
+  // a player's rack set by hand, taken back as a move made up is
+  setRackWhatIf: (player: number, rack: Array<MachineLetter>) => void;
+  // the steps made up, moves and racks set
+  whatIfSteps: number;
+  takeBackWhatIf: () => void;
+  clearWhatIf: () => void;
 };
 
 const defaultGameState = startingGameState(StandardEnglishAlphabet, [], "");
@@ -233,6 +308,7 @@ const LobbyContext = createContext<LobbyStoreData>({
     lobbyFilterByLexicon: localStorage.getItem("lobbyFilterByLexicon"),
   },
   dispatchLobbyContext: defaultFunction,
+  queueLobbyAction: defaultFunction,
 });
 
 const LoginStateContext = createContext<LoginStateStoreData>({
@@ -256,12 +332,14 @@ const LagContext = createContext<LagStoreData>({
 const TentativePlayContext = createContext<TentativePlayData>({
   placedTilesTempScore: undefined,
   placedTiles: new Set<EphemeralTile>(),
+  placedTilesBoard: undefined,
   displayedRack: new Array<MachineLetter>(),
   blindfoldCommand: "",
   blindfoldUseNPA: false,
   pendingExchangeTiles: null,
   setPlacedTilesTempScore: defaultFunction,
   setPlacedTiles: defaultFunction,
+  setPlacedTilesBoard: defaultFunction,
   setDisplayedRack: defaultFunction,
   setBlindfoldCommand: defaultFunction,
   setBlindfoldUseNPA: defaultFunction,
@@ -272,6 +350,8 @@ const ExcludedPlayersContext = createContext<ExcludedPlayersStoreData>({
   // we do not see any messages from excludedPlayers
   excludedPlayers: new Set<string>(),
   setExcludedPlayers: defaultFunction,
+  blockedPlayers: new Set<string>(),
+  setBlockedPlayers: defaultFunction,
   excludedPlayersFetched: false,
   setExcludedPlayersFetched: defaultFunction,
   pendingBlockRefresh: false,
@@ -324,8 +404,16 @@ const ChatContext = createContext<ChatStoreData>({
   clearChat: defaultFunction,
   chat: [],
   chatChannels: undefined,
+  chatGeneration: 0,
   deleteChat: defaultFunction,
+  mergeChats: defaultFunction,
+  insertChats: defaultFunction,
+  trimChats: defaultFunction,
+  currentChatChannel: "",
+  setCurrentChatChannel: defaultFunction,
   setChatChannels: defaultFunction,
+  refusedChat: undefined,
+  setRefusedChat: defaultFunction,
 });
 
 const PresenceContext = createContext<PresenceStoreData>({
@@ -384,6 +472,13 @@ const ExamineContext = createContext<ExamineStoreData>({
   addHandleExaminer: defaultFunction,
   removeHandleExaminer: defaultFunction,
   doneButtonRef: { current: null },
+  runningClockKept: false,
+  whatIf: [],
+  playWhatIf: defaultFunction,
+  setRackWhatIf: defaultFunction,
+  whatIfSteps: 0,
+  takeBackWhatIf: defaultFunction,
+  clearWhatIf: defaultFunction,
 });
 
 type Props = {
@@ -412,10 +507,52 @@ const WHERE_TO_ENABLE_EXAMINE_SHORTCUTS = [
   ".play-area",
 ];
 
+// inputs that take no text, where a key stays a shortcut
+const NOT_TEXT_INPUTS = new Set([
+  "button",
+  "checkbox",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+// A player examining their own game in play keeps seeing its running clock.
+export const keepsRunningClock = (
+  isExamining: boolean,
+  playState: number,
+  playerIDs: Array<string>,
+  userID: string,
+) =>
+  isExamining &&
+  playState !== PlayState.GAME_OVER &&
+  userID !== "" &&
+  playerIDs.includes(userID);
+
+// Otherwise examining shows each position's clock.
+export const clockToShow = (
+  isExamining: boolean,
+  runningClockKept: boolean,
+  examinedTimes: Times | undefined,
+  liveTimes: Times,
+): Times =>
+  isExamining && !runningClockKept && examinedTimes ? examinedTimes : liveTimes;
+
+// Whether a key pressed there is text, not a shortcut: a text box's, as the
+// lab's boxes inside the analyzer are. The board's typing field is the
+// board's, not a text box: its keys are the board's keys.
+export const isTextEntry = (where: Element | null) =>
+  where instanceof HTMLElement &&
+  !where.classList.contains("board-typing-field") &&
+  (where.isContentEditable ||
+    (where instanceof HTMLInputElement && !NOT_TEXT_INPUTS.has(where.type)) ||
+    where instanceof HTMLTextAreaElement);
+
 const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
   const gameContextStore = useGameContextStoreContext();
   const gameEndMessageStore = useGameEndMessageStoreContext();
   const timerStore = useTimerStoreContext();
+  const { loginState } = useContext(LoginStateContext);
   const [shortcutsDisabled, setShortcutsDisabled] = useState(false);
 
   const shouldTrigger = useCallback(
@@ -423,6 +560,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       if (shortcutsDisabled) {
         return false;
       }
+      if (isTextEntry(where)) return false;
       try {
         return (
           where &&
@@ -505,6 +643,76 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
     [setExaminedTurn, numberOfTurns],
   );
 
+  // Moves made up on top of the turn examined: each made as one or more
+  // events (a play, and the points for going out) and the tiles the mover
+  // draws after it, kept with the turn they were made on and the game's
+  // length then, and let go once either differs.
+  const [whatIfMade, setWhatIfMade] = useState<{
+    base: number;
+    turns: number;
+    moves: Array<{
+      events: Array<GameEvent>;
+      drew: Array<MachineLetter>;
+      // a rack set by hand instead of a move
+      rack?: { player: number; tiles: Array<MachineLetter> };
+    }>;
+  }>({ base: NaN, turns: NaN, moves: [] });
+  const whatIfMoves = useMemo(
+    () =>
+      isExamining &&
+      whatIfMade.base === examinedTurn &&
+      whatIfMade.turns === numberOfTurns
+        ? whatIfMade.moves
+        : [],
+    [isExamining, whatIfMade, examinedTurn, numberOfTurns],
+  );
+  // Let go for good: back on their turn, or examining again, they are not
+  // there anymore.
+  useEffect(() => {
+    if (whatIfMade.moves.length > 0 && whatIfMoves.length === 0) {
+      setWhatIfMade({ base: NaN, turns: NaN, moves: [] });
+    }
+  }, [whatIfMade, whatIfMoves]);
+  const whatIf = useMemo(
+    () => whatIfMoves.flatMap((m) => m.events),
+    [whatIfMoves],
+  );
+  const playWhatIf = useCallback(
+    (events: Array<GameEvent>, drew: Array<MachineLetter> = []) =>
+      setWhatIfMade({
+        base: examinedTurn,
+        turns: numberOfTurns,
+        moves: [...whatIfMoves, { events, drew }],
+      }),
+    [examinedTurn, numberOfTurns, whatIfMoves],
+  );
+  const setRackWhatIf = useCallback(
+    (player: number, tiles: Array<MachineLetter>) =>
+      setWhatIfMade({
+        base: examinedTurn,
+        turns: numberOfTurns,
+        moves: [
+          ...whatIfMoves,
+          { events: [], drew: [], rack: { player, tiles } },
+        ],
+      }),
+    [examinedTurn, numberOfTurns, whatIfMoves],
+  );
+  const whatIfSteps = whatIfMoves.length;
+  const takeBackWhatIf = useCallback(
+    () =>
+      setWhatIfMade({
+        base: examinedTurn,
+        turns: numberOfTurns,
+        moves: whatIfMoves.slice(0, -1),
+      }),
+    [examinedTurn, numberOfTurns, whatIfMoves],
+  );
+  const clearWhatIf = useCallback(
+    () => setWhatIfMade({ base: NaN, turns: NaN, moves: [] }),
+    [],
+  );
+
   const examinableGameContext = useMemo(() => {
     if (!isExamining) return gameContext;
     const ret = startingGameState(
@@ -522,7 +730,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
     ret.uidToPlayerOrder = gameContext.uidToPlayerOrder;
     const replayedTurns = gameContext.turns.slice(0, examinedTurn);
     try {
-      pushTurns(ret, replayedTurns);
+      pushTurns(ret, [...replayedTurns, ...whatIf]);
     } catch {
       message.error({
         content:
@@ -653,18 +861,73 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
         }
         const turnPlayerOrder = indexToPlayerOrder(turn.playerIndex);
         if (turnPlayerOrder === playerOrder) {
-          rack = runesToMachineWord(turn.rack, gameContext.alphabet);
+          rack = rackToMachineWord(turn.rack, gameContext.alphabet);
           break;
         }
       }
       ret.players[i].currentRack = rack;
     }
 
+    // After the moves made up: each player's score as their last one left
+    // it, and the rack they left with the tiles they drew, if any. A draw
+    // that empties the bag leaves the other player holding exactly the tiles
+    // still unseen, whatever they held in the game.
+    for (const { events, drew, rack } of whatIfMoves) {
+      if (rack) {
+        // the other player gives up the tiles the rack set takes from theirs
+        const unseen: Array<MachineLetter> = [];
+        for (const [t, n] of Object.entries(ret.pool)) {
+          for (let i = 0; i < n; ++i) unseen.push(Number(t) as MachineLetter);
+        }
+        const other = ret.players[1 - rack.player];
+        other.currentRack = otherRackAfter(
+          rack.tiles,
+          other.currentRack,
+          unseen,
+        );
+        ret.players[rack.player].currentRack = rack.tiles;
+      }
+      for (const evt of events) {
+        const player = ret.players[evt.playerIndex];
+        player.score = evt.cumulative;
+        if (
+          evt.type !== GameEvent_Type.TILE_PLACEMENT_MOVE &&
+          evt.type !== GameEvent_Type.EXCHANGE
+        ) {
+          continue;
+        }
+        const left = runesToMachineWord(evt.rack, gameContext.alphabet);
+        for (const t of runesToMachineWord(
+          evt.type === GameEvent_Type.EXCHANGE
+            ? evt.exchanged
+            : evt.playedTiles,
+          gameContext.alphabet,
+        )) {
+          if (t === 0) continue;
+          const at = left.indexOf(t & 0x80 ? 0 : t);
+          if (at >= 0) left.splice(at, 1);
+        }
+        player.currentRack = [...left, ...drew];
+        if (!drew.length) continue;
+        const unseen: Array<MachineLetter> = [];
+        for (const [t, n] of Object.entries(ret.pool)) {
+          for (let i = 0; i < n; ++i) unseen.push(Number(t) as MachineLetter);
+        }
+        for (const t of player.currentRack) {
+          const at = unseen.indexOf(t);
+          if (at >= 0) unseen.splice(at, 1);
+        }
+        // the bag empty: the other player holds the rest, a full rack at most
+        const other = ret.players[1 - evt.playerIndex];
+        if (unseen.length <= 7) other.currentRack = unseen;
+      }
+    }
+
     ret.clockController = {
       current: new ClockController(times, doNothing, doNothing),
     };
     return ret;
-  }, [isExamining, examinedTurn, gameContext]);
+  }, [isExamining, examinedTurn, gameContext, whatIf, whatIfMoves]);
   const handleExamineStart =
     examinableGameContext.players.length > 0
       ? handleExamineStartUnconditionally
@@ -685,12 +948,18 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       setGameEndMessage: doNothing,
     };
   }, [isShowingLatest, gameEndMessage]);
-  let shownTimes: Times;
-  if (isExamining && examinableGameContext.clockController?.current?.times) {
-    shownTimes = examinableGameContext.clockController?.current?.times;
-  } else {
-    shownTimes = timerStore.timerContext;
-  }
+  const runningClockKept = keepsRunningClock(
+    isExamining,
+    gameContext.playState,
+    gameContext.players.map((p) => p.userID),
+    loginState.userID,
+  );
+  const shownTimes = clockToShow(
+    isExamining,
+    runningClockKept,
+    examinableGameContext.clockController?.current?.times,
+    timerStore.timerContext,
+  );
 
   const examinableTimerStore = useMemo(() => {
     return {
@@ -798,8 +1067,21 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       addHandleExaminer,
       removeHandleExaminer,
       doneButtonRef,
+      runningClockKept,
+      whatIf,
+      playWhatIf,
+      setRackWhatIf,
+      whatIfSteps,
+      takeBackWhatIf,
+      clearWhatIf,
     }),
     [
+      whatIf,
+      playWhatIf,
+      setRackWhatIf,
+      whatIfSteps,
+      takeBackWhatIf,
+      clearWhatIf,
       isExamining,
       examinedTurn,
       freshExamineSignal,
@@ -814,6 +1096,7 @@ const ExaminableStore = ({ children }: { children: React.ReactNode }) => {
       addHandleExaminer,
       removeHandleExaminer,
       doneButtonRef,
+      runningClockKept,
     ],
   );
 
@@ -873,9 +1156,36 @@ const RealStore = ({ children, ...props }: Props) => {
     profile: { ratings: {} },
     lobbyFilterByLexicon: localStorage.getItem("lobbyFilterByLexicon"),
   });
+  const lobbyQueue = useRef<Array<Action>>([]);
+  const lobbyQueueTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const takeLobbyQueue = useCallback(() => {
+    if (lobbyQueueTimer.current !== null) {
+      clearTimeout(lobbyQueueTimer.current);
+      lobbyQueueTimer.current = null;
+    }
+    const queued = lobbyQueue.current;
+    lobbyQueue.current = [];
+    return queued;
+  }, []);
   const dispatchLobbyContext = useCallback(
-    (action: Action) => setLobbyContext((state) => LobbyReducer(state, action)),
-    [],
+    (action: Action) => {
+      // Anything queued came first, so it applies first.
+      const actions = [...takeLobbyQueue(), action];
+      setLobbyContext((state) => actions.reduce(LobbyReducer, state));
+    },
+    [takeLobbyQueue],
+  );
+  const queueLobbyAction = useCallback(
+    (action: Action) => {
+      lobbyQueue.current.push(action);
+      if (lobbyQueueTimer.current === null) {
+        lobbyQueueTimer.current = setTimeout(() => {
+          const actions = takeLobbyQueue();
+          setLobbyContext((state) => actions.reduce(LobbyReducer, state));
+        }, LOBBY_QUEUE_MS);
+      }
+    },
+    [takeLobbyQueue],
   );
   const [loginState, setLoginState] = useState({
     username: "",
@@ -908,6 +1218,9 @@ const RealStore = ({ children, ...props }: Props) => {
     number | undefined
   >(undefined);
   const [placedTiles, setPlacedTiles] = useState(new Set<EphemeralTile>());
+  const [placedTilesBoard, setPlacedTilesBoard] = useState<
+    PlacedTilesBoard | undefined
+  >(undefined);
   const [displayedRack, setDisplayedRack] = useState(
     new Array<MachineLetter>(),
   );
@@ -961,10 +1274,18 @@ const RealStore = ({ children, ...props }: Props) => {
     create(SeekRequestSchema, {}),
   );
   const [chat, setChat] = useState(new Array<ChatEntityObj>());
+  // Counts the times the chat list was replaced wholesale (a channel load), so
+  // whatever posted into the old list can tell its entries are gone.
+  const [chatGeneration, setChatGeneration] = useState(0);
+  // The channel the chat panel shows, set as soon as it starts loading one,
+  // so a history request that fails cannot leave it unset.
+  const [currentChatChannel, setCurrentChatChannel] = useState("");
+  const [refusedChat, setRefusedChat] = useState<ChatMessage | undefined>();
   const [chatChannels, setChatChannels] = useState<
     ActiveChatChannels | undefined
   >(undefined);
   const [excludedPlayers, setExcludedPlayers] = useState(new Set<string>());
+  const [blockedPlayers, setBlockedPlayers] = useState(new Set<string>());
   const [friends, setFriends] = useState({});
   const [pendingFriendsRefresh, setPendingFriendsRefresh] = useState(false);
   const [excludedPlayersFetched, setExcludedPlayersFetched] = useState(false);
@@ -977,6 +1298,10 @@ const RealStore = ({ children, ...props }: Props) => {
     setChat((oldChat) => {
       if (!entity.id) {
         entity.id = randomID();
+      } else if (oldChat.some((c) => c.id === entity.id)) {
+        // Already listed. The id is the entry's React key, and a poster that
+        // cannot tell whether its entry survived a channel load posts it again.
+        return oldChat;
       }
       // XXX: This should be sped up.
       const chatCopy = [...oldChat];
@@ -991,12 +1316,22 @@ const RealStore = ({ children, ...props }: Props) => {
   const challengeResultEvent = useCallback(
     (sge: ServerChallengeResultEvent) => {
       console.log("sge", sge);
+      if (sge.postedToChat) {
+        // The server has posted the result in the game's chat, where it
+        // stays; it arrives as a chat message.
+        return;
+      }
+      const message = sge.valid
+        ? "Challenged play was valid"
+        : `Play was challenged off the board! Returned tiles: ${machineWordToRunes(sortTiles(rackToMachineWord(sge.returnedTiles, gameContext.alphabet), gameContext.alphabet), gameContext.alphabet)}`;
+      console.log(
+        "[phony-debug] challengeResultEvent addChat, message:",
+        message,
+      );
       addChat({
         entityType: ChatEntityType.ServerMsg,
         sender: "",
-        message: sge.valid
-          ? "Challenged play was valid"
-          : `Play was challenged off the board! Returned tiles: ${machineWordToRunes(sortTiles(runesToMachineWord(sge.returnedTiles, gameContext.alphabet), gameContext.alphabet), gameContext.alphabet)}`,
+        message,
         id: randomID(),
         channel: "server",
       });
@@ -1006,10 +1341,12 @@ const RealStore = ({ children, ...props }: Props) => {
 
   const addChats = useCallback((entities: Array<ChatEntityObj>) => {
     setChat([...entities]);
+    setChatGeneration((g) => g + 1);
   }, []);
 
   const clearChat = useCallback(() => {
     setChat([]);
+    setChatGeneration((g) => g + 1);
   }, []);
 
   const deleteChat = useCallback((id: string, channel: string) => {
@@ -1020,6 +1357,46 @@ const RealStore = ({ children, ...props }: Props) => {
       return chatCopy;
     });
   }, []);
+
+  // Brings a channel's latest messages, fetched again, into the chat without
+  // replacing it, so the generation stays and so does what was posted in.
+  const mergeChats = useCallback(
+    (history: Array<ChatEntityObj>, channel: string) => {
+      setChat((oldChat) =>
+        mergeChatHistory(oldChat, history, channel, MaxChatLength),
+      );
+    },
+    [],
+  );
+
+  // Not trimmed to MaxChatLength, which would drop the page just loaded at
+  // the top: useChatHistory keeps a channel's loaded history bounded with
+  // trimChats.
+  const insertChats = useCallback(
+    (page: Array<ChatEntityObj>, channel: string) => {
+      setChat((oldChat) =>
+        mergeChatHistory(oldChat, page, channel, Infinity, false),
+      );
+    },
+    [],
+  );
+
+  const trimChats = useCallback(
+    (channel: string, bounds: { before?: string; after?: string }) => {
+      setChat((oldChat) => {
+        const kept = oldChat.filter(
+          (e) =>
+            e.entityType !== ChatEntityType.UserChat ||
+            e.channel !== channel ||
+            !isMessageID(e.id) ||
+            ((!bounds.before || e.id >= bounds.before) &&
+              (!bounds.after || e.id <= bounds.after)),
+        );
+        return kept.length === oldChat.length ? oldChat : kept;
+      });
+    },
+    [],
+  );
 
   const setPresence = useCallback((entity: PresenceEntity) => {
     setPresences((prevPresences) => {
@@ -1082,8 +1459,9 @@ const RealStore = ({ children, ...props }: Props) => {
     () => ({
       lobbyContext,
       dispatchLobbyContext,
+      queueLobbyAction,
     }),
-    [lobbyContext, dispatchLobbyContext],
+    [lobbyContext, dispatchLobbyContext, queueLobbyAction],
   );
   const loginStateStore = useMemo(
     () => ({
@@ -1110,12 +1488,14 @@ const RealStore = ({ children, ...props }: Props) => {
     () => ({
       placedTilesTempScore,
       placedTiles,
+      placedTilesBoard,
       displayedRack,
       blindfoldCommand,
       blindfoldUseNPA,
       pendingExchangeTiles,
       setPlacedTilesTempScore,
       setPlacedTiles,
+      setPlacedTilesBoard,
       setDisplayedRack,
       setBlindfoldCommand,
       setBlindfoldUseNPA,
@@ -1124,12 +1504,14 @@ const RealStore = ({ children, ...props }: Props) => {
     [
       placedTilesTempScore,
       placedTiles,
+      placedTilesBoard,
       displayedRack,
       blindfoldCommand,
       blindfoldUseNPA,
       pendingExchangeTiles,
       setPlacedTilesTempScore,
       setPlacedTiles,
+      setPlacedTilesBoard,
       setDisplayedRack,
       setBlindfoldCommand,
       setBlindfoldUseNPA,
@@ -1140,6 +1522,8 @@ const RealStore = ({ children, ...props }: Props) => {
     () => ({
       excludedPlayers,
       setExcludedPlayers,
+      blockedPlayers,
+      setBlockedPlayers,
       excludedPlayersFetched,
       setExcludedPlayersFetched,
       pendingBlockRefresh,
@@ -1148,6 +1532,8 @@ const RealStore = ({ children, ...props }: Props) => {
     [
       excludedPlayers,
       setExcludedPlayers,
+      blockedPlayers,
+      setBlockedPlayers,
       excludedPlayersFetched,
       setExcludedPlayersFetched,
       pendingBlockRefresh,
@@ -1200,9 +1586,17 @@ const RealStore = ({ children, ...props }: Props) => {
       addChats,
       clearChat,
       deleteChat,
+      mergeChats,
+      insertChats,
+      trimChats,
       chat,
       chatChannels,
+      chatGeneration,
+      currentChatChannel,
       setChatChannels,
+      setCurrentChatChannel,
+      refusedChat,
+      setRefusedChat,
     }),
     [
       addChat,
@@ -1210,8 +1604,15 @@ const RealStore = ({ children, ...props }: Props) => {
       clearChat,
       chat,
       chatChannels,
+      chatGeneration,
       deleteChat,
+      mergeChats,
+      insertChats,
+      trimChats,
+      currentChatChannel,
       setChatChannels,
+      setCurrentChatChannel,
+      refusedChat,
     ],
   );
   const presenceStore = useMemo(

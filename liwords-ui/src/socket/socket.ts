@@ -47,6 +47,13 @@ type DecodedToken = {
   a: boolean; // authed
 };
 
+// How long to wait before reconnecting: 1 to 5 seconds, at random. A socket
+// server deploy closes every browser's socket in the same second, and with a
+// fixed delay they all came back within the next two or three, each asking
+// for a token and for the state of its realms at once.
+export const reconnectDelayMs = (random: () => number = Math.random) =>
+  1000 + Math.floor(random() * 4000);
+
 // Returning undefined from useEffect is fine, but some linters dislike it.
 const doNothing = () => {};
 
@@ -118,7 +125,7 @@ if (typeof window !== "undefined") {
     return socketDebugCounters;
   };
   window.testSocketConnection = async () => {
-    const testUrl = `${socketUrl}?token=test&path=/test&cid=test-${Date.now()}`;
+    const testUrl = `${socketUrl}?token=test&path=/test`;
     await testWebSocketConnectivity(testUrl);
   };
   console.log(
@@ -181,7 +188,15 @@ export const LiwordsSocket = (props: {
   const [isConnectedToSocket, setIsConnectedToSocket] = useState(false);
   const { dispatchLoginState } = loginStateStore;
   const authClient = useClient(AuthenticationService);
+  // Two token fetches can overlap: a new pathname starts another, and a dev
+  // build's StrictMode runs the effect that starts them twice.
+  // react-use-websocket opens the socket only with the url of the latest one,
+  // so only that one may tell loginState its cid. An earlier one that lands
+  // last would leave loginState with a cid no socket has, and this tab would
+  // then ignore its own new games.
+  const latestTokenFetch = useRef(0);
   const getFullSocketUrlAsync = useCallback(async () => {
+    const thisTokenFetch = ++latestTokenFetch.current;
     socketDebugCounters.tokenFetchAttempts++;
     console.log("About to request token", {
       isMounted: isMountedRef.current,
@@ -208,13 +223,19 @@ export const LiwordsSocket = (props: {
         );
         return failUrl;
       }
+      if (thisTokenFetch !== latestTokenFetch.current) {
+        console.log("A newer token fetch has started, dropping this token", {
+          pathname,
+          timestamp: new Date().toISOString(),
+        });
+        return failUrl;
+      }
 
       const { cid, frontEndVersion, token } = resp;
 
       const ret = `${socketUrl}?${new URLSearchParams({
         token,
         path: pathname,
-        cid,
       })}`;
 
       const decoded = jwtDecode<DecodedToken>(token);
@@ -395,7 +416,7 @@ export const LiwordsSocket = (props: {
         });
       },
       reconnectAttempts: Infinity,
-      reconnectInterval: 1000,
+      reconnectInterval: () => reconnectDelayMs(),
       retryOnError: true,
       shouldReconnect: (closeEvent) => {
         const shouldReconn = isMountedRef.current;

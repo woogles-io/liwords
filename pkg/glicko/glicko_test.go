@@ -793,3 +793,25 @@ outer:
 	}
 
 }
+
+func TestAgedRD(t *testing.T) {
+	const year = 365 * 86400
+	for _, c := range []struct {
+		p       Params
+		rd, vol float64
+		seconds int64
+		want    float64
+	}{
+		{V2, 60, 0.06, 0, 60},
+		{V2, 60, 0.06, -5, 60},
+		{V2, 60, 0.06, 2 * year, 262.28},
+		{V1, 60, 0.06, 2 * year, 153.06},
+		{V2, 60, 0.1, 40 * year, 600}, // capped
+		{V1, 400, 0.06, year, 400},    // already above the cap: not lowered
+	} {
+		got := c.p.AgedRD(c.rd, c.vol, c.seconds)
+		if math.Abs(got-c.want) > 0.01 {
+			t.Errorf("AgedRD(%v, %v, %v) = %v, want %v", c.rd, c.vol, c.seconds, got, c.want)
+		}
+	}
+}
