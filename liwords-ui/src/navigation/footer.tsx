@@ -135,11 +135,11 @@ const Footer = React.memo(() => {
             Matthew O&apos;Connor&apos;s books
           </a>
           <a
-            href="http://people.csail.mit.edu/jasonkb/quackle/"
+            href="https://macondo.xword.club"
             target="_blank"
             rel="noopener noreferrer"
           >
-            Quackle
+            Macondo
           </a>
         </div>
         <div className="links-settings link-group">
