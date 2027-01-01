@@ -90,25 +90,35 @@ func TestSanitizeGCGNicknames(t *testing.T) {
 	is.Equal(hist.Players[1].Nickname, "IamudomCharnwit")
 }
 
-// The racks entered for the turn being annotated are in its GCG, where the
-// GCG reader finds them; a finished game's has none.
-func TestCurrentRacksGCG(t *testing.T) {
+// The racks entered for the turn being annotated are in its GCG, once each,
+// where the GCG reader finds them; a finished game's has none.
+func TestGCGCurrentRacks(t *testing.T) {
 	is := is.New(t)
 	hist := &macondopb.GameHistory{
 		Players:   []*macondopb.PlayerInfo{{Nickname: "a", RealName: "a"}, {Nickname: "b", RealName: "b"}},
 		Lexicon:   "NWL23",
 		PlayState: macondopb.PlayState_PLAYING,
-		// As ToGameHistory leaves an unfinished game.
-		FinalScores: []int32{0, 0},
 	}
 	for _, racks := range [][]string{{"?AEINRT", ""}, {"", "DOG"}, {"?AEINRT", "DOG"}} {
 		hist.LastKnownRacks = racks
-		gcg, err := gcgio.GameHistoryToGCG(hist, true)
+		// As ToGameHistory leaves an unfinished game.
+		hist.FinalScores = []int32{0, 0}
+		gcg, err := gcgOf(hist)
 		is.NoErr(err)
-		read, err := gcgio.ParseGCGFromReader(macondoconfig.DefaultConfig(), strings.NewReader(gcg+currentRacksGCG(hist)))
+		for i, rack := range racks {
+			want := 1
+			if rack == "" {
+				want = 0
+			}
+			is.Equal(strings.Count(gcg, fmt.Sprintf("#rack%d", i+1)), want)
+		}
+		read, err := gcgio.ParseGCGFromReader(macondoconfig.DefaultConfig(), strings.NewReader(gcg))
 		is.NoErr(err)
 		is.Equal(read.LastKnownRacks, racks)
 	}
 	hist.PlayState = macondopb.PlayState_GAME_OVER
-	is.Equal(currentRacksGCG(hist), "")
+	hist.FinalScores = []int32{300, 200}
+	gcg, err := gcgOf(hist)
+	is.NoErr(err)
+	is.True(!strings.Contains(gcg, "#rack"))
 }

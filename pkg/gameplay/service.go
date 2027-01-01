@@ -2,7 +2,6 @@ package gameplay
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -310,35 +309,26 @@ func (gs *GameService) GetGCG(ctx context.Context, req *connect.Request[pb.GCGRe
 		return nil, apiserver.InvalidArg("please wait until the game is over to download GCG")
 	}
 	sanitizeGCGNicknames(hist)
-	gcg, err := gcgio.GameHistoryToGCG(hist, true)
+	gcg, err := gcgOf(hist)
 	if err != nil {
 		return nil, apiserver.InvalidArg(err.Error())
-	}
-	if anno {
-		gcg += currentRacksGCG(hist)
 	}
 	return connect.NewResponse(&pb.GCGResponse{Gcg: gcg}), nil
 }
 
-// currentRacksGCG is the end of a GCG for a game still being annotated: the
-// racks entered for the position it's at, as #rack1 and #rack2 lines, which
-// the macondo library this uses reads but doesn't write. The live analysis
-// for OBS (/analysis-board/obs.html) analyzes the turn from them. They tell
-// nothing new: GetGameDocument serves an annotated game's racks to anyone.
+// gcgOf is a game's GCG. One still being annotated ends with the racks
+// entered for the position it's at, as #rack1 and #rack2 lines: the live
+// analysis for OBS (/analysis-board/obs.html) analyzes the turn from them.
+// They tell nothing new: GetGameDocument serves an annotated game's racks to
+// anyone.
 //
-// It goes by the play state alone: ToGameHistory gives unfinished games
-// final scores too.
-func currentRacksGCG(hist *macondopb.GameHistory) string {
-	if hist.PlayState == macondopb.PlayState_GAME_OVER {
-		return ""
+// The writer takes a game with final scores as over, and leaves its racks
+// out, but ToGameHistory gives unfinished games final scores too.
+func gcgOf(hist *macondopb.GameHistory) (string, error) {
+	if hist.PlayState != macondopb.PlayState_GAME_OVER {
+		hist.FinalScores = nil
 	}
-	var b strings.Builder
-	for i, rack := range hist.LastKnownRacks {
-		if rack != "" {
-			fmt.Fprintf(&b, "#rack%d %s\n", i+1, rack)
-		}
-	}
-	return b.String()
+	return gcgio.GameHistoryToGCG(hist, true)
 }
 
 func (gs *GameService) GetGameHistory(ctx context.Context, req *connect.Request[pb.GameHistoryRequest],
