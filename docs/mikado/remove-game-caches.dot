@@ -124,7 +124,7 @@ digraph RedoGameModel {
     ClearLargeFields [label = "Clear large fields in games table ✅\n(history, stats, quickdata and the\nlive-game columns are gone)";];
 
     // ── Infrastructure ────────────────────────────────────────────────────
-    InfraUpgrade [label = "Planned infrastructure downtime\n(dump the slimmed DB, restore onto RDS\nwith its built-in backups. NATS and Redis are\ndone. DROP COLUMN frees nothing until a rewrite:\nthis restore is it, 88 GB to about 30)";];
+    InfraUpgrade [label = "Planned infrastructure downtime\n(dump the slimmed DB, restore onto RDS\nwith its built-in backups. NATS and Redis are\ndone. DROP COLUMN frees nothing until a rewrite:\nthis restore is it, 86 GB to an estimated 17-20)";];
 
     // ── DeprecateGameDocument branch ──────────────────────────────────────
     DeprecateGameDocument [label = "Deprecate GameDocument entirely\n(storage + runtime type)";shape = oval;];
