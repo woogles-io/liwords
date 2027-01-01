@@ -58,8 +58,8 @@ func TestWeeklyJob(t *testing.T) {
 	is.NoErr(protojson.Unmarshal([]byte(got[0].arg), req))
 	is.Equal(req.Lexicon, "CSW24")
 	is.Equal(req.StartDate, "2027-01-04")
-	is.Equal(req.EarliestStartDate, "2026-12-28")
-	is.Equal(req.DaysPerChunk, uint32(7))
+	is.Equal(req.EarliestStartDate, "2026-12-07")
+	is.Equal(req.DaysPerChunk, uint32(28))
 	is.True(!req.BotVsBot)
 
 	first := got[0]

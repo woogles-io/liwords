@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,7 +136,7 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 		createdBeginning := startTime.Add(-time.Hour * 24 * time.Duration(req.DaysPerChunk))
 		createdEnd := startTime
 		log.Info().Time("start", createdBeginning).Time("end", createdEnd).Msg("searching...")
-		fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, req, createdBeginning, createdEnd, lex,
+		fulfilled, err := eachCleanGame(ctx, cfg.WGLConfig(), gs, ps, req, strconv.Itoa(genId), createdBeginning, createdEnd, lex,
 			func(entGame *entity.Game) (bool, error) {
 				mcg, err := macondoGame(cfg.MacondoConfig(), entGame)
 				if err != nil {
@@ -162,7 +163,7 @@ func processWithRealGames(ctx context.Context, cfg *config.Config, req *pb.Puzzl
 
 // maxPuzzleGamePage bounds how many games one query looks for. A variable for
 // tests.
-var maxPuzzleGamePage = 1000
+var maxPuzzleGamePage = 20000
 
 // maxBadInARow is how many games in a row may fail to load, or to have puzzles
 // made from them, before the job stops: then it is not about one bad game, but
@@ -170,12 +171,12 @@ var maxPuzzleGamePage = 1000
 const maxBadInARow = 10
 
 // eachCleanGame calls use with the finished games created between from and to
-// that can have puzzles made from them, in random order, until it returns
+// that can have puzzles made from them, in the random order seed gives, until it returns
 // true (and so does eachCleanGame). Only games with no phonies are used,
 // and only those count toward req.GameConsiderationLimit. A game that can't be
 // read is logged and left out.
 func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameStore, ps PuzzleStore,
-	req *pb.PuzzleGenerationJobRequest, from, to time.Time, lex gamestats.Lexicon,
+	req *pb.PuzzleGenerationJobRequest, seed string, from, to time.Time, lex gamestats.Lexicon,
 	use func(*entity.Game) (bool, error)) (bool, error) {
 	clean, phony, unreadable, failed := 0, 0, 0, 0
 	// Counted apart: a game passed over for its phonies says that games load,
@@ -189,7 +190,7 @@ func eachCleanGame(ctx context.Context, wgl *wglconfig.Config, gs gameplay.GameS
 	afterUUID := ""
 	for clean < limit {
 		page := min(limit, maxPuzzleGamePage)
-		games, err := ps.GetPotentialPuzzleGames(ctx, from, to, afterUUID, page, req.Lexicon, req.AvoidBotGames)
+		games, err := ps.GetPotentialPuzzleGames(ctx, from, to, seed, afterUUID, page, req.Lexicon, req.AvoidBotGames)
 		if err != nil {
 			return false, err
 		}

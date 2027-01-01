@@ -1,6 +1,8 @@
 package puzzles
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -81,14 +83,31 @@ func TestPotentialPuzzleGamesPages(t *testing.T) {
 	_, err = dbc.pool.Exec(ctx, `UPDATE games SET created_at = NOW()`)
 	is.NoErr(err)
 	from, to := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+	sorted := func(ids []pgtype.Text) []string {
+		var out []string
+		for _, id := range ids {
+			out = append(out, id.String)
+		}
+		slices.Sort(out)
+		return out
+	}
 	for _, avoidBots := range []bool{false, true} {
-		all, err := dbc.ps.GetPotentialPuzzleGames(ctx, from, to, "", 1000, common.DefaultLexicon, avoidBots)
+		all, err := dbc.ps.GetPotentialPuzzleGames(ctx, from, to, "1", "", 1000, common.DefaultLexicon, avoidBots)
 		is.NoErr(err)
 		is.True(len(all) > 3)
+		// Another job has the same games in another order.
+		reordered := false
+		for seed := 2; seed < 10; seed++ {
+			other, err := dbc.ps.GetPotentialPuzzleGames(ctx, from, to, strconv.Itoa(seed), "", 1000, common.DefaultLexicon, avoidBots)
+			is.NoErr(err)
+			is.Equal(sorted(other), sorted(all))
+			reordered = reordered || !slices.Equal(other, all)
+		}
+		is.True(reordered)
 		var paged []pgtype.Text
 		after := ""
 		for {
-			page, err := dbc.ps.GetPotentialPuzzleGames(ctx, from, to, after, 2, common.DefaultLexicon, avoidBots)
+			page, err := dbc.ps.GetPotentialPuzzleGames(ctx, from, to, "1", after, 2, common.DefaultLexicon, avoidBots)
 			is.NoErr(err)
 			paged = append(paged, page...)
 			if len(page) < 2 {

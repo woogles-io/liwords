@@ -10,7 +10,7 @@ Players' games are read from their S3 copies, in `GAMEHISTORY_UPLOAD_BUCKET`: a
 finished game's turns are kept nowhere else.
 
 The API starts this task every Monday for each lexicon in
-`WEEKLY_PUZZLE_LEXICA`, on the week's games; what each one asks for is in
+`WEEKLY_PUZZLE_LEXICA`, on the last 28 days' games; what each one asks for is in
 `pkg/puzzles/weekly.go`.
 
 To run this script with Docker, cd up to the main `liwords` directory and run:

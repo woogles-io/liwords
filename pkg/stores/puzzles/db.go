@@ -821,13 +821,14 @@ func (s *DBStore) GetJobInfo(ctx context.Context, genId int) (time.Time, time.Ti
 }
 
 // GetPotentialPuzzleGames is the UUIDs of up to limit finished classic games in
-// lexicon, created between from and to, that have no puzzles yet: in UUID
-// order, which is random, after afterUUID ("" for the first page).
-func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, afterUUID string,
+// lexicon, created between from and to, that have no puzzles yet: in the random
+// order that seed gives, after afterUUID ("" for the first page).
+func (s *DBStore) GetPotentialPuzzleGames(ctx context.Context, from, to time.Time, seed, afterUUID string,
 	limit int, lexicon string, avoidBots bool) ([]pgtype.Text, error) {
 	params := models.GetPotentialPuzzleGamesParams{
 		CreatedFrom: pgtype.Timestamptz{Valid: true, Time: from},
 		CreatedTo:   pgtype.Timestamptz{Valid: true, Time: to},
+		Seed:        seed,
 		AfterUuid:   afterUUID,
 		Lexicon:     lexicon,
 		MaxGames:    int32(limit),

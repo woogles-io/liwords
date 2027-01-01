@@ -31,7 +31,7 @@ type cleanGames struct {
 	queries int
 }
 
-func (c *cleanGames) GetPotentialPuzzleGames(_ context.Context, _, _ time.Time, afterUUID string, limit int,
+func (c *cleanGames) GetPotentialPuzzleGames(_ context.Context, _, _ time.Time, _, afterUUID string, limit int,
 	_ string, _ bool) ([]pgtype.Text, error) {
 	c.queries++
 	var out []pgtype.Text
@@ -95,7 +95,7 @@ func TestEachCleanGame(t *testing.T) {
 			used := 0
 			done, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c,
 				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: tc.limit, Lexicon: "CSW19"},
-				time.Time{}, time.Time{}, lex, func(g *entity.Game) (bool, error) {
+				"1", time.Time{}, time.Time{}, lex, func(g *entity.Game) (bool, error) {
 					used++
 					return used == tc.stopAt, nil
 				})
@@ -129,7 +129,7 @@ func TestEachCleanGameStopsWhenNothingLoads(t *testing.T) {
 			used := 0
 			_, err := eachCleanGame(tc.ctx, DefaultConfig.WGLConfig(), c, c,
 				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: 100, Lexicon: "CSW19"},
-				time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
+				"1", time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
 					used++
 					return false, nil
 				})
@@ -165,7 +165,7 @@ func TestEachCleanGameWhenUseFails(t *testing.T) {
 			tried, ended := 0, 0
 			_, err := eachCleanGame(context.Background(), DefaultConfig.WGLConfig(), c, c,
 				&pb.PuzzleGenerationJobRequest{GameConsiderationLimit: tc.limit, Lexicon: "CSW19"},
-				time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
+				"1", time.Time{}, time.Time{}, lex, func(*entity.Game) (bool, error) {
 					tried++
 					if tc.fails(tried) {
 						if tc.panics {

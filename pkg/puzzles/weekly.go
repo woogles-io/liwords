@@ -123,8 +123,12 @@ func germanBuckets() []*macondo.PuzzleBucket {
 	}
 }
 
-// weeklyDays is how many days of games a weekly run takes puzzles from.
-const weeklyDays = 7
+// weeklyDays is how many days of games, by when they were created, a weekly run
+// takes puzzles from. It is more than a week because a league season's games are
+// all created on its first day and have two weeks to be finished: with 7 days,
+// one not done by the first Monday would never be looked at. A game that
+// has a puzzle isn't used again.
+const weeklyDays = 28
 
 // weeklyRequest asks for lexicon's puzzles from the weeklyDays days of games
 // before the UTC day now is in.
@@ -147,8 +151,8 @@ func weeklyRequest(lexicon string, now time.Time) (*pb.PuzzleGenerationJobReques
 	}, nil
 }
 
-// WeeklyJob starts one puzzle generation task for each of lexica, on last
-// week's games. One lexicon failing to start doesn't stop the others.
+// WeeklyJob starts one puzzle generation task for each of lexica, on the
+// last weeks' games. One lexicon failing to start doesn't stop the others.
 func WeeklyJob(lexica []string, task ECSTask) func(context.Context) error {
 	return weeklyJob(lexica, time.Now, func(ctx context.Context, arg, token string) error {
 		return invokeECSPuzzleGen(ctx, arg, token, task)

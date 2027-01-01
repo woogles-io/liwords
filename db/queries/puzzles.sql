@@ -6,7 +6,8 @@ SELECT games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN @created_from AND @created_to
-    AND games.uuid COLLATE "C" > @after_uuid::text
+    AND (@after_uuid::text = ''
+        OR md5(@seed::text || games.uuid) COLLATE "C" > md5(@seed::text || @after_uuid::text))
     AND games.game_request->>'lexicon' = @lexicon::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
@@ -18,22 +19,23 @@ WHERE puzzles.id IS NULL
     AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (games.player0_id, games.player1_id) AND u.internal_bot)
     AND type = 0
 
-    ORDER BY games.uuid COLLATE "C"
+    ORDER BY md5(@seed::text || games.uuid) COLLATE "C"
     LIMIT @max_games;
 
 
 -- name: GetPotentialPuzzleGames :many
 -- Finished classic games with no puzzles yet, a page at a time: @after_uuid is
--- the last uuid of the page before. UUIDs are random, so the order is too, and
--- a job that stops early has sampled the whole date range rather than its end.
--- COLLATE "C" also keeps the planner from walking the unique index on uuid,
--- through every game there is, for the order. Games with phonies are among
+-- the last uuid of the page before, or empty. They come shuffled, each @seed its
+-- own way, so a job that stops early has sampled the whole date range, and the
+-- next job doesn't start with the games this one passed over. Every page reads
+-- and sorts the whole range: ask for big ones. Games with phonies are among
 -- them; the generator leaves those out (pkg/puzzles).
 SELECT games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN @created_from AND @created_to
-    AND games.uuid COLLATE "C" > @after_uuid::text
+    AND (@after_uuid::text = ''
+        OR md5(@seed::text || games.uuid) COLLATE "C" > md5(@seed::text || @after_uuid::text))
     AND games.game_request->>'lexicon' = @lexicon::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
@@ -44,7 +46,7 @@ WHERE puzzles.id IS NULL
     AND game_end_reason not in (0, 5, 7)
     AND type = 0
 
-    ORDER BY games.uuid COLLATE "C"
+    ORDER BY md5(@seed::text || games.uuid) COLLATE "C"
     LIMIT @max_games;
 
 -- name: GetPuzzleDBIDFromUUID :one

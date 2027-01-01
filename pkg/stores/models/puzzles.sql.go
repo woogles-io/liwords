@@ -27,8 +27,9 @@ SELECT games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN $1 AND $2
-    AND games.uuid COLLATE "C" > $3::text
-    AND games.game_request->>'lexicon' = $4::text
+    AND ($3::text = ''
+        OR md5($4::text || games.uuid) COLLATE "C" > md5($4::text || $3::text))
+    AND games.game_request->>'lexicon' = $5::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -38,29 +39,31 @@ WHERE puzzles.id IS NULL
     AND game_end_reason not in (0, 5, 7)
     AND type = 0
 
-    ORDER BY games.uuid COLLATE "C"
-    LIMIT $5
+    ORDER BY md5($4::text || games.uuid) COLLATE "C"
+    LIMIT $6
 `
 
 type GetPotentialPuzzleGamesParams struct {
 	CreatedFrom pgtype.Timestamptz
 	CreatedTo   pgtype.Timestamptz
 	AfterUuid   string
+	Seed        string
 	Lexicon     string
 	MaxGames    int32
 }
 
 // Finished classic games with no puzzles yet, a page at a time: @after_uuid is
-// the last uuid of the page before. UUIDs are random, so the order is too, and
-// a job that stops early has sampled the whole date range rather than its end.
-// COLLATE "C" also keeps the planner from walking the unique index on uuid,
-// through every game there is, for the order. Games with phonies are among
+// the last uuid of the page before, or empty. They come shuffled, each @seed its
+// own way, so a job that stops early has sampled the whole date range, and the
+// next job doesn't start with the games this one passed over. Every page reads
+// and sorts the whole range: ask for big ones. Games with phonies are among
 // them; the generator leaves those out (pkg/puzzles).
 func (q *Queries) GetPotentialPuzzleGames(ctx context.Context, arg GetPotentialPuzzleGamesParams) ([]pgtype.Text, error) {
 	rows, err := q.db.Query(ctx, getPotentialPuzzleGames,
 		arg.CreatedFrom,
 		arg.CreatedTo,
 		arg.AfterUuid,
+		arg.Seed,
 		arg.Lexicon,
 		arg.MaxGames,
 	)
@@ -88,8 +91,9 @@ SELECT games.uuid FROM games
 LEFT JOIN puzzles on puzzles.game_id = games.id
 WHERE puzzles.id IS NULL
     AND games.created_at BETWEEN $1 AND $2
-    AND games.uuid COLLATE "C" > $3::text
-    AND games.game_request->>'lexicon' = $4::text
+    AND ($3::text = ''
+        OR md5($4::text || games.uuid) COLLATE "C" > md5($4::text || $3::text))
+    AND games.game_request->>'lexicon' = $5::text
     AND (
         games.game_request->'rules'->>'variant_name' = 'classic'
         OR games.game_request->'rules'->>'variant_name' IS NULL
@@ -100,14 +104,15 @@ WHERE puzzles.id IS NULL
     AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN (games.player0_id, games.player1_id) AND u.internal_bot)
     AND type = 0
 
-    ORDER BY games.uuid COLLATE "C"
-    LIMIT $5
+    ORDER BY md5($4::text || games.uuid) COLLATE "C"
+    LIMIT $6
 `
 
 type GetPotentialPuzzleGamesAvoidBotsParams struct {
 	CreatedFrom pgtype.Timestamptz
 	CreatedTo   pgtype.Timestamptz
 	AfterUuid   string
+	Seed        string
 	Lexicon     string
 	MaxGames    int32
 }
@@ -119,6 +124,7 @@ func (q *Queries) GetPotentialPuzzleGamesAvoidBots(ctx context.Context, arg GetP
 		arg.CreatedFrom,
 		arg.CreatedTo,
 		arg.AfterUuid,
+		arg.Seed,
 		arg.Lexicon,
 		arg.MaxGames,
 	)
