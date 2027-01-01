@@ -14,19 +14,23 @@ import (
 const getNumberOfBotGames = `-- name: GetNumberOfBotGames :one
 SELECT COUNT(*)::bigint FROM game_players
 WHERE player_id = $1
-  AND opponent_id = $2
-  AND created_at >= $3
+  AND updated_at >= $2
+  AND created_at >= $2
+  AND opponent_id = $3
   AND game_end_reason NOT IN (0, 5, 7)
 `
 
 type GetNumberOfBotGamesParams struct {
-	BotID       int32
 	UserID      int32
 	CreatedDate pgtype.Timestamptz
+	BotID       int32
 }
 
+// The user's own rows, found by walking idx_game_players_player_updated from
+// @created_date: a game's updated_at is never before its created_at, so the
+// updated_at bound keeps every game the created_at one does.
 func (q *Queries) GetNumberOfBotGames(ctx context.Context, arg GetNumberOfBotGamesParams) (int64, error) {
-	row := q.db.QueryRow(ctx, getNumberOfBotGames, arg.BotID, arg.UserID, arg.CreatedDate)
+	row := q.db.QueryRow(ctx, getNumberOfBotGames, arg.UserID, arg.CreatedDate, arg.BotID)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
