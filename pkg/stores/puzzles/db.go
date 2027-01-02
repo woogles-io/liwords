@@ -276,7 +276,7 @@ func (s *DBStore) GetStartPuzzleId(ctx context.Context, userUUID string, lexicon
 
 	var startPuzzleUUID string
 	if userUUID == "" {
-		startPuzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon, nil)
+		startPuzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon)
 		pqr = puzzle_service.PuzzleQueryResult_RANDOM
 		if err != nil {
 			return "", pqr, err
@@ -347,7 +347,7 @@ func (s *DBStore) GetNextPuzzleId(ctx context.Context, userUUID string, lexicon 
 	var nextPuzzleUUID string
 
 	if userUUID == "" {
-		nextPuzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon, nil)
+		nextPuzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon)
 		pqr = puzzle_service.PuzzleQueryResult_RANDOM
 		if err != nil {
 			return "", pqr, err
@@ -906,7 +906,7 @@ func getNextClosestRatingPuzzleId(ctx context.Context, tx pgx.Tx, userId string,
 	var puzzleUUID string
 	var pqr puzzle_service.PuzzleQueryResult
 	if userId == "" {
-		puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon, nil)
+		puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon)
 		pqr = puzzle_service.PuzzleQueryResult_RANDOM
 		if err != nil {
 			return "", pqr, err
@@ -969,7 +969,7 @@ func getNextClosestRatingPuzzleId(ctx context.Context, tx pgx.Tx, userId string,
 		// Return any random puzzle
 
 		if err == pgx.ErrNoRows {
-			puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon, nil)
+			puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon)
 			pqr = puzzle_service.PuzzleQueryResult_EXHAUSTED
 		}
 		if err != nil {
@@ -987,62 +987,61 @@ func getNextPuzzleId(ctx context.Context, tx pgx.Tx, userUUID string, lexicon st
 		return "", pqr, err
 	}
 
-	randomId, err := getRandomPuzzleDBID(ctx, tx)
-	if err != nil {
-		return "", pqr, err
-	}
-	if !randomId.Valid {
+	randomID, err := getRandomPuzzleDBID(ctx, tx, lexicon)
+	if err == pgx.ErrNoRows {
 		return "", pqr, entity.NewWooglesError(ipc.WooglesError_PUZZLE_GET_RANDOM_PUZZLE_ID_NOT_FOUND, userUUID, lexicon)
+	} else if err != nil {
+		return "", pqr, err
 	}
 
 	gtQueryTemplate := `
 		SELECT uuid FROM puzzles WHERE lexicon = $1
 			AND valid
 			AND id NOT IN (SELECT puzzle_id FROM puzzle_attempts WHERE user_id = $2 %s)
-			AND id > $3
+			AND id >= $3
 			ORDER BY id LIMIT 1`
 	lteQueryTemplate := `
 		SELECT uuid FROM puzzles WHERE lexicon = $1
 			AND valid
 			AND id NOT IN (SELECT puzzle_id FROM puzzle_attempts WHERE user_id = $2 %s)
-			AND id <= $3
+			AND id < $3
 			ORDER BY id DESC LIMIT 1`
 	gtUnseenQuery := fmt.Sprintf(gtQueryTemplate, UnseenCondition)
 	var puzzleUUID string
-	err = tx.QueryRow(ctx, gtUnseenQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+	err = tx.QueryRow(ctx, gtUnseenQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 	pqr = puzzle_service.PuzzleQueryResult_UNSEEN
 	if err == pgx.ErrNoRows {
 		// Try again, but looking before the id instead
 		lteUnseenQuery := fmt.Sprintf(lteQueryTemplate, UnseenCondition)
-		err = tx.QueryRow(ctx, lteUnseenQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+		err = tx.QueryRow(ctx, lteUnseenQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 	}
 	// Get a random puzzle that the user skipped
 	if err == pgx.ErrNoRows {
 		gtUnratedQuery := fmt.Sprintf(gtQueryTemplate, UnratedCondition)
-		err = tx.QueryRow(ctx, gtUnratedQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+		err = tx.QueryRow(ctx, gtUnratedQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 		pqr = puzzle_service.PuzzleQueryResult_UNRATED
 	}
 	if err == pgx.ErrNoRows {
 		lteUnratedQuery := fmt.Sprintf(lteQueryTemplate, UnratedCondition)
-		err = tx.QueryRow(ctx, lteUnratedQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+		err = tx.QueryRow(ctx, lteUnratedQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 		pqr = puzzle_service.PuzzleQueryResult_UNRATED
 	}
 	// Get a random puzzle that the user has not answered
 	if err == pgx.ErrNoRows {
 		gtUnansweredQuery := fmt.Sprintf(gtQueryTemplate, UnansweredCondition)
-		err = tx.QueryRow(ctx, gtUnansweredQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+		err = tx.QueryRow(ctx, gtUnansweredQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 		pqr = puzzle_service.PuzzleQueryResult_UNFINISHED
 	}
 	if err == pgx.ErrNoRows {
 		lteUnansweredQuery := fmt.Sprintf(lteQueryTemplate, UnansweredCondition)
-		err = tx.QueryRow(ctx, lteUnansweredQuery, lexicon, uid, randomId.Int64).Scan(&puzzleUUID)
+		err = tx.QueryRow(ctx, lteUnansweredQuery, lexicon, uid, randomID).Scan(&puzzleUUID)
 		pqr = puzzle_service.PuzzleQueryResult_UNFINISHED
 	}
 	// The user has answered all available puzzles.
 	// Return any random puzzle
 
 	if err == pgx.ErrNoRows {
-		puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon, randomId)
+		puzzleUUID, err = getRandomPuzzleUUID(ctx, tx, lexicon)
 		pqr = puzzle_service.PuzzleQueryResult_EXHAUSTED
 		if err != nil {
 			return "", pqr, err
@@ -1054,36 +1053,30 @@ func getNextPuzzleId(ctx context.Context, tx pgx.Tx, userUUID string, lexicon st
 	return puzzleUUID, pqr, nil
 }
 
-func getRandomPuzzleUUID(ctx context.Context, tx pgx.Tx, lexicon string, randomId *pgtype.Int8) (string, error) {
-	var err error
-	if randomId == nil {
-		randomId, err = getRandomPuzzleDBID(ctx, tx)
-		if err != nil {
-			return "", err
-		}
-	}
-	var puzzleUUID string
-	err = tx.QueryRow(ctx, `
-		SELECT uuid FROM puzzles WHERE lexicon = $1
-			AND valid
-			AND id > $2
-			ORDER BY id LIMIT 1`, lexicon, randomId.Int64).Scan(&puzzleUUID)
-	if err == pgx.ErrNoRows {
-		err = tx.QueryRow(ctx, `
-			SELECT uuid FROM puzzles WHERE lexicon = $1 AND valid AND id <= $2 ORDER BY id DESC LIMIT 1`, lexicon, randomId.Int64).Scan(&puzzleUUID)
-	}
+// getRandomPuzzleUUID picks one of lexicon's valid puzzles, each as likely as
+// any other.
+func getRandomPuzzleUUID(ctx context.Context, tx pgx.Tx, lexicon string) (string, error) {
+	randomID, err := getRandomPuzzleDBID(ctx, tx, lexicon)
 	if err == pgx.ErrNoRows {
 		return "", entity.NewWooglesError(ipc.WooglesError_PUZZLE_GET_RANDOM_PUZZLE_NOT_FOUND, "", lexicon)
 	} else if err != nil {
 		return "", err
 	}
-	return puzzleUUID, nil
+	var puzzleUUID string
+	err = tx.QueryRow(ctx, `SELECT uuid FROM puzzles WHERE id = $1`, randomID).Scan(&puzzleUUID)
+	return puzzleUUID, err
 }
 
-func getRandomPuzzleDBID(ctx context.Context, tx pgx.Tx) (*pgtype.Int8, error) {
-	var id pgtype.Int8
-	err := tx.QueryRow(ctx, "SELECT FLOOR(RANDOM() * MAX(id)) FROM puzzles").Scan(&id)
-	return &id, err
+// getRandomPuzzleDBID picks from lexicon's own puzzles and not from the whole
+// range of ids: puzzles are made in batches of one lexicon, so the first puzzle
+// after another lexicon's batch would stand in for every id in that batch.
+// It reads only idx_puzzles_lexicon_valid. With no puzzle it is pgx.ErrNoRows.
+func getRandomPuzzleDBID(ctx context.Context, tx pgx.Tx, lexicon string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `
+		SELECT id FROM puzzles WHERE lexicon = $1 AND valid
+		ORDER BY RANDOM() LIMIT 1`, lexicon).Scan(&id)
+	return id, err
 }
 
 func sanitizeHistory(hist *macondopb.GameHistory) {
