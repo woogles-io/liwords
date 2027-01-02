@@ -105,19 +105,20 @@ export const PuzzleGenerator = () => {
       const apireq = create(APIPuzzleGenerationJobRequestSchema, {});
 
       const req = create(PuzzleGenerationJobRequestSchema, {});
-      req.botVsBot = vals.bvb;
+      // An untouched switch or an empty number has no value, which can't be encoded.
+      req.botVsBot = vals.bvb ?? false;
       req.lexicon = vals.lexicon;
       req.letterDistribution = vals.letterdist;
-      req.gameConsiderationLimit = vals.gameConsiderationLimit;
-      req.gameCreationLimit = vals.gameCreationLimit;
-      req.avoidBotGames = vals.avoidBotGames;
-      req.equityLossTotalLimit = vals.equityLossTotalLimit;
+      req.gameConsiderationLimit = vals.gameConsiderationLimit ?? 0;
+      req.gameCreationLimit = vals.gameCreationLimit ?? 0;
+      req.avoidBotGames = vals.avoidBotGames ?? false;
+      req.equityLossTotalLimit = vals.equityLossTotalLimit ?? 0;
       req.startDate = vals.startDate;
       req.earliestStartDate = vals.earliestStartDate ?? "";
       const bucketReq = create(PuzzleGenerationRequestSchema, {});
 
       const buckets = new Array<PuzzleBucket>();
-      vals.buckets.forEach((bucket: formBucket) => {
+      vals.buckets?.forEach((bucket: formBucket) => {
         const pb = create(PuzzleBucketSchema, {});
         pb.size = bucket.size;
 
@@ -132,7 +133,7 @@ export const PuzzleGenerator = () => {
 
       req.request = bucketReq;
 
-      apireq.secretKey = vals.secretKey;
+      apireq.secretKey = vals.secretKey ?? "";
       apireq.request = req;
 
       try {
